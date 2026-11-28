@@ -267,7 +267,10 @@ function comparePayloads(beforePath, afterPath, options) {
         result.parsedBefore += snap.pieces.size;
         for (const { where } of jsonParity.brokenPieces(snap, a, options)) {
             result.broken++;
-            if (result.locations.length < MAX_LOCATIONS) result.locations.push({ entry: index, where });
+            // A place, never a name -- the live refusal's spelling (#165 m5).
+            if (result.locations.length < MAX_LOCATIONS) {
+                result.locations.push({ entry: index, where: jsonParity.placeOf(where) });
+            }
         }
     });
 }

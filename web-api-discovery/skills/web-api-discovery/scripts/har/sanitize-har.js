@@ -561,15 +561,65 @@ function scrubFlat(s, ctx) {
         (alreadySubstituted(value, ctx) ? null : substitute('field', name, value, ctx)),
         ctx.policy, { includeRedacted: true });
 
+    const numbers = quoteNumericShapes(out, ctx);
+    out = numbers.text;
     for (const { kind, re } of PATTERNS) {
         out = out.replace(re, (match) => {
-            const key = `${kind}:${match}`;
-            if (!ctx.subs[key]) ctx.subs[key] = fakeFor(kind, match, ctx.salt);
-            recordOriginal(ctx, key, kind, null, match, ctx.subs[key]);
-            return ctx.subs[key];
+            // A fake the step above just wrote, quoted, is ours, not a shape.
+            if (numbers.fakes.has(match)) return match;
+            return patternFake(kind, match, ctx);
         });
     }
     return out;
+}
+
+/** The fake for one shape match, recorded as an original this run replaced. */
+function patternFake(kind, match, ctx) {
+    const key = `${kind}:${match}`;
+    if (!ctx.subs[key]) ctx.subs[key] = fakeFor(kind, match, ctx.salt);
+    recordOriginal(ctx, key, kind, null, match, ctx.subs[key]);
+    return ctx.subs[key];
+}
+
+// Only the hex shapes can match a run of digits, and only a run of 32 or more.
+const NUMERIC_SHAPE_HINT = /\d{32}/;
+
+/**
+ * Shape matches that stand as a bare JSON NUMBER, written as QUOTED fakes
+ * (re-review of #165). `{"big":<32 digits>}` is hex32-shaped, and the blind
+ * replace below wrote `{"big":deaf00...}` -- a body that no longer parses,
+ * which main shipped and the parse-parity guard now refuses. The rule the
+ * sweep, the literal pass and the floor follow (#23, #68) applies to the
+ * shapes too, through the same tokenizer and the same JSON regions
+ * (json-number-tokens.js over json-pieces.js): a number token carrying a match
+ * becomes a JSON string with the fake in its place. A match inside a string,
+ * or in text that is not JSON, keeps the blind replacement it always had.
+ *
+ * Returns the text and the fakes written, so the blind pass passes over them.
+ * A match is recorded only when it was actually rewritten here, so the run's
+ * table is what it would have been for every text this does not touch.
+ */
+function quoteNumericShapes(text, ctx) {
+    const fakes = new Set();
+    if (!NUMERIC_SHAPE_HINT.test(text)) return { text, fakes };
+    const candidates = new Map();
+    for (const { kind, re } of PATTERNS) {
+        for (const m of text.match(re) || []) {
+            if (!/^\d+$/.test(m) || candidates.has(m)) continue;
+            const key = `${kind}:${m}`;
+            candidates.set(m, { kind, needle: m, replacement: ctx.subs[key] || fakeFor(kind, m, ctx.salt) });
+        }
+    }
+    if (candidates.size === 0) return { text, fakes };
+    const needles = jsonNumbers.numericNeedles([...candidates.values()]);
+    const counts = new Map();
+    let next = jsonNumbers.rewriteJsonText(text, needles, counts);
+    if (next === text) next = jsonNumbers.rewriteFormText(text, needles, counts);
+    for (const c of candidates.values()) {
+        if (!counts.get(c.needle)) continue;
+        fakes.add(patternFake(c.kind, c.needle, ctx));
+    }
+    return { text: next, fakes };
 }
 
 /**

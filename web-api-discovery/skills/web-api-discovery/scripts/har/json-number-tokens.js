@@ -36,24 +36,23 @@
 // leading zero, optional fraction, optional exponent.
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 
-// The anti-hijacking prefix some providers put in front of a JSON response.
-const XSSI_PREFIX = /^\s*for\s*\(;;\);/;
-
-function parses(text) {
-    try { JSON.parse(text); return true; } catch { return false; }
-}
-
-function looksLikeJson(text) {
-    const t = text.trimStart();
-    return t.startsWith('{') || t.startsWith('[');
-}
+// Where the JSON sits in a text is json-pieces.js's answer -- the SAME regions
+// the parse-parity guard holds (#165). This guard used to keep a narrower rule
+// of its own (a line only when every line parsed, and never behind a prefix),
+// and the guard refused captures over exactly the lines it had not protected.
+const path = require('path');
+const { jsonCandidate: looksLikeJson, parses, bodyRegions } = require(path.join(__dirname, 'json-pieces.js'));
 
 /**
  * Rewrite every number token in `text` -- which must be valid JSON -- that
  * contains a needle. `needles` is a list of `{ needle, replacement }`, longest
  * first. Returns the text unchanged (same string) when nothing matched.
+ *
+ * `counts`, when given, is a Map that receives how many times each needle was
+ * replaced: a caller that records what it replaced (the blunting floor) learns
+ * it here, in whatever spelling the text is later written back in.
  */
-function rewriteNumbers(text, needles) {
+function rewriteNumbers(text, needles, counts) {
     let out = null;
     let last = 0;
     for (let i = 0; i < text.length;) {
@@ -75,7 +74,10 @@ function rewriteNumbers(text, needles) {
             const token = m[0];
             let replaced = token;
             for (const { needle, replacement } of needles) {
-                if (replaced.includes(needle)) replaced = replaced.split(needle).join(replacement);
+                if (!replaced.includes(needle)) continue;
+                const parts = replaced.split(needle);
+                if (counts) counts.set(needle, (counts.get(needle) || 0) + parts.length - 1);
+                replaced = parts.join(replacement);
             }
             if (replaced !== token) {
                 if (out === null) out = [];
@@ -92,23 +94,28 @@ function rewriteNumbers(text, needles) {
     return out.join('');
 }
 
-/** A JSON text, or a JSON text behind the `for (;;);` prefix, rewritten. */
-function rewriteJsonText(text, needles) {
-    const prefix = XSSI_PREFIX.exec(text);
-    const rest = prefix ? text.slice(prefix[0].length) : text;
-    if (looksLikeJson(rest) && parses(rest)) {
-        const next = rewriteNumbers(rest, needles);
-        return next === rest ? text : (prefix ? prefix[0] : '') + next;
+/**
+ * A body's text with the number tokens of its JSON regions rewritten: the
+ * whole body, behind a `for (;;);` prefix or not, when it parses as one
+ * document; otherwise each line that parses on its own, prefix or not.
+ * Everything outside those regions -- a line that does not parse, the HTML
+ * around a JSON line -- is left for the blind passes, exactly as before.
+ */
+function rewriteJsonText(text, needles, counts) {
+    let out = null;
+    let last = 0;
+    for (const r of bodyRegions(text)) {
+        if (r.parsed === false) continue;
+        if (r.parsed !== true && !(looksLikeJson(r.text) && parses(r.text))) continue;
+        const next = rewriteNumbers(r.text, needles, counts);
+        if (next === r.text) continue;
+        if (out === null) out = [];
+        out.push(text.slice(last, r.start), next);
+        last = r.end;
     }
-    // Line-delimited JSON: every non-empty line a JSON document.
-    if (!prefix && text.includes('\n')) {
-        const lines = text.split('\n');
-        if (lines.every((l) => !l.trim() || (looksLikeJson(l) && parses(l)))) {
-            const next = lines.map((l) => (l.trim() ? rewriteNumbers(l, needles) : l));
-            return next.every((l, i) => l === lines[i]) ? text : next.join('\n');
-        }
-    }
-    return text;
+    if (out === null) return text;
+    out.push(text.slice(last));
+    return out.join('');
 }
 
 function decode(value) {
@@ -120,7 +127,7 @@ function decode(value) {
  * that changed is re-encoded; one that did not is left byte for byte, because
  * decode-then-encode is not the identity and the body is a record.
  */
-function rewriteFormText(text, needles) {
+function rewriteFormText(text, needles, counts) {
     if (!text.includes('=') || /\s/.test(text.trim())) return text;
     const parts = text.split('&');
     let changed = false;
@@ -129,7 +136,7 @@ function rewriteFormText(text, needles) {
         if (eq <= 0) return part;
         const value = decode(part.slice(eq + 1));
         if (value === null || !looksLikeJson(value)) return part;
-        const rewritten = rewriteJsonText(value, needles);
+        const rewritten = rewriteJsonText(value, needles, counts);
         if (rewritten === value) return part;
         changed = true;
         return `${part.slice(0, eq + 1)}${encodeURIComponent(rewritten)}`;
@@ -138,11 +145,11 @@ function rewriteFormText(text, needles) {
 }
 
 /** A `params[]` value, which HAR stores still percent-encoded. */
-function rewriteParamValue(value, needles) {
-    if (looksLikeJson(value)) return rewriteJsonText(value, needles);
+function rewriteParamValue(value, needles, counts) {
+    if (looksLikeJson(value)) return rewriteJsonText(value, needles, counts);
     const decoded = decode(value);
     if (decoded === null || !looksLikeJson(decoded)) return value;
-    const rewritten = rewriteJsonText(decoded, needles);
+    const rewritten = rewriteJsonText(decoded, needles, counts);
     return rewritten === decoded ? value : encodeURIComponent(rewritten);
 }
 
@@ -151,13 +158,13 @@ function rewriteParamValue(value, needles) {
  * `?variables=...`). Only the query is read; a parameter that changed is
  * re-encoded, the rest of the URL is left byte for byte.
  */
-function rewriteUrl(url, needles) {
+function rewriteUrl(url, needles, counts) {
     const q = url.indexOf('?');
     if (q === -1) return url;
     const hash = url.indexOf('#', q);
     const end = hash === -1 ? url.length : hash;
     const query = url.slice(q + 1, end);
-    const next = rewriteFormText(query, needles);
+    const next = rewriteFormText(query, needles, counts);
     return next === query ? url : url.slice(0, q + 1) + next + url.slice(end);
 }
 
@@ -168,29 +175,30 @@ function rewriteUrl(url, needles) {
  * unless it is base64.
  *
  * @param {Array<{needle: string, replacement: string}>} needles
+ * @param {Map<string, number>} [counts] receives the replacements per needle
  */
-function rewriteEntryNumbers(entry, needles) {
+function rewriteEntryNumbers(entry, needles, counts) {
     if (!needles || needles.length === 0 || !entry || typeof entry !== 'object') return;
     const req = entry.request;
-    if (req && typeof req.url === 'string') req.url = rewriteUrl(req.url, needles);
+    if (req && typeof req.url === 'string') req.url = rewriteUrl(req.url, needles, counts);
     if (req && Array.isArray(req.queryString)) {
         for (const p of req.queryString) {
-            if (p && typeof p.value === 'string') p.value = rewriteParamValue(p.value, needles);
+            if (p && typeof p.value === 'string') p.value = rewriteParamValue(p.value, needles, counts);
         }
     }
     const post = req && req.postData;
     if (post && typeof post.text === 'string') {
-        const asJson = rewriteJsonText(post.text, needles);
-        post.text = asJson !== post.text ? asJson : rewriteFormText(post.text, needles);
+        const asJson = rewriteJsonText(post.text, needles, counts);
+        post.text = asJson !== post.text ? asJson : rewriteFormText(post.text, needles, counts);
     }
     if (post && Array.isArray(post.params)) {
         for (const p of post.params) {
-            if (p && typeof p.value === 'string') p.value = rewriteParamValue(p.value, needles);
+            if (p && typeof p.value === 'string') p.value = rewriteParamValue(p.value, needles, counts);
         }
     }
     const content = entry.response && entry.response.content;
     if (content && typeof content.text === 'string' && content.encoding !== 'base64') {
-        content.text = rewriteJsonText(content.text, needles);
+        content.text = rewriteJsonText(content.text, needles, counts);
     }
 }
 
@@ -204,4 +212,4 @@ function numericNeedles(pairs) {
         .sort((a, b) => b.needle.length - a.needle.length);
 }
 
-module.exports = { rewriteNumbers, rewriteJsonText, rewriteEntryNumbers, numericNeedles };
+module.exports = { rewriteNumbers, rewriteJsonText, rewriteFormText, rewriteEntryNumbers, numericNeedles };
