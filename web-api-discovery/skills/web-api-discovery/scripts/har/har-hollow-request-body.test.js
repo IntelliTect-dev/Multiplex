@@ -471,6 +471,24 @@ const SHAPES = [
     { label: 'a mask of one repeated word', hollow: true, post: body('REDACTED'.repeat(32), TEXT_PLAIN) },
     { label: 'a mask whose last unit is cut short', hollow: true,
         post: body('REDACTEDBODY'.repeat(20).slice(0, 236), TEXT_PLAIN) },
+    // A mask that keeps something of what it replaced -- the original's last
+    // quantum, its padding, a short label in front -- is not a PURE repeat,
+    // and an independent review cleared all of these past a pure-period check.
+    // What makes each a mask is that one repeated unit reaches almost all of
+    // the text from one end.
+    { label: 'a mask with a differing last quantum', hollow: true,
+        post: body('REDACTED'.repeat(20) + 'BODY', TEXT_PLAIN) },
+    { label: 'a two-character mask with a differing last pair', hollow: true,
+        post: body('AB'.repeat(63) + 'AC', TEXT_PLAIN) },
+    { label: 'a mask that keeps the original last quantum', hollow: true,
+        post: body('X'.repeat(252) + 'Qk9E', TEXT_PLAIN) },
+    { label: 'a mask behind a short label', hollow: true,
+        post: body('REDACTED' + 'X'.repeat(248), TEXT_PLAIN) },
+    // Its padding kept, so it opens with `=` and is read backwards. Written
+    // FORWARDS (`AAAA...A==`) the same mask is a form pair and the form
+    // grammar clears it first -- pinned on the recogniser's own terms in 9.
+    { label: 'a mask that keeps its padding, read backwards', hollow: true,
+        post: body('==' + 'A'.repeat(130), TEXT_PLAIN) },
     // Not what an encoder writes, so not RFC 4648 base64 in either reading.
     //
     // All three OPEN with `=`, and that is the whole point of the spelling.
@@ -837,6 +855,10 @@ const SHAPES = [
 //   C3. A unit repeated to any length past the floor -- a length-preserving
 //       mask -- is reported, however long the unit, whether or not its last
 //       copy is cut short.
+//   C4. The same mask is reported when it keeps something of what it
+//       replaced: a differing tail of up to one quantum, a differing head of
+//       up to 12 characters (a label), or the original's padding (written
+//       first, so it is read backwards).
 //
 // C1 is a claim about a wire format, not a restatement of the predicate: it
 // is the shape of 15 of 15 measured raw bodies the grammar rule used to
@@ -915,6 +937,51 @@ const SHAPES = [
     assert.deepStrictEqual(missedC3, [],
         `8.c: ${missedC3.length} of ${masks.length} repeated-unit masks past the floor were cleared -- ` +
         'a fill that preserves a body\'s length is not an encoding of one');
+
+    // C4. `fill(unit, n)` is the unit repeated to exactly n characters.
+    // `paddedQuantum` is a CANONICAL last quantum -- `xy==` with y's low four
+    // bits zero, or `xyz=` with z's low two bits zero -- so the backwards
+    // reading reaches the mask check rather than failing on its pad bits.
+    const fill = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+    const paddedQuantum = () => (rnd() < 0.5
+        ? drawFrom(STD, 1) + 'AQgw'[int(0, 3)] + '=='
+        : drawFrom(STD, 2) + STD[4 * int(0, 15)] + '=');
+    const kept = [];
+    for (let i = 0; i < 60; i++) {
+        const unit = drawFrom(rnd() < 0.5 ? ALNUM : STD, int(1, 24));
+        const length = 4 * int(32, 256);
+        const shape = i % 3;
+        if (shape === 0) {
+            const t = int(1, 4);
+            kept.push(fill(unit, length - t) + drawFrom(STD, t));
+        } else if (shape === 1) {
+            const h = int(1, 12);
+            kept.push(drawFrom(STD, h) + fill(unit, length - h));
+        } else {
+            kept.push(reversed(fill(unit, length - 4) + paddedQuantum()));
+        }
+    }
+    assert.ok(kept.every((s) => s.length >= 128 && s.length % 4 === 0), 'C4 generator produced an off-grammar length');
+    const dirC4 = project('property-base64-kept-masks');
+    writeHar(dirC4, 'reference.har', kept.map((t) => entry(post(t))));
+    const gotC4 = hollowIndexes(verify(dirC4).out);
+    const missedC4 = kept.map((_, i) => i).filter((i) => !gotC4.includes(i));
+    assert.deepStrictEqual(missedC4, [],
+        `8.d: ${missedC4.length} of ${kept.length} masks that kept a tail, a label or their padding were ` +
+        `cleared (shapes ${[...new Set(missedC4.map((i) => ['tail', 'head', 'padding'][i % 3]))].join(', ')}) ` +
+        '-- a mask need not be a PURE repeat to be one');
+
+    // The same padding-kept masks written FORWARDS. The form grammar clears
+    // these in the chain (a field named by the mask, valued `=` or `==`), so
+    // they are asserted on the recogniser's own terms, as in 9.
+    const { isBase64Body } = require(path.join(__dirname, 'har-body-grammar.js'));
+    if (typeof isBase64Body === 'function') {
+        const forwards = Array.from({ length: 40 }, () =>
+            fill(drawFrom(STD, int(1, 24)), 4 * int(32, 256) - 4) + paddedQuantum());
+        const clearedFwd = forwards.filter((s) => isBase64Body(s));
+        assert.strictEqual(clearedFwd.length, 0,
+            `8.e: isBase64Body cleared ${clearedFwd.length} of ${forwards.length} masks that kept their padding`);
+    }
 }
 
 // --- 9. The base64 recogniser on its OWN terms (#166). ---
@@ -948,10 +1015,20 @@ const SHAPES = [
         ['padding at both ends', '=' + doc1.slice(0, -1), false],
         ['forwards, one quantum below the floor', b64(syntheticBytes(93, 11)), false],
         ['a mask past the floor', 'QUJD'.repeat(64), false],
-        // The repeated-unit boundary is TWO WHOLE COPIES (smallest period at
-        // most half the length), pinned on both sides because a mutation to
+        // The review's three probes, the first of them unreachable through the
+        // chain because the form grammar clears it first.
+        ['a mask that keeps its padding, forwards', 'A'.repeat(130) + '==', false],
+        ['a mask with a differing last quantum', 'REDACTED'.repeat(20) + 'BODY', false],
+        ['a two-character mask with a differing last pair', 'AB'.repeat(63) + 'AC', false],
+        // THE 90% REACH, pinned on both sides at the floor: a 12-character
+        // label leaves the run 116 of 128 (90.6%), a 13-character one 115
+        // (89.8%) -- the known limit, cleared.
+        ['a 12-character label and a 116-character run', 'REDACTEDBODY' + 'X'.repeat(116), false],
+        ['a 13-character label and a 115-character run', 'REDACTEDBODY0' + 'X'.repeat(115), true],
+        // A run of a repeated unit needs TWO WHOLE COPIES (smallest period at
+        // most half its length), pinned on both sides because a mutation to
         // "at most a third" survived without them. One copy and a partial one
-        // is not a repeated unit by this definition, and is cleared.
+        // is not a run by this definition, and is cleared.
         ['exactly two copies of a 64-character unit',
             b64(syntheticBytes(48, 21)).repeat(2), false],
         ['one 68-character unit and 60 characters of a second copy',

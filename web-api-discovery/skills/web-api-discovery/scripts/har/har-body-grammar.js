@@ -222,7 +222,7 @@ function isXmlBody(text) {
 }
 
 // BASE64 TEXT (#166): RFC 4648 section 4 base64, read forwards or backwards,
-// at least 128 characters long, and not one unit repeated.
+// at least 128 characters long, and not a mask.
 //
 // WHY IT IS HERE. A feature-flag SDK POSTs its request as `text/plain`: the
 // base64 of its JSON document with the characters of the base64 REVERSED. The
@@ -287,13 +287,32 @@ function isXmlBody(text) {
 // well short of the shortest real body. Short real base64 below it IS
 // reported -- a false positive on a report path costs one look at the file.
 //
-// NOT ONE UNIT REPEATED. Past the floor, the natural placeholder is a
-// length-preserving MASK -- `XXXX...` or `REDACTEDREDACTED...` over the body
-// it replaced -- and that is well-formed base64 too. A text whose smallest
-// period is at most half its length is a unit repeated (the last copy perhaps
-// cut short): it encodes one repeated value, which is a fill, not a payload.
-// That is a structural property of the text, not a count of anything, and
-// none of the 15 measured bodies has it.
+// NOT A MASK. Past the floor, the natural placeholder is a length-preserving
+// MASK -- `XXXX...` or `REDACTEDREDACTED...` over the body it replaced -- and
+// that is well-formed base64 too. A mask need not be a PURE repeat: one that
+// keeps the original's last quantum, its padding, or a short label in front
+// (`REDACTED` x20 + `BODY`, `AB` x63 + `AC`, `AAAA...A==`) has no period at
+// all, and an independent review found a pure-period check cleared all three.
+// What they share is that ONE REPEATED UNIT reaches almost all of the text
+// from one end. So the guard asks how far a unit repeated at least twice runs
+// from the start, and from the end, and reports a text where either run
+// covers at least 90% of it.
+//
+// That is a measure of reach, not a count of anything in the text, and the
+// threshold sits where it does for two reasons. At the 128-character floor,
+// 90% leaves 12 characters outside the unit -- room for a kept last quantum
+// plus padding, or a label as long as `REDACTEDBODY` -- and the allowance
+// grows with the length. And real data does not come close: over the 16 raw
+// and 12 scrubbed base64 bodies measured, the longest such run from either
+// end is 0 characters (neither the first two nor the last two characters are
+// alike), so the margin is the whole range. A real payload whose first or last 90% is one
+// repeated value with a short exception would be a fill by any reading.
+//
+// KNOWN LIMIT: a mask with a differing head AND a differing tail
+// (`REDACTED` + `XXXX...` + `BODY`) leaves no long run at either end and is
+// cleared. Finding the longest run anywhere is a harder problem than a linear
+// gate should carry, and that shape is a deliberate construction rather than
+// what a fill tool writes.
 //
 // NEVER GATED ON THE MIMETYPE: the measured bodies declared `text/plain` and
 // `application/octet-stream`, and a hand-edited reference may declare nothing.
@@ -302,8 +321,9 @@ function isXmlBody(text) {
 // the URL-safe alphabet are reported: neither occurred once, and the URL-safe
 // alphabet adds `-` and `_`, the separators a hand-written sentinel is spelled
 // with. A placeholder of 128+ characters of the base64 alphabet that is not a
-// repeated unit is cleared -- the price of recognising base64 at all, the same
-// trade XML makes for `<REDACTED>body was removed</REDACTED>`.
+// mask (see NOT A MASK, and its own known limit) is cleared -- the price of
+// recognising base64 at all, the same trade XML makes for
+// `<REDACTED>body was removed</REDACTED>`.
 //
 // OVERLAP WITH THE FORM GRAMMAR, stated so nobody goes looking for it: base64
 // with an `=` after its first character already reads as a form pair (`QQ==`
@@ -313,6 +333,7 @@ function isXmlBody(text) {
 // it. Its own definition is pinned directly as well, so a reordering of the
 // chain cannot quietly change what it means.
 const BASE64_MIN_LENGTH = 128;
+const MASK_REACH = 0.9;
 
 // Exactly what an RFC 4648 encoder writes for SOME byte string: the section 4
 // alphabet, padded to a multiple of four with `=` only at the end, pad bits
@@ -326,18 +347,29 @@ function isEncoderOutput(text) {
     return Buffer.from(text, 'base64').toString('base64') === text;
 }
 
-// Is the text one unit repeated, the last copy perhaps cut short? Its
-// smallest period, from the prefix function, is at most half its length.
-// Linear, so a several-hundred-KB body costs one pass.
-function isRepeatedUnit(text) {
+const reverse = (text) => text.split('').reverse().join('');
+
+// The longest prefix that is one unit repeated at least twice, the last copy
+// perhaps cut short: the largest L whose smallest period -- L minus its
+// longest border, from the prefix function -- is at most L / 2. One linear
+// pass, so a several-hundred-KB body costs one scan per direction.
+function longestRepeatedPrefix(text) {
     const n = text.length;
     const border = new Int32Array(n);
+    let longest = 0;
     for (let i = 1, k = 0; i < n; i++) {
         while (k > 0 && text[i] !== text[k]) k = border[k - 1];
         if (text[i] === text[k]) k++;
         border[i] = k;
+        if (2 * (i + 1 - k) <= i + 1) longest = i + 1;
     }
-    return n - border[n - 1] <= n / 2;
+    return longest;
+}
+
+// A mask: one repeated unit reaches MASK_REACH of the text from either end.
+function isMask(text) {
+    const reach = Math.max(longestRepeatedPrefix(text), longestRepeatedPrefix(reverse(text)));
+    return reach >= MASK_REACH * text.length;
 }
 
 // Text that OPENS with `=` is read backwards; anything else, forwards. A
@@ -345,8 +377,8 @@ function isRepeatedUnit(text) {
 // never base64 fail the round trip anyway.
 function isBase64Body(text) {
     if (text.length < BASE64_MIN_LENGTH) return false;
-    const encoded = text.startsWith('=') ? text.split('').reverse().join('') : text;
-    return isEncoderOutput(encoded) && !isRepeatedUnit(encoded);
+    const encoded = text.startsWith('=') ? reverse(text) : text;
+    return isEncoderOutput(encoded) && !isMask(encoded);
 }
 
 function bodyCarriesPayloadStructure(text, mimeType) {
