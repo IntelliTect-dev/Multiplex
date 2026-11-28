@@ -621,6 +621,10 @@ module.exports = {
     CLASS_IMPORTED,
     CAPTURES_DIR,
     CAPTURE_NOTES,
+    // The recorder's manifest and raw, for har/session-working-files.js (#150):
+    // what makes a directory a session, and a file in it the raw, is decided here.
+    SESSION_FILE,
+    RAW_HAR,
     SCRUBBED_HAR,
     CATALOGUE_FILE,
     REJECTED_PREFIX,

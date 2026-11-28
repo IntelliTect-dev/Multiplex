@@ -172,6 +172,19 @@ secret nested in a JSON-valued parameter, a forbidden operator literal, a
 shape-detected token, or a request body that is present but belongs to no wire
 grammar.
 
+**Gate the output path as given, even when it is the capture's session
+directory.** By default it is: `.har-captures/<host>/<stamp>/` also holds the
+recorder's own `raw.har`, `scrubbed.har`, any quarantined
+`scrubbed.rejected*.har` and the two substitution tables. Both gates recognise
+that directory by its `session.json` and leave exactly those files, at its top
+level, unscanned -- only while git reports each one as ignored -- and each gate
+prints a `NOTE` naming what it did not scan and why. Everything else is still
+gated: every reference under `<provider>/`, a stray `.har` beside the working
+files, and the same working-file names anywhere below the top level. A `NOTE`
+saying a working file **is** gated because git does not ignore it means the
+failure that follows is real: that file could be committed. Report it; do not
+move, rename or delete the capture's files to make a gate pass.
+
 **A non-zero exit from either gate means the catalogue is not done.** Fix the
 reference or the row and re-run; never hand back a catalogue whose gates did
 not pass.

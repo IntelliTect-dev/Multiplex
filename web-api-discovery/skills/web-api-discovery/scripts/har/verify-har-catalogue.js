@@ -52,6 +52,13 @@
  * default is the current directory, which is right when run from a capture's
  * own output folder and wrong anywhere else.
  *
+ * In a capture's SESSION DIRECTORY (`--dir` holds the recorder's
+ * `session.json`), the recorder's own `raw.har`, `scrubbed.har` and quarantined
+ * `scrubbed.rejected[.<n>].har` at its top level are not references and are not
+ * counted -- when git reports them as ignored, and named on stderr either way
+ * (issue #150). verify-har-reference.js documents the rule;
+ * session-working-files.js is its one implementation.
+ *
  * Exit codes:
  *   0 -- the catalogue describes the references, and the README matches it
  *   1 -- the directory, catalogue.json or README.md is missing or unreadable
@@ -64,6 +71,14 @@ const fs = require('fs');
 const path = require('path');
 
 const cat = require(path.join(__dirname, 'har-catalogue.js'));
+// The capture's own working files, when `--dir` is its session directory
+// (#150) -- the same answer verify-har-reference.js acts on.
+const sessionFiles = require(path.join(__dirname, 'session-working-files.js'));
+
+// Only the working files this gate would otherwise count: the references are
+// `.har` files, and listReferences matches the extension case-insensitively.
+const sessionWorkingReferences = (dir) =>
+    sessionFiles.classifySessionDir(dir, { only: (name) => name.toLowerCase().endsWith('.har') });
 
 const DEFAULT_DIR = '.';
 
@@ -145,12 +160,15 @@ function checkRequestSideClaim(row, facts, report) {
         'only, or record why there is no body in `RequestBodiesAbsent`');
 }
 
-function verifyDirectory(dir) {
+function verifyDirectory(dir, working = sessionWorkingReferences(dir)) {
     const violations = [];
     const entries = cat.readCatalogue(dir);
 
-    // Every reference on disk, so coverage can be checked in both directions.
-    const onDisk = new Set(cat.listReferences(dir));
+    // Every reference on disk, so coverage can be checked in both directions --
+    // less the capture's own working files when this is its session directory
+    // (#150). They are not uncatalogued references; they are never committed.
+    const workingFiles = new Set(working.skipped);
+    const onDisk = new Set(cat.listReferences(dir).filter((file) => !workingFiles.has(file)));
     const claimedBy = new Map();
 
     // Lower-cased index, used ONLY to recognise a case-only mismatch and say so.
@@ -182,6 +200,16 @@ function verifyDirectory(dir) {
                     + 'no HarFile. A row claiming a worked example that does not exist is '
                     + 'worse than no row; set Status to "Observed" or name the reference');
             }
+            return;
+        }
+
+        // Said as what it is. Left to the checks below, a row naming the
+        // session's raw.har or scrubbed.har would read "not in this directory"
+        // while the file sits right there.
+        if (workingFiles.has(harFile)) {
+            report(`names ${harFile}, which is this capture session's own working file -- `
+                + 'gitignored, never committed, and not a reference. Extract the action '
+                + 'with extract-har-reference.js and name the file it writes');
             return;
         }
 
@@ -289,11 +317,17 @@ function main() {
         process.exit(EXIT_UNREADABLE);
     }
 
+    let working;
     let violations;
     try {
+        // What this run will not count, said before its verdict (#150).
+        working = sessionWorkingReferences(dir);
+        for (const line of sessionFiles.noteLines(dir, working)) {
+            console.error(`verify-har-catalogue: ${line}`);
+        }
         // Both halves run before anything is reported. An operator who has to
         // re-run the gate once per defect fixes one and ships the rest.
-        violations = [...verifyDirectory(dir), ...checkStaleness(dir)];
+        violations = [...verifyDirectory(dir, working), ...checkStaleness(dir)];
     } catch (e) {
         // The message, never the stack: a stack trace tells an operator where
         // the gate is, when what they need is what is wrong with their tree.
@@ -302,9 +336,11 @@ function main() {
     }
 
     if (violations.length === 0) {
-        const count = cat.listReferences(dir).length;
+        const unscanned = new Set(working.skipped);
+        const count = cat.listReferences(dir).filter((file) => !unscanned.has(file)).length;
         console.log(`verify-har-catalogue: ${count} reference(s) under ${dir} -- `
-            + 'every row agrees with the file it names, and README.md matches the catalogue');
+            + 'every row agrees with the file it names, and README.md matches the catalogue'
+            + (unscanned.size ? `; ${unscanned.size} session working file(s) not counted, see NOTE` : ''));
         process.exit(0);
     }
 
