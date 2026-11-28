@@ -718,6 +718,18 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     assert.ok(/inside a base64 request body, decoded forwards\): forbidden literal <AccountId>/.test(masked.out),
         '20.m2: the secret gates did not read a body gate 7 called a mask: ' + masked.out);
 
+    // Review round 4: base64 of PADDED base64 of the secret document. The outer
+    // decoding is a padded encoding, which the form grammar reads as one field
+    // valued `=`; it was cleared and read by no engine. It is reported by gate
+    // 7 now, as on main.
+    const nestedPadded = run('nested-padded', b64(padTo(b64(padTo(SECRET_DOC, 1)), 0)));
+    assert.strictEqual(nestedPadded.code, 3, '20.n: base64 of padded base64 passed the gate: ' + nestedPadded.out);
+    assert.ok(/entry 1: request body is present but carries NO payload structure/.test(nestedPadded.out),
+        '20.n2: gate 7 did not report base64 of padded base64: ' + nestedPadded.out);
+    for (const value of [PASSWORD, EMAIL, ACCOUNT_ID]) {
+        assert.ok(!nestedPadded.out.includes(value), '20.n3: the gate echoed a value');
+    }
+
     // M4: the body is TRIMMED before it is decoded -- an exporter that wraps a
     // body in whitespace must not hide it from the scan.
     const wrapped = run('whitespace-wrapped', `  \n${b64(SECRET_DOC)}\n  `);

@@ -2454,15 +2454,22 @@ and in CI. It fails on:
   text with a control character, and base64 of base64 -- bodies no secret gate
   can read, all reported before #166 -- and fixing them one at a time was the
   third member of one set. So the language is restricted instead: the decoded
-  body must be one the gate already reads, and since base64 is not among the
-  five, nested base64 in any spelling cannot be expressed. A reported base64
-  body is handled like any other body the gate cannot vouch for: leave the
-  entry out of the reference and describe it in an Observed row; a row that
-  then declares `POST` with no body says why in `RequestBodiesAbsent`. Base64
-  with an `=` after its first character is still cleared by the FORM grammar
-  (`QQ==` parses as a field `QQ` valued `=`), as it was before #166. Two
-  guards keep a placeholder out, because every alphanumeric string whose length
-  is a multiple of four *is* well-formed base64:
+  body must be one the gate already reads -- a body under the five grammars,
+  and, if it is one only as FORM, a form body with at least one real value
+  (not empty, not a run of `=`). That second clause closes the fourth member a
+  later review found: a PADDED encoding parses as a form body of names only
+  (`QQ==` is a field `QQ` valued `=`, `QQ=` one valued nothing), so base64 of
+  padded base64 passed as base64 of a body. With it, base64 whose decoding is
+  base64 again cannot be expressed, padded or not, in either alphabet or
+  reading. A reported base64 body is handled like any other body the gate
+  cannot vouch for: leave the entry out of the reference and describe it in an
+  Observed row; a row that then declares `POST` with no body says why in
+  `RequestBodiesAbsent`. A PLAIN body with an `=` after its first character
+  is still cleared by the FORM grammar (`QQ==` parses as a field), as it was
+  before #166 -- the real-value clause applies to a decoded body only, because
+  `token=` is a real minimal form body. Two guards keep a placeholder out,
+  because every alphanumeric string whose length is a multiple of four *is*
+  well-formed base64:
 
   | Guard | Why | Measured |
   |---|---|---|
