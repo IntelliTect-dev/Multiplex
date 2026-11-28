@@ -630,6 +630,12 @@ test('(e) a field or parameter the floor blunted WHOLE is exempt, by its own val
     after.request.postData.params[0].value = `{"t":${sentinel},"u":1}`;
     assert.deepStrictEqual(parity.brokenPieces(parity.snapshot(before), after).map((b) => b.where),
         ['request:field tok#1', 'request:param tok#0']);
+    // A line-delimited body replaced whole leaves no line to look at: the
+    // string the lines were cut from is what says so.
+    const ndjson = entry('https://a.test/nd', { resText: '{"a":1}\n{"b":2}' });
+    const ndAfter = JSON.parse(JSON.stringify(ndjson));
+    ndAfter.response.content.text = blunt.sentinelFor('jwt', 'x', 'salt');
+    assert.deepStrictEqual(parity.brokenPieces(parity.snapshot(ndjson), ndAfter), []);
     // And a run's own fake is exempt only when the caller says it is one.
     after.request.postData.params[0].value = 'redacted-0123456789abcdef';
     after.request.postData.text = 'a=1&tok=redacted-0123456789abcdef';
