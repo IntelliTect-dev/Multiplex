@@ -601,6 +601,24 @@ process.exitCode = require(captureJs).catalogueCommand({ _: [dir], 'output-path'
         @($listed.CatalogueActions) | Should -Be @('things-list')
     }
 
+    It 'calls a partially described catalogue pending, and says how far it got' {
+        # A finished catalogue describes every row, Observed ones included. One
+        # row of two described is a pass that stopped part-way.
+        $capture = script:New-PendingCapture -Name 'partial'
+        $rows = @(
+            @{ Action = 'things-list'; Status = 'Exercised'; Description = 'Listed the things.' }
+            @{ Action = 'get-other'; Status = 'Observed' })
+        Set-Content -LiteralPath (Join-Path $capture.Dir 'catalogue.json') -Encoding utf8 -Value (
+            ConvertTo-Json -Depth 6 -InputObject $rows)
+
+        $listed = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $listed.CataloguePending | Should -BeTrue
+        $listed.CatalogueDescribed | Should -Be 1
+        $listed.CatalogueRows | Should -Be 2
+        ($listed | Format-List | Out-String -Width 200) |
+            Should -Match 'CataloguePending\s+:\s+True \(partially described: 1 of 2 rows\)'
+    }
+
     It 'has the batch drivers warn about a later run''s own errors, saying whose they are' {
         $capture = script:New-PendingCapture -Name 'batch' -RecordedErrors @('catalogue: claude exited 1')
         $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass fail

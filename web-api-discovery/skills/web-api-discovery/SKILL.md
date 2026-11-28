@@ -474,18 +474,34 @@ Get-HarCapture | Where-Object { $_.RunId -and $_.RunId -eq $run } |
   `Where-Object` and `Sort-Object` all work on the same result. It is a thin
   wrapper over `capture-store.js` -- the one walk -- and not a second one.
 * **`CataloguePending` and `CatalogueActions` say what the catalogue holds.**
-  They are read from the capture's `catalogue.json`: pending while no row is
-  described, and the actions are its `Exercised` rows -- whoever did the work,
-  including an agent that edited the file itself. Only when there is no such
-  file do they come from `session.json`'s record. `Catalogue` and the
-  `catalogued` stage only say the file exists, which an untouched scaffold
-  does too, so `Get-HarCapture | Where-Object CataloguePending` lists the
-  captures still waiting for their AI pass.
-* **`Errors` lists the recorded errors that still stand.** A catalogue failure
-  stops standing once the catalogue has described rows, or once a later
-  `-Catalogue` run made its own AI attempt -- a run that only handed the work
-  to an agent replaces nothing. A digest failure stops standing once any later
-  run is recorded. A later run's own errors are listed after the recording's.
+  They are read from the capture's own `catalogue.json`, whoever did the work
+  -- including an agent that edited the file itself:
+  * A finished catalogue describes **every** row, `Observed` ones included
+    (Phase 3.5, 3a), so it is pending until then. `CatalogueDescribed` and
+    `CatalogueRows` say how far it got, and the list view says
+    `partially described: 1 of 3 rows`.
+  * The actions are its `Exercised` rows.
+  * Only when there is no such file do they come from `session.json`'s
+    record.
+
+  `node capture-har.js status` shows that record as it was written, so after
+  an agent finishes the file by hand the two can differ; `Get-HarCapture` is
+  the one that reads the file. `Catalogue` and the `catalogued` stage only say
+  the file exists, which an untouched scaffold does too, so
+  `Get-HarCapture | Where-Object CataloguePending` lists the captures still
+  waiting for their AI pass.
+
+  A partially described catalogue is still refused by `-Catalogue`: its
+  described rows are work a second pass would discard. Finish it, or move it
+  aside.
+* **`Errors` lists the recorded errors that still stand:**
+  * A catalogue failure stops standing once every row is described, or once
+    a later `-Catalogue` run made its own AI attempt. A run that only handed
+    the work to an agent replaces nothing, and neither does a pass that died
+    part-way.
+  * A digest failure stops standing once any later run is recorded.
+  * A later run's own errors are listed after the recording's.
+
   `session.json` still holds everything that was reported.
 * **A recording nobody described is flagged**, not left blank: the table prints
   `(no description)`. An empty cell reads as "the column did not render" just

@@ -233,11 +233,16 @@ foreach ($capture in $inventory) {
         Rejected       = [bool]$capture.rejected
         Digest         = [bool]$capture.digest
         Catalogue      = [bool]$capture.catalogue
-        # WHAT THE CATALOGUE PHASE LAST DID (#167), from session.json, and not
-        # only from the recording: `Catalogue` above says a file exists, which a
-        # scaffold nobody worked on satisfies. $null when nothing was recorded.
-        CataloguePending = $capture.cataloguePending
-        CatalogueActions = [string[]]@($capture.catalogueActions)
+        # WHAT THE CATALOGUE HOLDS (#167), read by the walk from catalogue.json
+        # itself -- pending until every row is described, actions the Exercised
+        # rows -- and from session.json's record only when there is no such
+        # file. `Catalogue` above says a file exists, which a scaffold nobody
+        # worked on satisfies. $null when neither says anything.
+        CataloguePending   = $capture.cataloguePending
+        CatalogueActions   = [string[]]@($capture.catalogueActions)
+        # How far it got: described rows, of rows. $null without a file.
+        CatalogueDescribed = $capture.catalogueDescribed
+        CatalogueRows      = $capture.catalogueRows
         # EXISTENCE ONLY, which is as far as the walk goes and as far as this
         # goes. These tables are keyed by the plaintext values a scrub replaced,
         # so one of them is a reverse lookup of live credentials -- never which

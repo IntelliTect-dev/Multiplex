@@ -325,6 +325,8 @@ function describeCaptureDir(dir) {
     if (exists(sessionPath)) {
         const session = readJson(sessionPath);
         const raw = path.join(dir, RAW_HAR);
+        // Read once, for the catalogue fields and the errors that depend on it.
+        const catalogue = catalogueRows(session, dir);
         return {
             dir,
             stamp,
@@ -375,12 +377,12 @@ function describeCaptureDir(dir) {
             //
             // Carried, not judged. This walk classifies; it does not decide
             // what a failure means. Callers render it.
-            postProcessErrors: recordedErrors(session, dir),
+            postProcessErrors: recordedErrors(session, dir, catalogue),
             summaryParseError: recordedParseError(session),
             // THE CATALOGUE AS IT WAS LAST RUN (#167), which is not always by
             // the recording: `catalogue` writes its own result over the
             // recording's there. Carried, like the errors above.
-            ...recordedCatalogue(session, dir)
+            ...recordedCatalogue(session, dir, catalogue)
         };
     }
 
@@ -513,6 +515,23 @@ function isScaffold(rows) {
     return Array.isArray(rows) && rows.length > 0 && countDescribed(rows) === 0;
 }
 
+/**
+ * Is this catalogue FINISHED: every row described?
+ *
+ * The skill's own contract: an Exercised row is described with what the
+ * capture proves, and an Observed one with what it appears to do and what
+ * would exercise it (catalogue-prompt.md step 4, SKILL.md 3a). A catalogue
+ * with SOME rows described is a pass that stopped part-way -- killed, or
+ * interrupted -- and is still pending.
+ *
+ * Deliberately not the re-catalogue refusal's rule. That one refuses on ANY
+ * described row, because partial work is still work a second pass would
+ * discard.
+ */
+function isFinished(rows) {
+    return Array.isArray(rows) && rows.length > 0 && countDescribed(rows) === rows.length;
+}
+
 /** The actions a catalogue's rows name as exercised: the Exercised rows' Action. */
 function exercisedActions(rows) {
     return (Array.isArray(rows) ? rows : [])
@@ -527,8 +546,13 @@ function exercisedActions(rows) {
  * delegates the AI pass and records it pending; the agent then edits
  * catalogue.json and nothing writes session.json again -- and a second run is
  * refused, because the rows are described. Every capture catalogued before
- * #167 is the same. So the file is read: at the path the record names, or the
- * capture's own catalogue.json when that one is not there (a moved store).
+ * #167 is the same. So the file is read.
+ *
+ * WHICH FILE. The capture's own catalogue.json, in `dir`, when the record names
+ * one inside the session directory it was written in -- so a copied or moved
+ * store describes the capture it is listing, not the original. A path outside
+ * that directory (a capture recorded with -OutputPath) is read where it is,
+ * and the capture's own file is the fallback when it is not there.
  *
  * Null for an empty or unreadable file: it says nothing either way, and the
  * record is then the only witness.
@@ -536,10 +560,19 @@ function exercisedActions(rows) {
 function catalogueRows(session, dir) {
     const c = session && session.postProcess && session.postProcess.catalogue;
     const named = c && typeof c === 'object' && typeof c.path === 'string' ? c.path : null;
-    const found = [named, dir ? path.join(dir, CATALOGUE_FILE) : null].find((p) => p && exists(p));
+    const own = dir ? path.join(dir, CATALOGUE_FILE) : null;
+    const found = (insideSessionDir(session, named) ? [own] : [named, own]).find((p) => p && exists(p));
     if (!found) return null;
     const rows = readJson(found);
     return Array.isArray(rows) && rows.length ? rows : null;
+}
+
+/** Was `p` inside the session directory the record was written in? */
+function insideSessionDir(session, p) {
+    const sessionDir = session && typeof session.sessionDir === 'string' ? session.sessionDir : null;
+    if (!sessionDir || !p) return false;
+    const rel = path.relative(path.resolve(sessionDir), path.resolve(p));
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 // The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
@@ -561,13 +594,19 @@ function laterCatalogueRun(session) {
  * The recorded errors, sorted into those that still describe the capture and
  * those that no longer do (#167). session.json itself keeps all of them.
  *
- *   recording   postProcess.errors -- what the recording reported
- *   later       postProcess.catalogue.errors -- a later `catalogue` run's own
- *   superseded  the ones, from either, that no longer stand
+ *   recording / later                  the ones that still stand, from
+ *                                      postProcess.errors (what the recording
+ *                                      reported) and postProcess.catalogue.errors
+ *                                      (a later `catalogue` run's own)
+ *   supersededRecording / supersededLater   the ones that no longer stand, kept
+ *                                      apart by origin: the same text from the
+ *                                      two (a repeated failure) is two facts
  *
  * An error no longer stands when:
- *  - it is a `catalogue:` error and the catalogue file holds described rows --
- *    the work it says was not done has been done, by whoever did it;
+ *  - it is a `catalogue:` error and the catalogue is FINISHED (isFinished) --
+ *    the work it says was not done has been done, by whoever did it. Some
+ *    rows described is not enough: that is what a pass that died part-way
+ *    leaves, and its failure stands;
  *  - it is the recording's `catalogue:` error and a later run made its own AI
  *    attempt (`delegatedTo: claude-cli`) -- that run's errors are the newer
  *    word. A run that only delegated the pass replaces nothing here;
@@ -579,11 +618,10 @@ function laterCatalogueRun(session) {
  * Defensive about shape: session.json is read from disk and may have been
  * written by an older recorder, hand-edited, or truncated.
  */
-function sortRecordedErrors(session, dir) {
+function sortRecordedErrors(session, dir, rows = catalogueRows(session, dir)) {
     const pp = session && session.postProcess;
     const later = laterCatalogueRun(session);
-    const rows = catalogueRows(session, dir);
-    const done = !!rows && !isScaffold(rows);
+    const done = isFinished(rows);
     const gone = (e, recording) =>
         (done && CATALOGUE_ERROR.test(e))
         || (recording && later && later.delegatedTo === 'claude-cli' && CATALOGUE_ERROR.test(e))
@@ -593,7 +631,8 @@ function sortRecordedErrors(session, dir) {
     return {
         recording: recording.filter((e) => !gone(e, true)),
         later: own.filter((e) => !gone(e, false)),
-        superseded: recording.filter((e) => gone(e, true)).concat(own.filter((e) => gone(e, false)))
+        supersededRecording: recording.filter((e) => gone(e, true)),
+        supersededLater: own.filter((e) => gone(e, false))
     };
 }
 
@@ -605,33 +644,36 @@ function sortRecordedErrors(session, dir) {
  * but it is also not one this walk can claim failed, so it reports nothing
  * rather than guessing.
  */
-function recordedErrors(session, dir) {
-    return sortRecordedErrors(session, dir).recording;
+function recordedErrors(session, dir, rows) {
+    return sortRecordedErrors(session, dir, rows).recording;
 }
 
 /**
  * What the catalogue phase last did (#167).
  *
  * Pending and actions come from the catalogue FILE when it holds rows (see
- * catalogueRows): pending while no row is described, actions the Exercised
- * rows. Only without such a file do they come from the record,
+ * catalogueRows): pending until it is finished (isFinished -- every row
+ * described), actions the Exercised rows, with how many of its rows are
+ * described. Only without such a file do they come from the record,
  * postProcess.catalogue -- the recording's result or a later run's -- where a
- * pending that is not a boolean is null: "not known", which is not "done".
+ * pending that is not a boolean is null: "not known", which is not "done",
+ * and the counts are null.
  *
  * `catalogueErrors` are a later `catalogue` run's own errors that still stand;
  * the recording's are `postProcessErrors`, so nothing is counted twice.
  */
-function recordedCatalogue(session, dir) {
+function recordedCatalogue(session, dir, rows = catalogueRows(session, dir)) {
     const c = session && session.postProcess && session.postProcess.catalogue;
     const record = c && typeof c === 'object' ? c : {};
-    const rows = catalogueRows(session, dir);
     return {
-        cataloguePending: rows ? isScaffold(rows)
+        cataloguePending: rows ? !isFinished(rows)
             : (typeof record.pending === 'boolean' ? record.pending : null),
         catalogueActions: rows
             ? exercisedActions(rows).filter((a) => typeof a === 'string' && a.length > 0)
             : strings(record.actions),
-        catalogueErrors: sortRecordedErrors(session, dir).later
+        catalogueDescribed: rows ? countDescribed(rows) : null,
+        catalogueRows: rows ? rows.length : null,
+        catalogueErrors: sortRecordedErrors(session, dir, rows).later
     };
 }
 
