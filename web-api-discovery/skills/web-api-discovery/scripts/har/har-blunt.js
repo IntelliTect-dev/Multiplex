@@ -56,6 +56,8 @@ const path = require('path');
 const harShapes = require(path.join(__dirname, 'har-shapes.js'));
 const harSecrets = require(path.join(__dirname, 'har-secrets.js'));
 const { transformNested } = require(path.join(__dirname, 'har-nested.js'));
+// A replacement over a bare JSON number must leave valid JSON (#23, #68).
+const jsonNumbers = require(path.join(__dirname, 'json-number-tokens.js'));
 // The gate's own question, not a copy of it (see har-gate.js).
 const harGate = require(path.join(__dirname, 'har-gate.js'));
 
@@ -244,6 +246,46 @@ function bluntEntry(entry, entryIndex, opts) {
             shapeKeys.add(`${f.kind}:${f.fingerprint}`);
             shapeKinds.add(f.kind);
             if (f.keyPath) gatePath.set(`${f.kind}:${f.fingerprint}`, f.keyPath);
+        }
+    }
+
+    // --- Pass 1a: a hit standing as a bare JSON NUMBER. -------------------
+    // The surgical pass below replaces bytes where they stand, and where they
+    // stand as a JSON number that wrote `{"amount":<BLUNTED:...>}` -- a body
+    // that no longer parses, shipped (review of #165). The rule the sweep and
+    // the literal pass already follow (#23, #68) applies here too: such a hit
+    // becomes a QUOTED sentinel, found by json-number-tokens.js's tokenizer --
+    // its predicate, not a copy -- and only inside text that parses as JSON.
+    if (shapeKinds.size) {
+        const needles = new Map();
+        forEachLeaf(entry, (text, keyPath) => {
+            if (!/\d/.test(text)) return;
+            for (const kind of shapeKinds) {
+                const re = new RegExp(PATTERN_BY_KIND.get(kind).re.source, 'g');
+                for (const m of text.match(re) || []) {
+                    if (needles.has(m) || !shapeKeys.has(`${kind}:${harShapes.fingerprint(m)}`)) continue;
+                    needles.set(m, { needle: m, replacement: sentinelFor(kind, m, salt), kind,
+                        at: gatePath.get(`${kind}:${harShapes.fingerprint(m)}`) || keyPath });
+                }
+            }
+        });
+        const numeric = jsonNumbers.numericNeedles([...needles.values()]);
+        if (numeric.length) {
+            const before = JSON.stringify(entry);
+            jsonNumbers.rewriteEntryNumbers(entry, numeric);
+            const after = JSON.stringify(entry);
+            if (after !== before) {
+                // A sentinel carries no character JSON escapes, so counting it
+                // in the serialized entry counts the hits rewritten.
+                const count = (s, t) => s.split(t).length - 1;
+                for (const n of numeric) {
+                    const hits = count(after, n.replacement) - count(before, n.replacement);
+                    for (let i = 0; i < hits; i++) {
+                        note(n.kind, n.needle, n.at, 'value', n.needle.length,
+                            { class: PATTERN_BY_KIND.get(n.kind).class });
+                    }
+                }
+            }
         }
     }
 

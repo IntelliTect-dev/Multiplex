@@ -170,9 +170,17 @@ function escapeRegExp(s) {
  * Trimmed, never dropped. Dropping the original would leave its value
  * standing wherever it travels -- and the survivor guard, which holds exactly
  * the sweep's set, would not notice. The inner value maps to the SAME fake, so
- * the table still reads one datum one way; it is then held to the same floor
- * and the same prose rule as any other original, so trimming can only narrow
- * what is swept, never widen it past what an unquoted original would reach.
+ * the table still reads one datum one way, and it is held to the same prose
+ * rule as any other original.
+ *
+ * The FLOOR is measured on the spelling the scrub decided on, not on the
+ * trimmed needle: the quotes count, at most two. A cookie is redacted by its
+ * wire length, quotes included, so `"<14 chars>"` is a 16-character token to
+ * the cookie control -- and main swept it, quoted. Measuring the floor on the
+ * inner 14 alone left that value standing in every echo (review of #165).
+ * The cookie site records the inner value and says how many quotes stood
+ * around it (`wireQuotes`); a quote trimmed here counts the same way. Never
+ * more than two, so a run of quotes is not mistaken for length.
  *
  * What this does not cover, stated: a quote in the MIDDLE of an original (a
  * cookie whose value is itself a JSON document, echoed as an object) can still
@@ -186,11 +194,21 @@ function trimEdgeQuotes(s) {
     return s.replace(EDGE_QUOTES_RE, '');
 }
 
-/** The entry as the sweep holds it: unchanged, or a copy without edge quotes. */
+// A DQUOTE pair: the most a value's wire form adds to its length.
+const MAX_FLOOR_QUOTES = 2;
+
+/**
+ * The entry as the sweep holds it -- unchanged, or a copy without edge quotes
+ * -- and the length its floor is measured on.
+ */
 function withoutEdgeQuotes(e) {
     const original = trimEdgeQuotes(e.original);
-    if (original === e.original) return e;
-    return Object.assign({}, e, { original, replacement: trimEdgeQuotes(e.replacement) });
+    const quotes = Math.min(MAX_FLOOR_QUOTES,
+        (e.original.length - original.length) + (Number(e.wireQuotes) || 0));
+    if (original === e.original && quotes === 0) return { entry: e, floorLength: original.length };
+    const entry = original === e.original ? e
+        : Object.assign({}, e, { original, replacement: trimEdgeQuotes(e.replacement) });
+    return { entry, floorLength: original.length + quotes };
 }
 
 /**
@@ -214,7 +232,8 @@ function withoutEdgeQuotes(e) {
  * An original that begins or ends with `"` is returned as its INNER value --
  * a copy of the entry with `original` (and, symmetrically, `replacement`)
  * trimmed of edge quotes -- so the sweep, the survivor guard and the number
- * guard all hold the same needle. See `trimEdgeQuotes`.
+ * guard all hold the same needle. Its floor counts the quotes, trimmed here or
+ * recorded as `wireQuotes`, at most two. See `trimEdgeQuotes`.
  *
  * @param {Array<{key: string, kind: string, name: ?string, original: string, replacement: string}>} entries
  * @param {Set<string>} [produced] replacements this run emitted
@@ -230,8 +249,8 @@ function sweepableEntries(entries, produced) {
     const replacements = new Set(entries.map((e) => e.replacement));
     for (const recorded of sorted) {
         if (typeof recorded.original !== 'string' || typeof recorded.replacement !== 'string') continue;
-        const e = withoutEdgeQuotes(recorded);
-        if (e.original.length < MIN_SWEEPABLE_LENGTH) continue;
+        const { entry: e, floorLength } = withoutEdgeQuotes(recorded);
+        if (e.original === '' || floorLength < MIN_SWEEPABLE_LENGTH) continue;
         if (PROSE_RE.test(e.original)) continue;
         if (e.original === e.replacement) continue;
         if (replacements.has(e.original)) continue;

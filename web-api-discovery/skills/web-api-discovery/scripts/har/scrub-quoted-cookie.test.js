@@ -116,12 +116,15 @@ function entry(url, { method = 'GET', reqHeaders = [], reqCookies = [], resHeade
     };
 }
 
-function scrub(entries, { literals = {} } = {}) {
+function scrub(entries, { literals = {}, projectPolicy } = {}) {
     const tmp = makeTempRepo('scrub-quoted-cookie-');
     const dir = path.join(tmp, '.har-captures', 'c');
     fs.mkdirSync(dir, { recursive: true });
     const profile = path.join(tmp, '.har-profile.json');
     fs.writeFileSync(profile, JSON.stringify({ salt: SALT, literals }));
+    if (projectPolicy) {
+        fs.writeFileSync(path.join(tmp, policyModule.POLICY_FILENAME), JSON.stringify(projectPolicy));
+    }
     const raw = path.join(dir, 'raw.har');
     fs.writeFileSync(raw, JSON.stringify({ log: { version: '1.2', creator: { name: 't', version: '1' }, entries } }));
     const out = path.join(dir, 'scrubbed.har');
@@ -157,6 +160,12 @@ for (const n of ['prefs_state', 'pv', 'sv', 'ck', 'uq', 'lq', 'tq', 'pe', 'jc', 
     assert.ok(!secretNames.has(n), `0.a: '${n}' became a secret name; the sweep would be untested`);
 }
 assert.ok(secretNames.has('datr'), '0.b: datr is no longer a secret name; section 7 tests nothing');
+for (const n of ['access_token', 'refresh_token']) {
+    assert.ok(secretNames.has(n), `0.c: ${n} is no longer a secret name; the whole-field cases test nothing`);
+}
+for (const n of ['prefs', 'cfg', 'a', 'tok', 'blob_7f3a9c1e5d']) {
+    assert.ok(!secretNames.has(n), `0.d: '${n}' became a secret name`);
+}
 
 // --- The property capture ----------------------------------------------------
 // One capture, one scrub, many generated cases: each case is its own entry, so
@@ -259,6 +268,73 @@ cases.push({ kind: 'empty-quoted', index: cases.length,
         reqHeaders: [{ name: 'Cookie', value: 'datr=""; ck_e=""' }],
         reqCookies: [{ name: 'datr', value: '""' }, { name: 'ck_e', value: '""' }],
     }) });
+// A SHORT quoted value: 14 or 15 characters inside, 16 or 17 on the wire. The
+// cookie is redacted by its wire length, so its echo must be swept by the
+// same measure -- it was on main (with the quotes, breaking the body), and an
+// inner needle held to the floor alone would leave it standing (review I2).
+for (const innerLen of [14, 15, 14, 15]) {
+    const inner = token(innerLen);
+    const name = `ck${n++}`;
+    const body = POSITIONS.whole(inner);
+    cases.push({ kind: 'short-quoted', inner, name, body, index: cases.length,
+        entry: entry(`https://a.test/short?pv=${inner}&x=1`, {
+            method: 'POST',
+            reqHeaders: [{ name: 'Cookie', value: `${name}="${inner}"` }],
+            reqCookies: [{ name, value: `"${inner}"` }],
+            queryString: [{ name: 'pv', value: inner }, { name: 'x', value: '1' }],
+            postData: { mimeType: 'application/x-www-form-urlencoded', text: `sv=${inner}&k=v`,
+                params: [{ name: 'sv', value: inner }, { name: 'k', value: 'v' }] },
+            resText: body.text,
+        }) });
+}
+// A lone quote on a 15-character value: 16 on the wire, so it is redacted at
+// its own site, and its one quote counts toward the floor as main counted it.
+{
+    const inner = token(15);
+    const body = POSITIONS.whole(inner);
+    cases.push({ kind: 'lone-quote', inner, name: 'lq9', wire: `"${inner}`, body, index: cases.length,
+        entry: entry('https://a.test/lone/short', {
+            reqHeaders: [{ name: 'Cookie', value: `lq9="${inner}` }],
+            reqCookies: [{ name: 'lq9', value: `"${inner}` }], resText: body.text,
+        }) });
+}
+// DELIBERATE WHOLE-VALUE REPLACEMENT (review I1). A JSON document that the
+// scrub replaces WHOLE with a fake is not a body it broke: the field, the
+// parameter or the body is now an opaque token, which is the redaction. The
+// parse-parity guard must let these through, or it refuses a correct scrub.
+const jsonDoc = () => `{"theme":"${token(len())}","n":12}`;
+{
+    // (a) a cookie whose value is percent-encoded JSON, echoed as a form field.
+    const enc = encodeURIComponent(jsonDoc());
+    cases.push({ kind: 'whole-form-field', name: 'prefs', wholeReplaced: 'request', index: cases.length,
+        entry: entry('https://a.test/whole/a', {
+            method: 'POST',
+            reqHeaders: [{ name: 'Cookie', value: `prefs=${enc}` }], reqCookies: [{ name: 'prefs', value: enc }],
+            postData: { mimeType: 'application/x-www-form-urlencoded', text: `a=1&prefs=${enc}`,
+                params: [{ name: 'a', value: '1' }, { name: 'prefs', value: enc }] },
+        }) });
+}
+{
+    // (b) a secret-named form field carrying JSON, and (c) a secret-named
+    // params[] value carrying raw JSON.
+    const enc = encodeURIComponent(jsonDoc());
+    cases.push({ kind: 'whole-secret-field', wholeReplaced: 'request', index: cases.length,
+        entry: entry('https://a.test/whole/b', {
+            method: 'POST',
+            postData: { mimeType: 'application/x-www-form-urlencoded', text: `a=1&access_token=${enc}`,
+                params: [{ name: 'a', value: '1' }, { name: 'refresh_token', value: jsonDoc() }] },
+        }) });
+}
+{
+    // (d) a whole JSON body equal to a cookie's DECODED spelling.
+    const doc = jsonDoc();
+    const enc = encodeURIComponent(doc);
+    cases.push({ kind: 'whole-body', name: 'cfg', wholeReplaced: 'response', index: cases.length,
+        entry: entry('https://a.test/whole/d', {
+            reqHeaders: [{ name: 'Cookie', value: `cfg=${enc}` }], reqCookies: [{ name: 'cfg', value: enc }],
+            resText: doc,
+        }) });
+}
 // A body that never parsed (cut short) is not held to parsing, whatever the
 // sweep does to it -- the guard asks about bodies the SCRUB broke.
 const truncInner = token(len());
@@ -284,6 +360,7 @@ test('the property capture scrubs, writes, and passes the leak gate', () => {
 
 test('every JSON body that parsed before the scrub still parses after it', () => {
     for (const c of cases) {
+        if (c.wholeReplaced === 'response') continue;
         const was = c.entry.response.content.text;
         let parsedBefore = true;
         try { JSON.parse(was); } catch { parsedBefore = false; }
@@ -387,6 +464,56 @@ test('an empty quoted value is left as it is, under a secret name too', () => {
     assert.deepStrictEqual(e.request.cookies.map((k) => k.value), ['""', '""']);
 });
 
+test('I2. a quoted cookie with a 14- or 15-character inner value is swept by its wire length', () => {
+    for (const c of cases.filter((x) => x.kind === 'short-quoted')) {
+        const e = out(c);
+        const fake = unquote(e.request.cookies[0].value);
+        assert.match(fake, COOKIE_FAKE, `entry ${c.index}`);
+        assert.strictEqual(JSON.parse(e.response.content.text).prefs_state, fake,
+            `entry ${c.index} (inner ${c.inner.length}): the JSON echo was not replaced`);
+        assert.strictEqual(e.request.url, `https://a.test/short?pv=${fake}&x=1`, `entry ${c.index}: the URL echo`);
+        assert.strictEqual(e.request.queryString[0].value, fake);
+        assert.strictEqual(e.request.postData.text, `sv=${fake}&k=v`, `entry ${c.index}: the form echo`);
+        assert.strictEqual(e.request.postData.params[0].value, fake);
+    }
+});
+
+test('I1. a JSON field, parameter or body replaced WHOLE by a fake is a redaction, not a break', () => {
+    // The run was not refused (the first test), and each piece is now exactly a fake.
+    const a = out(cases.find((x) => x.kind === 'whole-form-field'));
+    const fake = a.request.cookies[0].value;
+    assert.match(fake, COOKIE_FAKE);
+    assert.strictEqual(a.request.postData.text, `a=1&prefs=${fake}`);
+    assert.strictEqual(a.request.postData.params[1].value, fake);
+    const b = out(cases.find((x) => x.kind === 'whole-secret-field'));
+    assert.match(b.request.postData.text, /^a=1&access_token=redacted-[0-9a-f]{16}$/);
+    assert.match(b.request.postData.params[1].value, /^redacted-[0-9a-f]{16}$/);
+    const d = out(cases.find((x) => x.kind === 'whole-body'));
+    assert.strictEqual(d.response.content.text, d.request.cookies[0].value, 'the body is the cookie\'s own fake');
+});
+
+test('(f) a gated shape standing as a bare JSON NUMBER is blunted to a QUOTED sentinel', () => {
+    // The floor wrote `{"amount":<BLUNTED:...>}` -- unquoted, so the body no
+    // longer parsed and shipped that way (main). The #23/#68 rule applies to
+    // the floor's replacement exactly as it applies to the sweep's.
+    const CARD = '4111111111111111'; // a published test card number
+    const r = scrub([
+        entry('https://a.test/pay', { resText: `{"amount":${CARD},"n":2}` }),
+        entry('https://a.test/pay2', { resText: `{"cards":[${CARD},7],"m":"x"}` }),
+    ], { projectPolicy: { schemaVersion: 1, classes: { identity: { 'credit-card': 'gate' } } } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    // One value, at two places: both are recorded, so the record still counts
+    // every byte the floor took.
+    assert.match(r.stdout, /^sanitize-har: blunted: 1 value\(s\), 32 byte\(s\)$/m, 'the floor\'s record of the card');
+    const one = JSON.parse(r.entries[0].response.content.text);
+    const two = JSON.parse(r.entries[1].response.content.text);
+    assert.match(one.amount, /^<BLUNTED:credit-card:[a-p]{8}>$/);
+    assert.match(two.cards[0], /^<BLUNTED:credit-card:[a-p]{8}>$/);
+    assert.strictEqual(two.cards[1], 7);
+    assert.ok(!r.text.includes(CARD));
+    assert.strictEqual(r.verify.status, 0, r.verify.stdout + r.verify.stderr);
+});
+
 // --- 2. The sweep, as a unit ---------------------------------------------------
 test('2. an original that begins or ends with a quote is swept as its inner value, with the same fake', () => {
     for (let i = 0; i < 20; i++) {
@@ -405,11 +532,28 @@ test('2. an original that begins or ends with a quote is swept as its inner valu
     }
 });
 
-test('2. the floor applies to the trimmed needle, and the guard holds exactly what the sweep does', () => {
-    const short = 'Ab3.Cd4~Ef5,Gh6'; // 15: a quoted wire value of 17 that is too short to sweep
+test('2. the floor is measured on the spelling the scrub decided on, at most two quotes over the needle', () => {
     const fake = 'redacted-000000000000000000000001';
-    const entries = [{ key: 'cookie:x:q', kind: 'cookie', name: 'x', original: `"${short}"`, replacement: fake },
-        { key: 'cookie:y:e', kind: 'cookie', name: 'y', original: '""', replacement: fake }];
+    const rec = (original, extra) => Object.assign({ key: `cookie:x:${original}`, kind: 'cookie', name: 'x',
+        original, replacement: fake }, extra || {});
+    const needles = (entries) => survivors.sweepableEntries(entries).map((e) => e.original);
+    const s15 = 'Ab3.Cd4~Ef5,Gh6';
+    const s14 = 'Ab3.Cd4~Ef5,Gh';
+    const s13 = 'Ab3.Cd4~Ef5,G';
+    // A quoted original of 16 or 17 is swept by its inner value; 15 is not.
+    assert.deepStrictEqual(needles([rec(`"${s15}"`)]), [s15]);
+    assert.deepStrictEqual(needles([rec(`"${s14}"`)]), [s14]);
+    assert.deepStrictEqual(needles([rec(`"${s13}"`)]), []);
+    // A lone quote counts once.
+    assert.deepStrictEqual(needles([rec(`"${s15}`)]), [s15]);
+    assert.deepStrictEqual(needles([rec(`"${s14}`)]), []);
+    // The cookie site records the inner value and says its wire form was
+    // quoted: the same measure, the same needle.
+    assert.deepStrictEqual(needles([rec(s14, { wireQuotes: 2 })]), [s14]);
+    assert.deepStrictEqual(needles([rec(s13, { wireQuotes: 2 })]), []);
+    // Never more than two: a run of quotes is not length.
+    assert.deepStrictEqual(needles([rec(`${'"'.repeat(15)}a`), rec('""'), rec('"'.repeat(16))]), []);
+    const entries = [rec(`"${s13}"`), rec('""')];
     assert.deepStrictEqual(survivors.sweepableEntries(entries), []);
     // The guard: a trimmed original surviving where no quote stands beside it
     // is still a survivor -- the sweep and the check never disagree.
@@ -447,6 +591,51 @@ test('3. a JSON body the scrub broke refuses the run: no output, no table, place
     for (const leaked of [inner, cookie, 'redacted-']) {
         assert.ok(!r.stderr.includes(leaked) && !r.stdout.includes(leaked), 'the refusal quoted a value');
     }
+});
+
+test('3. the refusal names a piece by side, kind and index -- never by a field or parameter name (M1)', () => {
+    // A name can be data (`items[1000123456789]`, a hex key), and this report
+    // reaches stderr and the session record.
+    const inner = token(24);
+    const cookie = `{"k":"${inner}"}`;
+    const NAME = 'blob_7f3a9c1e5d';
+    const r = scrub([entry('https://a.test/param', {
+        method: 'POST',
+        reqHeaders: [{ name: 'Cookie', value: `p=${cookie}` }], reqCookies: [{ name: 'p', value: cookie }],
+        postData: { mimeType: 'application/x-www-form-urlencoded', text: 'a=1',
+            params: [{ name: NAME, value: `{"prefs":${cookie}}` }] },
+    })]);
+    assert.strictEqual(r.status, 6, r.stderr);
+    assert.match(r.stderr, /entry 0 request:param #0/);
+    assert.ok(!r.stderr.includes(NAME) && !r.stdout.includes(NAME), 'the refusal printed a parameter name');
+    // The counts, on a stable stdout line a runner can read (M3).
+    assert.match(r.stdout, /^sanitize-har: parse-parity: 1 of \d+ piece\(s\) broken in 1 entr/m);
+    assert.match(r.stdout, /^sanitize-har: parse-parity-at: entry 0 request:param #0$/m);
+});
+
+test('(e) a field or parameter the floor blunted WHOLE is exempt, by its own value', () => {
+    const parity = require(path.join(__dirname, 'json-parity.js'));
+    const blunt = require(path.join(__dirname, 'har-blunt.js'));
+    const json = '{"t":"abc","u":1}';
+    const before = entry('https://a.test/e', { method: 'POST',
+        postData: { mimeType: 'application/x-www-form-urlencoded', text: `a=1&tok=${encodeURIComponent(json)}`,
+            params: [{ name: 'tok', value: json }] } });
+    const sentinel = blunt.sentinelFor('known-secret', json, 'salt');
+    const after = JSON.parse(JSON.stringify(before));
+    after.request.postData.text = `a=1&tok=${encodeURIComponent(sentinel)}`;
+    after.request.postData.params[0].value = sentinel;
+    assert.deepStrictEqual(parity.brokenPieces(parity.snapshot(before), after), []);
+    // The same pieces broken PARTIALLY are still breaks.
+    after.request.postData.text = `a=1&tok=${encodeURIComponent(`{"t":${sentinel},"u":1}`)}`;
+    after.request.postData.params[0].value = `{"t":${sentinel},"u":1}`;
+    assert.deepStrictEqual(parity.brokenPieces(parity.snapshot(before), after).map((b) => b.where),
+        ['request:field tok#1', 'request:param tok#0']);
+    // And a run's own fake is exempt only when the caller says it is one.
+    after.request.postData.params[0].value = 'redacted-0123456789abcdef';
+    after.request.postData.text = 'a=1&tok=redacted-0123456789abcdef';
+    assert.strictEqual(parity.brokenPieces(parity.snapshot(before), after).length, 2);
+    assert.deepStrictEqual(parity.brokenPieces(parity.snapshot(before), after,
+        { isReplacement: (t) => t === 'redacted-0123456789abcdef' }), []);
 });
 
 test('3. a body the LITERAL pass broke is refused too -- the check reads the bytes written', () => {

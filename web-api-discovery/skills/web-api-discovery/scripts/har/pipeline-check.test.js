@@ -267,7 +267,28 @@ test('a scrub that refuses over a body it would break (exit 6) fails check 3 (#1
     assert.strictEqual(c.checks.payloads, 'fail');
     assert.strictEqual(c.checks.survivors, 'pass');
     assert.match(c.reason, /broken a JSON body/);
+    // The scrub's own counts and places, read off its stable stdout lines (M3).
+    assert.ok(c.counts.payloads, 'a refused scrub left check 3 with no counts in the record');
+    assert.strictEqual(c.counts.payloads.broken, 1);
+    assert.ok(c.counts.payloads.parsedBefore >= 1);
+    assert.deepStrictEqual(c.counts.payloads.locations, [{ entry: 0, where: 'response:body' }]);
     assert.ok(!r.stdout.includes('Qw7.Er8') && !r.stderr.includes('Qw7.Er8'), 'console carries a value');
+});
+
+test('check 3 does not count a JSON field the scrub replaced WHOLE with its own fake (review I1)', () => {
+    // A secret-named form field and params[] value carrying JSON: the scrub
+    // replaces each whole, which is the redaction, and the live guard lets it
+    // through. Check 3 must agree, reading the run's own fakes from its tables.
+    const enc = encodeURIComponent('{"t":"abcdefghijkl","u":1}');
+    const e = entry('https://api.example.test/token', { reqText: 'x' });
+    e.request.postData = { mimeType: 'application/x-www-form-urlencoded', text: `a=1&access_token=${enc}`,
+        params: [{ name: 'a', value: '1' }, { name: 'refresh_token', value: '{"t":"abcdefghijkl","u":1}' }] };
+    const s = store({ whole: har([e]) });
+    const r = run(s.manifest);
+    assert.strictEqual(r.code, 0, `exit ${r.code}\n${r.stdout}${r.stderr}`);
+    const c = latestRecord(s.dir).doc.captures[0];
+    assert.strictEqual(c.checks.payloads, 'pass', JSON.stringify(c.counts.payloads));
+    assert.strictEqual(c.counts.payloads.broken, 0);
 });
 
 test('check 5 finds a request URL the scrub broke, by entry and place only', () => {

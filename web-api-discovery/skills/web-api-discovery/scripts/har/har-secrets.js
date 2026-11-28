@@ -64,8 +64,8 @@ const SENTINEL_RE = /^(?:<[^<>]*>|redacted(?:[-_:]\S*)?|\[redacted\]|\*{3,})$/i;
  * literal -- delimiters included -- wherever the inner value was echoed in a
  * JSON body, and wrote `"key":redacted-<hex>`.
  *
- * Here, beside the gate's sentinel test, because the gate has to read the form
- * the scrubber writes: one definition of the grammar, for both.
+ * Here, beside the gate's sentinel test, which has to read the one quoted form
+ * the scrubber then writes (`QUOTED_COOKIE_FAKE_RE`).
  *
  * @returns {{inner: string, quoted: boolean}}
  */
@@ -77,13 +77,22 @@ function cookieValueParts(value) {
     return { inner: value, quoted: false };
 }
 
+// The ONE quoted value the scrubber writes: a DQUOTE-wrapped cookie's fake,
+// `"redacted-<24 hex>"` (#165). The fake's spelling is `fakeFor('cookie', ...)`
+// in sanitize-har.js, which requires this module and so cannot be required by
+// it; har-secrets-value.test.js holds the two together against the real fake.
+const QUOTED_COOKIE_FAKE_RE = /^"redacted-[0-9a-f]{24}"$/;
+
 function isRedacted(value) {
     if (typeof value !== 'string') return false;
-    // A DQUOTE-wrapped cookie keeps its quotes around the fake (#165), and a
-    // sentinel in its cookie's wire form is still a sentinel. Without this the
-    // gate read the scrubber's own quoted fake under a secret cookie name as a
-    // live credential, and the floor blunted a value that was already clean.
-    return SENTINEL_RE.test(cookieValueParts(value.trim()).inner);
+    const v = value.trim();
+    // A DQUOTE-wrapped cookie keeps its quotes around the fake, so the gate
+    // must read the scrubber's own quoted fake as a redaction -- or it reports
+    // it under a secret cookie name and the floor blunts a value that was
+    // already clean. Only THAT spelling, though: a quoted `<...>`, `***` or
+    // `redacted...` is not something the scrubber writes, and accepting every
+    // sentinel in quotes would hand a live value arriving in that shape a pass.
+    return SENTINEL_RE.test(v) || QUOTED_COOKIE_FAKE_RE.test(v);
 }
 
 function secretFieldNames(policy) {
