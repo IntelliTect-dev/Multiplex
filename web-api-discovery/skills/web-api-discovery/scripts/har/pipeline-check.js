@@ -18,6 +18,9 @@
  *   3. payloads    every JSON body that parsed before the scrub still parses
  *                  after it (#25). The gate does not ask this, and it has
  *                  already passed captures whose bodies the scrub broke.
+ *                  sanitize-har.js now asks it too, of the same pieces
+ *                  (json-parity.js), and refuses with exit 6 (#165); the
+ *                  runner reads that as this check failing.
  *   4. catalogue   the catalogue scaffold's rows account for every scrubbed
  *                  entry -- a row per group, and the groups' counts summing to
  *                  the entry count.
@@ -64,16 +67,22 @@ const { spawnSync } = require('child_process');
 
 const harDocument = require('./har-document.js');
 const harProfile = require('./har-profile.js');
+const jsonParity = require('./json-parity.js');
 
 const HAR_DIR = __dirname;
 const EXIT = { ok: 0, error: 1, usage: 2, failed: 3, regressed: 4 };
 const SCRUB_SURVIVOR_EXIT = 5;
+// sanitize-har.js refuses a run that broke a JSON body (#165): check 3's own
+// question, asked by the scrub itself before it writes anything.
+const SCRUB_PARITY_EXIT = 6;
 const GATE_ADVISORY_EXIT = 4;
 const RECORD_SCHEMA = 1;
 // What the checks ASK. Bumped whenever a check starts asking something new: a
 // capture that passed an older, weaker check and fails a stricter one has not
 // regressed, and comparing the two runs would say it had. 3: request URLs (#66).
-const CHECKS_VERSION = 3;
+// 4: check 3 decodes base64 response bodies, and exempts a body the scrub's
+// floor replaced whole with its sentinel (#165).
+const CHECKS_VERSION = 4;
 // Bodies a check lists by location. Counts are always complete; the list is
 // capped so one badly broken capture cannot bury the rest of the report.
 const MAX_LOCATIONS = 20;
@@ -178,80 +187,6 @@ function died(stage) {
         || stage.status >= ABNORMAL_EXIT || stage.signal === 'out of memory';
 }
 
-/** JSON-looking text: the only pieces check 3 holds the scrub to. */
-function jsonCandidate(text) {
-    if (typeof text !== 'string') return false;
-    const t = text.trimStart();
-    return t.startsWith('{') || t.startsWith('[');
-}
-
-function parses(text) {
-    try { JSON.parse(text); return true; } catch { return false; }
-}
-
-// The anti-hijacking prefix some providers put in front of a JSON response.
-const XSSI_PREFIX = /^\s*for\s*\(;;\);/;
-
-// A field name is printed as a location, so only a plain one is: anything else
-// could be data wearing a name's position.
-function safeName(name) {
-    return /^[A-Za-z0-9_.[\]-]{1,40}$/.test(name) ? name : '?';
-}
-
-function formPairs(text) {
-    if (typeof text !== 'string' || !text.includes('=') || /\s/.test(text.trim())) return null;
-    const out = [];
-    for (const part of text.split('&')) {
-        const eq = part.indexOf('=');
-        if (eq <= 0) return null;
-        let value;
-        try { value = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' ')); } catch { value = null; }
-        out.push({ name: part.slice(0, eq), value });
-    }
-    return out;
-}
-
-/**
- * The JSON a body carries, as named pieces: the whole body, each line of a
- * line-delimited body, the body behind a `for (;;);` prefix, and each
- * form-encoded field whose value is JSON (`variables=` is where #25's damage
- * was, and a whole-body check reads right past it). Pieces are keyed by
- * where they sit, so the scrub's output is compared piece for piece.
- *
- * A piece's KEY is a location -- a side, a field name, a line number -- and
- * never a value.
- */
-function jsonPieces(side, text, params) {
-    const out = new Map();
-    const add = (where, piece) => { if (jsonCandidate(piece)) out.set(`${side}:${where}`, piece); };
-    if (typeof text === 'string') {
-        const body = text.replace(XSSI_PREFIX, '');
-        if (jsonCandidate(body) && parses(body)) add('body', body);
-        else if (body.includes('\n')) {
-            body.split('\n').forEach((line, i) => { if (line.trim()) add(`line ${i + 1}`, line); });
-        } else add('body', body);
-        const pairs = formPairs(text);
-        if (pairs) {
-            pairs.forEach((p, i) => { if (p.value !== null) add(`field ${safeName(p.name)}#${i}`, p.value); });
-        }
-    }
-    if (Array.isArray(params)) {
-        params.forEach((p, i) => {
-            if (p && typeof p.value === 'string') add(`param ${safeName(String(p.name))}#${i}`, p.value);
-        });
-    }
-    return out;
-}
-
-function piecesOf(entry) {
-    const req = entry && entry.request && entry.request.postData;
-    const res = entry && entry.response && entry.response.content;
-    const out = new Map();
-    if (req) for (const [k, v] of jsonPieces('request', req.text, req.params)) out.set(k, v);
-    if (res && res.encoding !== 'base64') for (const [k, v] of jsonPieces('response', res.text)) out.set(k, v);
-    return out;
-}
-
 /**
  * The scrub's input and output in lockstep, one entry of each at a time, so a
  * check holds two entries whatever the size of the capture. `visit(before,
@@ -280,17 +215,20 @@ function walkLockstep(beforePath, afterPath, result, visit) {
     return result;
 }
 
-/** Check 3: every JSON piece that parsed before the scrub still parses. */
+/**
+ * Check 3: every JSON piece that parsed before the scrub still parses.
+ *
+ * The pieces, and what counts as a break, are `json-parity.js`'s -- the same
+ * module the live scrub holds itself to (#165), so this check and the scrub's
+ * own post-condition cannot disagree about what a JSON body is.
+ */
 function comparePayloads(beforePath, afterPath) {
     const result = { entriesBefore: 0, entriesAfter: 0, parsedBefore: 0, broken: 0, locations: [] };
     return walkLockstep(beforePath, afterPath, result, (b, a, index) => {
-        const was = piecesOf(b);
-        const now = piecesOf(a);
-        for (const [where, text] of was) {
-            if (!parses(text)) continue;
-            result.parsedBefore++;
-            const twin = now.get(where);
-            if (twin !== undefined && parses(twin)) continue;
+        const snap = jsonParity.snapshot(b);
+        if (!snap) return;
+        result.parsedBefore += snap.pieces.size;
+        for (const { where } of jsonParity.brokenPieces(snap, a)) {
             result.broken++;
             if (result.locations.length < MAX_LOCATIONS) result.locations.push({ entry: index, where });
         }
@@ -446,7 +384,13 @@ function checkCapture(capture, ctx) {
     ], stageCtx);
     if (died(scrub)) return infra('scrub', scrub);
     result.checks.survivors = scrub.status === SCRUB_SURVIVOR_EXIT ? 'fail'
-        : scrub.status === 0 ? 'pass' : 'not reached';
+        : scrub.status === 0 || scrub.status === SCRUB_PARITY_EXIT ? 'pass' : 'not reached';
+    if (scrub.status === SCRUB_PARITY_EXIT) {
+        // Check 3, answered by the scrub: it would have broken a JSON body,
+        // so it wrote nothing for checks 1, 4 and 5 to read.
+        result.checks.payloads = 'fail';
+        return fail('the scrub refused: it would have broken a JSON body that parsed before it');
+    }
     if (scrub.status !== 0) {
         return fail(scrub.status === SCRUB_SURVIVOR_EXIT
             ? 'values the scrub itself said to replace survived it'

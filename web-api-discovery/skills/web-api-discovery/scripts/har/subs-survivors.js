@@ -159,6 +159,41 @@ function escapeRegExp(s) {
 }
 
 /**
+ * The quotes at either end of an original, which the sweep never matches.
+ *
+ * Inside JSON text a raw `"` is always a string DELIMITER -- a quote that is
+ * part of a string's value is written `\"` -- so a needle that begins or ends
+ * with one can only match a JSON body by consuming the delimiter beside the
+ * value. The sweep's replacement has no quotes, so the delimiter goes and the
+ * body stops parsing: `"key":"<value>"` became `"key":redacted-<hex>` (#165).
+ *
+ * Trimmed, never dropped. Dropping the original would leave its value
+ * standing wherever it travels -- and the survivor guard, which holds exactly
+ * the sweep's set, would not notice. The inner value maps to the SAME fake, so
+ * the table still reads one datum one way; it is then held to the same floor
+ * and the same prose rule as any other original, so trimming can only narrow
+ * what is swept, never widen it past what an unquoted original would reach.
+ *
+ * What this does not cover, stated: a quote in the MIDDLE of an original (a
+ * cookie whose value is itself a JSON document, echoed as an object) can still
+ * match across delimiters. The scrub's parse-parity post-condition refuses a
+ * run whose sweep broke a body that way, so it fails loudly rather than
+ * shipping; making the sweep JSON-aware is what would close it.
+ */
+const EDGE_QUOTES_RE = /^"+|"+$/g;
+
+function trimEdgeQuotes(s) {
+    return s.replace(EDGE_QUOTES_RE, '');
+}
+
+/** The entry as the sweep holds it: unchanged, or a copy without edge quotes. */
+function withoutEdgeQuotes(e) {
+    const original = trimEdgeQuotes(e.original);
+    if (original === e.original) return e;
+    return Object.assign({}, e, { original, replacement: trimEdgeQuotes(e.replacement) });
+}
+
+/**
  * The substitutions this run may sweep, longest original first.
  *
  * Longest-first is not cosmetic. One original is routinely a substring of
@@ -176,6 +211,11 @@ function escapeRegExp(s) {
  * entries can legitimately carry one original. Determinism here means two runs
  * over one input produce the same bytes.
  *
+ * An original that begins or ends with `"` is returned as its INNER value --
+ * a copy of the entry with `original` (and, symmetrically, `replacement`)
+ * trimmed of edge quotes -- so the sweep, the survivor guard and the number
+ * guard all hold the same needle. See `trimEdgeQuotes`.
+ *
  * @param {Array<{key: string, kind: string, name: ?string, original: string, replacement: string}>} entries
  * @param {Set<string>} [produced] replacements this run emitted
  */
@@ -188,8 +228,9 @@ function sweepableEntries(entries, produced) {
     // and swept -- rewriting a replacement this run had just inserted, which
     // is exactly how a scrub corrupts its own sentinels (#529).
     const replacements = new Set(entries.map((e) => e.replacement));
-    for (const e of sorted) {
-        if (typeof e.original !== 'string' || typeof e.replacement !== 'string') continue;
+    for (const recorded of sorted) {
+        if (typeof recorded.original !== 'string' || typeof recorded.replacement !== 'string') continue;
+        const e = withoutEdgeQuotes(recorded);
         if (e.original.length < MIN_SWEEPABLE_LENGTH) continue;
         if (PROSE_RE.test(e.original)) continue;
         if (e.original === e.replacement) continue;

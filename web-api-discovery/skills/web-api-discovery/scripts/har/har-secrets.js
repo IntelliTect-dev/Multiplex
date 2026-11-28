@@ -49,8 +49,41 @@ const KNOWN_SECRET_HEADER_NAMES = new Set(DEFAULT_POLICY.secretHeaders.map((n) =
  */
 const SENTINEL_RE = /^(?:<[^<>]*>|redacted(?:[-_:]\S*)?|\[redacted\]|\*{3,})$/i;
 
+/**
+ * A cookie value split into its wire FORM and its value (issue #165).
+ *
+ * RFC 6265: `cookie-value = *cookie-octet / ( DQUOTE *cookie-octet DQUOTE )`,
+ * and a cookie-octet is never a DQUOTE. So exactly one matching pair, with no
+ * DQUOTE between them, is the quoted form; anything else -- a lone leading or
+ * trailing quote, a quote in the middle -- is an opaque value and is returned
+ * whole, unquoted.
+ *
+ * The quotes are form, not value: the scrub records and replaces the INNER
+ * value and writes the fake back inside the same quotes. Recording them as
+ * part of the value is how the substitution sweep came to match a JSON string
+ * literal -- delimiters included -- wherever the inner value was echoed in a
+ * JSON body, and wrote `"key":redacted-<hex>`.
+ *
+ * Here, beside the gate's sentinel test, because the gate has to read the form
+ * the scrubber writes: one definition of the grammar, for both.
+ *
+ * @returns {{inner: string, quoted: boolean}}
+ */
+function cookieValueParts(value) {
+    if (typeof value === 'string' && value.length >= 2 && value[0] === '"'
+        && value[value.length - 1] === '"' && !value.slice(1, -1).includes('"')) {
+        return { inner: value.slice(1, -1), quoted: true };
+    }
+    return { inner: value, quoted: false };
+}
+
 function isRedacted(value) {
-    return typeof value === 'string' && SENTINEL_RE.test(value.trim());
+    if (typeof value !== 'string') return false;
+    // A DQUOTE-wrapped cookie keeps its quotes around the fake (#165), and a
+    // sentinel in its cookie's wire form is still a sentinel. Without this the
+    // gate read the scrubber's own quoted fake under a secret cookie name as a
+    // live credential, and the floor blunted a value that was already clean.
+    return SENTINEL_RE.test(cookieValueParts(value.trim()).inner);
 }
 
 function secretFieldNames(policy) {
@@ -421,6 +454,7 @@ function walkForUnredactedSecrets(root, report, options) {
 module.exports = {
     KNOWN_SECRET_FIELD_NAMES,
     KNOWN_SECRET_HEADER_NAMES,
+    cookieValueParts,
     isKnownSecretField,
     isKnownSecretHeader,
     isRedacted,

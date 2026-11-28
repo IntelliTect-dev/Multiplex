@@ -56,6 +56,8 @@
  *   0  -- scrubbed HAR + subs map written successfully
  *   1  -- I/O, parse, or profile error
  *   2  -- usage error
+ *   5  -- refused: a value this run's own table says to replace survived (#475)
+ *   6  -- refused: a JSON body that parsed before the scrub no longer parses (#165)
  */
 
 'use strict';
@@ -83,6 +85,9 @@ const jsonNumbers = require(path.join(__dirname, 'json-number-tokens.js'));
 // block, rather than refuse the artifact over it.
 const harBlunt = require(path.join(__dirname, 'har-blunt.js'));
 const harShapes = require(path.join(__dirname, 'har-shapes.js'));
+// A JSON body that parsed before the scrub must parse after it (#165) -- the
+// same question pipeline-check.js's check 3 asks, from the same module.
+const jsonParity = require(path.join(__dirname, 'json-parity.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -123,6 +128,15 @@ const CAPTURES_DIR = '.har-captures';
 // distinct from 1 (I/O or parse) and 2 (usage): a caller that reads this as a
 // crash would retry, and this is not a condition a retry fixes.
 const EXIT_SUBSTITUTION_SURVIVOR = 5;
+
+// The scrub refused to write because it broke a JSON body that parsed before
+// it ran (issue #165). Its own code for the same reason 5 has one: this is a
+// defect in the scrub, not a condition a retry fixes, and not a leak -- a
+// caller can tell the two apart without reading stderr.
+const EXIT_PARSE_PARITY = 6;
+// Breaks listed by place before the refusal says "and N more"; the counts are
+// always complete.
+const MAX_PARITY_LINES = 50;
 
 /**
  * Where a substitution table goes when the caller did not say.
@@ -332,6 +346,7 @@ const PATTERNS = [
 // shipped defaults, so a name a consuming project ADDED was gated by the
 // verifiers and never redacted by the scrubber (issue #297).
 const {
+    cookieValueParts,
     isKnownSecretField,
     isKnownSecretHeader,
     replaceMultipartSecretFields,
@@ -586,21 +601,38 @@ const COOKIE_TOKEN_MIN_LENGTH = 16;
  * agree -- they did not: the header scrub stopped its value match at a comma,
  * so a comma-bearing session cookie was scrubbed in the array and left live
  * in the header carrying the same datum.
+ *
+ * The replacement is in the cookie's WIRE FORM (issue #165). A DQUOTE-wrapped
+ * value (`"<value>"`, RFC 6265) is substituted and recorded by its inner value
+ * and written back as `"<fake>"`, at all four sites alike. The quotes used to
+ * be recorded as part of the original, so the substitution sweep matched the
+ * same bytes in a JSON body -- where they are a string literal -- and replaced
+ * the delimiters with the value; and, the other way round, it never matched
+ * the value where it travelled without quotes (a form body, a URL, the middle
+ * of a longer string), so it was left standing there.
  */
 function cookieReplacement(name, value, ctx) {
     if (typeof name !== 'string' || typeof value !== 'string' || value === '') return null;
-    if (alreadySubstituted(value, ctx)) return null;
+    const { inner, quoted } = cookieValueParts(value);
+    // `""` carries nothing to redact, under any name: writing a fake over it
+    // would only claim a value that was never there.
+    if (inner === '') return null;
+    if (alreadySubstituted(value, ctx) || alreadySubstituted(inner, ctx)) return null;
     // `dpr` (device pixel ratio) is a display setting, not a token: its
     // decimal runs to 18 characters and was scrubbed on length alone, and its
     // fake then broke a request body that carried the same number (#68).
     // Decided by NAME and value together -- a long decimal under any other
     // name may be a timestamp-derived session value and is still scrubbed --
     // and a name the policy calls secret is scrubbed whatever it holds.
-    const displaySetting = name.toLowerCase() === 'dpr' && /^\d+(\.\d+)?$/.test(value);
+    const displaySetting = name.toLowerCase() === 'dpr' && /^\d+(\.\d+)?$/.test(inner);
+    // The length is the WIRE value's, quotes included, as it always was: which
+    // cookies are redacted at their own site is unchanged by #165. Only what
+    // is recorded for the sweep -- the inner value -- is.
     if ((value.length < COOKIE_TOKEN_MIN_LENGTH || displaySetting)
         && !isKnownSecretField(name, ctx.policy)
         && !isKnownSecretHeader(name, ctx.policy)) return null;
-    return substitute('cookie', name, value, ctx);
+    const fake = substitute('cookie', name, inner, ctx);
+    return quoted ? `"${fake}"` : fake;
 }
 
 /**
@@ -921,9 +953,37 @@ function main() {
     const keys = envelopeKeys(envelope);
     for (const [node, k] of keys.before) walkKey(node, k, ctx2);
 
+    // PARSE PARITY, the second post-condition (issue #165). The leak gate asks
+    // whether a value leaked, never whether a body still parses, and it passed
+    // captures whose JSON bodies this scrub had broken -- a quoted cookie value
+    // swept together with the string delimiters around its echo. So every
+    // entry's JSON pieces are taken from the RAW entry, before any pass
+    // touches it, and held to parsing in the bytes actually written: after the
+    // literal pass, which runs over the serialized text once the entry object
+    // has left this generator (see `literalText`).
+    const parityBreaks = [];
+    const parity = { parsedBefore: 0, entries: 0 };
+    let parityPending = null;
+    // Never `JSON.parse`'s own error: its message quotes the text it failed
+    // on, and the error would be printed.
+    const parsedOrNull = (text) => { try { return JSON.parse(text); } catch { return null; } };
+    const settleParity = (written) => {
+        const { index, snap } = parityPending;
+        parityPending = null;
+        // The literal pass left the entry's own HAR text unreadable: every
+        // body in it is lost, so it is one break, at the entry.
+        const broken = written === null
+            ? [{ where: 'entry (its written HAR text)', offset: null }]
+            : jsonParity.brokenPieces(snap, written);
+        if (broken.length) parity.entries++;
+        for (const b of broken) parityBreaks.push(Object.assign({ entryIndex: index }, b));
+    };
+
     function* rewritten() {
         let index = 0;
         for (const entry of capture.entries()) {
+            const snap = jsonParity.snapshot(entry);
+            if (snap) parity.parsedBefore += snap.pieces.size;
             walk(entry, ctx2);
             pii.applyReplacementsToEntry(entry, piiResult.replacements, policy);
             // Where a swept original sits as a bare JSON number, it becomes a
@@ -952,7 +1012,13 @@ function main() {
             // Likewise for the operator's own identifiers, before the literal
             // pass rewrites the serialized text blind (#23).
             jsonNumbers.rewriteEntryNumbers(entry, literalNumbers);
+            parityPending = snap ? { index, snap, entry } : null;
             yield entry;
+            // The writer serializes an entry, through `literalText`, before it
+            // asks for the next one, and `literalText` settles the check on the
+            // text it produced. Should a writer ever stop doing that, the entry
+            // object is checked as it stands rather than not at all.
+            if (parityPending) settleParity(parityPending.entry);
             index++;
         }
     }
@@ -967,6 +1033,10 @@ function main() {
     const literalText = (text) => {
         const r = harLiterals.applyLiteralPass(text, profile.literals);
         for (const h of r.hits) literalCounts.set(h.sentinel, (literalCounts.get(h.sentinel) || 0) + h.count);
+        // An entry's text, when one is pending: the parity check reads what is
+        // about to be written. Unchanged text is the entry object, which needs
+        // no second parse; changed text is parsed back, once.
+        if (parityPending) settleParity(r.text === text ? parityPending.entry : parsedOrNull(r.text));
         return r.text;
     };
     let blunting = null;
@@ -1018,6 +1088,29 @@ function main() {
             'because a report that quoted one would relocate the leak into the log that ' +
             'reports it.');
         process.exit(EXIT_SUBSTITUTION_SURVIVOR);
+    }
+
+    if (parityBreaks.length) {
+        // The same refusal as the survivor guard's, for the same reason: the
+        // gate downstream cannot see this, so a file written now would be
+        // marked verified with bodies no reader can parse. Nothing is written.
+        fs.rmSync(partial, { force: true });
+        console.error(
+            `sanitize-har: REFUSING to write ${outPath}: ${parityBreaks.length} JSON body piece(s) ` +
+            `that parsed before the scrub no longer parse after it, in ${parity.entries} ` +
+            `entr${parity.entries === 1 ? 'y' : 'ies'} (${parity.parsedBefore} piece(s) parsed ` +
+            `before). No output and no substitution table were written.`);
+        for (const b of parityBreaks.slice(0, MAX_PARITY_LINES)) {
+            console.error(`  - ${jsonParity.describeBreak(b)}`);
+        }
+        if (parityBreaks.length > MAX_PARITY_LINES) {
+            console.error(`  ... and ${parityBreaks.length - MAX_PARITY_LINES} more`);
+        }
+        console.error(
+            'sanitize-har: this is a defect in the scrub, not in the capture -- please file it ' +
+            'with this report. Places and counts only: a report that quoted the body would ' +
+            'relocate whatever it carries into the log that reports it.');
+        process.exit(EXIT_PARSE_PARITY);
     }
 
     // The second, narrower defect #475 records: two unrelated originals
@@ -1235,4 +1328,5 @@ module.exports = {
     CAPTURES_DIR,
     PWD_ENVELOPE_FAKE_PREFIX,
     EXIT_SUBSTITUTION_SURVIVOR,
+    EXIT_PARSE_PARITY,
 };

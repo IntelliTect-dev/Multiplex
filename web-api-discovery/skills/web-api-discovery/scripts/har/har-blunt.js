@@ -114,6 +114,22 @@ function sentinelFor(kind, value, salt) {
     return `<BLUNTED:${kind}:${letterTag(value, salt, kind)}>`;
 }
 
+// Exactly what `sentinelFor` writes, and nothing else.
+const SENTINEL_RE = /^<BLUNTED:[a-z0-9-]+:[a-p]{8}>$/;
+
+/**
+ * True when `value` is, whole, one of this floor's sentinels -- the spelling
+ * `sentinelFor` writes, owned here so no other engine keeps a copy of it.
+ *
+ * The scrub's parse-parity post-condition (#165) asks this of a body that no
+ * longer parses: a JSON body this floor replaced WHOLE (pass 2) is a recorded,
+ * deliberate loss of fidelity, not corruption, and refusing the artifact over
+ * it would undo the one thing this module is for.
+ */
+function isSentinel(value) {
+    return typeof value === 'string' && SENTINEL_RE.test(value);
+}
+
 const PATTERN_BY_KIND = new Map(harShapes.LEAK_PATTERNS.map((p) => [p.name, p]));
 
 function gatingFindings(entry, policy) {
@@ -392,6 +408,7 @@ module.exports = {
     bluntRecord,
     placeBluntRecord,
     sentinelFor,
+    isSentinel,
     saltedFingerprint,
     summarize,
 };

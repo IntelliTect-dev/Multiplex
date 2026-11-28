@@ -60,6 +60,16 @@ const LIVE = 'AbCdEfGhIjKl012345';
         '2.a: a live credential under a known secret name stopped being reported');
     assert.strictEqual(secrets.isRedacted(LIVE), false, '2.b');
 
+    // A DQUOTE-wrapped cookie keeps its quotes around the fake (#165), so a
+    // quoted sentinel is a sentinel -- and a quoted live value is still live.
+    assert.strictEqual(secrets.isRedacted('"redacted-0123456789abcdef01234567"'), true, '2.d');
+    assert.strictEqual(secrets.isUnredactedSecret('datr', '"redacted-0123456789abcdef01234567"'), false, '2.e');
+    assert.strictEqual(secrets.isUnredactedSecret('datr', `"${LIVE}"`), true, '2.f: a quoted live value');
+    for (const value of ['"redacted-abc', '"redacted-a"b"', '""']) {
+        assert.strictEqual(secrets.isRedacted(value), false,
+            `2.g: ${JSON.stringify(value)} is not a sentinel in a cookie's quoted form`);
+    }
+
     // Values that merely CONTAIN a sentinel word are not redactions.
     for (const value of ['not-redacted-at-all-x9', 'myredacted-token-value']) {
         assert.strictEqual(secrets.isRedacted(value), false,
