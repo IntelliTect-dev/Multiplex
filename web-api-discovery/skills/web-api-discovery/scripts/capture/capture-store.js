@@ -581,7 +581,11 @@ function sameDir(a, b) {
  * was written, and a store can since have been copied or moved:
  *  - a path inside the session directory the record was written in is mapped
  *    onto the same place under `dir`, so a copy describes the copy. (Compared
- *    as written: both come from the same record, in the same spelling.)
+ *    as written, not by real path: both come from the same record, usually in
+ *    the same spelling. A later run given --output-path through a symlink can
+ *    record the catalogue under another spelling than sessionDir; in place
+ *    that is harmless -- it falls through to the named path, which is the
+ *    same file.)
  *  - otherwise, IN PLACE (the record's sessionDir is `dir`, by sameDir), the
  *    path it names is the authority -- a capture recorded with -OutputPath --
  *    with the capture's own catalogue.json as the fallback;

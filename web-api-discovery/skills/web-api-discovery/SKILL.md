@@ -423,7 +423,11 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
   errors and warnings beside the recording's, and marks the recording's that
   no longer stand. It describes the capture's own catalogue -- for a copied
   store, the copy's -- and says `(not found)` when there is none, rather than
-  showing another capture's. Its exit code is still the recording's own result.
+  showing another capture's. The exception is a record that names a catalogue
+  outside the capture's directory (one recorded with `-OutputPath`), which is
+  still read where it is: a moved store cannot be told from a copy, and for a
+  move that is the right file. Its exit code is still the recording's own
+  result.
 * **Both phases work in the capture's own directory** under `.har-captures/`.
   A capture recorded with `-OutputPath` keeps whatever it published there; the
   phases do not republish.
