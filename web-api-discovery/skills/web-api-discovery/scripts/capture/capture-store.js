@@ -375,12 +375,12 @@ function describeCaptureDir(dir) {
             //
             // Carried, not judged. This walk classifies; it does not decide
             // what a failure means. Callers render it.
-            postProcessErrors: recordedErrors(session),
+            postProcessErrors: recordedErrors(session, dir),
             summaryParseError: recordedParseError(session),
             // THE CATALOGUE AS IT WAS LAST RUN (#167), which is not always by
             // the recording: `catalogue` writes its own result over the
             // recording's there. Carried, like the errors above.
-            ...recordedCatalogue(session)
+            ...recordedCatalogue(session, dir)
         };
     }
 
@@ -476,53 +476,162 @@ function recordedIdentity(session) {
     };
 }
 
-// The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
-// errors -- see recordedErrors.
-const SUPERSEDED_BY_A_CATALOGUE_RUN = /^(digest|catalogue): /;
+// ---------------------------------------------------------------------------
+// The catalogue, as the FILE has it (#167)
+// ---------------------------------------------------------------------------
 
 /**
- * The post-processing errors `session.json` recorded, as strings.
+ * How many rows of a catalogue carry a description.
  *
- * Defensive about the shape because this file is read from disk and may have
- * been written by an older recorder, hand-edited, or truncated. A session whose
- * `postProcess` is missing is not a session that succeeded -- but it is also not
- * one this walk can claim failed, so it reports nothing rather than guessing.
+ * The discriminator between "a scaffold nobody has worked on" and "a catalogue
+ * with something in it". Keyed on Description and not on Status: a real AI
+ * pass may legitimately conclude that every group was Observed and none
+ * Exercised, so Status cannot tell the two apart. Describing an action is the
+ * one thing the AI does that the scaffold never can.
  *
- * LESS WHAT A LATER `catalogue` RUN REPLACED (#167). That run re-ran the
- * recording's digest and catalogue stages -- catalogueScrubbed in capture-har.js,
- * whose errors read `digest: ...` and `catalogue: ...` -- and its result, with
- * its own errors, is now postProcess.catalogue, marked by `command`. The
- * recording's errors from those two stages describe a result the capture no
- * longer has, so they are left out here. session.json itself keeps them: they
- * are what the recording reported. Every other stage's error still stands.
+ * A file that is not a catalogue at all counts as no work.
+ *
+ * THE ONE IMPLEMENTATION. It lives here, beside the walk that lists what was
+ * catalogued; capture-har.js uses it for the re-catalogue refusal and the #149
+ * check rather than keeping a copy.
  */
-function recordedErrors(session) {
-    const pp = session && session.postProcess;
-    const errors = pp && pp.errors;
-    if (!Array.isArray(errors)) return [];
-    const replaced = !!(pp.catalogue && typeof pp.catalogue === 'object' && pp.catalogue.command);
-    return errors.map((e) => `${e}`).filter((e) => e.length > 0)
-        .filter((e) => !(replaced && SUPERSEDED_BY_A_CATALOGUE_RUN.test(e)));
+function describedRowCount(p) {
+    return countDescribed(readJson(p));
+}
+
+function countDescribed(rows) {
+    if (!Array.isArray(rows)) return 0;
+    return rows.filter((r) => r && typeof r === 'object' && r.Description).length;
+}
+
+/** Is the catalogue at `p` still an untouched scaffold: rows, none described? */
+function isScaffoldOnly(p) {
+    return isScaffold(readJson(p));
+}
+
+function isScaffold(rows) {
+    return Array.isArray(rows) && rows.length > 0 && countDescribed(rows) === 0;
+}
+
+/** The actions a catalogue's rows name as exercised: the Exercised rows' Action. */
+function exercisedActions(rows) {
+    return (Array.isArray(rows) ? rows : [])
+        .filter((r) => r && typeof r === 'object' && r.Status === 'Exercised')
+        .map((r) => r.Action);
 }
 
 /**
- * What `session.json` says the catalogue phase last did (#167).
+ * The rows of a capture's catalogue, or null when no file says anything.
  *
- * `postProcess.catalogue` is the LATEST catalogue result: the recording's, or a
- * later `catalogue` run's. Only the later run's carries `errors` of its own --
- * the recording's are in `postProcess.errors`, above -- so nothing is counted
- * twice. `cataloguePending` is null when nothing was recorded or the value is
- * not a boolean: "not known", which is not "done". Defensive about shape for
- * the reason recordedErrors gives.
+ * THE FILE IS THE TRUTH ABOUT WHAT WAS CATALOGUED. Inside an agent the recorder
+ * delegates the AI pass and records it pending; the agent then edits
+ * catalogue.json and nothing writes session.json again -- and a second run is
+ * refused, because the rows are described. Every capture catalogued before
+ * #167 is the same. So the file is read: at the path the record names, or the
+ * capture's own catalogue.json when that one is not there (a moved store).
+ *
+ * Null for an empty or unreadable file: it says nothing either way, and the
+ * record is then the only witness.
  */
-function recordedCatalogue(session) {
+function catalogueRows(session, dir) {
     const c = session && session.postProcess && session.postProcess.catalogue;
-    const strings = (v) => (Array.isArray(v) ? v.map((x) => `${x}`).filter((x) => x.length > 0) : []);
-    const record = c && typeof c === 'object' ? c : {};
+    const named = c && typeof c === 'object' && typeof c.path === 'string' ? c.path : null;
+    const found = [named, dir ? path.join(dir, CATALOGUE_FILE) : null].find((p) => p && exists(p));
+    if (!found) return null;
+    const rows = readJson(found);
+    return Array.isArray(rows) && rows.length ? rows : null;
+}
+
+// The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
+// errors.
+const DIGEST_ERROR = /^digest: /;
+const CATALOGUE_ERROR = /^catalogue: /;
+
+function strings(v) {
+    return Array.isArray(v) ? v.map((x) => `${x}`).filter((x) => x.length > 0) : [];
+}
+
+/** postProcess.catalogue when a later `catalogue` run wrote it, else null. */
+function laterCatalogueRun(session) {
+    const c = session && session.postProcess && session.postProcess.catalogue;
+    return c && typeof c === 'object' && c.command ? c : null;
+}
+
+/**
+ * The recorded errors, sorted into those that still describe the capture and
+ * those that no longer do (#167). session.json itself keeps all of them.
+ *
+ *   recording   postProcess.errors -- what the recording reported
+ *   later       postProcess.catalogue.errors -- a later `catalogue` run's own
+ *   superseded  the ones, from either, that no longer stand
+ *
+ * An error no longer stands when:
+ *  - it is a `catalogue:` error and the catalogue file holds described rows --
+ *    the work it says was not done has been done, by whoever did it;
+ *  - it is the recording's `catalogue:` error and a later run made its own AI
+ *    attempt (`delegatedTo: claude-cli`) -- that run's errors are the newer
+ *    word. A run that only delegated the pass replaces nothing here;
+ *  - it is the recording's `digest:` error and any later run is recorded: a
+ *    run is recorded only when its own digest succeeded, in the capture's own
+ *    directory.
+ * Every other stage's error stands until something re-runs that stage.
+ *
+ * Defensive about shape: session.json is read from disk and may have been
+ * written by an older recorder, hand-edited, or truncated.
+ */
+function sortRecordedErrors(session, dir) {
+    const pp = session && session.postProcess;
+    const later = laterCatalogueRun(session);
+    const rows = catalogueRows(session, dir);
+    const done = !!rows && !isScaffold(rows);
+    const gone = (e, recording) =>
+        (done && CATALOGUE_ERROR.test(e))
+        || (recording && later && later.delegatedTo === 'claude-cli' && CATALOGUE_ERROR.test(e))
+        || (recording && later && DIGEST_ERROR.test(e));
+    const recording = strings(pp && pp.errors);
+    const own = strings(later && later.errors);
     return {
-        cataloguePending: typeof record.pending === 'boolean' ? record.pending : null,
-        catalogueActions: strings(record.actions),
-        catalogueErrors: strings(record.errors)
+        recording: recording.filter((e) => !gone(e, true)),
+        later: own.filter((e) => !gone(e, false)),
+        superseded: recording.filter((e) => gone(e, true)).concat(own.filter((e) => gone(e, false)))
+    };
+}
+
+/**
+ * The post-processing errors `session.json` recorded, as strings -- less the
+ * ones that no longer stand (sortRecordedErrors).
+ *
+ * A session whose `postProcess` is missing is not a session that succeeded --
+ * but it is also not one this walk can claim failed, so it reports nothing
+ * rather than guessing.
+ */
+function recordedErrors(session, dir) {
+    return sortRecordedErrors(session, dir).recording;
+}
+
+/**
+ * What the catalogue phase last did (#167).
+ *
+ * Pending and actions come from the catalogue FILE when it holds rows (see
+ * catalogueRows): pending while no row is described, actions the Exercised
+ * rows. Only without such a file do they come from the record,
+ * postProcess.catalogue -- the recording's result or a later run's -- where a
+ * pending that is not a boolean is null: "not known", which is not "done".
+ *
+ * `catalogueErrors` are a later `catalogue` run's own errors that still stand;
+ * the recording's are `postProcessErrors`, so nothing is counted twice.
+ */
+function recordedCatalogue(session, dir) {
+    const c = session && session.postProcess && session.postProcess.catalogue;
+    const record = c && typeof c === 'object' ? c : {};
+    const rows = catalogueRows(session, dir);
+    return {
+        cataloguePending: rows ? isScaffold(rows)
+            : (typeof record.pending === 'boolean' ? record.pending : null),
+        catalogueActions: rows
+            ? exercisedActions(rows).filter((a) => typeof a === 'string' && a.length > 0)
+            : strings(record.actions),
+        catalogueErrors: sortRecordedErrors(session, dir).later
     };
 }
 
@@ -655,6 +764,11 @@ module.exports = {
     describeFromNotes,
     listSessionDirs,
     describeCaptureDir,
+    // The catalogue predicates capture-har.js shares (#167): one implementation.
+    describedRowCount,
+    isScaffoldOnly,
+    exercisedActions,
+    sortRecordedErrors,
     classifySessionDir,
     CLASS_SESSION,
     CLASS_LEGACY,

@@ -4664,7 +4664,7 @@ function runCatalogue(session, digestPath, cataloguePath, state, opts = {}) {
     }
 
     const rows = readJson(cataloguePath) || [];
-    result.actions = rows.filter((r) => r.Status === 'Exercised').map((r) => r.Action);
+    result.actions = captureStore.exercisedActions(rows);
     result.files = rows.map((r) => r.HarFile).filter(Boolean);
     return result;
 }
@@ -4839,12 +4839,11 @@ function findingSummaryLines(reportPath) {
 /**
  * Is the catalogue at `p` still an untouched scaffold?
  *
- * Not a second rule: `describedRowCount` is the one implementation of "has the
- * AI pass happened", already used by the re-catalogue refusal.
+ * Not a second rule: capture-store.js holds the one implementation of "has the
+ * AI pass happened" (#167), which the store listing reads as well.
  */
 function isScaffoldOnly(p) {
-    const rows = readJson(p);
-    return Array.isArray(rows) && rows.length > 0 && describedRowCount(p) === 0;
+    return captureStore.isScaffoldOnly(p);
 }
 
 /**
@@ -4938,9 +4937,24 @@ function postProcessLines(session) {
         }
     }
     for (const line of referenceNoticeLines(pp.reference, pp, session.describe)) { lines.push(line); }
-    for (const err of pp.errors || []) lines.push(['error', `  ERROR:     ${err}`]);
+    // A LATER `catalogue` RUN (#167) -- what `stop` prints for a capture that
+    // was catalogued again after it finished. That run's own errors and
+    // warnings are printed, labelled with it. The recording's are printed as
+    // before, because they are what `stop`'s exit code reports; the ones that
+    // no longer stand are marked, by the store listing's own rule.
+    const later = pp.catalogue && typeof pp.catalogue === 'object' && pp.catalogue.command ? pp.catalogue : null;
+    const gone = new Set(later ? captureStore.sortRecordedErrors(session, session.sessionDir).superseded : []);
+    const mark = (err) => (gone.has(`${err}`) ? '  (superseded -- no longer true of this capture)' : '');
+    for (const err of pp.errors || []) lines.push(['error', `  ERROR:     ${err}${mark(err)}`]);
     for (const warn of pp.warnings || []) {
         for (const line of `${warn}`.split('\n')) lines.push(['warn', `  WARNING:   ${line}`]);
+    }
+    if (later) {
+        const run = `catalogue run ${later.completedUtc || '(time not recorded)'}`;
+        for (const err of later.errors || []) lines.push(['error', `  ERROR:     ${run}: ${err}${mark(err)}`]);
+        for (const warn of later.warnings || []) {
+            for (const line of `${warn}`.split('\n')) lines.push(['warn', `  WARNING:   ${run}: ${line}`]);
+        }
     }
 
     // The other half of what makes warn-and-proceed safe rather than merely
@@ -6909,7 +6923,14 @@ function resolveCatalogueTarget(args) {
     }
     const dir = given || resolveSession(args);
     if (!dir) return { error: 'no capture session found to catalogue', code: 3 };
-    const session = readJson(path.join(dir, SESSION_FILE));
+    // Through the ending's reader, which tries again: a record caught
+    // mid-rewrite is not a record that is missing (#167). One that stays
+    // unreadable costs this run its record, and the run says so.
+    const session = captureEnding.readSession(dir);
+    if (!session && fs.existsSync(path.join(dir, SESSION_FILE))) {
+        log.info(`capture-har: ${path.join(dir, SESSION_FILE)} could not be read, so this ` +
+            'catalogue run will not be recorded in it.');
+    }
     const outputPath = args['output-path']
         ? path.resolve(args['output-path'])
         : (session && session.outputPath) || dir;
@@ -6961,23 +6982,17 @@ function catalogueTarget(scrubbedPath, args, session) {
 }
 
 /**
- * How many rows in the catalogue at `p` carry a description.
- *
- * The discriminator between "a scaffold nobody has worked on" and "a catalogue
- * with something in it to lose". Keyed on Description and not on Status, and
- * for the reason Invoke-HarCapture.ps1 already gives: a real AI pass may
- * legitimately conclude that every group was Observed and none Exercised, so
- * Status cannot tell the two apart. Describing an action is the one thing the
- * AI does that the scaffold never can.
+ * How many rows in the catalogue at `p` carry a description: the discriminator
+ * between "a scaffold nobody has worked on" and "a catalogue with something in
+ * it to lose". The one implementation is capture-store.js's (#167), where the
+ * store listing reads it too.
  *
  * A file that is not a catalogue at all counts as no work -- the refusal below
  * exists to protect somebody's segmentation, not to bounce off anything that
  * occupies the name.
  */
 function describedRowCount(p) {
-    const rows = readJson(p);
-    if (!Array.isArray(rows)) return 0;
-    return rows.filter((r) => r && typeof r === 'object' && r.Description).length;
+    return captureStore.describedRowCount(p);
 }
 
 /**
@@ -7068,7 +7083,7 @@ function catalogueCommand(args, opts = {}) {
             'the findings, and catalogue again.');
     }
     state.completedUtc = new Date().toISOString();
-    recordCatalogueRun(target.recordDir, state);
+    recordCatalogueRun(target.recordDir, target.outputPath, state);
 
     // The shared placement guard, not a second opinion about where output may
     // land: this command writes into the same committable directory a capture
@@ -7111,6 +7126,10 @@ function catalogueCommand(args, opts = {}) {
  * IN IT:
  *  - no session.json was read (a file, or a folder without one, was named):
  *    there is no record;
+ *  - the run wrote somewhere other than the capture's own output -- its
+ *    session directory, or the output path its recording used: the capture's
+ *    own digest and catalogue were not regenerated, so its record must not
+ *    say they were;
  *  - the record has no postProcess: its recording never finished one, and a
  *    postProcess is what tells `stop` and `status` that it did. Inventing one
  *    would stop `stop` running what was left undone;
@@ -7123,13 +7142,20 @@ function catalogueCommand(args, opts = {}) {
  * record that cannot be read now is left as it is rather than replaced with a
  * reconstruction of it.
  */
-function recordCatalogueRun(recordDir, state) {
+function recordCatalogueRun(recordDir, outputPath, state) {
     if (!recordDir || !state.catalogue) return;
     const file = path.join(recordDir, SESSION_FILE);
     const record = captureEnding.readSession(recordDir);
     if (!record) {
         log.warn(`capture-har: ${file} could not be read again, so it was not updated -- ` +
             'it still describes the catalogue as it was before this run.');
+        return;
+    }
+    const own = [recordDir, record.outputPath]
+        .filter((p) => typeof p === 'string' && p.length > 0).map((p) => path.resolve(p));
+    if (!own.includes(path.resolve(outputPath))) {
+        log.info(`capture-har: this catalogue run wrote to ${outputPath}, not this capture's own ` +
+            `directory, so ${file} is left as it is.`);
         return;
     }
     const pp = record.postProcess;

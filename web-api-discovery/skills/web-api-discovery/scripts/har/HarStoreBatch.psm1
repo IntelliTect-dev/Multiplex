@@ -188,9 +188,9 @@ function Invoke-HarCaptureBatch {
         # operator triaging the store months later sees only that the capture is
         # unscrubbed -- which looks exactly like "not scrubbed yet".
         #
-        # The walk leaves out a recorded digest or catalogue error that a later
-        # `catalogue` run has since replaced (#167), so what is warned about
-        # here was recorded at capture time AND still stands.
+        # The walk leaves out a recorded error that no longer stands -- a digest
+        # or catalogue failure since replaced (#167) -- so what is warned about
+        # here was recorded at capture time AND is still true.
         #
         # Warned, not declined. The stage still runs: a capture whose scrub
         # failed for a reason since fixed SHOULD be retried, and turning a
@@ -206,6 +206,13 @@ function Invoke-HarCaptureBatch {
         }
         foreach ($note in $recorded) {
             Write-Warning "$($record.Label): recorded at capture time -- $note"
+        }
+        # And what a later `catalogue` run recorded of its own (#167), said as
+        # that run's: it was not recorded at capture time.
+        if ($capture.PSObject.Properties['catalogueErrors']) {
+            foreach ($note in @($capture.catalogueErrors)) {
+                if ($note) { Write-Warning "$($record.Label): recorded by a later catalogue run -- $note" }
+            }
         }
 
         if (-not $Force -and (& $IsProcessed $capture)) {

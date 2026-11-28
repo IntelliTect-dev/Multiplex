@@ -537,6 +537,64 @@ section('the catalogue as it was last run is carried into the inventory', () => 
     assert.deepStrictEqual([none.catalogueActions, none.catalogueErrors], [[], []]);
 });
 
+// The catalogue FILE is the truth about what was catalogued (#167 review): an
+// agent fills it in and nothing writes session.json after that.
+section('the catalogue file decides pending and actions, and which catalogue errors still stand', () => {
+    const dir = path.join(hostB, '2026-08-31-000001');
+    fs.mkdirSync(dir, { recursive: true });
+    writeHar(path.join(dir, 'raw.har'));
+    const cataloguePath = path.join(dir, 'catalogue.json');
+    const writeSession = (pp) => fs.writeFileSync(path.join(dir, 'session.json'),
+        JSON.stringify({ sessionDir: dir, postProcess: pp }));
+    const writeRows = (rows) => fs.writeFileSync(cataloguePath, JSON.stringify(rows));
+    const scaffold = [{ Action: 'get-things', Status: 'Observed' }, { Action: 'post-thing', Status: 'Observed' }];
+    const worked = [{ Action: 'things-list', Status: 'Exercised', Description: 'Listed.' },
+        { Action: 'post-thing', Status: 'Observed', Description: 'Seen only.' }];
+
+    // A stale record, and a file somebody finished: the file wins.
+    writeSession({ errors: ['catalogue: claude exited 1'],
+        catalogue: { path: cataloguePath, delegatedTo: 'agent', pending: true, actions: [] } });
+    writeRows(worked);
+    let entry = store.describeCaptureDir(dir);
+    assert.strictEqual(entry.cataloguePending, false, 'described rows: not pending, whatever the record says');
+    assert.deepStrictEqual(entry.catalogueActions, ['things-list'], 'the Exercised rows, by Action');
+    assert.deepStrictEqual(entry.postProcessErrors, [], 'a failed pass whose work is done no longer stands');
+
+    // The file still a scaffold: pending, and the failure stands -- even after
+    // a later run that only delegated the work.
+    writeRows(scaffold);
+    writeSession({ errors: ['digest: boom', 'catalogue: claude exited 1'],
+        catalogue: { path: cataloguePath, delegatedTo: 'agent', pending: true, actions: [], command: 'catalogue', errors: [] } });
+    entry = store.describeCaptureDir(dir);
+    assert.strictEqual(entry.cataloguePending, true);
+    assert.deepStrictEqual(entry.postProcessErrors, ['catalogue: claude exited 1'],
+        'the later run rebuilt the digest, but delegated the AI pass: the recording\'s attempt is still the latest');
+
+    // A later run's own failed pass, and then the work done by hand: that
+    // run's error no longer stands either.
+    writeSession({ errors: [], catalogue: { path: cataloguePath, delegatedTo: 'claude-cli', pending: true,
+        actions: [], command: 'catalogue', errors: ['catalogue: claude exited 2'] } });
+    assert.deepStrictEqual(store.describeCaptureDir(dir).catalogueErrors, ['catalogue: claude exited 2']);
+    writeRows(worked);
+    assert.deepStrictEqual(store.describeCaptureDir(dir).catalogueErrors, []);
+
+    // The file at the recorded path is read first; the capture's own
+    // catalogue.json when the recorded one is not there (a moved store).
+    writeSession({ catalogue: { path: path.join(tmp, 'moved-away', 'catalogue.json'), pending: true, actions: [] } });
+    assert.strictEqual(store.describeCaptureDir(dir).cataloguePending, false);
+
+    // A file that says nothing -- empty, or not a list -- leaves the record as
+    // the only witness.
+    writeSession({ catalogue: { path: cataloguePath, pending: true, actions: ['from-the-record'] } });
+    writeRows([]);
+    entry = store.describeCaptureDir(dir);
+    assert.deepStrictEqual([entry.cataloguePending, entry.catalogueActions], [true, ['from-the-record']]);
+    fs.writeFileSync(cataloguePath, '{ not a list');
+    entry = store.describeCaptureDir(dir);
+    assert.deepStrictEqual([entry.cataloguePending, entry.catalogueActions], [true, ['from-the-record']]);
+    fs.rmSync(cataloguePath);
+});
+
 section('a hand-imported capture is described, not merely unrecognised', () => {
     // THE FINDING (#102). Measured in a consuming repo on 2026-10-14: of 122
     // entries, 6 were `foreign` -- and all 6 were phone-app captures somebody
