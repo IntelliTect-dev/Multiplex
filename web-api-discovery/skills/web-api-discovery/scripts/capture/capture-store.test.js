@@ -644,6 +644,46 @@ section('a copied store reads its own catalogue, not the one its record was writ
     }));
     assert.strictEqual(store.describeCaptureDir(copy).cataloguePending, true,
         'the copy\'s own scaffold, not the original\'s finished catalogue');
+
+    // A SECOND-generation copy: the first copy's record names the first copy's
+    // catalogue (a run recorded there), and its sessionDir is still the
+    // original. The second copy must read its own.
+    const second = path.join(tmp, 'copied-again', '.har-captures', 'www.copy.test', '2026-09-01-000001');
+    fs.mkdirSync(second, { recursive: true });
+    writeHar(path.join(second, 'raw.har'));
+    fs.writeFileSync(path.join(second, 'catalogue.json'),
+        JSON.stringify([{ Action: 'second-copy', Status: 'Exercised', Description: 'Its own.' }]));
+    fs.writeFileSync(path.join(copy, 'catalogue.json'),
+        JSON.stringify([{ Action: 'first-copy', Status: 'Exercised', Description: 'The first copy.' }]));
+    fs.writeFileSync(path.join(second, 'session.json'), JSON.stringify({
+        sessionDir: original,
+        postProcess: { catalogue: { path: path.join(copy, 'catalogue.json'), command: 'catalogue', pending: false, actions: [] } }
+    }));
+    assert.deepStrictEqual(store.describeCaptureDir(second).catalogueActions, ['second-copy']);
+
+    // IN PLACE, a path the record names outside its directory (-OutputPath) is
+    // still the authority, even when the capture's own catalogue.json exists.
+    const out = path.join(tmp, 'original', 'out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'catalogue.json'),
+        JSON.stringify([{ Action: 'published', Status: 'Exercised', Description: 'Where it was written.' }]));
+    fs.writeFileSync(path.join(original, 'session.json'), JSON.stringify({
+        sessionDir: original,
+        postProcess: { catalogue: { path: path.join(out, 'catalogue.json'), pending: false, actions: [] } }
+    }));
+    assert.deepStrictEqual(store.describeCaptureDir(original).catalogueActions, ['published']);
+});
+
+section('sameDir tells a directory by identity, not by spelling', () => {
+    const real = path.join(tmp, 'same-dir', 'real');
+    fs.mkdirSync(real, { recursive: true });
+    const link = path.join(tmp, 'same-dir', 'link');
+    fs.symlinkSync(real, link, 'junction');
+    assert.strictEqual(store.sameDir(real, link), true, 'a symlinked spelling is the same directory');
+    assert.strictEqual(store.sameDir(real, path.join(real, '.')), true);
+    assert.strictEqual(store.sameDir(real, path.join(tmp, 'same-dir')), false);
+    assert.strictEqual(store.sameDir(path.join(tmp, 'gone-a'), path.join(tmp, 'gone-a')), true,
+        'paths that do not exist compare as written');
 });
 
 section('a hand-imported capture is described, not merely unrecognised', () => {
