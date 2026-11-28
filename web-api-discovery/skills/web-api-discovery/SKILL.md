@@ -1921,6 +1921,36 @@ Implementation rules that mattered in practice:
   path (`/users/<name>`) is no longer replaced there, and the gate cannot catch
   it (see the field-only exception under identifier fields) -- only an
   operator literal does.
+- **A cookie's quotes are its form, not its value** (#165). RFC 6265 lets a
+  cookie value travel DQUOTE-wrapped, and the scrub used to record the quotes
+  as part of the original. The substitution sweep then matched the same bytes
+  in a JSON body, where they are a string literal, and replaced the delimiters
+  with the value: `"key":redacted-<hex>`, a body that no longer parses -- and,
+  the other way round, it never matched the value where it travelled without
+  quotes (a form body, a URL, the middle of a longer string). A wrapped value
+  is now substituted and recorded by its inner value and written back inside
+  its quotes, `"redacted-<hex>"`, in the `Cookie` header, `Set-Cookie` and
+  both `cookies[]` arrays alike; which cookies are redacted is still decided
+  on the wire value. An empty `""` is left alone. As a second line, **the
+  sweep never matches a quote at either end of an original**: inside JSON a
+  raw `"` is always a delimiter, so such a needle can only match by eating
+  one. It is trimmed to its inner value, mapped to the same fake, and held to
+  the same floor -- a percent-encoded `%22` decodes to exactly such an
+  original. A quote in the MIDDLE of an original (a JSON-valued cookie echoed
+  as an object) is not closed by this; the post-condition below catches it.
+- **Parse parity is a post-condition of the scrub, not only of the offline
+  runner** (#165). The leak gate asks whether a value leaked, never whether a
+  body still parses, so it verified captures whose JSON bodies the scrub had
+  broken. `sanitize-har.js` now takes every entry's JSON pieces from the raw
+  entry -- whole bodies, `for (;;);`-prefixed and line-delimited bodies, JSON
+  form fields and `params[]` values, base64 response bodies decoded -- and
+  holds them to parsing in the bytes it writes, literal pass included. A piece
+  that parsed before and does not after **refuses the run with exit 6**:
+  nothing written, no table, and a report of entry index, piece and the offset
+  of the scrub's first change, never a value. A body the blunting floor
+  replaced whole is recorded, not corruption, and is exempt.
+  `pipeline-check.js` check 3 reads the same pieces from the same module
+  (`json-parity.js`).
 - **Never default or commit the literals.** They are the operator's own
   account identifiers, and baking a real identifier into a committed script
   is exactly what account hygiene forbids. They live in a gitignored
@@ -2624,8 +2654,10 @@ captures and asks five questions of each:
 1. the gate passes (exit 0, or 4 for advisory findings only);
 2. no value the scrub's own table says to replace survives it;
 3. every JSON piece that parsed before the scrub still parses -- whole bodies,
-   bodies behind a `for (;;);` prefix, lines of line-delimited bodies, and
-   JSON inside form fields such as `variables=`;
+   bodies behind a `for (;;);` prefix, lines of line-delimited bodies, JSON
+   inside form fields such as `variables=`, and base64 response bodies,
+   decoded. The scrub asks this itself now and refuses with exit 6 (#165);
+   the runner reads that refusal as this check failing;
 4. the catalogue scaffold's rows account for every scrubbed entry;
 5. every URL that parsed before the scrub still parses (#66) -- the request
    URL, the redirect URL and the `Location`, `Referer`, `Content-Location`,

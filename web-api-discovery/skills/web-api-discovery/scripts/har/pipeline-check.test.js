@@ -214,6 +214,62 @@ test('check 3 counts both sides when the scrub changed the entry count', () => {
     assert.strictEqual(r.entriesAfter, 1);
 });
 
+test('check 3 decodes a base64 response body, and holds it to parsing (#165)', () => {
+    const tmp = makeTempRepo('pipeline-check-b64-');
+    const before = path.join(tmp, 'before.har');
+    const after = path.join(tmp, 'after.har');
+    const b64 = (text) => {
+        const e = entry('https://a.test/b');
+        e.response.content = { size: text.length, mimeType: 'application/json', encoding: 'base64',
+            text: Buffer.from(text).toString('base64') };
+        return e;
+    };
+    // An image is base64 too: peeked at, not a JSON piece, and never counted.
+    const image = () => {
+        const e = entry('https://a.test/i.png');
+        e.response.content = { size: 4, mimeType: 'image/png', encoding: 'base64',
+            text: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') };
+        return e;
+    };
+    fs.writeFileSync(before, JSON.stringify(har([b64('{"a":"bcdefghijk"}'), image()])));
+    fs.writeFileSync(after, JSON.stringify(har([b64('{"a":redacted-0123}'), image()])));
+    const r = check.comparePayloads(before, after);
+    assert.strictEqual(r.parsedBefore, 1, 'the decoded body is a piece, and the image is not');
+    assert.deepStrictEqual(r.locations, [{ entry: 0, where: 'response:body' }]);
+});
+
+test('check 3 exempts a body the floor replaced WHOLE with its sentinel -- recorded, not corruption', () => {
+    const blunt = require(path.join(__dirname, 'har-blunt.js'));
+    const tmp = makeTempRepo('pipeline-check-blunt-');
+    const before = path.join(tmp, 'before.har');
+    const after = path.join(tmp, 'after.har');
+    fs.writeFileSync(before, JSON.stringify(har([entry('https://a.test/w', { resText: '{"a":"x"}' }),
+        entry('https://a.test/v', { resText: '{"a":"x"}' })])));
+    fs.writeFileSync(after, JSON.stringify(har([
+        entry('https://a.test/w', { resText: blunt.sentinelFor('email', 'x', 'salt') }),
+        // A sentinel INSIDE a broken body is not the floor's whole-value form.
+        entry('https://a.test/v', { resText: `{"a":${blunt.sentinelFor('email', 'x', 'salt')}}` }),
+    ])));
+    const r = check.comparePayloads(before, after);
+    assert.deepStrictEqual(r.locations, [{ entry: 1, where: 'response:body' }]);
+});
+
+test('a scrub that refuses over a body it would break (exit 6) fails check 3 (#165)', () => {
+    const cookie = '{"k":"Qw7.Er8~Ty9,Ui0-Op1Zx"}';
+    const broken = entry('https://api.example.test/prefs', {
+        resText: `{"prefs":${cookie}}`, headers: [{ name: 'Cookie', value: `p=${cookie}` }] });
+    broken.request.cookies = [{ name: 'p', value: cookie }];
+    const s = store({ broken: har([broken]) });
+    const r = run(s.manifest);
+    assert.strictEqual(r.code, check.EXIT.failed, `exit ${r.code}\n${r.stdout}${r.stderr}`);
+    const c = latestRecord(s.dir).doc.captures[0];
+    assert.strictEqual(c.status, 'fail');
+    assert.strictEqual(c.checks.payloads, 'fail');
+    assert.strictEqual(c.checks.survivors, 'pass');
+    assert.match(c.reason, /broken a JSON body/);
+    assert.ok(!r.stdout.includes('Qw7.Er8') && !r.stderr.includes('Qw7.Er8'), 'console carries a value');
+});
+
 test('check 5 finds a request URL the scrub broke, by entry and place only', () => {
     const tmp = makeTempRepo('pipeline-check-urls-');
     const before = path.join(tmp, 'before.har');
