@@ -9,8 +9,25 @@ namespace Multiplex.Web.Auth;
 /// <param name="ResourceMetadataUrl">Where its RFC 9728 metadata is served.</param>
 /// <param name="NeedsSiteAccount">Whether its tools act on a person's site account (see <see cref="MultiplexAuthBuilder.RequireAuthFor"/>).</param>
 /// <param name="WebsiteUrl">The website the service wraps, which it names in its <c>serverInfo</c> (#135).</param>
+/// <param name="Stage">Whether it is proven, or in Beta and warns everyone who connects it (#172).</param>
+/// <param name="Warning">A Beta service's own warning, said after <see cref="BetaNotice"/>; null for none.</param>
 public sealed record AuthenticatedEndpoint(
-    string Slug, string DisplayName, string Resource, string ResourceMetadataUrl, bool NeedsSiteAccount = true, string? WebsiteUrl = null);
+    string Slug, string DisplayName, string Resource, string ResourceMetadataUrl, bool NeedsSiteAccount = true, string? WebsiteUrl = null,
+    ServiceStage Stage = ServiceStage.Production, string? Warning = null)
+{
+    /// <summary>What every Beta service says first.</summary>
+    public const string BetaNotice = "This service is in Beta and may have problems.";
+
+    /// <summary>Its name as an assistant shows it: a Beta service's name ends in "(Beta)".</summary>
+    public string Title => Stage == ServiceStage.Beta ? $"{DisplayName} (Beta)" : DisplayName;
+
+    /// <summary>What to tell everyone who meets a Beta service, before they connect it; null for a Production one.</summary>
+    public string? StageNotice => Stage switch
+    {
+        ServiceStage.Beta => Warning is null ? BetaNotice : $"{BetaNotice} {Warning}",
+        _ => null,
+    };
+}
 
 /// <summary>The registry of authenticated slugs (see <see cref="MultiplexAuthBuilder.RequireAuthFor"/>).</summary>
 public sealed class AuthenticatedEndpoints
@@ -27,7 +44,9 @@ public sealed class AuthenticatedEndpoints
                 $"{issuer.Issuer}/{e.Slug}/mcp",
                 $"{issuer.Issuer}/.well-known/oauth-protected-resource/{e.Slug}/mcp",
                 e.NeedsSiteAccount,
-                e.WebsiteUrl))
+                e.WebsiteUrl,
+                e.Stage,
+                e.Warning))
             .ToList());
     }
 

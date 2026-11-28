@@ -28,7 +28,12 @@ public sealed partial class MultiplexAuthBuilder(IServiceCollection services)
     /// a call from this host may come without a token.</param>
     /// <param name="websiteUrl">The https address of the website the service wraps. The service names it, and
     /// shows the icon at <c>wwwroot/icons/{slug}.png</c>, in its <c>serverInfo</c> (#135).</param>
-    public MultiplexAuthBuilder RequireAuthFor(string slug, string? displayName = null, bool needsSiteAccount = true, string? websiteUrl = null)
+    /// <param name="stage"><see cref="ServiceStage.Beta"/> for a service that is not yet proven, which warns everyone
+    /// who connects it (#172); Production (the default) for one that is.</param>
+    /// <param name="warning">A Beta service's own warning, one line said after "This service is in Beta and may have
+    /// problems.", e.g. that the site may lock the account. Only a Beta service has one.</param>
+    public MultiplexAuthBuilder RequireAuthFor(string slug, string? displayName = null, bool needsSiteAccount = true, string? websiteUrl = null,
+        ServiceStage stage = ServiceStage.Production, string? warning = null)
     {
         if (!SlugPattern().IsMatch(slug))
         {
@@ -44,7 +49,17 @@ public sealed partial class MultiplexAuthBuilder(IServiceCollection services)
         {
             throw new ArgumentException("A website is an absolute https URL, e.g. 'https://www.tripit.com/'.", nameof(websiteUrl));
         }
-        Services.Configure<AuthenticatedEndpointOptions>(o => o.Endpoints.Add((slug, displayName ?? slug, needsSiteAccount, websiteUrl)));
+        if (warning is not null && stage != ServiceStage.Beta)
+        {
+            throw new ArgumentException("Only a Beta service has a warning; a Production one says nothing of the kind.", nameof(warning));
+        }
+        // Shown on pages and printed in a terminal, so one line of text.
+        if (warning is not null && (string.IsNullOrWhiteSpace(warning) || warning.Any(char.IsControl)))
+        {
+            throw new ArgumentException("A warning is one line of text.", nameof(warning));
+        }
+        var registration = new AuthenticatedEndpointOptions.Registration(slug, displayName ?? slug, needsSiteAccount, websiteUrl, stage, warning?.Trim());
+        Services.Configure<AuthenticatedEndpointOptions>(o => o.Endpoints.Add(registration));
         return this;
     }
 

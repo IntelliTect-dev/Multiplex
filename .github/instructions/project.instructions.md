@@ -99,6 +99,12 @@ Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
   `RequireAuthFor("<slug>", "<Display name>", websiteUrl: "https://<site>/")`;
   startup fails for an endpoint that is not registered. Add one row for it to
   the catalog in `spec/product.md`.
+- **A service that is not yet proven is Beta** (#172): register it with
+  `stage: ServiceStage.Beta` and a one-line `warning` (for example, that the
+  site may lock the account). It is not limited to certain people; everyone who
+  connects it is warned first, on the connect page and the home page, in its
+  `initialize` instructions and title, and in its resource metadata. Production
+  is the default and shows no warning.
 - **Every service carries its website's icon** (#135). Find it as Phase 1 of
   the `web-api-discovery` skill says: what the site itself declares
   (`<link rel="icon">`, `apple-touch-icon`, the web app manifest), the largest

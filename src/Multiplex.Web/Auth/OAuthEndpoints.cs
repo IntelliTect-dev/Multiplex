@@ -83,6 +83,11 @@ public static class OAuthEndpoints
         scopes_supported = new[] { endpoint.Slug },
         bearer_methods_supported = new[] { "header" },
         resource_name = endpoint.DisplayName,
+        // Multiplex's own (RFC 9728 allows more): whether the service is in Beta, and what it warns (#172), which
+        // Add-MultiplexConnector prints. resource_name stays the plain name, so a connector named with it stays
+        // right once the service leaves Beta.
+        multiplex_stage = endpoint.Stage == ServiceStage.Beta ? "beta" : "production",
+        multiplex_warning = endpoint.StageNotice,
     }, Json);
 
     private static async Task<IResult> Register(HttpContext context, OAuthClients clients)

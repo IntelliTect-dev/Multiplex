@@ -42,7 +42,11 @@ public sealed class AuthLimits
 /// <see cref="MultiplexAuthBuilder.RequireAuthFor"/>.</summary>
 public sealed class AuthenticatedEndpointOptions
 {
-    internal List<(string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl)> Endpoints { get; } = [];
+    internal List<Registration> Endpoints { get; } = [];
+
+    /// <summary>One <see cref="MultiplexAuthBuilder.RequireAuthFor"/> call, as given.</summary>
+    internal sealed record Registration(
+        string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl, ServiceStage Stage, string? Warning);
 }
 
 /// <summary>Fixed protocol lifetimes (not configurable: clients depend on them being short).</summary>

@@ -30,11 +30,13 @@ public static class ConnectHtml
     /// which is to sign in to the site. No account the server already holds a session for is shown or
     /// offered; every connection signs in as its own account.
     /// </summary>
-    public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token) =>
+    public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
+        string? stageNotice = null) =>
         Page(nonce, $"Connect to {site.DisplayName}", $"""
             <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
             <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
             {ReturnsTo(pending)}
+            {StageWarning(stageNotice)}
             <form method="post" action="/connect/{E(site.Slug)}/start?p={Uri.EscapeDataString(pending.Id)}" data-busy="Opening {E(site.DisplayName)}…">
               {token.Html}
               <button type="submit">Sign in to {E(site.DisplayName)}</button>
@@ -45,17 +47,21 @@ public static class ConnectHtml
             """, BusyScript);
 
     /// <summary>For a service that uses no site account: allowing the app is all there is to connecting it.</summary>
-    public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token) =>
+    public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token, string? stageNotice = null) =>
         Page(nonce, $"Connect to {pending.ServiceName}", $"""
             <h1>Connect {E(pending.ClientName)} to {E(pending.ServiceName)}</h1>
             <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>.</p>
             {ReturnsTo(pending)}
+            {StageWarning(stageNotice)}
             <form method="post" action="/connect/{E(pending.Site)}/allow?p={Uri.EscapeDataString(pending.Id)}">
               {token.Html}
               <button type="submit">Allow</button>
             </form>
             {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
             """);
+
+    /// <summary>A Beta service's warning (#172), shown above the button that goes on; nothing for a Production one.</summary>
+    private static string StageWarning(string? notice) => notice is null ? "" : $"""<p class="warning beta">{E(notice)}</p>""";
 
     private static string ReturnsTo(PendingAuthorization pending) => pending.ReturnsTo is { } back
         ? $"<p>Afterwards you go back to <strong>{E(back)}</strong>. Continue only if that is the app you are connecting.</p>"
@@ -209,6 +215,7 @@ public static class ConnectHtml
         .cancel{text-align:center}
         .error{color:var(--danger);font-weight:600}
         .warning{border-left:3px solid var(--danger);padding:2px 0 2px 10px;font-size:14px}
+        .warning.beta{font-size:15px;font-weight:600;margin:1rem 0}
         .bar .warning{margin:6px 2px 0;line-height:1.35}
         body.live main{max-width:none;padding:0}
         .bar{position:sticky;top:0;z-index:2;background:var(--bg);padding:max(8px,env(safe-area-inset-top)) 10px 6px;border-bottom:1px solid var(--border)}

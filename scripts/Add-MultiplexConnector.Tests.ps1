@@ -122,6 +122,19 @@ Describe 'finding the services that can go on an account' {
         $service.Address | Should -Be "$Base/tripit/mcp"
     }
 
+    It 'keeps a Beta service''s warning, without control or formatting characters, since it is printed' {
+        Use-FakeMultiplex -Slugs tripit -Resources @{ tripit = @{ resource = "$Base/tripit/mcp"; resource_name = 'TripIt'
+            multiplex_stage = 'beta'; multiplex_warning = "This service is in Beta.`e[31m It may$([char]0x202E) lock your account." } }
+        $warning = (Get-MultiplexAccountService -BaseUrl $Base).Warning
+        $warning | Should -Not -Match '[\p{Cc}\p{Cf}]'
+        $warning | Should -BeLike 'This service is in Beta.*It may lock your account.'
+    }
+
+    It 'gives a Production service no warning' {
+        Use-FakeMultiplex -Slugs tripit -Resources @{ tripit = @{ resource = "$Base/tripit/mcp"; resource_name = 'TripIt'; multiplex_stage = 'production' } }
+        (Get-MultiplexAccountService -BaseUrl $Base).Warning | Should -BeNullOrEmpty
+    }
+
     It 'drops control characters from a service''s name, which is printed and shown as a hint' {
         Use-FakeMultiplex -Slugs tripit -Resources @{ tripit = @{ resource = "$Base/tripit/mcp"; resource_name = "Trip`e[31mIt`r`n" } }
         $name = (Get-MultiplexAccountService -BaseUrl $Base).Name
@@ -195,6 +208,14 @@ Describe 'adding the services to your accounts' {
 
         Add-MultiplexConnector -BaseUrl $Base -Service 'TripIt' -Agent Claude 6>$null
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt&*' }
+    }
+
+    It 'warns about a Beta service before anything is opened, and says nothing for a Production one' {
+        Use-FakeMultiplex -Resources @{ tripit = @{ resource = "$Base/tripit/mcp"; resource_name = 'TripIt'
+            multiplex_stage = 'beta'; multiplex_warning = 'This service is in Beta and may have problems.' } }
+        $warnings = Add-MultiplexConnector -BaseUrl $Base 6>$null 3>&1
+        @($warnings).Count | Should -Be 1
+        "$($warnings[0])" | Should -BeExactly 'TripIt: This service is in Beta and may have problems.'
     }
 
     It 'adds a service named twice, in any case, once' {

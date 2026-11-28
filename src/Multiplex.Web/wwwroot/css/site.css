@@ -40,3 +40,18 @@ body {
 .muted {
   color: #666;
 }
+
+.badge {
+  border: 1px solid #b45309;
+  border-radius: 0.3rem;
+  color: #b45309;
+  font-size: 0.8em;
+  font-weight: 600;
+  padding: 0 0.35rem;
+}
+
+.services .warning {
+  border-left: 3px solid #b91c1c;
+  margin: 0.4rem 0 0;
+  padding: 0.1rem 0 0.1rem 0.6rem;
+}

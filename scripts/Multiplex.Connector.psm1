@@ -93,6 +93,7 @@ function Get-MultiplexAccountService {
         $metadata = "$BaseUrl/.well-known/oauth-protected-resource/$slug/mcp"
         $resource = $null
         $name = ''
+        $warning = ''
         $wait = & $nextTimeout
         if ($wait) {
             try { $resource = Invoke-RestMethod -Uri $metadata -TimeoutSec $wait -WebSession $session -ErrorAction Stop }
@@ -106,8 +107,10 @@ function Get-MultiplexAccountService {
             # Printed and shown as a hint, so no control or formatting characters (escape
             # sequences, line breaks, right-to-left overrides that could disguise it).
             $name = ("$(Get-JsonProperty $resource 'resource_name')" -replace '[\p{Cc}\p{Cf}]', '').Trim()
+            # A Beta service's warning (#172), printed the same way.
+            $warning = ("$(Get-JsonProperty $resource 'multiplex_warning')" -replace '[\p{Cc}\p{Cf}]', '').Trim()
         }
-        [pscustomobject]@{ Slug = "$slug"; Name = $name ? $name : "$slug"; Address = $address; Named = [bool]$resource }
+        [pscustomobject]@{ Slug = "$slug"; Name = $name ? $name : "$slug"; Address = $address; Named = [bool]$resource; Warning = $warning }
     }
 }
 
@@ -256,6 +259,8 @@ function Add-MultiplexConnector {
 
     Write-Host "Adding from the Multiplex at ${BaseUrl}:"
     foreach ($s in $chosen) { Write-Host "  $($s.Name)  $($s.Address)" }
+    # A Beta service may have problems, and its site may lock the account (#172): say so before anything opens.
+    foreach ($s in $chosen) { if ($s.Warning) { Write-Warning "$($s.Name): $($s.Warning)" } }
     Write-Host ''
     Write-Host 'Claude and ChatGPT call these addresses from their own servers on the internet, not from your phone or this PC.'
     Write-Host 'So this Multiplex must be reachable from the internet, through Tailscale Funnel or an open incoming port;'
