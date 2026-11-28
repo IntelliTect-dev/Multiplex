@@ -2394,26 +2394,37 @@ session directory.** With the default `-OutputPath` the catalogue pass writes
 its references and catalogue into `.har-captures/<host>/<stamp>/` itself,
 beside the raw. The safety gate used to report the raw's live cookies and the
 substitution tables, the catalogue gate called `raw.har` and `scrubbed.har`
-uncatalogued references, and a correct catalogue could never pass (#150). When `--dir` holds the recorder's
-`session.json`, the recorder's working files **at its top level** -- `raw.har`,
-`scrubbed.har`, a quarantined `scrubbed.rejected[.<n>].har`, and the two
-substitution tables -- are left unscanned, on two conditions, both recognised
-positively rather than as "whatever the catalogue does not name":
+uncatalogued references, and a correct catalogue could never pass (#150).
+
+When `--dir` holds the recorder's `session.json` (any readable JSON object),
+the recorder's working files **at its top level** -- `raw.har`, `scrubbed.har`,
+a quarantined `scrubbed.rejected[.<n>].har`, and the two substitution tables --
+are left unscanned, on two conditions, both recognised positively rather than
+as "whatever the catalogue does not name":
 
 - **they are the recorder's files**: exact names (and the quarantine's own
-  numbering), regular files, top level only. The same names under
-  `<provider>/` are somebody's copy inside the shipped tree, and are gated;
+  numbering), regular files, top level only. A symlink or directory under one
+  of those names is not the recorder's, and the same names under `<provider>/`
+  are somebody's copy inside the shipped tree; all of them are gated;
 - **they cannot ship**: git reports each one as ignored, asked through the same
   probe that decides where a substitution table may be written. `check-ignore`
   consults the index, so a raw that `git add -f` put there is **not** ignored
-  and is gated; so is one in an unprotected or out-of-tree session directory.
+  and is gated. So is every working file in an unprotected session directory,
+  one outside any work tree, and one git will not answer for (git missing, or
+  the directory reached through a symlink).
 
-Each gate prints a `NOTE` naming every file it left out and why, and another for
-every working file it gated because git would not vouch for it. A directory
-without `session.json` -- `docs/har-reference/<host>/`, CI's case -- is gated in
-full, exactly as before. One implementation serves both gates
-(`scripts/har/session-working-files.js`), so they cannot disagree about which
-files those are.
+`scrubbed.har` in particular is not the reference gate's to judge: it is the
+leak gate's artifact. `verify-scrub.js` checked it when it was scrubbed -- a
+scrub it refuses is quarantined, never left under that name -- and the
+catalogue command asks that gate again before any catalogue pass. The reference
+rules (truncation, body grammar) are written for an extracted reference.
+
+Each gate prints a `NOTE` naming every file it left out and why, another for
+every working file it gated and why, and one for a `session.json` it could not
+read as a manifest. A directory without `session.json` --
+`docs/har-reference/<host>/`, CI's case -- is gated in full, exactly as before.
+One implementation serves both gates (`scripts/har/session-working-files.js`),
+so they cannot disagree about which files those are.
 
 #### 4b. `api.json` -- the generated description of the SERVER
 

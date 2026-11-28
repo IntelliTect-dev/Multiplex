@@ -36,6 +36,10 @@
  *   somewhere this module has not looked. The same names one level down, under
  *   `<provider>/`, are somebody's copy inside the tree the catalogue ships.
  *
+ *   A `session.json` that is not a readable JSON object recognises nothing,
+ *   and the gate's NOTE says why -- a directory that looked like a session and
+ *   was not treated as one must not read like a directory that never was.
+ *
  *   CANNOT SHIP. git reports the file as ignored, asked through
  *   subs-destination.js's probe -- the one that already decides whether a
  *   substitution table may be written somewhere, with its defences against an
@@ -43,6 +47,11 @@
  *   a raw that `git add -f` put there is NOT ignored and is gated. So is one no
  *   ignore rule covers, one outside any work tree, and one git would not answer
  *   for: on a gate path the failure direction is a REPORT, never a pass.
+ *
+ * `scrubbed.har` is the leak gate's artifact, not a reference: verify-scrub.js
+ * checks it at scrub time (a refused scrub is quarantined, never left under
+ * that name) and the catalogue command asks that gate again before any
+ * catalogue pass. The reference rules are written for an extracted reference.
  *
  * What is skipped is always said, by name, with the reason -- in the gate's own
  * output, on every run. A gate that silently scanned less would read exactly
@@ -83,20 +92,56 @@ function isWorkingFileName(name) {
     return WORKING_NAMES.has(name) || REJECTED_SCRUB.test(name);
 }
 
+/**
+ * Does `dir` hold a manifest this recorder wrote, readable as one?
+ *
+ * @returns {{ session: boolean, problem: string|null }} `problem` says why a
+ *   `session.json` that IS there was not accepted; null when there is none.
+ *
+ * The store walk only asks that the manifest EXISTS, which is right for
+ * listing captures. Here it widens what a safety gate leaves unscanned, so a
+ * manifest that cannot be read as one recognises nothing -- and says so, since
+ * "this looked like a session and was not treated as one" is the first thing a
+ * reader of the failure needs.
+ *
+ * ANY JSON OBJECT IS ACCEPTED, `{}` included, on purpose. The manifest only
+ * scopes where the skip may apply; what makes skipping a file SAFE is the
+ * second condition, that git reports it as ignored. Requiring particular keys
+ * would add no safety and would turn away sessions written by an older
+ * recorder, and the store walk asks no more of the manifest than this does.
+ */
+function readSessionManifest(dir) {
+    const entry = captureStore.describeCaptureDir(dir);
+    if (!entry || !entry.recorderOutput) return { session: false, problem: null };
+    const file = path.join(dir, captureStore.SESSION_FILE);
+    let text;
+    try {
+        if (!fs.lstatSync(file).isFile()) return { session: false, problem: 'it is not a regular file' };
+        text = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+        return { session: false, problem: `it cannot be read (${e.code || 'error'})` };
+    }
+    let manifest;
+    try {
+        manifest = JSON.parse(text);
+    } catch (_) {
+        return { session: false, problem: 'it is not valid JSON' };
+    }
+    if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+        return { session: false, problem: 'it is not a JSON object' };
+    }
+    return { session: true, problem: null };
+}
+
 /** Does `dir` hold a manifest this recorder wrote, readable as one? */
 function isSessionDirectory(dir) {
-    const entry = captureStore.describeCaptureDir(dir);
-    if (!entry || !entry.recorderOutput) return false;
-    // The store walk only asks that the manifest EXISTS, which is right for
-    // listing captures. Here it widens what a safety gate leaves unscanned, so
-    // a manifest that cannot be read as one recognises nothing.
-    try {
-        const manifest = JSON.parse(fs.readFileSync(path.join(dir, captureStore.SESSION_FILE), 'utf8'));
-        return manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest);
-    } catch (_) {
-        return false;
-    }
+    return readSessionManifest(path.resolve(dir)).session;
 }
+
+// A working-file NAME that is not a regular file -- a symlink, a directory.
+// Not one of git's answers: the recorder never writes one, and an ignore rule
+// matches the link while the bytes it serves live wherever it points.
+const NOT_A_REGULAR_FILE = 'not-a-regular-file';
 
 /**
  * Classify the working files at the top of `dir`.
@@ -104,22 +149,28 @@ function isSessionDirectory(dir) {
  * @param {string} dir the directory a gate was given
  * @param {{ only?: (name: string) => boolean }} [opts] narrows which working
  *   names are asked about, to the ones the calling gate would judge
- * @returns {{ session: boolean, skipped: string[], gated: { name: string, status: string }[] }}
+ * @returns {{ session: boolean, manifestProblem: string|null, skipped: string[],
+ *             gated: { name: string, status: string }[] }}
+ *   `manifestProblem` -- why a `session.json` that is there was not accepted;
  *   `skipped` -- names (top level, so bare) the gate must not judge;
- *   `gated`   -- working files git could not vouch for, judged as before.
+ *   `gated`   -- working-file names the skip could not vouch for, judged as before.
  */
 function classifySessionDir(dir, opts = {}) {
     const root = path.resolve(dir);
-    const result = { session: false, skipped: [], gated: [] };
-    if (!isSessionDirectory(root)) return result;
-    result.session = true;
+    const manifest = readSessionManifest(root);
+    const result = { session: manifest.session, manifestProblem: manifest.problem, skipped: [], gated: [] };
+    if (!manifest.session) return result;
 
     const only = typeof opts.only === 'function' ? opts.only : () => true;
-    const names = fs.readdirSync(root, { withFileTypes: true })
-        .filter((d) => d.isFile() && isWorkingFileName(d.name) && only(d.name))
-        .map((d) => d.name)
-        .sort();
-    for (const name of names) {
+    const candidates = fs.readdirSync(root, { withFileTypes: true })
+        .filter((d) => isWorkingFileName(d.name) && only(d.name))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const dirent of candidates) {
+        const name = dirent.name;
+        if (!dirent.isFile()) {
+            result.gated.push({ name, status: NOT_A_REGULAR_FILE });
+            continue;
+        }
         const status = subsDestination.classifyDestination(path.join(root, name));
         if (status === subsDestination.IGNORED) result.skipped.push(name);
         else result.gated.push({ name, status });
@@ -127,34 +178,52 @@ function classifySessionDir(dir, opts = {}) {
     return result;
 }
 
-const NOT_VOUCHED = {
+// Why a working-file name was gated rather than skipped, by status.
+const WHY_GATED = {
     [subsDestination.NOT_IGNORED]:
-        'does not report it as ignored (it is tracked, or no ignore rule covers it)',
+        'git does not report it as ignored (it is tracked, or no ignore rule covers it), so it ' +
+        'could be committed',
     [subsDestination.OUTSIDE_WORK_TREE]:
-        'cannot vouch for it: it is not inside a work tree, so nothing keeps it out of a ' +
+        'git cannot vouch for it: it is not inside a work tree, so nothing keeps it out of a ' +
         'repository created around it',
-    [subsDestination.UNVERIFIABLE]: 'did not answer whether it is ignored',
+    [subsDestination.UNVERIFIABLE]: 'git did not answer whether it is ignored',
+    [NOT_A_REGULAR_FILE]:
+        'it is not a regular file (a symbolic link, or a directory) and so not the recorder\'s own',
 };
 
 /**
  * What a gate prints about the classification, one line per fact. Empty for a
- * directory that is not a session directory, which keeps today's output.
+ * directory with no `session.json`, which keeps today's output exactly.
  */
 function noteLines(dir, working) {
-    if (!working || !working.session) return [];
+    if (!working) return [];
+    if (!working.session) {
+        return working.manifestProblem
+            ? [`NOTE -- ${dir} holds ${captureStore.SESSION_FILE}, but ${working.manifestProblem}, ` +
+                'so it is not treated as a capture session directory and every file under it is gated.']
+            : [];
+    }
     const lines = [];
     if (working.skipped.length) {
         lines.push(
             `NOTE -- ${dir} is a capture session directory (it holds ${captureStore.SESSION_FILE}). ` +
             `Not scanned, at its top level only: ${working.skipped.join(', ')} -- the capture's own ` +
             'working files, which git reports as ignored, so they are never committed. ' +
+            // Why the scrub in particular is not this gate's to judge (#150
+            // review): it is the leak gate's artifact, and the reference rules
+            // (truncation, body grammar) are for an extracted reference.
+            (working.skipped.includes(captureStore.SCRUBBED_HAR)
+                ? `${captureStore.SCRUBBED_HAR} is the leak gate's artifact, not a reference: ` +
+                  'verify-scrub.js checked it when it was scrubbed, and the catalogue command asks ' +
+                  'that gate again before any catalogue pass. '
+                : '') +
             'Everything else under it is gated.');
     }
     for (const { name, status } of working.gated) {
         lines.push(
-            `NOTE -- ${name} is this capture session's own working file, but git ` +
-            `${NOT_VOUCHED[status] || NOT_VOUCHED[subsDestination.UNVERIFIABLE]}, so it could be ` +
-            'committed and is gated like any other file here.');
+            `NOTE -- ${name} is named like this capture session's own working file, but ` +
+            `${WHY_GATED[status] || WHY_GATED[subsDestination.UNVERIFIABLE]}. It is gated like ` +
+            'any other file here.');
     }
     return lines;
 }
