@@ -2526,14 +2526,27 @@ function isMainFrameDocument(request) {
  * working last. Never the first tab merely because it is first: an agent
  * that browses in a tab of its own leaves the recorder's first tab behind,
  * and showing that one shows the person the wrong page (and brings it in
- * front of the one they need). Null when no tab is open.
+ * front of the one they need). Never a tab that is not this capture's (in a
+ * browser it shares): null then, and there is no phone link.
  */
 function handOverPage(pages, info, scope) {
     if (info && info.page && !info.page.isClosed()) return info.page;
-    const open = pages.filter((p) => !p.isClosed());
-    const ours = scope ? open.filter((p) => scope.owns(p)) : open;
-    const from = ours.length ? ours : open;
-    return from.length ? from[from.length - 1] : null;
+    const ours = pages.filter((p) => !p.isClosed() && (!scope || scope.owns(p)));
+    return ours.length ? ours[ours.length - 1] : null;
+}
+
+/**
+ * The phone view of a hand-over, on `page`. ATTACHING IS BOUNDED (review of
+ * #168): a tab another debugging client holds, or a stuck one, may never
+ * answer, and the hand-over goes on without the phone -- saying why --
+ * rather than sit paused with no link and no reason. A session the browser
+ * hands over late is let go. `deadlineMs` is for tests.
+ */
+async function openPhoneView(context, page, viewOpts, deadlineMs = mirror.START_DEADLINE_MS) {
+    const cdp = await mirror.withDeadline(context.newCDPSession(page), deadlineMs, mirror.NO_ANSWER, (late) => {
+        if (late && typeof late.detach === 'function') void Promise.resolve(late.detach()).catch(() => {});
+    });
+    return mirror.startMirror(Object.assign({}, viewOpts, { cdp }));
 }
 
 /**
@@ -5896,16 +5909,15 @@ async function start(args) {
         // link -- and the PC hand-over is exactly what it was.
         let noLink = null;
         const tailnet = (info && info.tailnet) || mirror.findTailnetAddress({ env: process.env });
+        const page = tailnet.address ? handOverPage(context.pages(), info, scope) : null;
         if (!tailnet.address) {
             noLink = `No phone link: ${tailnet.reason}.`;
+        } else if (!page) {
+            noLink = 'No phone link: no tab of this capture is open.';
         } else {
             try {
-                const page = handOverPage(context.pages(), info, scope);
-                if (!page) throw new Error('no tab is open');
-                const cdp = await context.newCDPSession(page);
-                h.phone = await mirror.startMirror({
+                h.phone = await openPhoneView(context, page, {
                     host: tailnet.address,
-                    cdp,
                     status: mirror.handOverStatus(record),
                     onDone: () => handBack('phone'),
                     onEnd: () => { if (handOver === h) settle('ended-on-phone'); },
@@ -7126,6 +7138,7 @@ module.exports = {
     detachedLines,
     createCaptureScope,
     handOverPage,
+    openPhoneView,
     postProcessLines,
     buildEntry,
     assembleFromLog,

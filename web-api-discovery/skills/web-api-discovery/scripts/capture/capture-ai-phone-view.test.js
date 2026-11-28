@@ -22,7 +22,14 @@
 //       is -- is still shown from the agent's tab, the newest of the capture's
 //       tabs, never the recorder's first tab merely because it is first
 //   U1  which tab: the response's own; else the newest open tab of this
-//       capture; else the newest open tab -- never a closed one
+//       capture -- never a closed one, and never a tab that is not the
+//       capture's (it would be shown, and brought in front): none, then
+//   U2  A TAB THAT DOES NOT ANSWER (review of #168): attaching to it is
+//       bounded -- the phone view fails with a plain reason, and a session
+//       the browser hands over late is let go
+//   P3  and the hand-over goes on without the phone: the recorder says why
+//       there is no phone link, and with nobody at the terminal the
+//       recording ends as handed over -- it does not sit paused for ever
 
 'use strict';
 
@@ -164,8 +171,9 @@ test('U1: the tab a hand-over shows -- the response\'s own; else the newest of t
         'no tab named (a service worker\'s fetch): the newest of the capture\'s, not the first');
     assert.strictEqual(pick([first, agents, other], {}, scope), 'agent', 'never a tab that is not the capture\'s');
     assert.strictEqual(pick([first, tab('agent', true)], null, scope), 'recorder');
-    assert.strictEqual(pick([other], {}, scope), 'somebody else', 'no tab of the capture\'s: the newest open one');
-    assert.strictEqual(pick([first, agents], {}, null), 'agent', 'a browser this run owns outright');
+    assert.strictEqual(capture.handOverPage([other], {}, scope), null,
+        'no tab of the capture\'s: none -- never somebody else\'s tab on the phone');
+    assert.strictEqual(pick([first, agents], {}, null), 'agent', 'a browser this run owns outright: all its tabs');
     assert.strictEqual(capture.handOverPage([tab('x', true)], {}, null), null, 'nothing open: nothing');
 });
 
@@ -195,6 +203,66 @@ test('P2: a block heard of with no tab attached (the site\'s service worker fetc
         assert.strictEqual(r.finalSession.handOver.signature, 'Cloudflare challenge (cf-mitigated)');
         assert.ok(isWhite(r.colour),
             `the phone's picture is the challenge in the agent's tab, not the recorder's blue first tab: rgb ${r.colour}`);
+    });
+
+test('U2: attaching the phone view to a tab that does not answer is bounded; a late session is let go', async () => {
+    let detached = 0;
+    let answer = null;
+    const page = { isClosed: () => false };
+    const context = { newCDPSession: () => new Promise((r) => { answer = r; }) };
+    let timer;
+    const outcome = await Promise.race([
+        capture.openPhoneView(context, page, { host: '127.0.0.1' }, 200).then((v) => ({ value: v }), (e) => ({ error: e })),
+        new Promise((r) => { timer = setTimeout(() => r('still waiting'), 3000); })
+    ]);
+    clearTimeout(timer);
+    assert.notStrictEqual(outcome, 'still waiting', 'it does not wait on the tab for ever');
+    assert.ok(outcome.error, 'it fails');
+    assert.strictEqual(outcome.error.message, 'the browser did not answer for the tab', 'with a plain reason');
+    // The browser answers after all: that session is let go, not leaked.
+    answer({ detach: async () => { detached++; } });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(detached, 1, 'a session handed over late is detached');
+});
+
+test('P3: a tab that does not answer the phone view -- the hand-over goes on, says why, and ends when nobody takes over',
+    async () => {
+        const repo = makeRepo('P3');
+        if (blockedOrSkipped('P3', integrationBlocker(repo))) return;
+        const { server, uri } = await fixtureServer();
+        const pruned = pathWithoutAgent();
+        const childEnv = driverEnv({ PATH: pruned, HAR_STUB_AGENT_MODE: 'second-tab-block',
+            HAR_CAPTURE_TAILSCALE: 'tailscale', HAR_STUB_TAILSCALE_JSON: LOOPBACK_TAILSCALE });
+        let recorder = null;
+        let browserPid = null;
+        let agentPid = null;
+        try {
+            recorder = startStubDrivenCapture(repo, uri + 'start', childEnv,
+                { preloads: [path.join(__dirname, 'capture-hung-tab.test-support.js')] });
+            let recorderErr = '';
+            recorder.stderr.on('data', (d) => { recorderErr += d; });
+            recorder.stdout.on('data', () => {});
+            const { sessionDir, session } = await waitForRecordingSession(repo, recorder, () => recorderErr);
+            browserPid = session.browserPid;
+            const said = await waitFor(() => /capture-har: Handed over to you/.test(recorderErr), 120000);
+            assert.ok(said, `the hand-over was never announced -- it sat waiting on the tab:\n${recorderErr}`);
+            assert.match(recorderErr,
+                /No phone link: the phone view could not start \(the browser did not answer for the tab\)\./);
+            assert.doesNotMatch(recorderErr, /Open on your phone|\/m\//, 'no link was given');
+            const ended = await waitFor(() => recorder.exitCode !== null, 120000);
+            assert.ok(ended, `with nobody to take over, the recording must end -- it waited:\n${recorderErr}`);
+            const finalSession = readJson(path.join(sessionDir, 'session.json'));
+            agentPid = finalSession.agentPid;
+            assert.strictEqual(finalSession.endedBy, 'handed-over', `the hand-over is the ending:\n${recorderErr}`);
+            const [h] = finalSession.pauses || [];
+            assert.ok(h && h.kind === 'hand-over' && h.phone === false, JSON.stringify(finalSession.pauses));
+            assert.match(fs.readFileSync(session.agentLogPath, 'utf8'), /capture-har -> agent: The capture has ended; stop\./);
+        } finally {
+            server.close();
+            if (agentPid && pidAlive(agentPid)) killTree(agentPid);
+            if (browserPid) killTree(browserPid);
+            if (recorder && recorder.exitCode === null) recorder.kill();
+        }
     });
 
 // ---------------------------------------------------------------------------

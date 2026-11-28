@@ -83,6 +83,15 @@
 //       a phone that connects later at once; a picture that comes after is
 //       shown, and a view whose picture came in time never says there is none;
 //       when Chrome reported the tab hidden, the line says that is why
+//   T17 A TAB THAT DOES NOT ANSWER (review of #168): unanswered, the start
+//       fails in bounded time with a plain reason, the session let go and
+//       nothing listening; bringing the tab in front is best effort; the
+//       no-picture wait runs from the moment the view listens
+//   T18 a tab that stops answering mid-hand-over: "I'm done, continue" does
+//       not wait behind stuck input, input after it still reaches the page,
+//       and the view still closes, all in bounded time
+//   T19 a read of the page's text boxes that never answers does not stop
+//       the next reads
 //   E5  the phone page in a real browser at a phone's size, with no picture:
 //       it says so in words, shows no empty picture, and "I'm done, continue"
 //       and "End the capture" are there -- and the first works
@@ -969,6 +978,127 @@ test('T16: no picture from the browser -- the recorder and the phone are told in
         assert.ok(!said.some((l) => /hidden/.test(l)), 'a tab never reported hidden is not said to be');
     } finally {
         await hidden.close();
+    }
+});
+
+/** A fake CDP session on which `methods` are never answered -- a tab that does not answer. */
+function hungCdp(methods, after = {}) {
+    const cdp = fakeCdp();
+    const answer = cdp.send;
+    cdp.send = (method, params) => {
+        if (methods.includes(method)) { cdp.calls.push({ method, params }); return new Promise(() => {}); }
+        if (after[method]) {
+            cdp.calls.push({ method, params });
+            return new Promise((r) => setTimeout(() => r({}), after[method]));
+        }
+        return answer(method, params);
+    };
+    return cdp;
+}
+
+/** `promise`'s outcome, or 'still waiting' after `ms` -- so a hang fails an assertion, not the run. */
+function within(promise, ms) {
+    let timer;
+    return Promise.race([
+        Promise.resolve(promise).then((v) => ({ value: v }), (e) => ({ error: e })),
+        new Promise((r) => { timer = setTimeout(() => r('still waiting'), ms); })
+    ]).finally(() => clearTimeout(timer));
+}
+
+/** A port nothing listens on now. */
+async function freePort() {
+    const s = http.createServer();
+    await new Promise((r) => s.listen(0, '127.0.0.1', r));
+    const port = s.address().port;
+    await new Promise((r) => s.close(r));
+    return port;
+}
+
+test('T17: a tab that does not answer cannot hang the start -- it fails in bounded time and leaves nothing running', async () => {
+    // Review of #168: a tab another debugging client holds (an extension's)
+    // may leave Page.startScreencast unanswered; the recorder waited on it,
+    // printed no link and no reason, and armed no unattended timeout.
+    const cdp = hungCdp(['Page.bringToFront', 'Page.startScreencast']);
+    const port = await freePort();
+    const failedSaid = [];
+    const started = await within(mirror.startMirror({ host: '127.0.0.1', port, cdp, deadlineMs: 200, firstFrameWaitMs: 100,
+        say: (line) => failedSaid.push(line) }), 3000);
+    assert.notStrictEqual(started, 'still waiting', 'the start is bounded: it gave up on the tab');
+    assert.ok(started.error, 'and it failed');
+    assert.strictEqual(started.error.message, 'the browser did not answer for the tab', 'with a plain reason');
+    assert.deepStrictEqual(failedSaid, [], 'a view that never started says nothing about its picture or its buttons');
+    assert.ok(cdp.detached, 'the CDP session is let go');
+    assert.strictEqual(cdp.listenerCount('Page.screencastFrame'), 0, 'no frame listener is left attached');
+    const after = await request(`http://127.0.0.1:${port}/`).then(() => null, (e) => e);
+    assert.ok(after && /ECONNREFUSED/.test(after.code || after.message), 'and nothing listens');
+
+    // Bringing the tab in front is best effort: unanswered, the view still starts.
+    const front = hungCdp(['Page.bringToFront']);
+    const frontStart = await within(mirror.startMirror({ host: '127.0.0.1', cdp: front, deadlineMs: 200 }), 3000);
+    assert.ok(frontStart.value, `an unanswered bringToFront does not stop the view: ${frontStart.error || frontStart}`);
+    const view = frontStart.value;
+    assert.ok(front.calls.some((c) => c.method === 'Page.startScreencast'), 'the screencast started anyway');
+    await view.close();
+
+    // THE NO-PICTURE WAIT RUNS FROM THE MOMENT THE VIEW LISTENS -- not from
+    // whenever the browser got round to starting the screencast.
+    const slow = hungCdp([], { 'Page.startScreencast': 500 });
+    const said = [];
+    const late = await mirror.startMirror({ host: '127.0.0.1', cdp: slow, firstFrameWaitMs: 150, deadlineMs: 2000,
+        say: (line) => said.push(line) });
+    try {
+        assert.ok(said.some((l) => /sent no picture of the page/.test(l)),
+            `by the time a slow screencast started, the no-picture wait was over: ${JSON.stringify(said)}`);
+    } finally {
+        await late.close();
+    }
+});
+
+test('T18: a tab that stops answering never makes the buttons dead -- "done" hands back, input moves on, the view closes', async () => {
+    // Review of #168: every relayed input waited in one queue on CDP calls
+    // nothing bounded, and "I'm done, continue" and close() waited behind it.
+    const cdp = hungCdp(['Input.dispatchMouseEvent']);
+    let done = 0;
+    const view = await mirror.startMirror({ host: '127.0.0.1', cdp, keyGapMs: 0, deadlineMs: 300, onDone: () => { done++; } });
+    const { cookie, stream } = await claim(view);
+    try {
+        cdp.frame(800, 600);
+        await stream.next('frame');
+        // A frustrated person taps a page that answers nothing, ten times.
+        for (let i = 0; i < 10; i++) assert.strictEqual((await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 })).status, 204);
+        const tapped = Date.now();
+        assert.strictEqual((await post(view, cookie, { t: 'done' })).status, 204);
+        while (!done && Date.now() - tapped < 5000) await settle();
+        assert.strictEqual(done, 1, '"I\'m done, continue" reached the recorder');
+        assert.ok(Date.now() - tapped < 1500, `"I'm done" did not wait behind the stuck taps: ${Date.now() - tapped} ms`);
+        // Input after the stuck taps still reaches the page.
+        await post(view, cookie, { t: 'key', k: 'Escape' });
+        const deadline = Date.now() + 8000;
+        while (!cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent') && Date.now() < deadline) await settle();
+        assert.ok(cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent'), 'the key after a stuck tap reached the page');
+        for (let i = 0; i < 10; i++) await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 });
+        assert.notStrictEqual(await within(view.close(), 1500), 'still waiting', 'close() does not wait behind the stuck taps');
+    } finally {
+        stream.close();
+        void view.close();
+    }
+});
+
+test('T19: a read of the page\'s text boxes that never answers does not stop the next ones', async () => {
+    let reads = 0;
+    const fields = () => {
+        reads++;
+        if (reads === 1) return new Promise(() => {});
+        return Promise.resolve({ vw: 400, vh: 300, fields: [{ x: 10, y: 10, w: 100, h: 20, kind: 'username', type: 'text' }] });
+    };
+    const view = await mirror.startMirror({ host: '127.0.0.1', cdp: fakeCdp(), fields, fieldPollMs: 50, deadlineMs: 200 });
+    const { stream } = await claim(view);
+    try {
+        const got = await stream.next('fields', 5000);
+        assert.strictEqual(got.f.length, 1, 'the box list arrived after a read that hung');
+    } finally {
+        stream.close();
+        await view.close();
     }
 });
 
