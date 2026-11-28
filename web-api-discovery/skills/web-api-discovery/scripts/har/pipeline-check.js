@@ -80,8 +80,9 @@ const RECORD_SCHEMA = 1;
 // What the checks ASK. Bumped whenever a check starts asking something new: a
 // capture that passed an older, weaker check and fails a stricter one has not
 // regressed, and comparing the two runs would say it had. 3: request URLs (#66).
-// 4: check 3 decodes base64 response bodies, and exempts a body the scrub's
-// floor replaced whole with its sentinel (#165).
+// 4: check 3 decodes base64 response bodies, and no longer counts a JSON
+// field, parameter or body the scrub replaced WHOLE -- with one of the run's
+// own fakes or the floor's sentinel -- as broken (#165).
 const CHECKS_VERSION = 4;
 // Bodies a check lists by location. Counts are always complete; the list is
 // capped so one badly broken capture cannot bury the rest of the report.
@@ -216,19 +217,55 @@ function walkLockstep(beforePath, afterPath, result, visit) {
 }
 
 /**
+ * The strings this capture's scrub wrote in place of values -- read back from
+ * the two tables it wrote into the work directory, plus the profile's literal
+ * sentinels -- so check 3 can tell a JSON field REPLACED WHOLE by a fake (the
+ * redaction) from one the scrub broke, exactly as the live guard does.
+ *
+ * VALUES ONLY. The legacy table's keys are the plaintext originals; nothing
+ * here reads one out, and nothing here is printed. A table that cannot be read
+ * leaves the set smaller, so check 3 errs toward reporting, never toward a pass.
+ */
+function runReplacements(work, literalSentinels) {
+    const out = new Set(literalSentinels || []);
+    try {
+        const legacy = JSON.parse(fs.readFileSync(path.join(work, 'subs.legacy.json'), 'utf8'));
+        for (const v of Object.values(legacy)) {
+            if (typeof v !== 'string') continue;
+            out.add(v);
+            if (/^Bearer\s+/i.test(v)) out.add(v.replace(/^Bearer\s+/i, ''));
+        }
+    } catch { /* see above */ }
+    try {
+        const pii = JSON.parse(fs.readFileSync(path.join(work, 'subs.pii.json'), 'utf8'));
+        for (const sub of pii.substitutions || []) if (sub && sub.replacement !== undefined) out.add(String(sub.replacement));
+    } catch { /* see above */ }
+    return out;
+}
+
+/** Check 3's numbers from a scrub that refused over them (exit 6). Counts and places only. */
+function scrubParity(stdout) {
+    const counts = /^sanitize-har: parse-parity: (\d+) of (\d+) piece\(s\) broken in (\d+) entr/m.exec(stdout || '');
+    const locations = [...String(stdout || '').matchAll(/^sanitize-har: parse-parity-at: entry (\d+) (.+)$/gm)]
+        .slice(0, MAX_LOCATIONS).map((m) => ({ entry: Number(m[1]), where: m[2] }));
+    if (!counts) return { broken: null, locations };
+    return { parsedBefore: Number(counts[2]), broken: Number(counts[1]), entries: Number(counts[3]), locations };
+}
+
+/**
  * Check 3: every JSON piece that parsed before the scrub still parses.
  *
  * The pieces, and what counts as a break, are `json-parity.js`'s -- the same
  * module the live scrub holds itself to (#165), so this check and the scrub's
  * own post-condition cannot disagree about what a JSON body is.
  */
-function comparePayloads(beforePath, afterPath) {
+function comparePayloads(beforePath, afterPath, options) {
     const result = { entriesBefore: 0, entriesAfter: 0, parsedBefore: 0, broken: 0, locations: [] };
     return walkLockstep(beforePath, afterPath, result, (b, a, index) => {
         const snap = jsonParity.snapshot(b);
         if (!snap) return;
         result.parsedBefore += snap.pieces.size;
-        for (const { where } of jsonParity.brokenPieces(snap, a)) {
+        for (const { where } of jsonParity.brokenPieces(snap, a, options)) {
             result.broken++;
             if (result.locations.length < MAX_LOCATIONS) result.locations.push({ entry: index, where });
         }
@@ -387,8 +424,10 @@ function checkCapture(capture, ctx) {
         : scrub.status === 0 || scrub.status === SCRUB_PARITY_EXIT ? 'pass' : 'not reached';
     if (scrub.status === SCRUB_PARITY_EXIT) {
         // Check 3, answered by the scrub: it would have broken a JSON body,
-        // so it wrote nothing for checks 1, 4 and 5 to read.
+        // so it wrote nothing for checks 1, 4 and 5 to read. Its own counts
+        // and places are on its stable stdout lines.
         result.checks.payloads = 'fail';
+        result.counts.payloads = scrubParity(scrub.stdout);
         return fail('the scrub refused: it would have broken a JSON body that parsed before it');
     }
     if (scrub.status !== 0) {
@@ -405,7 +444,8 @@ function checkCapture(capture, ctx) {
     result.counts.gate = gateCounts(scrubbed);
 
     try {
-        const payloads = comparePayloads(trimmed, scrubbed);
+        const fakes = runReplacements(work, ctx.literalSentinels);
+        const payloads = comparePayloads(trimmed, scrubbed, { isReplacement: (t) => fakes.has(t) });
         result.checks.payloads = payloads.broken === 0 && payloads.entriesBefore === payloads.entriesAfter
             ? 'pass' : 'fail';
         result.counts.payloads = payloads;
@@ -588,7 +628,7 @@ function main() {
         node: process.version,
         captures: [],
     };
-    const ctx = { runDir, heapMb, profilePath };
+    const ctx = { runDir, heapMb, profilePath, literalSentinels: profile.literals.map((l) => l.sentinel) };
     for (const capture of captures) {
         console.log(`pipeline-check: ${capture.label} ...`);
         const started = Date.now();

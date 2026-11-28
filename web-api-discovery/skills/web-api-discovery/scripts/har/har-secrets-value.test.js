@@ -69,6 +69,18 @@ const LIVE = 'AbCdEfGhIjKl012345';
         assert.strictEqual(secrets.isRedacted(value), false,
             `2.g: ${JSON.stringify(value)} is not a sentinel in a cookie's quoted form`);
     }
+    // ONLY the scrubber's own cookie fake is accepted quoted. A live value that
+    // arrives looking like some other sentinel, in quotes, is still a finding
+    // under a secret name -- the quoted form must not widen what reads as clean.
+    for (const value of ['"<AccountId>"', '"***"', '"REDACTED"', '"redacted-but-really-live-session"',
+        '"redacted-0123456789abcdef"', '"[redacted]"']) {
+        assert.strictEqual(secrets.isRedacted(value), false, `2.h: ${JSON.stringify(value)} read as a sentinel`);
+        assert.strictEqual(secrets.isUnredactedSecret('datr', value), true, `2.h: ${JSON.stringify(value)} under datr`);
+    }
+    // And what the scrubber actually writes for a quoted cookie is accepted --
+    // checked against its own fake, not against a copy of the pattern.
+    const { fakeFor } = require(path.join(__dirname, 'sanitize-har.js'));
+    assert.strictEqual(secrets.isRedacted(`"${fakeFor('cookie', 'Xy7Qp2LmN8vR4tKw9Zb3', 'salt')}"`), true, '2.i');
 
     // Values that merely CONTAIN a sentinel word are not redactions.
     for (const value of ['not-redacted-at-all-x9', 'myredacted-token-value']) {

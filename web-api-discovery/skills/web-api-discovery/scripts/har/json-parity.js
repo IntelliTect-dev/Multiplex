@@ -24,16 +24,17 @@
  * text as text and can rewrite it, and undecoded it is not even JSON-looking.
  *
  * WHAT IS NOT A BREAK. A body that did not parse before the scrub is not held
- * to parsing after it. And a body the scrub's floor replaced WHOLE with its
- * sentinel (`har-blunt.js`, pass 2) is a recorded, deliberate loss of fidelity
- * -- the alternative there was refusing the artifact, which is what the floor
- * exists to avoid -- so it is exempt here, by the floor's own predicate.
+ * to parsing after it. And a piece the scrub replaced WHOLE -- a JSON-valued
+ * form field, parameter or body that is now exactly one fake, or exactly the
+ * floor's sentinel (`har-blunt.js`) -- is the redaction itself, not damage:
+ * see `brokenPieces`.
  *
  * PLACES AND COUNTS, NEVER A VALUE. A piece's key is a side, a fixed place
- * name and an index; a field name appears only when it is a plain one
- * (`safeName`). A break is reported with the offset of the scrub's first
- * change in that piece -- a number -- and never with `JSON.parse`'s message,
- * which quotes the text around the error.
+ * name and an index, plus a field name when it is a plain one (`safeName`);
+ * what the live refusal PRINTS drops even that name (`placeOf`). A break is
+ * reported with the offset of the scrub's first change in that piece -- a
+ * number -- and never with `JSON.parse`'s message, which quotes the text
+ * around the error.
  */
 
 const path = require('path');
@@ -77,10 +78,13 @@ function formPairs(text) {
 /**
  * The JSON pieces of one body, added to `out` as `side:where` -> text. Keys a
  * piece already PARSED to decide its place are added to `parsed`, so a caller
- * does not parse a large body twice.
+ * does not parse a large body twice. `own`, when given, receives EVERY piece's
+ * own text at its key, JSON-looking or not: after the scrub, a piece that is
+ * no longer JSON may be exactly a fake, which is a redaction, not a break.
  */
-function collectPieces(side, text, params, out, parsed) {
+function collectPieces(side, text, params, out, parsed, own) {
     const add = (where, piece, known) => {
+        if (own) own.set(`${side}:${where}`, piece);
         if (!jsonCandidate(piece)) return;
         out.set(`${side}:${where}`, piece);
         if (known && parsed) parsed.add(`${side}:${where}`);
@@ -127,14 +131,14 @@ function responseText(content) {
     return Buffer.from(content.text, 'base64').toString('utf8');
 }
 
-function requestPieces(entry, out, parsed) {
+function requestPieces(entry, out, parsed, own) {
     const pd = entry && entry.request && entry.request.postData;
-    if (pd) collectPieces('request', pd.text, pd.params, out, parsed);
+    if (pd) collectPieces('request', pd.text, pd.params, out, parsed, own);
 }
 
-function responsePieces(entry, out, parsed) {
+function responsePieces(entry, out, parsed, own) {
     const text = responseText(entry && entry.response && entry.response.content);
-    if (text !== null) collectPieces('response', text, null, out, parsed);
+    if (text !== null) collectPieces('response', text, null, out, parsed, own);
 }
 
 // The strings the pieces of each side are cut from. When none of a side's
@@ -192,35 +196,70 @@ function firstDifference(a, b) {
     return i;
 }
 
+function percentDecodedOrSelf(t) {
+    if (!/%[0-9A-Fa-f]{2}/.test(t)) return t;
+    try { return decodeURIComponent(t); } catch { return t; }
+}
+
 /**
  * The pieces `snap` holds that no longer parse in `after`: `{ where, offset }`,
  * where `offset` is the scrub's first change in the piece, or null when the
  * piece is gone (the body no longer even looks like JSON).
+ *
+ * A piece REPLACED WHOLE is not a break: a JSON-valued form field, parameter or
+ * body that is now exactly one fake is the redaction itself, and refusing it
+ * would refuse a correct scrub (review of #165). Whole means the piece's OWN
+ * value -- or the HAR string it was cut from -- is now exactly a replacement:
+ * the floor's sentinel (`har-blunt.js` `isSentinel`, always), or one of the
+ * run's own fakes (`options.isReplacement`, which only the caller can answer,
+ * because only it knows what this run wrote). A piece with the fake INSIDE
+ * structure that no longer parses -- `{"k":redacted-<hex>}` -- is still a break.
+ *
+ * @param {object} [options]
+ * @param {(text: string) => boolean} [options.isReplacement]
  */
-function brokenPieces(snap, after) {
+function brokenPieces(snap, after, options) {
     if (!snap) return [];
     const reqSame = sameLeaves(snap.request, requestLeaves(after));
     const resSame = sameLeaves(snap.response, responseLeaves(after));
     if (reqSame && resSame) return [];
+    const isReplacement = options && typeof options.isReplacement === 'function' ? options.isReplacement : null;
+    const isWhole = (t) => {
+        if (typeof t !== 'string' || t === '') return false;
+        const d = percentDecodedOrSelf(t);
+        return harBlunt.isSentinel(t) || harBlunt.isSentinel(d)
+            || (isReplacement !== null && (isReplacement(t) || isReplacement(d)));
+    };
     const now = new Map();
     const nowParsed = new Set();
-    if (!reqSame) requestPieces(after, now, nowParsed);
-    if (!resSame) responsePieces(after, now, nowParsed);
+    const own = new Map();
+    if (!reqSame) requestPieces(after, now, nowParsed, own);
+    if (!resSame) responsePieces(after, now, nowParsed, own);
     const broken = [];
     for (const [where, text] of snap.pieces) {
         if ((where.startsWith('request:') ? reqSame : resSame)) continue;
         const twin = now.get(where);
         if (twin === text) continue;
         if (twin !== undefined && (nowParsed.has(where) || parses(twin))) continue;
-        if (harBlunt.isSentinel(containingLeaf(after, where))) continue;
+        if (isWhole(own.get(where)) || isWhole(containingLeaf(after, where))) continue;
         broken.push({ where, offset: twin === undefined ? null : firstDifference(text, twin) });
     }
     return broken;
 }
 
+/**
+ * A piece's place without the name it sits under: `request:field #3`, not
+ * `request:field <name>#3`. A form or parameter name can be data -- an id in
+ * `items[1000123456789]`, a hex key -- and this place is printed to stderr and
+ * kept in the session record. Side, kind and index are enough to find it.
+ */
+function placeOf(where) {
+    return where.replace(/^((?:request|response):(?:field|param)) .*(#\d+)$/, '$1 $2');
+}
+
 /** One operator-facing line per break. A place and a number; never a value. */
 function describeBreak(b) {
-    const at = `entry ${b.entryIndex} ${b.where}`;
+    const at = `entry ${b.entryIndex} ${placeOf(b.where)}`;
     return b.offset === null || b.offset === undefined
         ? `${at} (no longer JSON-looking)`
         : `${at} (first change at offset ${b.offset})`;
@@ -229,5 +268,6 @@ function describeBreak(b) {
 module.exports = {
     snapshot,
     brokenPieces,
+    placeOf,
     describeBreak,
 };

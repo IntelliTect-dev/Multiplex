@@ -391,12 +391,23 @@ function createContext(policy, subs, salt) {
 // -- `postData.text` and `postData.params[]`, the `Cookie` header and
 // `request.cookies[]` -- resolves to the same fake. Both copies scrubbed, to
 // the same sentinel, or neither.
-function substitute(kind, name, value, ctx) {
+//
+// `wireQuotes` is how many DQUOTEs stood around `value` on the wire (a quoted
+// cookie: 2). The value recorded is the inner one, but the sweep's floor is
+// measured on the spelling this decision was made on, quotes included -- see
+// subs-survivors.js `withoutEdgeQuotes` (#165).
+function substitute(kind, name, value, ctx, wireQuotes) {
     const key = `${kind}:${name.toLowerCase()}:${value}`;
     if (!ctx.subs[key]) ctx.subs[key] = fakeFor(kind, value, ctx.salt);
     ctx.produced.add(ctx.subs[key]);
     recordOriginal(ctx, key, kind, name, value, ctx.subs[key]);
     recordDecodedSpelling(ctx, key, kind, name, value, ctx.subs[key]);
+    if (wireQuotes && ctx.originals) {
+        for (const k of [key, ...decodedSpellingKeys(key)]) {
+            const rec = ctx.originals.get(k);
+            if (rec) rec.wireQuotes = Math.max(rec.wireQuotes || 0, wireQuotes);
+        }
+    }
     return ctx.subs[key];
 }
 
@@ -447,12 +458,21 @@ function recordDecodedSpelling(ctx, key, kind, name, value, replacement) {
         const decoded = percentDecoded(spelling);
         if (decoded === null) return;
         const fake = percentDecoded(replacement);
-        // Level 1 keeps the key it has always had, so records do not churn.
-        const decodedKey = level === 1 ? `~decoded:${key}` : `~decoded${level}:${key}`;
+        const decodedKey = decodedSpellingKeys(key)[level - 1];
         recordOriginal(ctx, decodedKey, kind, name, decoded, fake === null ? replacement : fake);
         ctx.originals.get(decodedKey).spellingOf = key;
         spelling = decoded;
     }
+}
+
+// The keys `recordDecodedSpelling` files each level under. Level 1 keeps the
+// key it has always had, so records do not churn.
+function decodedSpellingKeys(key) {
+    const keys = [];
+    for (let level = 1; level <= MAX_DECODE_LEVELS; level++) {
+        keys.push(level === 1 ? `~decoded:${key}` : `~decoded${level}:${key}`);
+    }
+    return keys;
 }
 
 /**
@@ -627,11 +647,12 @@ function cookieReplacement(name, value, ctx) {
     const displaySetting = name.toLowerCase() === 'dpr' && /^\d+(\.\d+)?$/.test(inner);
     // The length is the WIRE value's, quotes included, as it always was: which
     // cookies are redacted at their own site is unchanged by #165. Only what
-    // is recorded for the sweep -- the inner value -- is.
+    // is recorded for the sweep -- the inner value -- is, and the sweep's floor
+    // is told about the quotes, so it reaches every echo this decision covers.
     if ((value.length < COOKIE_TOKEN_MIN_LENGTH || displaySetting)
         && !isKnownSecretField(name, ctx.policy)
         && !isKnownSecretHeader(name, ctx.policy)) return null;
-    const fake = substitute('cookie', name, inner, ctx);
+    const fake = substitute('cookie', name, inner, ctx, quoted ? 2 : 0);
     return quoted ? `"${fake}"` : fake;
 }
 
@@ -927,6 +948,20 @@ function main() {
             .map((e) => ({ needle: e.original, replacement: e.replacement })));
     const literalNumbers = jsonNumbers.numericNeedles(
         profile.literals.map((l) => ({ needle: l.literal, replacement: l.sentinel })));
+    // Every string this run can write in place of a value, for the parse-parity
+    // check: a JSON field, parameter or body that is now EXACTLY one of these
+    // was replaced whole -- the redaction, not damage (review of #165). The
+    // fakes only, never an original; held in memory and never printed.
+    const runFakes = new Set();
+    for (const v of Object.values(subs)) {
+        runFakes.add(v);
+        // The bearer table spells `Bearer <fake>`; the token's stand-in is bare.
+        if (/^Bearer\s+/i.test(v)) runFakes.add(v.replace(/^Bearer\s+/i, ''));
+    }
+    for (const e of runEntries) runFakes.add(e.replacement);
+    for (const r of piiResult.replacements) runFakes.add(String(r.replacement));
+    for (const l of profile.literals) runFakes.add(l.sentinel);
+    const parityOptions = { isReplacement: (t) => runFakes.has(t) };
     runEntries.length = 0;
     ctx.originals.clear();
     ctx.produced.clear();
@@ -974,7 +1009,7 @@ function main() {
         // body in it is lost, so it is one break, at the entry.
         const broken = written === null
             ? [{ where: 'entry (its written HAR text)', offset: null }]
-            : jsonParity.brokenPieces(snap, written);
+            : jsonParity.brokenPieces(snap, written, parityOptions);
         if (broken.length) parity.entries++;
         for (const b of broken) parityBreaks.push(Object.assign({ entryIndex: index }, b));
     };
@@ -1095,6 +1130,14 @@ function main() {
         // gate downstream cannot see this, so a file written now would be
         // marked verified with bodies no reader can parse. Nothing is written.
         fs.rmSync(partial, { force: true });
+        // Stable stdout lines, the same contract as `subs-table:` and
+        // `blunted:`: counts and places a runner can read without parsing
+        // prose (pipeline-check.js records them as check 3's own numbers).
+        console.log(`sanitize-har: parse-parity: ${parityBreaks.length} of ${parity.parsedBefore} ` +
+            `piece(s) broken in ${parity.entries} entr${parity.entries === 1 ? 'y' : 'ies'}`);
+        for (const b of parityBreaks.slice(0, MAX_PARITY_LINES)) {
+            console.log(`sanitize-har: parse-parity-at: entry ${b.entryIndex} ${jsonParity.placeOf(b.where)}`);
+        }
         console.error(
             `sanitize-har: REFUSING to write ${outPath}: ${parityBreaks.length} JSON body piece(s) ` +
             `that parsed before the scrub no longer parse after it, in ${parity.entries} ` +

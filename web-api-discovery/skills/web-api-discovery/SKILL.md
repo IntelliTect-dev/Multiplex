@@ -1931,13 +1931,19 @@ Implementation rules that mattered in practice:
   is now substituted and recorded by its inner value and written back inside
   its quotes, `"redacted-<hex>"`, in the `Cookie` header, `Set-Cookie` and
   both `cookies[]` arrays alike; which cookies are redacted is still decided
-  on the wire value. An empty `""` is left alone. As a second line, **the
-  sweep never matches a quote at either end of an original**: inside JSON a
-  raw `"` is always a delimiter, so such a needle can only match by eating
-  one. It is trimmed to its inner value, mapped to the same fake, and held to
-  the same floor -- a percent-encoded `%22` decodes to exactly such an
-  original. A quote in the MIDDLE of an original (a JSON-valued cookie echoed
-  as an object) is not closed by this; the post-condition below catches it.
+  on the wire value, and **the sweep's 16-character floor is measured the
+  same way** -- on the spelling the decision was made on, its quotes counted
+  (at most two) -- so `"<14 characters>"` is swept wherever its inner value
+  travels, as main swept its quoted spelling. An empty `""` is left alone.
+  The gate reads the scrubber's quoted fake as a redaction, and only that
+  spelling: a live value arriving as a quoted `<...>` or `***` is still a
+  finding. As a second line, **the sweep never matches a quote at either end
+  of an original**: inside JSON a raw `"` is always a delimiter, so such a
+  needle can only match by eating one. It is trimmed to its inner value and
+  mapped to the same fake -- a percent-encoded `%22` decodes to exactly such
+  an original. A quote in the MIDDLE of an original (a JSON-valued cookie
+  echoed as an object) is not closed by this; the post-condition below
+  catches it.
 - **Parse parity is a post-condition of the scrub, not only of the offline
   runner** (#165). The leak gate asks whether a value leaked, never whether a
   body still parses, so it verified captures whose JSON bodies the scrub had
@@ -1946,11 +1952,16 @@ Implementation rules that mattered in practice:
   form fields and `params[]` values, base64 response bodies decoded -- and
   holds them to parsing in the bytes it writes, literal pass included. A piece
   that parsed before and does not after **refuses the run with exit 6**:
-  nothing written, no table, and a report of entry index, piece and the offset
-  of the scrub's first change, never a value. A body the blunting floor
-  replaced whole is recorded, not corruption, and is exempt.
+  nothing written, no table, and a report of entry index, side, piece kind and
+  index, and the offset of the scrub's first change -- never a value, and not
+  a field name either, since a name can be data. **A piece replaced WHOLE is
+  not a break**: a JSON-valued field, parameter or body that is now exactly one
+  of the run's own fakes, or exactly the blunting floor's sentinel, is the
+  redaction itself; only a fake sitting inside structure that no longer parses
+  is refused. The floor follows the bare-number rule too: a gated shape
+  standing as a JSON number is blunted to a **quoted** sentinel.
   `pipeline-check.js` check 3 reads the same pieces from the same module
-  (`json-parity.js`).
+  (`json-parity.js`), with the run's fakes read back from its own tables.
 - **Never default or commit the literals.** They are the operator's own
   account identifiers, and baking a real identifier into a committed script
   is exactly what account hygiene forbids. They live in a gitignored
