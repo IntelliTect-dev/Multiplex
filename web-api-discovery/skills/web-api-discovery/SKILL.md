@@ -2337,11 +2337,13 @@ and in CI. It fails on:
   carries.
 
   **Base64 text is the grammar a measurement added** (#166), and it is
-  recognised only when it decodes to a body the gate already reads; that
-  decoded body is then gated exactly like the same plain body, and exactly
-  ONE layer is decoded -- an encoding inside a field, name, value, JSON
-  string, XML element or multipart part of the decoded body is not decoded,
-  as it is not inside a plain body on `main`. Over 4 captures,
+  recognised only when it decodes to a body the gate already reads; gates 2-5
+  and 7 then treat that decoded body as they treat the same plain body, and
+  exactly ONE layer is decoded -- an encoding inside a field, name, value,
+  JSON string, XML element or multipart part of the decoded body is not
+  decoded, as it is not inside a plain body on `main`. Gate 1's inline
+  truncation-marker check reads only the outer text, so a marker inside a
+  base64 body is not found (a known limit). Over 4 captures,
   15 of 421 raw request bodies belonged to none of the other five, and all 15
   were base64 of 836 to 1064 characters: 12 from a feature-flag SDK that POSTs
   its JSON as `text/plain` base64 with the characters reversed, 3 from one
@@ -2363,11 +2365,12 @@ and in CI. It fails on:
   (`QQ==` is a field `QQ` valued `=`, `QQ=` one valued nothing), so base64 of
   padded base64 passed as base64 of a body. With it, a decoded text that is
   ONE BARE ENCODING is not recognised, padded or not, in either alphabet or
-  reading. An encoding WITH something beside it -- a suffix (`<b64>==;v=1`),
-  a second encoding (`<b64>==<b64>==`, one per line), a second field
-  (`<b64>==&b=1`) -- is a form body with a real value: it is recognised and
-  its inner layer is not read, the same exposure as a plain `sig=<b64>&v=1`
-  (a known limit, pinned as current behaviour; it was reported on `main`).
+  reading. An encoding with a suffix, a second encoding or a second field
+  that leaves a form field with a real value (`<b64>==;v=1`,
+  `<b64>==<b64>==`, one per line, `<b64>==&b=1`) is recognised and its inner
+  layer is not read, the same exposure as a plain `sig=<b64>&v=1` -- a known
+  limit, pinned as current behaviour; `main` reported it when the outer
+  encoding was unpadded or read backwards.
   A reported base64 body is handled like any other body the gate
   cannot vouch for: leave the entry out of the reference and describe it in an
   Observed row; a row that then declares `POST` with no body says why in
@@ -2390,15 +2393,18 @@ and in CI. It fails on:
   either end stays under 90%, AND which decodes to a body, is cleared -- the
   price of recognising base64 at all, the same trade XML makes for
   `<REDACTED>body was removed</REDACTED>`. Line-wrapped and URL-safe base64
-  are not recognised. The measurement tables are in `har/har-body-grammar.js`
-  beside the recogniser.
+  are not recognised and not decoded: gate 7 reports them and no secret gate
+  reads them, and a padded URL-safe body is cleared by the form grammar and
+  read by nothing, as on `main`. The measurement tables are in
+  `har/har-body-grammar.js` beside the recogniser.
 
   **A base64 body is decoded for the secret gates below; the SCRUB does not
   decode it.** The scrub passes base64 request bodies through untouched, so a
   password, token or email inside one survives scrubbing. The credential-name,
   nested-secret, forbidden-literal and shape gates therefore also run over the
-  decoded text of EVERY request body that is exactly base64 encoder output and
-  decodes to text -- with no floor and no mask check, which decide what gate 7
+  decoded text of EVERY request body that is exactly standard-alphabet,
+  unwrapped base64 encoder output (either reading) and decodes to text --
+  with no floor and no mask check, which decide what gate 7
   recognises, never what the gates read: a short padded login body is cleared
   by the form grammar and its password is still found. A finding names the
   entry and the reading (`decoded forwards` / `decoded backwards`), never the

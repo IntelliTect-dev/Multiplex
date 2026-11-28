@@ -269,15 +269,18 @@ function isXmlBody(text) {
 // one set, "base64 the gate accepts but cannot read", and the third member is
 // where SKILL.md says to stop narrowing and restrict the language instead. So
 // a reading must decode to strict UTF-8 that one of the five grammars above
-// recognises (a decoded FORM body must also carry a real value): the decoded
-// body is then gated EXACTLY LIKE THE SAME PLAIN BODY, and EXACTLY ONE LAYER
-// is decoded. An encoding inside the decoded body -- in a field, a name, a
-// value, a JSON string, an XML element or a multipart part -- is not decoded,
-// as it is not inside a plain body on main. A decoded text that is ONE BARE
-// ENCODING is not recognised: unpadded it is in none of the five, padded it
-// is a form body of names only (see `isReadableDecodedBody`; review round 4
-// found the padded case open). An encoding with anything beside it is a body,
-// and its inner layer goes unread -- see KNOWN LIMITS. What this costs is the
+// recognises (a decoded FORM body must also carry a real value): gates 2-5
+// and 7 then treat the decoded body as they treat the SAME PLAIN BODY -- gate
+// 1's inline truncation-marker check reads only the OUTER text, see KNOWN
+// LIMITS -- and EXACTLY ONE LAYER is decoded. An encoding inside the decoded
+// body -- in a field, a name, a value, a JSON string, an XML element or a
+// multipart part -- is not decoded, as it is not inside a plain body on main.
+// A decoded text that is ONE BARE ENCODING is not recognised: unpadded it is
+// in none of the five, padded it is a form body of names only (see
+// `isReadableDecodedBody`; review round 4 found the padded case open). An
+// encoding with a suffix, a second encoding or a second field that leaves a
+// form field with a real value IS a body, and its inner layer goes unread --
+// see KNOWN LIMITS. What this costs is the
 // 3 binary bodies, reported as they were before #166 -- a cataloguer leaves
 // such an entry out of the reference and describes it in an Observed row.
 //
@@ -358,20 +361,34 @@ function isXmlBody(text) {
 // KNOWN LIMITS, pinned in the suite. Line-wrapped (MIME, RFC 2045) base64 and
 // the URL-safe alphabet are reported: neither occurred once, and the URL-safe
 // alphabet adds `-` and `_`, the separators a hand-written sentinel is spelled
-// with. A placeholder of 128+ characters of the base64 alphabet that is not a
-// mask AND decodes to a body is cleared -- the price of recognising base64 at
-// all, the same trade XML makes for `<REDACTED>body was removed</REDACTED>`.
+// with. Nor are they DECODED: the secret scan reads standard-alphabet,
+// unwrapped encoder output only, so such a body reaches no secret gate -- and
+// a PADDED URL-safe body is cleared by the form grammar and read by nothing,
+// as on main. A placeholder of 128+ characters of the base64 alphabet that is
+// not a mask AND decodes to a body is cleared -- the price of recognising
+// base64 at all, the same trade XML makes for
+// `<REDACTED>body was removed</REDACTED>`.
 //
-// KNOWN LIMIT, ONE LAYER (review round 5): a decoded body that carries an
-// encoding BESIDE anything else is recognised, and the encoding inside it is
-// not read. A suffix (`<b64>==--<hex>`, `<b64>=.<sig>`, `<b64>==;v=1`), a
-// second encoding (`<b64>==<b64>==`, `<b64>=<b64>=`, `<b64>==,<b64>==`, one
-// per line), or a second field (`<b64>==&b=1`) each turns the padding into a
-// form field with a real value. Each was reported on main, by gate 7, and is
-// cleared here with its inner layer unread -- the same exposure as the plain
-// form body `sig=<b64>&v=1`, which main clears too. No clean tightening tells
-// them from a real form body that carries a token in a field; one fixture
-// pins the current behaviour as a known limit, not as correct.
+// KNOWN LIMIT, GATE 1 READS THE OUTER TEXT: the inline truncation-marker
+// check (`[... body truncated ...]`) runs on the request body as committed,
+// never on its decoding, so a marker inside a base64 body is not found. Main's
+// gate 7 reported such a body when its outer encoding was unpadded or read
+// backwards; here it is recognised.
+//
+// KNOWN LIMIT, ONE LAYER (review round 5): a decoded body that is an encoding
+// with a suffix, a second encoding or a second field that leaves a form field
+// with a real value is recognised, and the encoding inside it is not read: a
+// suffix (`<b64>==--<hex>`, `<b64>=.<sig>`, `<b64>==;v=1`, and an unpadded
+// `<b64>;v=1` through the suffix's own `=`), a second encoding
+// (`<b64>==<b64>==`, `<b64>=<b64>=`, `<b64>==,<b64>==`, one per line), or a
+// second field (`<b64>==&b=1`). Not every shape beside an encoding does this;
+// these do. Each was reported on main, by gate 7, when its outer encoding is
+// unpadded or read backwards (a padded outer was already cleared by main's
+// form grammar), and is cleared here with its inner layer unread -- the same
+// exposure as the plain form body `sig=<b64>&v=1`, which main clears too. No
+// clean tightening tells them from a real form body that carries a token in a
+// field; one fixture pins the current behaviour as a known limit, not as
+// correct.
 //
 // OVERLAP WITH THE FORM GRAMMAR, stated so nobody goes looking for it: base64
 // with an `=` after its first character already reads as a form pair (`QQ==`
@@ -380,7 +397,8 @@ function isXmlBody(text) {
 // recogniser decides only base64 with no padding and base64 that opens with
 // it, and a PADDED base64 body that decodes to binary is still cleared, by the
 // form grammar, exactly as before #166 (measured: 1 raw body). The secret scan
-// still reads every padded body that decodes to text. Tightening the FORM
+// still reads every padded body that is standard-alphabet, unwrapped encoder
+// output and decodes to text. Tightening the FORM
 // grammar instead -- no raw `=` inside a value -- was measured (0 of 125 bodies
 // the form grammar decides carry one) and not taken: one pad gives an EMPTY
 // value, so it would have left both the one-pad nested case and that measured
@@ -503,10 +521,12 @@ function isStructuredBody(text, mimeType) {
 // field `QQ` valued `=`, `QQ=` a field valued nothing, and a prefix (`v1:QQ=`)
 // only renames the field -- so this is what stops base64 of one padded
 // encoding (in either alphabet, either reading, behind a prefix, or nested
-// again) passing as base64 of a body (review round 4). Anything beside the
-// encoding gives it a real value; that is the one-layer limit above. It is not applied to a PLAIN body,
-// where `token=` is a real minimal form body and stays one; and it asks for one
-// real value, not every one, so an empty field beside a valued one is a body.
+// again) passing as base64 of a body (review round 4). A suffix, a second
+// encoding or a second field that leaves a form field with a real value makes
+// it a body; that is the one-layer limit above. It is not applied to a PLAIN
+// body, where `token=` is a real minimal form body and stays one; and it asks
+// for one real value, not every one, so an empty field beside a valued one is
+// a body.
 const REAL_VALUE = /[^=]/;
 
 function formCarriesAValue(text) {
@@ -518,8 +538,10 @@ function formCarriesAValue(text) {
 // is in none -- and, when it is a body only as FORM, one with a real value,
 // which one bare padded encoding never has. Together: a decoded text that is
 // a single encoding, padded or not, is not recognised. A decoded text that is
-// an encoding WITH something beside it is a body, and is gated like the same
-// plain body -- one layer, no further (KNOWN LIMIT, ONE LAYER).
+// an encoding with a suffix, a second encoding or a second field leaving a
+// form field with a real value is a body, and gates 2-5 and 7 treat it as
+// they treat the same plain body -- one layer, no further (KNOWN LIMIT, ONE
+// LAYER).
 function isReadableDecodedBody(text) {
     return hasCompositeJsonRoot(text)
         || isMultipartBody(text)
