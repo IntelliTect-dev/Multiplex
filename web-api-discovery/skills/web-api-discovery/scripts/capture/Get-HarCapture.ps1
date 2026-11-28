@@ -202,8 +202,8 @@ foreach ($capture in $inventory) {
     }
     foreach ($e in @($capture.postProcessErrors)) { if ($e) { $errors.Add([string]$e) } }
     # A `catalogue` run after the recording (#167) records its own errors with
-    # its result. The recording's, above, are kept: a re-run does not erase
-    # what the recording reported.
+    # its result. The walk has already left out the recording's digest and
+    # catalogue errors that run replaced; session.json still holds them.
     foreach ($e in @($capture.catalogueErrors)) { if ($e) { $errors.Add([string]$e) } }
 
     [pscustomobject]@{

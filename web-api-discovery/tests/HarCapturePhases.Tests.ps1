@@ -617,7 +617,8 @@ Describe 'Invoke-HarCapture -Scrub and -Catalogue run one phase on a capture tha
 
         $run.ExitCode | Should -Be 0 -Because $run.Text
         Get-StoreFingerprint -Store $script:Store | Should -Be $before `
-            -Because 'a phase run adds no session directory and rewrites no raw and no session.json'
+            -Because ('a phase run adds no session directory and rewrites no raw, and these captures ' +
+                'never finished post-processing, so their session.json is left alone too')
         $run.Text | Should -Not -Match 'press ENTER' -Because 'there is no recording to end'
         $run.Text | Should -Match 'Nothing is recorded'
         # The other site's capture was not this run's business.

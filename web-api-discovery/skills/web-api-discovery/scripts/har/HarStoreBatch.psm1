@@ -188,6 +188,10 @@ function Invoke-HarCaptureBatch {
         # operator triaging the store months later sees only that the capture is
         # unscrubbed -- which looks exactly like "not scrubbed yet".
         #
+        # The walk leaves out a recorded digest or catalogue error that a later
+        # `catalogue` run has since replaced (#167), so what is warned about
+        # here was recorded at capture time AND still stands.
+        #
         # Warned, not declined. The stage still runs: a capture whose scrub
         # failed for a reason since fixed SHOULD be retried, and turning a
         # recorded failure into a refusal would strand exactly the captures this
