@@ -608,6 +608,7 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
 // finding -- never the value. A body that decodes to binary is opaque either
 // way and adds nothing. Everything here is synthetic.
 {
+    const { spawnSync } = require('child_process');
     const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
     const backwards = (s) => s.split('').reverse().join('');
     const PASSWORD = 'synthetic-pass-phrase-000';
@@ -683,15 +684,66 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     const clean = run('clean', b64(CLEAN_DOC));
     assert.strictEqual(clean.code, 0,
         '20.e: a base64 request body with nothing secret in it failed the gate: ' + clean.out);
+    // Binary is opaque to every text gate, so since review round 3 it is not
+    // a recognised body at all: gate 7 reports it, exactly as on main, and no
+    // decoded-body finding is invented for it.
     const opaque = run('binary', binary);
-    assert.strictEqual(opaque.code, 0,
-        '20.f: a base64 request body that decodes to binary failed the gate: ' + opaque.out);
+    assert.strictEqual(opaque.code, 3, '20.f: a base64 body that decodes to binary passed the gate: ' + opaque.out);
+    assert.ok(/entry 1: request body is present but carries NO payload structure/.test(opaque.out),
+        '20.f2: gate 7 did not report the binary base64 body: ' + opaque.out);
+    assert.ok(!/inside a base64 request body/.test(opaque.out),
+        '20.f3: a finding was reported inside a body that decodes to binary: ' + opaque.out);
+
+    // M3 (review round 3): the floor and the mask guard decide what gate 7
+    // RECOGNISES, never what the secret gates READ. A short login body padded
+    // with `=` is cleared by the form grammar and is under the floor; it is
+    // decoded and scanned all the same.
+    const login = padTo(JSON.stringify({ username: 'someone@example.invalid', password: PASSWORD }), 1);
+    const short = run('short-padded', b64(login));
+    assert.ok(b64(login).length < 128, '20.j0: the short fixture is not under the floor');
+    assert.strictEqual(short.code, 3, '20.j: a short padded base64 login body passed the gate: ' + short.out);
+    assert.ok(/inside a base64 request body, decoded forwards\): credential 'password'/.test(short.out),
+        '20.j2: the password inside a short padded base64 body was not reported: ' + short.out);
+    assert.ok(!short.out.includes(PASSWORD), '20.j3: the gate echoed a decoded value');
+
+    // ... nor the mask guard: a repeated `id=<literal>&` is a mask to gate 7
+    // (one 76-character unit, three copies) and is reported there, and the
+    // secret gates still read it. Pinned through the literal scan, a flat text
+    // scan: the name walk reads a form body's fields from `params[]`, never
+    // from its text, for a decoded body exactly as for a plain one.
+    const masked = run('mask-with-secret', b64(`id=${ACCOUNT_ID}&`.repeat(9)));
+    assert.strictEqual(masked.code, 3, '20.m: a masked base64 body carrying a literal passed: ' + masked.out);
+    assert.ok(/entry 1: request body is present but carries NO payload structure/.test(masked.out),
+        '20.m1: gate 7 did not report the mask: ' + masked.out);
+    assert.ok(/inside a base64 request body, decoded forwards\): forbidden literal <AccountId>/.test(masked.out),
+        '20.m2: the secret gates did not read a body gate 7 called a mask: ' + masked.out);
+
+    // M4: the body is TRIMMED before it is decoded -- an exporter that wraps a
+    // body in whitespace must not hide it from the scan.
+    const wrapped = run('whitespace-wrapped', `  \n${b64(SECRET_DOC)}\n  `);
+    assert.strictEqual(wrapped.code, 3, '20.k: a whitespace-wrapped base64 body passed the gate: ' + wrapped.out);
+    assert.ok(/inside a base64 request body, decoded forwards\): credential 'password'/.test(wrapped.out),
+        '20.k2: nothing was found inside a whitespace-wrapped base64 body: ' + wrapped.out);
+
+    // M4: the credential walk over a decoded body takes the PROJECT's policy.
+    // A name the project removed with `notSecretFields` is not a finding in a
+    // plain body, so it is not one in a decoded body either.
+    const dirL = makeProject('base64-gates-not-secret');
+    fs.writeFileSync(path.join(dirL, '.har-policy.project.json'), JSON.stringify({ notSecretFields: ['password'] }));
+    fs.mkdirSync(path.join(dirL, 'example'), { recursive: true });
+    fs.writeFileSync(path.join(dirL, 'example', 'example-flags-2026-11-28.har'), JSON.stringify({
+        log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [entry({ request: { postData: {
+            mimeType: 'text/plain', text: b64(padTo(JSON.stringify({ password: PASSWORD, pad: CLEAN_DOC }), 0)),
+        } } })] },
+    }));
+    const l = spawnSync(process.execPath, [verifyRef, '--dir', dirL], { cwd: dirL, encoding: 'utf8' });
+    assert.strictEqual(l.status, 0,
+        '20.l: a name the project removed with notSecretFields was reported inside a base64 body: ' + l.stdout + l.stderr);
 
     // A class the project turned OFF stays non-blocking inside a decoded body,
     // exactly as on a plain one, and is still printed as an advisory -- the
     // decoded view must not quietly harden, or soften, the project's posture.
     // spawnSync, because an advisory is printed on stderr alongside exit 0.
-    const { spawnSync } = require('child_process');
     const dirG = makeProject('base64-gates-policy-off');
     fs.writeFileSync(path.join(dirG, '.har-policy.project.json'),
         JSON.stringify({ classes: { identity: { email: 'off' } } }));

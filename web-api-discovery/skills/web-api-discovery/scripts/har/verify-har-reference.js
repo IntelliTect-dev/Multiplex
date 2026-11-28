@@ -30,9 +30,10 @@
  *      committed artifact is gated at least as hard as the intermediate.
  *
  *      Gates 2, 4 and 5 (and 3, which is part of 2's walk) also run over the
- *      DECODED text of every request body the shared grammar reads as base64
- *      (#166). The scrub does not decode base64 request bodies, so a secret
- *      inside one survives it; this is where it is caught.
+ *      DECODED text of every request body that is exactly base64 encoder
+ *      output and decodes to text (#166). The scrub does not decode base64
+ *      request bodies, so a secret inside one survives it; this is where it is
+ *      caught.
  *   6. A substitution table anywhere in the directory. Both tables are keyed
  *      by the plaintext values the scrub replaced, so either one here is a
  *      reverse lookup of live credentials one `git add -A` away from a
@@ -295,14 +296,18 @@ function checkTruncation(entries, report) {
 // sentence at the end of this block. A later measurement over 4 captures found
 // 15 of 421 raw request bodies in none of the five grammars, and all 15 were
 // base64 text of 836 to 1064 characters -- one SDK's encoded-body mode and one
-// endpoint's binary payload. A raw base64 blob used to sit in the list below;
-// it is now a recogniser, with its measurement and its length floor, in
-// har-body-grammar.js.
+// endpoint's binary payload. Base64 that decodes to a BODY in one of the other
+// five grammars is now a recogniser, with its measurement, its length floor
+// and its mask guard, in har-body-grammar.js; the SDK's 12 are that. The 3
+// binary ones still sit in the list below, because no secret gate can read
+// what they carry.
 //
 // RESIDUAL FALSE POSITIVES, stated rather than papered over: a body in a
 // grammar not listed here -- raw GraphQL SOURCE (`application/graphql`),
-// raw protobuf bytes, unpadded base64 shorter than 128 characters,
-// line-wrapped or URL-safe base64, plain prose -- is reported. GraphQL is the one
+// raw protobuf bytes, base64 that decodes to anything but a body (binary, a
+// frame, UTF-16, text with a control character, base64 again, prose),
+// unpadded base64 shorter than 128 characters, line-wrapped or URL-safe
+// base64, plain prose -- is reported. GraphQL is the one
 // worth naming, because it looks like a bigger gap than it is: GraphQL over
 // HTTP is conventionally POSTed as `{"query": "..."}`, which is composite JSON
 // and already recognised. A raw `query { me { id } }` body needs
@@ -369,21 +374,31 @@ function checkHollowRequestBody(entries, report) {
 // the only thing keeping such a body out of a committed reference, and after
 // it a password, a bearer token or an email inside one was reported clean.
 //
-// So every request body the shared grammar reads as base64 is decoded -- by
-// `decodeBase64Body`, consumed whole from the engine that owns the reading,
-// never re-derived here -- and the SAME three engines run over the decoded
-// text: the credential-name walk (including nested JSON), the shape
-// detectors, and the forbidden literals. Each finding names the entry, says
-// it sits inside a base64 request body and which way it was read, and quotes
-// nothing. A body that decodes to binary is opaque to all of them, so it adds
-// nothing here and keeps exactly its earlier treatment.
+// So every request body that is exactly base64 encoder output is decoded --
+// by `base64TextReadings`, consumed whole from the engine that owns the
+// reading, never re-derived here -- and the SAME three engines run over every
+// reading that decodes to text: the credential-name walk (including nested
+// JSON), the shape detectors, and the forbidden literals. Each finding names
+// the entry, says it sits inside a base64 request body and which way it was
+// read, and quotes nothing.
+//
+// NOT bounded by gate 7's floor or mask guard (review round 3): those decide
+// what is RECOGNISED as a body, not what is READ. A short login body padded
+// with `=` is cleared by the form grammar and never reaches the recogniser,
+// and its password is found here all the same. And what gate 7 does recognise
+// is always among these readings, so nothing it clears goes unread.
+//
+// A body that decodes to binary -- or to text with a control character in it
+// -- is opaque to all three engines and adds nothing here. Gate 7 reports it
+// as a body in no wire grammar, as it did before base64 was recognised.
 function checkBase64RequestBodies(entries, { policy, literals }, report, advise) {
     const decoded = [];
     for (const [index, entry] of entries.entries()) {
         const postData = entry && entry.request && entry.request.postData;
         if (!postData || typeof postData.text !== 'string') continue;
-        const body = bodyGrammar.decodeBase64Body(postData.text.trim());
-        if (body) decoded.push({ index, reading: body.reading, mimeType: postData.mimeType, text: body.text });
+        for (const body of bodyGrammar.base64TextReadings(postData.text.trim())) {
+            decoded.push({ index, reading: body.reading, mimeType: postData.mimeType, text: body.text });
+        }
     }
     if (decoded.length === 0) return;
 

@@ -222,7 +222,8 @@ function isXmlBody(text) {
 }
 
 // BASE64 TEXT (#166): RFC 4648 section 4 base64, read forwards or backwards,
-// at least 128 characters long, and not a mask.
+// at least 128 characters long, not a mask, and DECODING TO A BODY -- strict
+// UTF-8 that one of the five grammars above recognises.
 //
 // WHY IT IS HERE. A feature-flag SDK POSTs its request as `text/plain`: the
 // base64 of its JSON document with the characters of the base64 REVERSED. The
@@ -249,17 +250,31 @@ function isXmlBody(text) {
 //   | URL-safe alphabet (RFC 4648 section 5)             |     0 |          |
 //   | line-wrapped, or anything else                     |     0 |          |
 //
-//   What they decode to: 0 of 15 decode to a recognised grammar directly; 12
-//   decode to a JSON document when read backwards (the SDK's mode, declared
-//   `text/plain`); 3 decode to binary either way (another endpoint,
-//   `application/octet-stream`). Of the 16 scrubbed rejections, 12 are the
-//   same base64 bodies and 4 are base64 or form bodies the SCRUB had put
-//   spaces into -- corrupted, so reported, and correctly.
+//   What they decode to: 0 of 15 decode to a recognised grammar as sent; 12
+//   decode to a JSON document read backwards (the SDK's mode, declared
+//   `text/plain`) and are RECOGNISED; 3 decode to binary either way (another
+//   endpoint, `application/octet-stream`) and are REPORTED, as before #166.
+//   Of the 16 scrubbed rejections, 11 are recognised the same way, 1 is the
+//   binary payload, and 4 are base64 or form bodies the SCRUB had put spaces
+//   into -- corrupted, so reported, and correctly. A fifth capture taken
+//   while this was under review adds 4 recognised and 1 binary.
 //
-// So the grammar is the ENCODING, not what it decodes to. "Base64 whose
-// decoding is itself a body" would clear none of the 15 without special-casing
-// the reversal, and 3 of them are binary in both directions -- an encrypted or
-// compressed payload is still a payload.
+// RECOGNISED ONLY WHEN IT DECODES TO A BODY, and this is the third version.
+// The first two recognised the ENCODING alone (any byte string, then any
+// text), reasoning that an encrypted payload is still a payload. An
+// independent review then measured what that cost: binary, a length-prefixed
+// frame (gRPC-web-text), UTF-16, Latin-1, a document with one control
+// character, base64 of base64 -- every one cleared by gate 7 and read by no
+// secret gate, every one reported before #166. That was the third member of
+// one set, "base64 the gate accepts but cannot read", and the third member is
+// where SKILL.md says to stop narrowing and restrict the language instead. So
+// a reading must decode to strict UTF-8 that one of the five grammars above
+// recognises: the decoded body is then one the gate already knows how to
+// read, and gated exactly like that plain body. Nested base64, in any
+// spelling, cannot be expressed, because base64 is not one of the five. What
+// it costs is the 3 binary bodies, reported as they were before #166 -- a
+// cataloguer leaves such an entry out of the reference and describes it in an
+// Observed row.
 //
 // BACKWARDS, because the measurement says so: forwards alone leaves 2 of the
 // SDK's 12 bodies reported, so the gate keeps firing on one body in six of
@@ -307,28 +322,29 @@ function isXmlBody(text) {
 // end is 0 characters (neither the first two nor the last two characters are
 // alike), so the margin is the whole range.
 //
-// KNOWN FALSE POSITIVE: the base64 of a LOW-ENTROPY payload is reported as a
-// mask, because it is one -- textually. 300 zero bytes encode to `AAAA...`,
-// and 20 random bytes followed by 400 zero bytes end in a run of `A` that
-// covers over 90% of the text. Neither occurred in the measured traffic, and
-// on a report path the cost is one look at the file.
+// WHAT THE GUARD STILL DOES, now that the decode does most of the work. The
+// fills a tool writes -- `XXXX...`, `REDACTEDREDACTED...`, `AAAA...` over
+// zero bytes -- decode to binary and are reported by the decode rule alone.
+// The guard is what reports a fill whose unit happens to decode to a GRAMMAR
+// FRAGMENT: `YT1i` is `a=b`, and `a=b` repeated is a one-field form body.
 //
-// KNOWN LIMIT, and it is wider than one shape: ANY fill whose single-unit run
-// from either end stays under 90% is cleared. That takes in multi-unit fills
-// (`X` x64 + `Y` x64, `REDACTED` x8 + `SCRUBBED` x8), a label longer than a
-// tenth of the text, a mask differing at both ends (`REDACTED` + `XXXX...` +
-// `BODY`), and long alphanumeric prose whose length is a multiple of four.
-// Finding the longest run anywhere, or recognising prose, is a harder problem
-// than a linear gate should carry; this is a report path, and the shapes left
-// are deliberate constructions rather than what a fill tool writes.
+// KNOWN LIMIT: a fill whose single-unit run from either end stays under 90%
+// AND whose decoding is a body is cleared -- a multi-unit fill of form
+// fragments, say, or one behind a label longer than a tenth of the text.
+// Finding the longest run anywhere is a harder problem than a linear gate
+// should carry, and on a report path the shapes left are deliberate
+// constructions rather than what a fill tool writes.
 //
 // DECODED FOR THE SECRET GATES (#166 review). Recognising base64 widened gate
 // 7: before, such a body failed it, and that failure was the only thing
 // keeping a base64 body out of a committed reference -- the SCRUB DOES NOT
 // DECODE BASE64 REQUEST BODIES, so a password or token inside one survives
-// scrubbing untouched. `decodeBase64Body` hands verify-har-reference.js the
-// decoded text and the reading it took, and gates 2-5 run over it too. A body
-// that decodes to binary returns null: it is opaque either way.
+// scrubbing untouched. `base64TextReadings` hands verify-har-reference.js
+// every text reading of every body that is exactly encoder output, with no
+// floor and no mask check, and gates 2-5 run over each: measured, all 15
+// decoded bodies of the SDK above fail there, one blocking finding each, a
+// credential name (`statsigMetadata.sessionID`) in the clear. Binary returns
+// no reading: opaque, and reported by gate 7 instead.
 //
 // NEVER GATED ON THE MIMETYPE: the measured bodies declared `text/plain` and
 // `application/octet-stream`, and a hand-edited reference may declare nothing.
@@ -337,17 +353,19 @@ function isXmlBody(text) {
 // the URL-safe alphabet are reported: neither occurred once, and the URL-safe
 // alphabet adds `-` and `_`, the separators a hand-written sentinel is spelled
 // with. A placeholder of 128+ characters of the base64 alphabet that is not a
-// mask (see NOT A MASK, and its own known limit) is cleared -- the price of
-// recognising base64 at all, the same trade XML makes for
-// `<REDACTED>body was removed</REDACTED>`.
+// mask AND decodes to a body is cleared -- the price of recognising base64 at
+// all, the same trade XML makes for `<REDACTED>body was removed</REDACTED>`.
 //
 // OVERLAP WITH THE FORM GRAMMAR, stated so nobody goes looking for it: base64
 // with an `=` after its first character already reads as a form pair (`QQ==`
 // is a field `QQ` with the value `=`) and is cleared before this recogniser is
 // consulted -- the form grammar's existing price. So in the chain, this
 // recogniser decides only base64 with no padding and base64 that opens with
-// it. Its own definition is pinned directly as well, so a reordering of the
-// chain cannot quietly change what it means.
+// it, and a PADDED base64 body that decodes to binary is still cleared, by the
+// form grammar, exactly as before #166 (measured: 1 raw body). The secret scan
+// still reads every padded body that decodes to text. Its own definition is
+// pinned directly as well, so a reordering of the chain cannot quietly change
+// what it means.
 const BASE64_MIN_LENGTH = 128;
 const MASK_REACH = 0.9;
 
@@ -393,30 +411,35 @@ function isMask(text) {
     return reach >= MASK_REACH * text.length;
 }
 
-// The one reading of a body as base64 text, shared by the recogniser and the
-// decoder so the two cannot disagree: the encoder's output and which way it
-// was read, or null. Text that OPENS with `=` is read backwards; anything
-// else, forwards. A non-ASCII character mangled by the reversal only makes a
-// text that was never base64 fail the round trip anyway.
-function readBase64Body(text) {
-    if (text.length < BASE64_MIN_LENGTH) return null;
-    const backwards = text.startsWith('=');
-    const encoded = backwards ? reverse(text) : text;
-    if (!isEncoderOutput(encoded) || isMask(encoded)) return null;
-    return { encoded, reading: backwards ? 'backwards' : 'forwards' };
+// Every way the text is exactly encoder output: forwards, and -- unless it
+// ends in `=`, which only the forward reading can place -- backwards. UNPADDED
+// base64 is encoder output in BOTH directions, because reversing it moves no
+// `=`, so it yields two readings and the caller learns which one is text.
+//
+// The alphabet test in front is a PRE-FILTER, not a rule: the round trip
+// already rejects every character it rejects, so it cannot change a verdict.
+// It is there because the secret scan asks this of EVERY request body, and a
+// several-hundred-KB JSON body should cost one character, not a decode.
+const BASE64_ALPHABET = /^[A-Za-z0-9+/=]+$/;
+
+function readings(text) {
+    if (!BASE64_ALPHABET.test(text)) return [];
+    const found = [];
+    if (isEncoderOutput(text)) found.push({ encoded: text, reading: 'forwards' });
+    if (!text.endsWith('=')) {
+        const backwards = reverse(text);
+        if (isEncoderOutput(backwards)) found.push({ encoded: backwards, reading: 'backwards' });
+    }
+    return found;
 }
 
-function isBase64Body(text) {
-    return readBase64Body(text) !== null;
-}
-
-// The decoded TEXT of a base64 body and the reading it took, or null: null
-// when the text is not a base64 body, and null when what it encodes is not
-// text -- invalid UTF-8, or C0 control characters other than tab and line
-// breaks. Binary is opaque to every text gate, so there is nothing to hand on.
+// What an encoding decodes to, if it is TEXT: strict UTF-8 and no C0 control
+// character other than tab, line breaks, vertical tab and form feed. Anything
+// else -- binary, a length-prefixed frame, UTF-16 (a NUL after every letter),
+// Latin-1 -- is opaque to every text gate, and returns null.
 const BINARY_CONTROL = /[\u0000-\u0008\u000e-\u001f\u007f]/;
 
-function decodeAsText(encoded) {
+function decodeText(encoded) {
     let decoded;
     try {
         decoded = new TextDecoder('utf-8', { fatal: true })
@@ -427,34 +450,52 @@ function decodeAsText(encoded) {
     return BINARY_CONTROL.test(decoded) ? null : decoded;
 }
 
-// BOTH READINGS, when both exist. Padding fixes the direction, but UNPADDED
-// base64 is encoder output read either way -- reversing it moves no `=` -- so
-// the recogniser cannot tell which way it was written and takes it forwards.
-// The SDK that prompted #166 writes it backwards: 10 of its 12 measured bodies
-// are unpadded, decode to binary forwards and to its JSON backwards. Stopping
-// at the first reading would hand the secret gates nothing for exactly the
-// bodies this exists for, so the other reading is tried before a body is
-// called opaque. A padded body has only one reading: its reversal puts the
-// `=` at the front, which is not encoder output.
-function decodeBase64Body(text) {
-    const read = readBase64Body(text);
-    if (!read) return null;
-    const first = decodeAsText(read.encoded);
-    if (first !== null) return { text: first, reading: read.reading };
-    const other = reverse(read.encoded);
-    if (!isEncoderOutput(other)) return null;
-    const second = decodeAsText(other);
-    if (second === null) return null;
-    return { text: second, reading: read.reading === 'forwards' ? 'backwards' : 'forwards' };
+// THE SCAN DECODER: every reading of a body that is exactly encoder output and
+// decodes to text, as `{ text, reading }`. No floor and no mask check -- those
+// decide what gate 7 RECOGNISES, never what the secret gates READ: a 112-
+// character padded login body is cleared by the form grammar and is under the
+// floor, and its password must be found all the same. verify-har-reference.js
+// runs gates 2-5 over each of these.
+function base64TextReadings(text) {
+    const found = [];
+    for (const { encoded, reading } of readings(text)) {
+        const decoded = decodeText(encoded);
+        if (decoded !== null) found.push({ text: decoded, reading });
+    }
+    return found;
 }
 
-function bodyCarriesPayloadStructure(text, mimeType) {
+// The five structural grammars. Base64 text is recognised only when it decodes
+// to one of THESE -- and it is not one of them itself, so a base64 body whose
+// decoding is base64 again (in any spelling: padded, backwards, wrapped,
+// URL-safe) cannot be expressed. That is the restriction that closed the set.
+function isStructuredBody(text, mimeType) {
     return hasCompositeJsonRoot(text)
         || isFormUrlEncodedBody(text)
         || isMultipartBody(text, mimeType)
         || isNdjsonBody(text)
-        || isXmlBody(text)
-        || isBase64Body(text);
+        || isXmlBody(text);
+}
+
+// THE RECOGNISER'S READING, built on the scan decoder's verdict rather than a
+// parallel test, so the two cannot disagree: at least the floor, not a mask,
+// and a reading whose decoded text is a body under the five grammars. Whatever
+// this returns, `base64TextReadings` returns too, so the secret gates always
+// read what gate 7 recognised. The mask reach is the same in either direction,
+// so the text is measured as given.
+function decodeBase64Body(text) {
+    if (text.length < BASE64_MIN_LENGTH) return null;
+    const texts = base64TextReadings(text);
+    if (texts.length === 0 || isMask(text)) return null;
+    return texts.find((r) => isStructuredBody(r.text.trim())) || null;
+}
+
+function isBase64Body(text) {
+    return decodeBase64Body(text) !== null;
+}
+
+function bodyCarriesPayloadStructure(text, mimeType) {
+    return isStructuredBody(text, mimeType) || isBase64Body(text);
 }
 
 module.exports = {
@@ -465,5 +506,6 @@ module.exports = {
     isXmlBody,
     isBase64Body,
     decodeBase64Body,
+    base64TextReadings,
     bodyCarriesPayloadStructure,
 };
