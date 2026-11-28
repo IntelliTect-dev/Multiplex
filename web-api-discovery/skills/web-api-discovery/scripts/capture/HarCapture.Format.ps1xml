@@ -325,6 +325,18 @@
               <ListItem>
                 <PropertyName>Catalogue</PropertyName>
               </ListItem>
+              <!--
+                  What the catalogue phase last did, from session.json (issue
+                  #167): Catalogue above says only that the file exists, which
+                  an untouched scaffold satisfies.
+              -->
+              <ListItem>
+                <PropertyName>CataloguePending</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>CatalogueActions</Label>
+                <ScriptBlock>$_.CatalogueActions -join ', '</ScriptBlock>
+              </ListItem>
               <ListItem>
                 <PropertyName>Substitutions</PropertyName>
               </ListItem>

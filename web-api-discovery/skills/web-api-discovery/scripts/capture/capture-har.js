@@ -6913,7 +6913,12 @@ function resolveCatalogueTarget(args) {
     const outputPath = args['output-path']
         ? path.resolve(args['output-path'])
         : (session && session.outputPath) || dir;
-    return catalogueTarget(path.join(outputPath, SCRUBBED_HAR), args, session);
+    const target = catalogueTarget(path.join(outputPath, SCRUBBED_HAR), args, session);
+    // The record this run reports back into (#167): the session.json it just
+    // read, where it was READ -- not the sessionDir written inside it, which a
+    // store that has since moved no longer matches.
+    if (session) target.recordDir = dir;
+    return target;
 }
 
 function catalogueTarget(scrubbedPath, args, session) {
@@ -6994,8 +6999,15 @@ function describedRowCount(p) {
  * It never publishes and never quarantines. A scrub is judged and promoted by
  * the scrub stage; re-implementing that here would put a second copy of #343's
  * invariants behind a second door.
+ *
+ * What it did is written back into the capture's session.json, when it was
+ * pointed at one (#167) -- see recordCatalogueRun.
+ *
+ * `opts` is for tests, and is what postProcess takes for the same phase:
+ * `runnerContext` and `spawn`, so the AI pass can be stubbed. Nothing on the
+ * command line reaches it.
  */
-function catalogueCommand(args) {
+function catalogueCommand(args, opts = {}) {
     const target = resolveCatalogueTarget(args);
     if (target.error) {
         process.stderr.write(`capture-har: ${target.error}\n`);
@@ -7045,7 +7057,7 @@ function catalogueCommand(args) {
         const findings = path.join(target.outputPath, FINDINGS_FILE);
         if (isFindingsReport(findings)) state.scrubbed.findings = findings;
         fs.mkdirSync(target.outputPath, { recursive: true });
-        catalogueScrubbed(target.session, state);
+        catalogueScrubbed(target.session, state, opts);
     } else {
         // No path is claimed, because claiming one would make the summary read
         // as though a verified artifact is sitting there.
@@ -7056,6 +7068,7 @@ function catalogueCommand(args) {
             'the findings, and catalogue again.');
     }
     state.completedUtc = new Date().toISOString();
+    recordCatalogueRun(target.recordDir, state);
 
     // The shared placement guard, not a second opinion about where output may
     // land: this command writes into the same committable directory a capture
@@ -7073,6 +7086,74 @@ function catalogueCommand(args) {
         postProcess: state
     })));
     return postProcessExitCode(state, false);
+}
+
+/**
+ * Write what this `catalogue` run did into the capture's own session.json (#167).
+ *
+ * session.json is what `status`, Get-HarCapture and anyone asking "did the
+ * catalogue name actions?" read. Left alone, a capture catalogued after its
+ * recording went on saying what the recording's post-process said -- pending,
+ * no actions -- after an AI pass had named them: the inverse of #149, where the
+ * record claimed work that never happened.
+ *
+ * THE SHAPE. `postProcess.catalogue` is the LATEST catalogue result, in the
+ * fields a recording already writes there (`path`, `delegatedTo`, `pending`,
+ * `actions`, `files`, `skippedReason`) -- the same object, from the same
+ * runCatalogue -- plus what only a later run has: `command`, its own
+ * `startedUtc` and `completedUtc`, and its own `errors` and `warnings`. The
+ * recording's result moves, ONCE, to `postProcess.recordingCatalogue` (null
+ * when the recording produced none), and no later run replaces it. Everything
+ * else in postProcess, its top-level errors and warnings included, stays what
+ * the recording reported. A `catalogue` without `command` is the recording's.
+ *
+ * WRITTEN ONLY WHEN THERE IS A FINISHED RECORD TO UPDATE AND A CATALOGUE TO PUT
+ * IN IT:
+ *  - no session.json was read (a file, or a folder without one, was named):
+ *    there is no record;
+ *  - the record has no postProcess: its recording never finished one, and a
+ *    postProcess is what tells `stop` and `status` that it did. Inventing one
+ *    would stop `stop` running what was left undone;
+ *  - no catalogue on `state`: the gate refused, or the digest failed, and the
+ *    command has already said that nothing was written.
+ *
+ * RE-READ HERE, NOT CARRIED FROM THE START, and rewritten whole -- staged and
+ * renamed, as every other write after a recording ends -- so a field written
+ * while the AI pass ran survives, and a reader never finds half a file. A
+ * record that cannot be read now is left as it is rather than replaced with a
+ * reconstruction of it.
+ */
+function recordCatalogueRun(recordDir, state) {
+    if (!recordDir || !state.catalogue) return;
+    const file = path.join(recordDir, SESSION_FILE);
+    const record = captureEnding.readSession(recordDir);
+    if (!record) {
+        log.warn(`capture-har: ${file} could not be read again, so it was not updated -- ` +
+            'it still describes the catalogue as it was before this run.');
+        return;
+    }
+    const pp = record.postProcess;
+    if (!pp || typeof pp !== 'object' || Array.isArray(pp)) {
+        log.verbose(`capture-har: ${file} records no finished post-processing; left as it is.`);
+        return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(pp, 'recordingCatalogue')) {
+        pp.recordingCatalogue = pp.catalogue || null;
+    }
+    pp.catalogue = Object.assign({}, state.catalogue, {
+        command: 'catalogue',
+        startedUtc: state.startedUtc,
+        completedUtc: state.completedUtc,
+        errors: state.errors.slice(),
+        warnings: state.warnings.slice()
+    });
+    try {
+        writeSessionWhole(record, recordDir);
+        log.verbose(`capture-har: recorded this catalogue run in ${file}`);
+    } catch (e) {
+        log.warn(`capture-har: ${file} could not be updated (${e.message}) -- ` +
+            'it still describes the catalogue as it was before this run.');
+    }
 }
 
 function status(args) {

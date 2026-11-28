@@ -389,6 +389,26 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
 * **`-Catalogue` returns the catalogue rows as objects**, as a recording does,
   and the recorder still refuses to replace a catalogue that carries described
   actions -- move that file aside to catalogue afresh.
+* **`-Catalogue` writes what it did into the capture's `session.json`** (so
+  does `Invoke-HarCatalogue`, which runs the same recorder command), so
+  `node capture-har.js status` and `Get-HarCapture` stop reporting what the
+  recording said once a later run has done the work. In `postProcess`:
+
+  | Field | Holds |
+  |---|---|
+  | `catalogue` | The **latest** catalogue result: `path`, `delegatedTo`, `pending`, `actions` (the `Exercised` rows), `files`, and `skippedReason` when no AI runner was available -- as a recording writes it. A later run adds `command: "catalogue"`, its own `startedUtc` and `completedUtc`, and its own `errors` and `warnings`. One without `command` is the recording's. |
+  | `recordingCatalogue` | The recording's own `catalogue` result, moved here by the first later run (`null` when the recording produced none). No later run replaces it. |
+
+  Everything else in `postProcess` -- its `errors` and `warnings` included --
+  stays what the recording reported. An AI pass that leaves the scaffold
+  untouched still records `pending: true` and an error (#149), and so does one
+  that fails. Nothing is written when nothing was catalogued (a refusal, a
+  scrub the gate refuses), when the recorder's `catalogue` command is pointed
+  at a file or a folder with no `session.json`, or when the capture's
+  `session.json` has no `postProcess` at all: its recording never finished
+  post-processing, and that record is what tells `stop` whether there is
+  still work to do. `session.json` is read again when the run ends and
+  replaced whole, never left half-written.
 * **Both phases work in the capture's own directory** under `.har-captures/`.
   A capture recorded with `-OutputPath` keeps whatever it published there; the
   phases do not republish.
@@ -445,6 +465,13 @@ Get-HarCapture | Where-Object { $_.RunId -and $_.RunId -eq $run } |
   PowerShell's formatting engine applied to them, so `ConvertTo-Json`,
   `Where-Object` and `Sort-Object` all work on the same result. It is a thin
   wrapper over `capture-store.js` -- the one walk -- and not a second one.
+* **`CataloguePending` and `CatalogueActions` say what the catalogue phase last
+  did**, from `session.json` -- the recording's result, or a later
+  `-Catalogue` run's. `Catalogue` and the `catalogued` stage only say the file
+  exists, which an untouched scaffold does too, so
+  `Get-HarCapture | Where-Object CataloguePending` lists the captures still
+  waiting for their AI pass. `Errors` lists what the recording reported and,
+  after it, a later catalogue run's own errors.
 * **A recording nobody described is flagged**, not left blank: the table prints
   `(no description)`. An empty cell reads as "the column did not render" just
   as readily as "nobody described this", and only one of those is yours to fix.

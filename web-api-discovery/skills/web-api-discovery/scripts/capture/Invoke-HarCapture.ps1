@@ -516,6 +516,10 @@
     does after a recording, and will not replace a catalogue that already
     carries described actions -- move that file aside to catalogue afresh.
 
+    What the run did is written into the capture's session.json as
+    postProcess.catalogue, with the recording's own result kept beside it as
+    postProcess.recordingCatalogue (SKILL.md, "Re-running one phase").
+
     BY ITSELF IT RE-CHECKS WITH THE STORE ROOT'S OPERATOR PROFILE, which may
     be weaker than the one the recording scrubbed with: a literal only the
     recording's profile maps is not looked for. -Scrub -Catalogue scrubs, and
