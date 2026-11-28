@@ -33,10 +33,16 @@ public sealed class ServiceIdentity(AuthenticatedEndpoints endpoints, AuthIssuer
     public Implementation? ServerInfo(string slug) =>
         endpoints.FindBySlug(slug) is { } endpoint ? _bySlug.GetOrAdd(endpoint.Slug, _ => Build(endpoint)) : null;
 
+    /// <summary>
+    /// The <c>instructions</c> of the service's <c>initialize</c> answer: a Beta service's warning (#172), so the
+    /// assistant can pass it on; null for a Production service, or a slug not registered.
+    /// </summary>
+    public string? Instructions(string slug) => endpoints.FindBySlug(slug)?.StageNotice;
+
     private Implementation Build(AuthenticatedEndpoint endpoint) => new()
     {
         Name = $"multiplex-{endpoint.Slug}",
-        Title = endpoint.DisplayName,
+        Title = endpoint.Title,
         Version = Version,
         WebsiteUrl = endpoint.WebsiteUrl,
         Icons = IconOf(endpoint.Slug) is { } icon ? [icon] : null,

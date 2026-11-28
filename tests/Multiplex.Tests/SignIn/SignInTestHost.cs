@@ -41,6 +41,9 @@ public sealed class SignInTestOptions
 
     /// <summary>Any further configuration.</summary>
     public Dictionary<string, string> Settings { get; } = [];
+
+    /// <summary>Any further services, added after the host's own fakes.</summary>
+    public Action<IServiceCollection>? Services { get; set; }
 }
 
 /// <summary>
@@ -88,6 +91,7 @@ public sealed class SignInTestHost : IAsyncDisposable
                     services.RemoveAll<ISiteSessionRefresher>();
                     services.AddSingleton<ISiteSessionRefresher>(refresher);
                 }
+                options.Services?.Invoke(services);
             });
         });
     }

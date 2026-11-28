@@ -157,6 +157,11 @@ Tailscale Funnel, to the internet.
    address for sign-in in `Program.cs` with `RequireAuthFor("<name>", ...)`
    (pass `needsSiteAccount: false` when its tools act for no one); the server
    refuses to start while an address is not registered.
+   A service that is not yet proven, such as one whose site may lock the
+   account that uses it, is registered with `stage: ServiceStage.Beta` and a
+   one-line `warning`. Everyone who connects it is warned first: on the connect
+   page, on the home page, in its title ("(Beta)") and in what it tells the
+   assistant. Moving it to Production is removing those two arguments.
 4. Write a README in its folder covering its tools, their inputs and outputs,
    how it reaches the site (its API, or the browser and why), its quirks, its
    risks and its tests.

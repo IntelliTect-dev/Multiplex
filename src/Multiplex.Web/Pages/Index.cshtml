@@ -1,5 +1,6 @@
 ﻿@page
 @model IndexModel
+@using Multiplex.Web.Auth
 @using Multiplex.Web.Identity
 @{
     ViewData["Title"] = "Hello World";
@@ -23,7 +24,17 @@ else
     {
         var nameId = $"service-{service.Slug}";
         <li data-service="@service.Slug">
-            <strong id="@nameId">@service.DisplayName</strong> <code>@service.Resource</code>
+            <strong id="@nameId">@service.DisplayName</strong>
+            @if (service.Stage == ServiceStage.Beta)
+            {
+                <span class="badge">Beta</span>
+            }
+            <code>@service.Resource</code>
+            @if (service.StageNotice is { } notice)
+            {
+                @* A Beta service warns before anyone adds it (#172). *@
+                <p class="warning">@notice</p>
+            }
             @* Each action is described by its service's name, so a screen reader tells the rows apart. *@
             <span class="actions">
                 <a class="button" href="@IndexModel.ClaudeAddLink(service)" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId">Add to Claude</a>

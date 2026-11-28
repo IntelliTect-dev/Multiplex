@@ -47,9 +47,14 @@ public static class McpEndpointRouting
         var path = context.Request.Path.Value!.TrimEnd('/');
         var slug = path[..^"/mcp".Length].Trim('/');
 
-        if (context.RequestServices.GetRequiredService<ServiceIdentity>().ServerInfo(slug) is { } serverInfo)
+        var identity = context.RequestServices.GetRequiredService<ServiceIdentity>();
+        if (identity.ServerInfo(slug) is { } serverInfo)
         {
             options.ServerInfo = serverInfo;
+        }
+        if (identity.Instructions(slug) is { } instructions)
+        {
+            options.ServerInstructions = instructions;
         }
 
         var scoped = new McpServerPrimitiveCollection<McpServerTool>();
