@@ -2439,7 +2439,11 @@ and in CI. It fails on:
   carries.
 
   **Base64 text is the grammar a measurement added** (#166), and it is
-  recognised only when the gates can read what it carries. Over 4 captures,
+  recognised only when it decodes to a body the gate already reads; that
+  decoded body is then gated exactly like the same plain body, and exactly
+  ONE layer is decoded -- an encoding inside a field, name, value, JSON
+  string, XML element or multipart part of the decoded body is not decoded,
+  as it is not inside a plain body on `main`. Over 4 captures,
   15 of 421 raw request bodies belonged to none of the other five, and all 15
   were base64 of 836 to 1064 characters: 12 from a feature-flag SDK that POSTs
   its JSON as `text/plain` base64 with the characters reversed, 3 from one
@@ -2459,9 +2463,14 @@ and in CI. It fails on:
   (not empty, not a run of `=`). That second clause closes the fourth member a
   later review found: a PADDED encoding parses as a form body of names only
   (`QQ==` is a field `QQ` valued `=`, `QQ=` one valued nothing), so base64 of
-  padded base64 passed as base64 of a body. With it, base64 whose decoding is
-  base64 again cannot be expressed, padded or not, in either alphabet or
-  reading. A reported base64 body is handled like any other body the gate
+  padded base64 passed as base64 of a body. With it, a decoded text that is
+  ONE BARE ENCODING is not recognised, padded or not, in either alphabet or
+  reading. An encoding WITH something beside it -- a suffix (`<b64>==;v=1`),
+  a second encoding (`<b64>==<b64>==`, one per line), a second field
+  (`<b64>==&b=1`) -- is a form body with a real value: it is recognised and
+  its inner layer is not read, the same exposure as a plain `sig=<b64>&v=1`
+  (a known limit, pinned as current behaviour; it was reported on `main`).
+  A reported base64 body is handled like any other body the gate
   cannot vouch for: leave the entry out of the reference and describe it in an
   Observed row; a row that then declares `POST` with no body says why in
   `RequestBodiesAbsent`. A PLAIN body with an `=` after its first character

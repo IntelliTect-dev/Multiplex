@@ -269,14 +269,17 @@ function isXmlBody(text) {
 // one set, "base64 the gate accepts but cannot read", and the third member is
 // where SKILL.md says to stop narrowing and restrict the language instead. So
 // a reading must decode to strict UTF-8 that one of the five grammars above
-// recognises: the decoded body is then one the gate already knows how to
-// read, and gated exactly like that plain body. Nested base64 cannot be
-// expressed: an unpadded inner layer is in none of the five, and a padded one
-// is a form body of names only, which a decoded form body may not be (see
-// `isReadableDecodedBody`; review round 4 found the padded case open). What
-// it costs is the 3 binary bodies, reported as they were before #166 -- a
-// cataloguer leaves such an entry out of the reference and describes it in an
-// Observed row.
+// recognises (a decoded FORM body must also carry a real value): the decoded
+// body is then gated EXACTLY LIKE THE SAME PLAIN BODY, and EXACTLY ONE LAYER
+// is decoded. An encoding inside the decoded body -- in a field, a name, a
+// value, a JSON string, an XML element or a multipart part -- is not decoded,
+// as it is not inside a plain body on main. A decoded text that is ONE BARE
+// ENCODING is not recognised: unpadded it is in none of the five, padded it
+// is a form body of names only (see `isReadableDecodedBody`; review round 4
+// found the padded case open). An encoding with anything beside it is a body,
+// and its inner layer goes unread -- see KNOWN LIMITS. What this costs is the
+// 3 binary bodies, reported as they were before #166 -- a cataloguer leaves
+// such an entry out of the reference and describes it in an Observed row.
 //
 // BACKWARDS, because the measurement says so: forwards alone leaves 2 of the
 // SDK's 12 bodies reported, so the gate keeps firing on one body in six of
@@ -358,6 +361,17 @@ function isXmlBody(text) {
 // with. A placeholder of 128+ characters of the base64 alphabet that is not a
 // mask AND decodes to a body is cleared -- the price of recognising base64 at
 // all, the same trade XML makes for `<REDACTED>body was removed</REDACTED>`.
+//
+// KNOWN LIMIT, ONE LAYER (review round 5): a decoded body that carries an
+// encoding BESIDE anything else is recognised, and the encoding inside it is
+// not read. A suffix (`<b64>==--<hex>`, `<b64>=.<sig>`, `<b64>==;v=1`), a
+// second encoding (`<b64>==<b64>==`, `<b64>=<b64>=`, `<b64>==,<b64>==`, one
+// per line), or a second field (`<b64>==&b=1`) each turns the padding into a
+// form field with a real value. Each was reported on main, by gate 7, and is
+// cleared here with its inner layer unread -- the same exposure as the plain
+// form body `sig=<b64>&v=1`, which main clears too. No clean tightening tells
+// them from a real form body that carries a token in a field; one fixture
+// pins the current behaviour as a known limit, not as correct.
 //
 // OVERLAP WITH THE FORM GRAMMAR, stated so nobody goes looking for it: base64
 // with an `=` after its first character already reads as a form pair (`QQ==`
@@ -485,11 +499,12 @@ function isStructuredBody(text, mimeType) {
 // A form body at least one of whose fields carries a REAL value: not nothing,
 // and not a run of `=`.
 //
-// Every PADDED encoding parses as a form body of names only -- `QQ==` is a
+// ONE BARE padded encoding parses as a form body of names only -- `QQ==` is a
 // field `QQ` valued `=`, `QQ=` a field valued nothing, and a prefix (`v1:QQ=`)
-// only renames the field -- so this is what stops base64 of padded base64 (in
-// either alphabet, either reading, behind a prefix, or nested again) passing
-// as base64 of a body (review round 4). It is not applied to a PLAIN body,
+// only renames the field -- so this is what stops base64 of one padded
+// encoding (in either alphabet, either reading, behind a prefix, or nested
+// again) passing as base64 of a body (review round 4). Anything beside the
+// encoding gives it a real value; that is the one-layer limit above. It is not applied to a PLAIN body,
 // where `token=` is a real minimal form body and stays one; and it asks for one
 // real value, not every one, so an empty field beside a valued one is a body.
 const REAL_VALUE = /[^=]/;
@@ -498,11 +513,13 @@ function formCarriesAValue(text) {
     return text.split('&').some((part) => isFormPair(part) && REAL_VALUE.test(part.slice(part.indexOf('=') + 1)));
 }
 
-// What a DECODED base64 body must be for the gates to read it: a body under the
-// five grammars -- base64 is not among them, so an unpadded inner encoding is
-// in none -- and, when it is a body only as FORM, one with a real value, which
-// a padded inner encoding never has. Together: base64 whose decoding is base64
-// again cannot be expressed, padded or not.
+// What a DECODED base64 body must be for gate 7 to recognise it: a body under
+// the five grammars -- base64 is not among them, so one bare unpadded encoding
+// is in none -- and, when it is a body only as FORM, one with a real value,
+// which one bare padded encoding never has. Together: a decoded text that is
+// a single encoding, padded or not, is not recognised. A decoded text that is
+// an encoding WITH something beside it is a body, and is gated like the same
+// plain body -- one layer, no further (KNOWN LIMIT, ONE LAYER).
 function isReadableDecodedBody(text) {
     return hasCompositeJsonRoot(text)
         || isMultipartBody(text)

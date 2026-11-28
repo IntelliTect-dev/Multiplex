@@ -372,6 +372,14 @@ const SHAPES = [
         post: body(b64(padTo(`alpha=&beta=${'y'.repeat(110)}`, 0)), TEXT_PLAIN) },
     { label: 'base64 of a form body whose value is a padded token', hollow: false,
         post: body(b64(padTo(`sig=${b64(padTo(readable, 1))}&v=1`, 0)), TEXT_PLAIN) },
+    // KNOWN LIMIT, ONE LAYER (review round 5) -- pinned as CURRENT behaviour,
+    // not as correct. A padded encoding with a second field beside it is a
+    // form body with a real value, so its base64 is recognised and the inner
+    // encoding is not read -- exactly one layer is decoded, the same exposure
+    // as the plain `sig=<b64>&v=1`. It was reported on main. Whoever closes
+    // this limit should find this fixture and flip it on purpose.
+    { label: 'KNOWN LIMIT: base64 of a padded encoding beside a second field', hollow: false,
+        post: body(b64(padTo(`${b64(padTo(readable, 1))}&b=1`, 0)), TEXT_PLAIN) },
     { label: 'base64 of ndjson', hollow: false,
         post: body(b64(padTo(`${syntheticDoc(0, 3)}\n${syntheticDoc(0, 4)}`, 0)), TEXT_PLAIN) },
     { label: 'base64 of an xml document', hollow: false,
