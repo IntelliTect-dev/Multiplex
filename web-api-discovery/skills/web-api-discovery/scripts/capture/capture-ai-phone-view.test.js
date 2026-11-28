@@ -24,12 +24,14 @@
 //   U1  which tab: the response's own; else the newest open tab of this
 //       capture -- never a closed one, and never a tab that is not the
 //       capture's (it would be shown, and brought in front): none, then
-//   U2  A TAB THAT DOES NOT ANSWER (review of #168): attaching to it is
-//       bounded -- the phone view fails with a plain reason, and a session
-//       the browser hands over late is let go
-//   P3  and the hand-over goes on without the phone: the recorder says why
-//       there is no phone link, and with nobody at the terminal the
-//       recording ends as handed over -- it does not sit paused for ever
+//   U2  A TAB THAT DOES NOT ANSWER (reviews of #168): attaching to it is
+//       bounded, and the phone view still starts -- without a picture --
+//       with a plain line for the recorder; a session the browser hands over
+//       late is let go
+//   P3  end to end: the hand-over line still carries the link, the recorder
+//       says the view has no picture of the tab, the phone gets the words
+//       and "I'm done, continue" hands back -- the capture never sits paused
+//       with no link and no reason
 
 'use strict';
 
@@ -205,27 +207,36 @@ test('P2: a block heard of with no tab attached (the site\'s service worker fetc
             `the phone's picture is the challenge in the agent's tab, not the recorder's blue first tab: rgb ${r.colour}`);
     });
 
-test('U2: attaching the phone view to a tab that does not answer is bounded; a late session is let go', async () => {
-    let detached = 0;
-    let answer = null;
-    const page = { isClosed: () => false };
-    const context = { newCDPSession: () => new Promise((r) => { answer = r; }) };
-    let timer;
-    const outcome = await Promise.race([
-        capture.openPhoneView(context, page, { host: '127.0.0.1' }, 200).then((v) => ({ value: v }), (e) => ({ error: e })),
-        new Promise((r) => { timer = setTimeout(() => r('still waiting'), 3000); })
-    ]);
-    clearTimeout(timer);
-    assert.notStrictEqual(outcome, 'still waiting', 'it does not wait on the tab for ever');
-    assert.ok(outcome.error, 'it fails');
-    assert.strictEqual(outcome.error.message, 'the browser did not answer for the tab', 'with a plain reason');
-    // The browser answers after all: that session is let go, not leaked.
-    answer({ detach: async () => { detached++; } });
-    await new Promise((r) => setTimeout(r, 50));
-    assert.strictEqual(detached, 1, 'a session handed over late is detached');
-});
+test('U2: a tab that does not answer the attach -- bounded, and the phone view starts without a picture; a late session is let go',
+    async () => {
+        const mirror = require(path.join(__dirname, 'mirror.js'));
+        mirror.allowLoopbackForTests(true);
+        let detached = 0;
+        let answer = null;
+        const page = { isClosed: () => false };
+        const context = { newCDPSession: () => new Promise((r) => { answer = r; }) };
+        let timer;
+        const outcome = await Promise.race([
+            capture.openPhoneView(context, page, { host: '127.0.0.1' }, 200).then((v) => ({ value: v }), (e) => ({ error: e })),
+            new Promise((r) => { timer = setTimeout(() => r('still waiting'), 3000); })
+        ]);
+        clearTimeout(timer);
+        assert.notStrictEqual(outcome, 'still waiting', 'it does not wait on the tab for ever');
+        assert.ok(outcome.value, `the phone view starts anyway: ${outcome.error}`);
+        try {
+            assert.strictEqual(outcome.value.pictureless,
+                'the phone view has no picture of the tab (the browser did not answer for the tab); its two buttons still work.');
+            assert.ok(!outcome.value.pictureless.includes(outcome.value.token), 'a plain line, never the token');
+            // The browser answers after all: that session is let go, not leaked.
+            answer({ detach: async () => { detached++; } });
+            await new Promise((r) => setTimeout(r, 50));
+            assert.strictEqual(detached, 1, 'a session handed over late is detached');
+        } finally {
+            await outcome.value.close();
+        }
+    });
 
-test('P3: a tab that does not answer the phone view -- the hand-over goes on, says why, and ends when nobody takes over',
+test('P3: a tab that does not answer the phone view -- the link is still given, the phone has words and buttons, and hands back',
     async () => {
         const repo = makeRepo('P3');
         if (blockedOrSkipped('P3', integrationBlocker(repo))) return;
@@ -236,6 +247,7 @@ test('P3: a tab that does not answer the phone view -- the hand-over goes on, sa
         let recorder = null;
         let browserPid = null;
         let agentPid = null;
+        let stream = null;
         try {
             recorder = startStubDrivenCapture(repo, uri + 'start', childEnv,
                 { preloads: [path.join(__dirname, 'capture-hung-tab.test-support.js')] });
@@ -244,20 +256,34 @@ test('P3: a tab that does not answer the phone view -- the hand-over goes on, sa
             recorder.stdout.on('data', () => {});
             const { sessionDir, session } = await waitForRecordingSession(repo, recorder, () => recorderErr);
             browserPid = session.browserPid;
-            const said = await waitFor(() => /capture-har: Handed over to you/.test(recorderErr), 120000);
-            assert.ok(said, `the hand-over was never announced -- it sat waiting on the tab:\n${recorderErr}`);
-            assert.match(recorderErr,
-                /No phone link: the phone view could not start \(the browser did not answer for the tab\)\./);
-            assert.doesNotMatch(recorderErr, /Open on your phone|\/m\//, 'no link was given');
+            const linked = await waitFor(() => /Open on your phone: (http:\/\/\S+)/.test(recorderErr), 120000);
+            assert.ok(linked, `no phone link was given -- a tab that does not answer still gets the view, without a picture:\n${recorderErr}`);
+            const link = /Open on your phone: (http:\/\/\S+)/.exec(recorderErr)[1];
+            const token = new URL(link).pathname.split('/')[2];
+            assert.match(recorderErr, /capture-har: the phone view has no picture of the tab \(the browser did not answer for the tab\); its two buttons still work\./);
+            assert.doesNotMatch(recorderErr, /No phone link/);
+            const page = await phoneRequest(link);
+            assert.strictEqual(page.status, 200);
+            const cookie = String(page.headers['set-cookie']).split(';')[0];
+            stream = await phoneRequest(link + 'events', { stream: true, headers: { cookie } });
+            const seen = watch(stream);
+            assert.ok(await waitFor(() => seen.events.includes('noframe'), 15000),
+                `the phone is told in words there is no picture (events: ${seen.events})`);
+            const done = await phoneRequest(link + 'input', { method: 'POST', body: '{"t":"done"}',
+                headers: { cookie, 'content-type': 'application/json', origin: new URL(link).origin } });
+            assert.strictEqual(done.status, 204);
             const ended = await waitFor(() => recorder.exitCode !== null, 120000);
-            assert.ok(ended, `with nobody to take over, the recording must end -- it waited:\n${recorderErr}`);
+            assert.ok(ended, `the recording never ended after the phone handed back:\n${recorderErr}`);
             const finalSession = readJson(path.join(sessionDir, 'session.json'));
             agentPid = finalSession.agentPid;
-            assert.strictEqual(finalSession.endedBy, 'handed-over', `the hand-over is the ending:\n${recorderErr}`);
+            assert.strictEqual(finalSession.endedBy, 'agent-finished', `the agent carried on and finished:\n${recorderErr}`);
             const [h] = finalSession.pauses || [];
-            assert.ok(h && h.kind === 'hand-over' && h.phone === false, JSON.stringify(finalSession.pauses));
-            assert.match(fs.readFileSync(session.agentLogPath, 'utf8'), /capture-har -> agent: The capture has ended; stop\./);
+            assert.ok(h && h.kind === 'hand-over' && h.resumedBy === 'phone' && h.phone === true, JSON.stringify(finalSession.pauses));
+            assert.deepStrictEqual(recorderErr.split('\n').filter((l) => l.includes(token)).map((l) => /Open on your phone: /.test(l)),
+                [true], 'the token is on the link line only');
+            assert.ok(!JSON.stringify(finalSession).includes(token), 'nor in session.json');
         } finally {
+            if (stream) stream.destroy();
             server.close();
             if (agentPid && pidAlive(agentPid)) killTree(agentPid);
             if (browserPid) killTree(browserPid);

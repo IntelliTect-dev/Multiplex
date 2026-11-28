@@ -2536,17 +2536,25 @@ function handOverPage(pages, info, scope) {
 }
 
 /**
- * The phone view of a hand-over, on `page`. ATTACHING IS BOUNDED (review of
- * #168): a tab another debugging client holds, or a stuck one, may never
- * answer, and the hand-over goes on without the phone -- saying why --
- * rather than sit paused with no link and no reason. A session the browser
- * hands over late is let go. `deadlineMs` is for tests.
+ * The phone view of a hand-over, on `page`. BOUNDED (reviews of #168): a tab
+ * another debugging client holds, or a stuck one, may never answer. The whole
+ * start -- attaching included -- has one deadline; a tab that does not answer
+ * by then gets the view WITHOUT A PICTURE (words and both buttons) rather than
+ * none, and the hand-over never sits paused with no link and no reason. A
+ * session the browser hands over late is let go. `deadlineMs` is for tests.
  */
 async function openPhoneView(context, page, viewOpts, deadlineMs = mirror.START_DEADLINE_MS) {
-    const cdp = await mirror.withDeadline(context.newCDPSession(page), deadlineMs, mirror.NO_ANSWER, (late) => {
-        if (late && typeof late.detach === 'function') void Promise.resolve(late.detach()).catch(() => {});
-    });
-    return mirror.startMirror(Object.assign({}, viewOpts, { cdp }));
+    const startUntil = Date.now() + deadlineMs;
+    let cdp = null;
+    let pictureless = null;
+    try {
+        cdp = await mirror.withDeadline(context.newCDPSession(page), deadlineMs, mirror.NO_ANSWER, (late) => {
+            if (late && typeof late.detach === 'function') void Promise.resolve(late.detach()).catch(() => {});
+        });
+    } catch (e) {
+        pictureless = e && e.message === mirror.NO_ANSWER ? mirror.NO_ANSWER : mirror.NO_TAB;
+    }
+    return mirror.startMirror(Object.assign({}, viewOpts, { cdp, pictureless, startUntil }));
 }
 
 /**
@@ -5942,6 +5950,7 @@ async function start(args) {
             : `use the phone page's buttons; with no answer within ${pacing.describeDuration(HAND_OVER_UNATTENDED_MS)} ` +
               'the recording\n  ends';
         log.lines(pacing.throttleLines(decision, told, { link: h.phone && h.phone.url, noLink, finish }));
+        if (h.phone && h.phone.pictureless) log.info(`capture-har: ${h.phone.pictureless}`);
         syncPauses();
         if (!humanAtTerminal) {
             if (!h.phone) { nobodyToTakeOver(); return; }

@@ -83,15 +83,20 @@
 //       a phone that connects later at once; a picture that comes after is
 //       shown, and a view whose picture came in time never says there is none;
 //       when Chrome reported the tab hidden, the line says that is why
-//   T17 A TAB THAT DOES NOT ANSWER (review of #168): unanswered, the start
-//       fails in bounded time with a plain reason, the session let go and
-//       nothing listening; bringing the tab in front is best effort; the
-//       no-picture wait runs from the moment the view listens
-//   T18 a tab that stops answering mid-hand-over: "I'm done, continue" does
-//       not wait behind stuck input, input after it still reaches the page,
-//       and the view still closes, all in bounded time
-//   T19 a read of the page's text boxes that never answers does not stop
-//       the next reads
+//   T17 A TAB THAT DOES NOT ANSWER (reviews of #168): the view still starts,
+//       in ONE bounded wait for the whole start, without a picture -- the
+//       phone told so in words naming both buttons, nothing relayed to the
+//       tab, its text boxes not read, the session let go, "I'm done" working,
+//       and a plain line for the recorder; a screencast the browser starts
+//       late is stopped; bringing the tab in front is best effort; the
+//       no-picture wait counts from when the screencast started
+//   T18 a tab that stops answering mid-hand-over: input after a stuck step
+//       still reaches the page, "I'm done, continue" does not wait behind
+//       stuck input, and the view still closes, all in bounded time
+//   T19 a read of the text boxes the tab is slow to answer: no second read
+//       piles up behind it, and reads go on once it answers
+//   T20 once "I'm done" has handed the browser back, nothing the person sent
+//       before reaches the page -- not even when the stuck tab wakes up
 //   E5  the phone page in a real browser at a phone's size, with no picture:
 //       it says so in words, shows no empty picture, and "I'm done, continue"
 //       and "End the capture" are there -- and the first works
@@ -764,15 +769,31 @@ test('T10: a typed password or sign-in name reaches the scrub once it is final -
         await settle();
         assert.strictEqual(done, 1);
         assert.deepStrictEqual(typed, [{ kind: 'username', value: 'owner' }, { kind: 'password', value: 'secret-1' }]);
-        // Closing makes whatever is in a box final.
-        await post(view, cookie, { t: 'focus', g, i: 1 });
-        await post(view, cookie, { t: 'value', v: 'second-pw' });
-        await settle();
-        await view.close();
-        assert.deepStrictEqual(typed.slice(2), [{ kind: 'password', value: 'second-pw' }], 'closing makes it final');
     } finally {
         if (watching) watching.close();
         await view.close();
+    }
+    // Closing makes whatever is in a box final. (A view of its own: once "I'm
+    // done" has handed the browser back, nothing more is typed into it -- T20.)
+    const cdp2 = fakeCdp();
+    const typed2 = [];
+    const view2 = await mirror.startMirror({ host: '127.0.0.1', cdp: cdp2, fields: fakeFields(state), fieldPollMs: 30,
+        keyGapMs: 0, onTyped: (t) => typed2.push(t) });
+    let watching2 = null;
+    try {
+        const claimed = await claim(view2);
+        watching2 = claimed.stream;
+        cdp2.frame(400, 300);
+        const { g } = await watching2.next('fields');
+        await post(view2, claimed.cookie, { t: 'focus', g, i: 1 });
+        await post(view2, claimed.cookie, { t: 'value', v: 'second-pw' });
+        await settle();
+        assert.deepStrictEqual(typed2, [], 'not while it is being typed');
+        await view2.close();
+        assert.deepStrictEqual(typed2, [{ kind: 'password', value: 'second-pw' }], 'closing makes it final');
+    } finally {
+        if (watching2) watching2.close();
+        await view2.close();
     }
 });
 
@@ -1014,47 +1035,85 @@ async function freePort() {
     return port;
 }
 
-test('T17: a tab that does not answer cannot hang the start -- it fails in bounded time and leaves nothing running', async () => {
-    // Review of #168: a tab another debugging client holds (an extension's)
-    // may leave Page.startScreencast unanswered; the recorder waited on it,
-    // printed no link and no reason, and armed no unattended timeout.
+const PICTURELESS = 'the phone view has no picture of the tab (the browser did not answer for the tab); its two buttons still work.';
+
+test('T17: a tab that does not answer -- the view still starts, in ONE bounded wait, with words and both buttons and nothing relayed', async () => {
+    // Reviews of #168: a tab another debugging client holds (an extension's)
+    // may never answer Page.startScreencast. The view gives up on the picture
+    // -- one deadline for the whole start, not one per call -- and serves the
+    // phone anyway: it says so in words, and its two buttons work.
     const cdp = hungCdp(['Page.bringToFront', 'Page.startScreencast']);
-    const port = await freePort();
-    const failedSaid = [];
-    const started = await within(mirror.startMirror({ host: '127.0.0.1', port, cdp, deadlineMs: 200, firstFrameWaitMs: 100,
-        say: (line) => failedSaid.push(line) }), 3000);
-    assert.notStrictEqual(started, 'still waiting', 'the start is bounded: it gave up on the tab');
-    assert.ok(started.error, 'and it failed');
-    assert.strictEqual(started.error.message, 'the browser did not answer for the tab', 'with a plain reason');
-    assert.deepStrictEqual(failedSaid, [], 'a view that never started says nothing about its picture or its buttons');
-    assert.ok(cdp.detached, 'the CDP session is let go');
-    assert.strictEqual(cdp.listenerCount('Page.screencastFrame'), 0, 'no frame listener is left attached');
-    const after = await request(`http://127.0.0.1:${port}/`).then(() => null, (e) => e);
-    assert.ok(after && /ECONNREFUSED/.test(after.code || after.message), 'and nothing listens');
-
-    // Bringing the tab in front is best effort: unanswered, the view still starts.
-    const front = hungCdp(['Page.bringToFront']);
-    const frontStart = await within(mirror.startMirror({ host: '127.0.0.1', cdp: front, deadlineMs: 200 }), 3000);
-    assert.ok(frontStart.value, `an unanswered bringToFront does not stop the view: ${frontStart.error || frontStart}`);
-    const view = frontStart.value;
-    assert.ok(front.calls.some((c) => c.method === 'Page.startScreencast'), 'the screencast started anyway');
-    await view.close();
-
-    // THE NO-PICTURE WAIT RUNS FROM THE MOMENT THE VIEW LISTENS -- not from
-    // whenever the browser got round to starting the screencast.
-    const slow = hungCdp([], { 'Page.startScreencast': 500 });
     const said = [];
-    const late = await mirror.startMirror({ host: '127.0.0.1', cdp: slow, firstFrameWaitMs: 150, deadlineMs: 2000,
-        say: (line) => said.push(line) });
+    let done = 0;
+    let fieldReads = 0;
+    const t0 = Date.now();
+    const started = await within(mirror.startMirror({ host: '127.0.0.1', cdp, deadlineMs: 1000, firstFrameWaitMs: 100,
+        keyGapMs: 0, fieldPollMs: 50, say: (line) => said.push(line), onDone: () => { done++; },
+        fields: async () => { fieldReads++; return { vw: 400, vh: 300, fields: [] }; } }), 5000);
+    assert.notStrictEqual(started, 'still waiting', 'the start is bounded');
+    assert.ok(started.value, `the view starts without its picture: ${started.error}`);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 1600, `one deadline for the whole start, not one per call: ${elapsed} ms`);
+    const view = started.value;
     try {
-        assert.ok(said.some((l) => /sent no picture of the page/.test(l)),
-            `by the time a slow screencast started, the no-picture wait was over: ${JSON.stringify(said)}`);
+        assert.strictEqual(view.pictureless, PICTURELESS, 'the recorder is given a plain line to say');
+        assert.strictEqual(cdp.listenerCount('Page.screencastFrame'), 0, 'no frame listener is left attached');
+        const { cookie, stream } = await claim(view);
+        const words = await stream.next('noframe', 2000);
+        assert.match(words.text, /no picture of the capture browser/i);
+        assert.match(words.text, /"I'm done, continue" or "End the capture"/, 'the buttons are named: they work');
+        // Nothing reaches a tab there is no picture of.
+        await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 });
+        await post(view, cookie, { t: 'key', k: 'Enter' });
+        await new Promise((r) => setTimeout(r, 300));
+        assert.ok(!cdp.calls.some((c) => /^Input\./.test(c.method)), 'no input is relayed to it');
+        assert.strictEqual(fieldReads, 0, 'and its text boxes are not read');
+        assert.ok(cdp.detached, 'the session is let go');
+        assert.strictEqual((await post(view, cookie, { t: 'done' })).status, 204);
+        const deadline = Date.now() + 3000;
+        while (!done && Date.now() < deadline) await settle();
+        assert.strictEqual(done, 1, '"I\'m done, continue" still works');
+        assert.ok(!said.some((l) => /sent no picture/.test(l)), `no second, timed no-picture line: ${JSON.stringify(said)}`);
+        stream.close();
+    } finally {
+        await view.close();
+    }
+
+    // A screencast the browser starts LATE, after the view gave up on it, is stopped.
+    const sleepy = hungCdp([], { 'Page.startScreencast': 400 });
+    const late = await mirror.startMirror({ host: '127.0.0.1', cdp: sleepy, deadlineMs: 200 });
+    try {
+        assert.strictEqual(late.pictureless, PICTURELESS);
+        await new Promise((r) => setTimeout(r, 700));
+        assert.ok(sleepy.calls.some((c) => c.method === 'Page.stopScreencast'), 'the late screencast is stopped');
     } finally {
         await late.close();
     }
+
+    // Bringing the tab in front is best effort: unanswered, the view still has its picture.
+    const front = hungCdp(['Page.bringToFront']);
+    const frontStart = await within(mirror.startMirror({ host: '127.0.0.1', cdp: front, deadlineMs: 1000 }), 3000);
+    assert.ok(frontStart.value, `an unanswered bringToFront does not stop the view: ${frontStart.error || frontStart}`);
+    assert.strictEqual(frontStart.value.pictureless, null, 'the screencast started: it has its picture');
+    await frontStart.value.close();
+
+    // THE NO-PICTURE WAIT COUNTS FROM WHEN THE BROWSER STARTED THE
+    // SCREENCAST: a slow start is not "no picture" when the picture comes.
+    const slow = hungCdp([], { 'Page.startScreencast': 500 });
+    const slowSaid = [];
+    const view2 = await mirror.startMirror({ host: '127.0.0.1', cdp: slow, firstFrameWaitMs: 300, deadlineMs: 2000,
+        say: (line) => slowSaid.push(line) });
+    try {
+        setTimeout(() => slow.frame(800, 600), 100);
+        await new Promise((r) => setTimeout(r, 600));
+        assert.ok(!slowSaid.some((l) => /sent no picture/.test(l)),
+            `a picture that came 100 ms after a slow start is not "no picture": ${JSON.stringify(slowSaid)}`);
+    } finally {
+        await view2.close();
+    }
 });
 
-test('T18: a tab that stops answering never makes the buttons dead -- "done" hands back, input moves on, the view closes', async () => {
+test('T18: a tab that stops answering never makes the buttons dead -- input moves on, "done" hands back, the view closes', async () => {
     // Review of #168: every relayed input waited in one queue on CDP calls
     // nothing bounded, and "I'm done, continue" and close() waited behind it.
     const cdp = hungCdp(['Input.dispatchMouseEvent']);
@@ -1064,6 +1123,12 @@ test('T18: a tab that stops answering never makes the buttons dead -- "done" han
     try {
         cdp.frame(800, 600);
         await stream.next('frame');
+        // Input after a stuck tap still reaches the page.
+        await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 });
+        await post(view, cookie, { t: 'key', k: 'Escape' });
+        const deadline = Date.now() + 8000;
+        while (!cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent') && Date.now() < deadline) await settle();
+        assert.ok(cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent'), 'the key after a stuck tap reached the page');
         // A frustrated person taps a page that answers nothing, ten times.
         for (let i = 0; i < 10; i++) assert.strictEqual((await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 })).status, 204);
         const tapped = Date.now();
@@ -1071,11 +1136,6 @@ test('T18: a tab that stops answering never makes the buttons dead -- "done" han
         while (!done && Date.now() - tapped < 5000) await settle();
         assert.strictEqual(done, 1, '"I\'m done, continue" reached the recorder');
         assert.ok(Date.now() - tapped < 1500, `"I'm done" did not wait behind the stuck taps: ${Date.now() - tapped} ms`);
-        // Input after the stuck taps still reaches the page.
-        await post(view, cookie, { t: 'key', k: 'Escape' });
-        const deadline = Date.now() + 8000;
-        while (!cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent') && Date.now() < deadline) await settle();
-        assert.ok(cdp.calls.some((c) => c.method === 'Input.dispatchKeyEvent'), 'the key after a stuck tap reached the page');
         for (let i = 0; i < 10; i++) await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 });
         assert.notStrictEqual(await within(view.close(), 1500), 'still waiting', 'close() does not wait behind the stuck taps');
     } finally {
@@ -1084,18 +1144,74 @@ test('T18: a tab that stops answering never makes the buttons dead -- "done" han
     }
 });
 
-test('T19: a read of the page\'s text boxes that never answers does not stop the next ones', async () => {
+test('T19: a read of the text boxes the tab is slow to answer -- no second read piles up behind it, and reads go on after', async () => {
+    let inFlight = 0;
+    let most = 0;
     let reads = 0;
     const fields = () => {
         reads++;
-        if (reads === 1) return new Promise(() => {});
-        return Promise.resolve({ vw: 400, vh: 300, fields: [{ x: 10, y: 10, w: 100, h: 20, kind: 'username', type: 'text' }] });
+        inFlight++;
+        most = Math.max(most, inFlight);
+        const ms = reads === 1 ? 1000 : 0;
+        return new Promise((r) => setTimeout(() => {
+            inFlight--;
+            r({ vw: 400, vh: 300, fields: [{ x: 10, y: 10, w: 100, h: 20, kind: 'username', type: 'text' }] });
+        }, ms));
     };
     const view = await mirror.startMirror({ host: '127.0.0.1', cdp: fakeCdp(), fields, fieldPollMs: 50, deadlineMs: 200 });
     const { stream } = await claim(view);
     try {
         const got = await stream.next('fields', 5000);
-        assert.strictEqual(got.f.length, 1, 'the box list arrived after a read that hung');
+        assert.strictEqual(got.f.length, 1, 'the box list arrived after a read the tab was slow to answer');
+        assert.strictEqual(most, 1, 'no second read was started while one was unanswered');
+    } finally {
+        stream.close();
+        await view.close();
+    }
+});
+
+test('T20: nothing the person sent reaches the page after "I\'m done" handed it back -- not even when the tab wakes', async () => {
+    // Re-review of #168: taps queued behind a stuck one were relayed after
+    // "I'm done, continue" had handed the browser back -- into the agent's turn.
+    const cdp = fakeCdp();
+    const answer = cdp.send;
+    let wake;
+    const woken = new Promise((r) => { wake = r; });
+    let seq = 0;
+    cdp.send = (method, params) => {
+        if (/^Input\./.test(method)) {
+            cdp.calls.push({ method, params, n: ++seq });
+            return method === 'Input.dispatchMouseEvent' ? woken.then(() => ({})) : Promise.resolve({});
+        }
+        return answer(method, params);
+    };
+    // The order of events, not the clock: everything relayed after this
+    // number was relayed after the hand-back. The tab wakes the moment the
+    // browser is handed back -- the worst moment.
+    let doneN = 0;
+    const view = await mirror.startMirror({ host: '127.0.0.1', cdp, keyGapMs: 0, deadlineMs: 300,
+        onDone: () => { doneN = seq; wake(); } });
+    const { cookie, stream } = await claim(view);
+    try {
+        cdp.frame(800, 600);
+        await stream.next('frame');
+        for (let i = 0; i < 5; i++) await post(view, cookie, { t: 'tap', x: 0.5, y: 0.5 });
+        await post(view, cookie, { t: 'key', k: 'Enter' });
+        await post(view, cookie, { t: 'text', v: 'late' });
+        // "I'm done" half a step later, so that when it hands back, the second
+        // tap is IN FLIGHT -- its first event sent, the tab not yet answering
+        // -- and the rest are still queued: both must stop.
+        await new Promise((r) => setTimeout(r, 150));
+        await post(view, cookie, { t: 'done' });
+        const deadline = Date.now() + 5000;
+        while (!doneN && Date.now() < deadline) await settle();
+        assert.ok(doneN, '"I\'m done, continue" handed back');
+        const last = cdp.calls.find((c) => c.n === doneN);
+        assert.ok(last && last.params.type === 'mouseMoved', `a tap was in flight when it handed back: ${JSON.stringify(last)}`);
+        await new Promise((r) => setTimeout(r, 2500));
+        const after = cdp.calls.filter((c) => c.n > doneN)
+            .map((c) => `${c.method.split('.')[1]}${c.params && c.params.type ? ':' + c.params.type : ''}`);
+        assert.deepStrictEqual(after, [], 'nothing reached the page once it was handed back');
     } finally {
         stream.close();
         await view.close();

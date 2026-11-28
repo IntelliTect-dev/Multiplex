@@ -95,12 +95,15 @@
  * FIRST_FRAME_WAIT_MS, the phone is told so in words that name the two
  * buttons, which still work; a picture that comes later replaces the words.
  *
- * A TAB THAT DOES NOT ANSWER (review of #168) -- one another debugging client
- * holds, or a stuck one -- never hangs anything: starting the view gives up on
- * it after START_DEADLINE_MS a call (and the hand-over goes on without the
- * phone, saying why), each relayed step, text-box read and the closing after
- * STEP_DEADLINE_MS, and "I'm done, continue" waits for the input before it at
- * most that long.
+ * A TAB THAT DOES NOT ANSWER (reviews of #168) -- one another debugging
+ * client holds, or a stuck one -- never hangs anything, and never costs the
+ * person the view: the start gives up on the tab after START_DEADLINE_MS in
+ * all, and the view is served WITHOUT A PICTURE -- the same token, the same
+ * one browser -- saying so in words, with both buttons and nothing relayed to
+ * the tab. Each relayed step, text-box read and the closing give up after
+ * STEP_DEADLINE_MS; "I'm done, continue" waits for the input before it at
+ * most that long, and once it has handed the browser back nothing queued
+ * before it reaches the page.
  *
  * Zero dependencies. The CDP session is anything with send(method, params)
  * and on/off(event, fn) -- Playwright's CDPSession, or a test's fake.
@@ -146,14 +149,18 @@ const SECRET_KINDS = ['password', 'username'];
 // the recorder's output, are told there is none (#168). Chrome sends one as
 // soon as the screencast starts, and again whenever the page changes.
 const FIRST_FRAME_WAIT_MS = 10000;
-// A TAB MAY NOT ANSWER (review of #168): one another debugging client holds
-// (an extension's chrome.debugger), or a stuck one. Starting the view waits
-// on the browser at most START_DEADLINE_MS a call; each relayed step, a read
-// of the text boxes, and closing at most STEP_DEADLINE_MS -- then gives up on
-// it rather than wait for ever. NO_ANSWER is the plain reason.
-const START_DEADLINE_MS = 10000;
+// A TAB MAY NOT ANSWER (reviews of #168): one another debugging client holds
+// (an extension's chrome.debugger), or a stuck one. The whole start --
+// attaching, bringing the tab in front (at most FRONT_DEADLINE_MS of it),
+// starting the screencast -- waits on the browser at most START_DEADLINE_MS;
+// each relayed step, a read of the text boxes, and closing at most
+// STEP_DEADLINE_MS. Then it gives up on the tab rather than wait for ever.
+// NO_ANSWER and NO_TAB are the plain reasons.
+const START_DEADLINE_MS = 12000;
+const FRONT_DEADLINE_MS = 2000;
 const STEP_DEADLINE_MS = 5000;
 const NO_ANSWER = 'the browser did not answer for the tab';
+const NO_TAB = 'the browser would not show the tab';
 
 // The only keys the phone may press, as CDP describes them.
 const KEYS = Object.freeze({
@@ -373,14 +380,20 @@ function parseInput(doc) {
 async function relayInput(cdp, input, size, gapMs = KEY_GAP_MS, stop = null) {
     const at = () => ({ x: input.x * size.w, y: input.y * size.h });
     const mouse = (type, extra) => cdp.send('Input.dispatchMouseEvent', Object.assign({ type }, at(), extra));
+    // `stop`: the browser was handed back (or the view is ending) while this
+    // step waited -- a press not yet made is not made. A press made is
+    // always released.
+    const stopped = () => !!(stop && stop());
     switch (input.t) {
         case 'tap':
             await mouse('mouseMoved', { button: 'none' });
+            if (stopped()) return;
             await mouse('mousePressed', { button: 'left', buttons: 1, clickCount: 1 });
             await mouse('mouseReleased', { button: 'left', buttons: 0, clickCount: 1 });
             return;
         case 'down':
             await mouse('mouseMoved', { button: 'none' });
+            if (stopped()) return;
             await mouse('mousePressed', { button: 'left', buttons: 1, clickCount: 1 });
             return;
         case 'move':
@@ -483,7 +496,10 @@ function editKeys(prev, next) {
 
 async function replayEdit(cdp, prev, next, gapMs, stop = null) {
     const e = editKeys(prev, next);
-    for (let i = 0; i < e.left; i++) await pressKey(cdp, NAV_KEYS.ArrowLeft);
+    for (let i = 0; i < e.left; i++) {
+        if (stop && stop()) return;
+        await pressKey(cdp, NAV_KEYS.ArrowLeft);
+    }
     for (let i = 0; i < e.back; i++) {
         if (i) await sleep(gapMs);
         if (stop && stop()) return;
@@ -583,6 +599,13 @@ const NO_PICTURE = Object.freeze({
         'browser is not drawing it. You can still tap "I\'m done, continue" or "End the capture" above.'
 });
 
+// What the phone is told when the view has no picture of the tab at all --
+// the browser did not let it show the tab (#168). The buttons still work.
+const NO_TAB_PICTURE = Object.freeze({
+    text: 'There is no picture of the capture browser: it did not let this view show the tab. You can still tap ' +
+        '"I\'m done, continue" or "End the capture" above.'
+});
+
 // What the recorder's output is told about the phone's side (#168), so a
 // phone that never arrived can be told apart from a view that showed it
 // nothing. CONSTANT TEXT: never the token, the link, or anything typed.
@@ -590,6 +613,7 @@ const SAID = Object.freeze({
     opened: 'the hand-over link was opened -- the phone view is now held by that browser.',
     live: 'the phone view is live: the first picture of the capture browser was sent to it.',
     refused: 'the hand-over link was opened again by another browser and refused -- it works once.',
+    pictureless: (reason) => `the phone view has no picture of the tab (${reason}); its two buttons still work.`,
     noPicture: (ms, hidden) => `the capture browser has sent no picture of the page in ${Math.round(ms / 1000)} s` +
         `${hidden ? ' (Chrome reports the tab as hidden)' : ''}; the phone view says so, and its buttons still work.`
 });
@@ -619,7 +643,9 @@ function spentPage(res) {
  *
  *   host     the address to listen on (findTailnetAddress); never a wildcard
  *   port     0 (any free port) unless a test pins one
- *   cdp      a CDP session attached to the tab to show
+ *   cdp      a CDP session attached to the tab to show -- or null when the
+ *            caller could not attach (`pictureless` says why): the view is
+ *            served without a picture
  *   status   {state, text} for the status line
  *   onDone   the person tapped "I'm done, continue"
  *   onEnd    the person tapped "End the capture"
@@ -629,6 +655,8 @@ function spentPage(res) {
  *            fallback keyboard box.
  *   onTyped  optional: ({kind, value}) -- a password or sign-in name the
  *            person typed, once final, for the scrub. Never logged here.
+ *   startUntil  optional: when the whole start must be over (Date.now()
+ *            time), so attaching counts against the same deadline
  *   say      optional: (line) -- what happened on the phone's side, for the
  *            recorder's output: the link opened, the first picture sent, a
  *            second browser refused, no picture from the browser. Constant
@@ -637,7 +665,7 @@ function spentPage(res) {
  *            typing pace, the read interval, the wait for the first picture,
  *            and how long a call to the tab may go unanswered
  *
- * @returns {Promise<{url, token, port, host, setStatus, close, clients}>}
+ * @returns {Promise<{url, token, port, host, pictureless, setStatus, close, clients}>}
  */
 async function startMirror(opts) {
     const host = opts.host;
@@ -705,7 +733,14 @@ async function startMirror(opts) {
     let fallbackSecret = '';
     // The view is ending: a typing replay in flight stops.
     let stopping = false;
-    const stopTyping = () => stopping || closed;
+    // "I'm done" has handed the browser back: nothing the person sent before
+    // it reaches the page after it -- the agent has the browser again.
+    let handedBack = false;
+    const stopTyping = () => stopping || closed || handedBack;
+    // No picture of the tab at all, and why (NO_ANSWER, NO_TAB): the browser
+    // did not let the view show it. The phone still has the words and both
+    // buttons; nothing is relayed to the tab and its boxes are not read.
+    let pictureless = null;
     const reported = new Set();
     const report = (kind, value) => {
         if (!SECRET_KINDS.includes(kind) || value.length < MIN_SECRET_LENGTH) return;
@@ -728,15 +763,25 @@ async function startMirror(opts) {
         return client.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
     const broadcast = (event, data) => { for (const c of clients) sse(c, event, data); };
+    // The lister's call, until it settles -- even past its deadline.
+    let pendingRead = null;
     const readFields = async () => {
-        if (closed || !opts.fields || clients.size === 0) return;
+        if (closed || pictureless || !opts.fields || clients.size === 0) return;
         // Asked while a read is under way (typing just landed): read again
         // after it, so the last list is never one from before the last key.
         if (reading) { readAgain = true; return; }
+        // A read the tab has not answered -- even one past its deadline -- is
+        // not joined by another: they would pile up. The poll reads again
+        // once it answers.
+        if (pendingRead) return;
         reading = true;
         try {
-            // Bounded: a read the tab never answers must not stop the next.
-            const list = phoneFields(await withDeadline(Promise.resolve().then(() => opts.fields()), stepMs));
+            // Bounded: a read the tab is slow to answer does not hold the view.
+            const call = Promise.resolve().then(() => opts.fields());
+            pendingRead = call;
+            const answered = () => { if (pendingRead === call) pendingRead = null; };
+            call.then(answered, answered);
+            const list = phoneFields(await withDeadline(call, stepMs));
             const json = JSON.stringify(list);
             if (closed || json === fieldsJson) return;
             fieldsJson = json;
@@ -792,11 +837,13 @@ async function startMirror(opts) {
             return;
         }
         focusLost = false;
-        await relayInput(relay, { t: 'tap', x: box.x + box.w / 2, y: box.y + box.h / 2 }, size, gapMs);
+        await relayInput(relay, { t: 'tap', x: box.x + box.w / 2, y: box.y + box.h / 2 }, size, gapMs, stopTyping);
         // CLEARED, whatever it held: the phone sends its box's whole text next,
         // so the page's box is exactly what the phone shows -- not what a
         // list read before the last keystroke said it held.
+        if (stopTyping()) return;
         await selectAll(relay);
+        if (stopTyping()) return;
         await pressKey(relay, NAV_KEYS.Backspace);
         focused = { kind: box.k, value: '' };
     };
@@ -909,6 +956,7 @@ async function startMirror(opts) {
                 // that stopped answering never makes the button dead.
                 if (input.t === 'done') {
                     void settleWithin(inputChain).then(() => {
+                        handedBack = true;
                         commit();
                         if (!closed && opts.onDone) opts.onDone();
                     });
@@ -922,12 +970,17 @@ async function startMirror(opts) {
                     if (opts.onEnd) opts.onEnd();
                     return;
                 }
+                // No picture of the tab: nothing to relay to.
+                if (pictureless) return;
                 if (input.t === 'focus' || input.t === 'value' || input.t === 'blur') {
-                    inputChain = inputChain.then(() => relayTyping(input)).catch(() => {}).then(readSoon);
+                    inputChain = inputChain.then(() => (stopTyping() ? undefined : relayTyping(input)))
+                        .catch(() => {}).then(readSoon);
                     return;
                 }
                 if (input.t !== 'back' && input.t !== 'text' && input.t !== 'key' && !(size.w > 0)) return;
                 inputChain = inputChain.then(() => {
+                    // Queued before "I'm done" (or the end) and not yet sent: not sent.
+                    if (stopTyping()) return undefined;
                     if (input.t === 'key' && input.k === 'Enter' && focusLost) return undefined;
                     if (input.t === 'tap' || input.t === 'down' || input.t === 'back') focusLost = false;
                     // Enter submits; a tap, a press or Back in the picture moves
@@ -965,7 +1018,7 @@ async function startMirror(opts) {
 
     // LISTENING FIRST, then the screencast: a view that cannot listen (the
     // port taken, the address gone) must leave nothing running in the browser.
-    const detach = () => (typeof cdp.detach === 'function' ? settleWithin(cdp.detach()) : Promise.resolve());
+    const detach = () => (cdp && typeof cdp.detach === 'function' ? settleWithin(cdp.detach()) : Promise.resolve());
     try {
         await new Promise((resolve, reject) => {
             server.once('error', reject);
@@ -981,7 +1034,7 @@ async function startMirror(opts) {
     const onFrame = (params) => {
         if (!params) return;
         void Promise.resolve(cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId })).catch(() => {});
-        if (closed) return;
+        if (closed || pictureless) return;
         const meta = params.metadata || {};
         if (meta.deviceWidth > 0 && meta.deviceHeight > 0) size = { w: meta.deviceWidth, h: meta.deviceHeight };
         lastFrame = { d: params.data, w: size.w, h: size.h };
@@ -989,45 +1042,55 @@ async function startMirror(opts) {
     };
     // NO PICTURE IN TIME (#168): the phone is told in words, and the
     // recorder's output says so -- never a blank page and silence. A picture
-    // that comes later still replaces the words. Counted from now, when the
-    // view listens -- not from whenever the browser starts the screencast --
-    // but said only once the view has started: one that never starts has no
-    // phone to tell, and no buttons that "still work".
+    // that comes later still replaces the words. Counted from when the
+    // browser started the screencast: a slow start is not "no picture".
     const waitMs = opts.firstFrameWaitMs || FIRST_FRAME_WAIT_MS;
-    let started = false;
-    let noPictureDue = false;
-    const tellNoPicture = () => {
-        if (closed || lastFrame) return;
-        noPicture = NO_PICTURE;
-        say('no-picture', SAID.noPicture(waitMs, tabHidden));
-        broadcast('noframe', noPicture);
+    const armNoPicture = () => {
+        noPictureTimer = setTimeout(() => {
+            if (closed || lastFrame || pictureless) return;
+            noPicture = NO_PICTURE;
+            say('no-picture', SAID.noPicture(waitMs, tabHidden));
+            broadcast('noframe', noPicture);
+        }, waitMs);
+        if (typeof noPictureTimer.unref === 'function') noPictureTimer.unref();
     };
-    noPictureTimer = setTimeout(() => { if (started) tellNoPicture(); else noPictureDue = true; }, waitMs);
-    if (typeof noPictureTimer.unref === 'function') noPictureTimer.unref();
-    try {
-        // The tab on top, so the browser renders it and the screencast has
-        // frames -- best effort, and bounded: a tab that does not answer it
-        // may still send its picture.
-        await withDeadline(cdp.send('Page.bringToFront'), startMs).catch(() => {});
-        cdp.on('Page.screencastFrame', onFrame);
-        cdp.on('Page.screencastVisibilityChanged', onVisibility);
-        // BOUNDED (review of #168): a tab that never answers this fails the
-        // view with NO_ANSWER, and the hand-over goes on without the phone.
-        await withDeadline(cdp.send('Page.startScreencast', {
-            format: 'jpeg', quality: FRAME_QUALITY, maxWidth: FRAME_MAX_WIDTH, maxHeight: FRAME_MAX_HEIGHT, everyNthFrame: 1
-        }), startMs);
-        started = true;
-        if (noPictureDue) tellNoPicture();
-    } catch (e) {
-        closed = true;
+    // NO PICTURE OF THE TAB AT ALL (reviews of #168): the view stays up --
+    // the same token, the same one browser -- with the words and both
+    // buttons, and lets go of the tab.
+    const goPictureless = (reason) => {
+        pictureless = reason;
+        noPicture = NO_TAB_PICTURE;
         stopFields();
-        clearTimeout(noPictureTimer);
-        cdp.off('Page.screencastFrame', onFrame);
-        cdp.off('Page.screencastVisibilityChanged', onVisibility);
-        await settleWithin(cdp.send('Page.stopScreencast'));
-        await detach();
-        await new Promise((resolve) => server.close(() => resolve()));
-        throw e;
+        if (cdp) {
+            cdp.off('Page.screencastFrame', onFrame);
+            cdp.off('Page.screencastVisibilityChanged', onVisibility);
+            void detach();
+        }
+    };
+    // ONE DEADLINE FOR THE WHOLE START (attaching counted in, when the
+    // caller attached): a tab that does not answer costs at most that.
+    const startUntil = opts.startUntil || (Date.now() + startMs);
+    const remaining = () => Math.max(100, startUntil - Date.now());
+    if (!cdp) {
+        goPictureless(opts.pictureless || NO_ANSWER);
+    } else {
+        try {
+            // The tab on top, so the browser renders it and the screencast
+            // has frames -- best effort, and bounded: a tab that does not
+            // answer it may still send its picture.
+            await withDeadline(cdp.send('Page.bringToFront'), Math.min(FRONT_DEADLINE_MS, remaining())).catch(() => {});
+            cdp.on('Page.screencastFrame', onFrame);
+            cdp.on('Page.screencastVisibilityChanged', onVisibility);
+            await withDeadline(cdp.send('Page.startScreencast', {
+                format: 'jpeg', quality: FRAME_QUALITY, maxWidth: FRAME_MAX_WIDTH, maxHeight: FRAME_MAX_HEIGHT, everyNthFrame: 1
+            }), remaining(), NO_ANSWER, () => {
+                // Started after the view gave up on it: stopped, best effort.
+                void Promise.resolve(cdp.send('Page.stopScreencast')).catch(() => {});
+            });
+            armNoPicture();
+        } catch (e) {
+            goPictureless(e && e.message === NO_ANSWER ? NO_ANSWER : NO_TAB);
+        }
     }
     const address = server.address();
     const port = address.port;
@@ -1038,6 +1101,9 @@ async function startMirror(opts) {
         token,
         port,
         host: address.address,
+        // When the view has no picture of the tab: the line the recorder says
+        // (constant text: never the token or the link). Null otherwise.
+        pictureless: pictureless ? SAID.pictureless(pictureless) : null,
         clients: () => clients.size,
         setStatus(next) {
             status = Object.assign({}, status, next);
@@ -1059,10 +1125,13 @@ async function startMirror(opts) {
             broadcast('end', { text: text || 'This hand-over is over. You can close this page.' });
             for (const c of clients) { try { c.res.end(); } catch (e) { void e; } }
             clients.clear();
-            cdp.off('Page.screencastFrame', onFrame);
-            cdp.off('Page.screencastVisibilityChanged', onVisibility);
-            await settleWithin(cdp.send('Page.stopScreencast'));
-            await detach();
+            // A view with no picture has let go of the tab already.
+            if (cdp && !pictureless) {
+                cdp.off('Page.screencastFrame', onFrame);
+                cdp.off('Page.screencastVisibilityChanged', onVisibility);
+                await settleWithin(cdp.send('Page.stopScreencast'));
+                await detach();
+            }
             await new Promise((resolve) => {
                 server.close(() => resolve());
                 if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
@@ -1103,6 +1172,7 @@ module.exports = {
     tailscaleCandidates,
     withDeadline,
     NO_ANSWER,
+    NO_TAB,
     START_DEADLINE_MS,
     isTailnetAddress,
     allowLoopbackForTests,
