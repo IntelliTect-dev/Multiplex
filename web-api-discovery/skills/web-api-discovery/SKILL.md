@@ -2006,14 +2006,21 @@ Implementation rules that mattered in practice:
   not a break**: a JSON-valued field, parameter or body that is now exactly one
   of the run's own fakes, or exactly the blunting floor's sentinel, is the
   redaction itself; only a fake sitting inside structure that no longer parses
-  is refused. **Every replacement that can land on a bare JSON number writes
-  a quoted one** -- the literal pass, the sweep, the shape patterns (a
-  32-digit run is hex32-shaped) and the blunting floor -- and the guard that
-  does it protects **exactly the JSON regions the parity check holds**: the
-  whole body, behind a `for (;;);` prefix or not, or else each line that
-  parses on its own. One definition (`json-pieces.js`) serves both, because
-  when the number guard kept a narrower rule of its own the parity check
-  refused captures over exactly the lines it had not been allowed to protect.
+  is refused. **A replacement that lands on a bare JSON number in a body's
+  JSON writes a quoted one** -- the literal pass, the sweep, the shape
+  patterns (a 32-digit run is hex32-shaped) and the blunting floor -- and for
+  a body's text the guard that does it protects exactly the regions the
+  parity check holds: the whole body, behind a `for (;;);` prefix or not, or
+  else each line that parses on its own. One definition (`json-pieces.js`)
+  serves both, because when the number guard kept a narrower rule of its own
+  the parity check refused captures over exactly the lines it had not been
+  allowed to protect. **Form-field pieces are not yet held to one definition**:
+  the parity check and the number guard each decide which form fields are
+  JSON, and they differ. A JSON-valued form field in a RESPONSE body, or a
+  form field carved out of a request body that already parsed as JSON, can
+  still get an unquoted replacement over a bare number -- and the parity
+  check then refuses the run (exit 6) rather than shipping it broken, as main
+  does. That residue is a follow-up to #165.
   `pipeline-check.js` check 3 reads the same pieces from the same module
   (`json-parity.js`), with the run's fakes read back from its own tables.
 - **Never default or commit the literals.** They are the operator's own

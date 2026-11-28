@@ -575,7 +575,11 @@ test('I-A. a hex shape that is a bare JSON number is written as a QUOTED fake (S
     assert.match(JSON.parse(three.split('\n')[1]).big, HEX32_FAKE);
     assert.match(JSON.parse(str).s, /^id deaf00[0-9a-f]{26} end$/);
     assert.match(prose, /^total deaf00[0-9a-f]{26} units$/);
-    // One fake per value, wherever it was written.
+    // The quoted number and the in-string match carry the SAME fake -- like
+    // with like: both are whole JSON bodies, which the nested traversal
+    // re-reads, writing a second fake over the first (as main does for any
+    // hex value in a JSON string). The JSON line inside HTML and the prose are
+    // not re-read, so they carry the first fake instead; they are not compared.
     assert.strictEqual(JSON.parse(one).big, JSON.parse(str).s.slice(3, 35));
     assert.strictEqual(r.verify.status, 0, r.verify.stdout + r.verify.stderr);
 });
