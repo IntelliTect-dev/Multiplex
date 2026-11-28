@@ -410,7 +410,9 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
   it leaves a record alone for any other reason: the `session.json` cannot be
   read; the run wrote somewhere other than the capture's own output (its
   directory, or the output path its recording used -- unless the store was
-  copied or moved since, when that path is the original's); or there is no
+  copied or moved since, when that path is the original's; directories are
+  compared by identity, so one reached through a symlink or a junction is
+  still the capture's own); or there is no
   `postProcess` at all, because the recording never finished post-processing
   -- that record is what tells `stop` whether there is still work to do.
   `session.json` is read again when the run ends and rewritten the way the
@@ -419,7 +421,9 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
 
   `stop` on a capture that was catalogued again prints that later run's
   errors and warnings beside the recording's, and marks the recording's that
-  no longer stand. Its exit code is still the recording's own result.
+  no longer stand. It describes the capture's own catalogue -- for a copied
+  store, the copy's -- and says `(not found)` when there is none, rather than
+  showing another capture's. Its exit code is still the recording's own result.
 * **Both phases work in the capture's own directory** under `.har-captures/`.
   A capture recorded with `-OutputPath` keeps whatever it published there; the
   phases do not republish.

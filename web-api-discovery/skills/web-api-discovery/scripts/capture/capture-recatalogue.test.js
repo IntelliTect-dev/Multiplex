@@ -924,6 +924,69 @@ test('a copied capture catalogued into the original\'s directory is not recorded
     assert.match(run.said, /not this capture's own directory, so .*session\.json is left as it is/, run.said);
 });
 
+test('a capture reached through a symlinked parent is still its own, and is recorded (#167)', () => {
+    // The same directory under another spelling -- a symlink here; on Windows a
+    // junction, a subst drive or a different letter case -- is not a copy.
+    const dir = repo('record-symlinked');
+    const s = recorded(dir);
+    const link = path.join(dir, 'linked-captures');
+    fs.symlinkSync(path.join(dir, '.har-captures'), link, 'junction');
+    const via = path.join(link, path.relative(path.join(dir, '.har-captures'), s.sessionDir));
+
+    const run = quietly(() => withEnv(NO_AGENT, () => inDir(dir, () => capture.catalogueCommand(
+        { _: [via] },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(run.result, 0, run.said);
+    assert.strictEqual(readRecord(s).postProcess.catalogue.command, 'catalogue',
+        'the capture\'s own run must be recorded, whatever the spelling it was reached by');
+    assert.doesNotMatch(run.said, /not this capture's own directory/, run.said);
+
+    // And an --output-path naming it under the other spelling is its own too.
+    const dir2 = repo('record-symlinked-output');
+    const t = recorded(dir2);
+    const link2 = path.join(dir2, 'linked-captures');
+    fs.symlinkSync(path.join(dir2, '.har-captures'), link2, 'junction');
+    const out = path.join(link2, path.relative(path.join(dir2, '.har-captures'), t.sessionDir));
+    const second = quietly(() => withEnv(NO_AGENT, () => inDir(dir2, () => capture.catalogueCommand(
+        { _: [t.sessionDir], 'output-path': out },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(second.result, 0, second.said);
+    assert.strictEqual(readRecord(t).postProcess.catalogue.command, 'catalogue', second.said);
+
+    // A capture recorded with -OutputPath, reached under the other spelling:
+    // the output path its recording used is still its own, because the record
+    // is still where it was written.
+    const dir3 = repo('record-symlinked-own-output');
+    const u = session(dir3, '2026-01-01-120000');   // outputPath: docs/har-reference
+    u.postProcess = quietly(() => inDir(dir3, () => capture.postProcess(u, { runnerContext: NO_RUNNER }))).result;
+    capture.writeSessionWhole(u);
+    const link3 = path.join(dir3, 'linked-captures');
+    fs.symlinkSync(path.join(dir3, '.har-captures'), link3, 'junction');
+    const via3 = path.join(link3, path.relative(path.join(dir3, '.har-captures'), u.sessionDir));
+    const third = quietly(() => withEnv(NO_AGENT, () => inDir(dir3, () => capture.catalogueCommand(
+        { _: [via3] },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(third.result, 0, third.said);
+    assert.strictEqual(readRecord(u).postProcess.catalogue.command, 'catalogue', third.said);
+});
+
+test('`stop` on a copy with no catalogue of its own says so, and shows nobody else\'s (#167)', () => {
+    const dir = repo('record-stop-copy-missing');
+    const s = recorded(dir);
+    const copy = path.join(dir, 'copied', 'app.example.com', '2026-01-01-120000');
+    fs.cpSync(s.sessionDir, copy, { recursive: true });
+    fs.rmSync(path.join(copy, CATALOGUE_FILE));
+
+    const text = capture.postProcessLines(JSON.parse(fs.readFileSync(path.join(copy, SESSION_FILE), 'utf8')), copy)
+        .map(([, line]) => line).join('\n');
+    const line = (text.match(/^ {2}catalogue: .*$/m) || [''])[0];
+    assert.ok(line.includes(path.join(copy, CATALOGUE_FILE)) && line.includes('(not found)'),
+        `the path must be this capture's own, and say there is none:\n${text}`);
+    assert.ok(!line.includes(s.sessionDir), `never the original's:\n${line}`);
+    assert.doesNotMatch(text, /get-v1-thing/, `no table from the original's catalogue:\n${text}`);
+    assert.doesNotMatch(text, /Every row is still Observed/, `and no hint about a file that is not there:\n${text}`);
+});
+
 test('`stop` on a copied store shows the copy\'s catalogue in its table and its hint, as in its marks (#167)', () => {
     // The original is finished; the copy is still a scaffold. Everything
     // `stop` prints about the catalogue must come from the same file.

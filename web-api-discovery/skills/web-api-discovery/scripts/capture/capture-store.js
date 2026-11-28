@@ -559,18 +559,43 @@ function catalogueRows(session, dir) {
 }
 
 /**
+ * Are `a` and `b` the same directory -- by identity, not by spelling?
+ *
+ * A capture reached through a symlinked parent, a junction, a subst drive or a
+ * different letter case is still the capture it was. Each side is resolved to
+ * its real path where it exists, and compared as written where it does not; on
+ * Windows the comparison ignores case, as the file system does. A copy is never
+ * the same directory as its original.
+ */
+function sameDir(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+    const real = (p) => { try { return fs.realpathSync.native(p); } catch (e) { return path.resolve(p); } };
+    const [x, y] = [real(a), real(b)];
+    return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
+
+/**
  * The catalogue file a capture's listing -- and `stop` -- reads, or null.
  *
  * `dir` is where the capture is NOW. The record names a path as it was when it
  * was written, and a store can since have been copied or moved:
  *  - a path inside the session directory the record was written in is mapped
- *    onto the same place under `dir`, so a copy describes the copy;
- *  - a path outside it (a capture recorded with -OutputPath) is read where it
- *    is, with the capture's own catalogue.json as the fallback;
- *  - a record that does not say where it was written cannot be mapped, so the
- *    capture's own catalogue.json comes first and the named path second.
+ *    onto the same place under `dir`, so a copy describes the copy. (Compared
+ *    as written: both come from the same record, in the same spelling.)
+ *  - otherwise, IN PLACE (the record's sessionDir is `dir`, by sameDir), the
+ *    path it names is the authority -- a capture recorded with -OutputPath --
+ *    with the capture's own catalogue.json as the fallback;
+ *  - and RELOCATED, or with no sessionDir to tell, the capture's own
+ *    catalogue.json comes first: an absolute path in a copied record may name
+ *    another capture's file -- the original's, or for a second-generation copy
+ *    the first copy's.
  */
 function catalogueFile(session, dir) {
+    return catalogueCandidates(session, dir).find((p) => exists(p)) || null;
+}
+
+/** Where catalogueFile looks, in order; the first is where it SHOULD be. */
+function catalogueCandidates(session, dir) {
     const c = session && session.postProcess && session.postProcess.catalogue;
     const named = c && typeof c === 'object' && typeof c.path === 'string' ? c.path : null;
     const own = dir ? path.join(dir, CATALOGUE_FILE) : null;
@@ -578,8 +603,8 @@ function catalogueFile(session, dir) {
     const rel = named && sessionDir ? path.relative(path.resolve(sessionDir), path.resolve(named)) : null;
     const inside = rel !== null && !rel.startsWith('..') && !path.isAbsolute(rel);
     const candidates = inside && dir ? [path.join(dir, rel)]
-        : sessionDir ? [named, own] : [own, named];
-    return candidates.find((p) => p && exists(p)) || null;
+        : sameDir(sessionDir, dir) ? [named, own] : [own, named];
+    return candidates.filter(Boolean);
 }
 
 // The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
@@ -818,6 +843,8 @@ module.exports = {
     isScaffoldOnly,
     exercisedActions,
     catalogueFile,
+    catalogueCandidates,
+    sameDir,
     sortRecordedErrors,
     classifySessionDir,
     CLASS_SESSION,

@@ -4909,10 +4909,13 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
     // hint, the suggested row and the marks -- found by the listing's own rule
     // (#167): for a copied or moved store that is the capture's copy, not the
     // file its record was written beside.
-    const shown = pp.catalogue
-        ? (captureStore.catalogueFile(session, sessionDir) || pp.catalogue.path) : null;
+    // When there is none -- a copy whose catalogue was never copied -- it says
+    // where THIS capture's would be, that it is not there, and shows no other
+    // capture's table in its place.
+    const shown = pp.catalogue ? captureStore.catalogueFile(session, sessionDir) : null;
     if (pp.catalogue) {
-        lines.push(['info', `  catalogue: ${shown}  (${pp.catalogue.delegatedTo})`]);
+        const expected = captureStore.catalogueCandidates(session, sessionDir)[0] || pp.catalogue.path;
+        lines.push(['info', `  catalogue: ${shown || `${expected}  (not found)`}  (${pp.catalogue.delegatedTo})`]);
         if (pp.catalogue.skippedReason) lines.push(['warn', `             ${pp.catalogue.skippedReason}`]);
         // THE CATALOGUE ITSELF, not just its path (#377 s5b).
         //
@@ -4927,7 +4930,7 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
         // front door killed between spawning us and reaching its own epilogue
         // cannot take it away, and a notice that goes missing exactly when
         // something went wrong is not a safety net.
-        for (const line of catalogueTableLines(readJson(shown))) {
+        for (const line of shown ? catalogueTableLines(readJson(shown)) : []) {
             lines.push(['info', `  ${line}`]);
         }
         // Keyed on Description and NOT on Status, for the reason
@@ -4936,7 +4939,7 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
         // cannot tell a finished catalogue from an untouched scaffold.
         // Describing a row is the one thing the AI does that the scaffold never
         // can.
-        if (isScaffoldOnly(shown)) {
+        if (shown && isScaffoldOnly(shown)) {
             lines.push(['info',
                 '  Every row is still Observed -- the catalogue needs its AI pass. See ' +
                 path.join(__dirname, CATALOGUE_PROMPT)]);
@@ -7169,11 +7172,11 @@ function recordCatalogueRun(recordDir, outputPath, state) {
     // while the record is where it was written. In a copied or moved store it
     // names the ORIGINAL's directory, and a run that wrote there did not
     // catalogue this copy.
-    const inPlace = typeof record.sessionDir === 'string'
-        && path.resolve(record.sessionDir) === path.resolve(recordDir);
-    const own = [recordDir, inPlace ? record.outputPath : null]
-        .filter((p) => typeof p === 'string' && p.length > 0).map((p) => path.resolve(p));
-    if (!own.includes(path.resolve(outputPath))) {
+    // Directories are compared by identity (captureStore.sameDir): the same
+    // capture reached through a symlink or another spelling is still itself.
+    const inPlace = captureStore.sameDir(record.sessionDir, recordDir);
+    const own = [recordDir, inPlace ? record.outputPath : null];
+    if (!own.some((p) => captureStore.sameDir(p, outputPath))) {
         log.info(`capture-har: this catalogue run wrote to ${outputPath}, not this capture's own ` +
             `directory, so ${file} is left as it is.`);
         return;
