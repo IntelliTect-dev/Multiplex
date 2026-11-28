@@ -68,15 +68,19 @@
  * the substitution tables -- so this gate reported the raw's live cookies and
  * both tables, and a correct catalogue could never pass. When `--dir` holds the
  * recorder's `session.json`, the recorder's own working files AT ITS TOP LEVEL
- * (`raw.har`, `scrubbed.har`, a quarantined `scrubbed.rejected[.<n>].har`, the
- * two tables) are not scanned -- but only those git reports as IGNORED, and
- * every one is named on stderr with the reason. A tracked raw, an unprotected
- * session directory, a stray `.har` beside them, and the same names under
- * `<provider>/` are all gated exactly as before. See session-working-files.js.
+ * (`raw.har`, `scrubbed.har`, a quarantined `scrubbed.rejected.har`,
+ * `scrubbed.rejected.<n>.har` or `scrubbed.rejected-<n>.har`, the two tables)
+ * are not scanned -- but only those git reports as IGNORED, and every one is
+ * named on stderr with the reason. A tracked raw, an unprotected session
+ * directory, a stray `.har` beside them, and the same names under `<provider>/`
+ * are all gated exactly as before. A session directory with no reference
+ * extracted yet exits 0 and says so, never "clean". See session-working-files.js.
  *
  * Exit codes:
- *   0 -- every reference is clean
- *   1 -- the reference directory is missing or a file cannot be parsed
+ *   0 -- every reference is clean; or, in a capture's session directory only,
+ *        no reference has been extracted yet (said distinctly, never "clean")
+ *   1 -- the reference directory is missing, a file cannot be parsed, or --
+ *        outside a session directory -- no .har reference is found at all
  *   3 -- one or more gate violations (reported on stderr)
  */
 
@@ -409,6 +413,20 @@ function main() {
 
     const files = listHarFiles(dir).filter((file) => !unscanned.has(file));
     if (files.length === 0 && violations.length === 0) {
+        // A SESSION DIRECTORY WITH NOTHING EXTRACTED YET is not a wrong --dir
+        // (#150 review). Its own manifest says it is the right folder, and an
+        // all-Observed catalogue -- endpoints seen, none driven -- is a result
+        // the catalogue prompt asks for. Refusing it would leave that honest
+        // catalogue impossible to finish. Said distinctly, never as "clean":
+        // nothing was checked, and the catalogue gate decides the rest.
+        if (working.session) {
+            console.log(
+                `verify-har-reference: no reference has been extracted under ${dir} yet -- ` +
+                'it holds no .har file but this capture session\'s own working files, which are ' +
+                'not scanned (see NOTE). Nothing for this gate to check; verify-har-catalogue.js ' +
+                'decides whether the catalogue is complete.');
+            process.exit(0);
+        }
         console.error(`verify-har-reference: no .har reference found under ${dir}.`);
         process.exit(1);
     }

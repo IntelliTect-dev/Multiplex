@@ -2397,32 +2397,42 @@ substitution tables, the catalogue gate called `raw.har` and `scrubbed.har`
 uncatalogued references, and a correct catalogue could never pass (#150).
 
 When `--dir` holds the recorder's `session.json` (any readable JSON object),
-the recorder's working files **at its top level** -- `raw.har`, `scrubbed.har`,
-a quarantined `scrubbed.rejected[.<n>].har`, and the two substitution tables --
-are left unscanned, on two conditions, both recognised positively rather than
-as "whatever the catalogue does not name":
+the recorder's working files **at its top level** are left unscanned:
+`raw.har`, `scrubbed.har`, a quarantined `scrubbed.rejected.har` -- numbered
+`scrubbed.rejected.<n>.har` by the recorder or `scrubbed.rejected-<n>.har` by
+the batch scrub, digits only -- and the two substitution tables. Two
+conditions, both recognised positively rather than as "whatever the catalogue
+does not name":
 
 - **they are the recorder's files**: exact names (and the quarantine's own
   numbering), regular files, top level only. A symlink or directory under one
   of those names is not the recorder's, and the same names under `<provider>/`
   are somebody's copy inside the shipped tree; all of them are gated;
-- **they cannot ship**: git reports each one as ignored, asked through the same
-  probe that decides where a substitution table may be written. `check-ignore`
-  consults the index, so a raw that `git add -f` put there is **not** ignored
-  and is gated. So is every working file in an unprotected session directory,
-  one outside any work tree, and one git will not answer for (git missing, or
-  the directory reached through a symlink).
+- **git will not add them**: git reports each one as ignored, asked through the
+  same probe that decides where a substitution table may be written.
+  `check-ignore` consults the index, so a raw that `git add -f` put there is
+  **not** ignored and is gated. So is every working file in an unprotected
+  session directory, one outside any work tree, and one git will not answer
+  for (git missing, or the directory reached through a symlink).
 
-`scrubbed.har` in particular is not the reference gate's to judge: it is the
-leak gate's artifact. `verify-scrub.js` checked it when it was scrubbed -- a
-scrub it refuses is quarantined, never left under that name -- and the
-catalogue command asks that gate again before any catalogue pass. The reference
-rules (truncation, body grammar) are written for an extracted reference.
+That second condition is about what the next `git add` takes, not about
+history: a raw committed earlier stays in history whatever any gate says, and
+one that `git rm --cached` took out of the index is still in `HEAD` until the
+removal is committed. No gate here inspects history.
+
+`scrubbed.har` in particular is the leak gate's to judge, not the reference
+gate's: it is the whole scrubbed session, not an extracted reference, and the
+reference rules (truncation, body grammar) are written for a reference. The
+catalogue command asks `verify-scrub.js` about it again before any AI catalogue
+pass starts.
 
 Each gate prints a `NOTE` naming every file it left out and why, another for
 every working file it gated and why, and one for a `session.json` it could not
-read as a manifest. A directory without `session.json` --
-`docs/har-reference/<host>/`, CI's case -- is gated in full, exactly as before.
+read as a manifest. A session directory with **no reference extracted yet** --
+every row `Observed` -- passes the safety gate with a message saying there was
+nothing to check, never "clean"; the catalogue gate then decides. A directory
+without `session.json` -- `docs/har-reference/<host>/`, CI's case -- is gated
+in full, exactly as before, and finding no reference there is still exit 1.
 One implementation serves both gates (`scripts/har/session-working-files.js`),
 so they cannot disagree about which files those are.
 
