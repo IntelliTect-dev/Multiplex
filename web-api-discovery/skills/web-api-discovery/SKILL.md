@@ -2434,8 +2434,9 @@ and in CI. It fails on:
   Enumerate the grammars from a measurement over real captures, but do not
   let a measurement's SCOPE masquerade as its authority: a corpus of JSON-era
   providers says nothing about whether a consumer wraps a SOAP API, and this
-  template ships to consumers nobody sampled. A gate that fires on 100% of somebody's traffic
-  gets disabled, which costs them every other check it carries.
+  template ships to consumers nobody sampled. A gate that fires on 100% of
+  somebody's traffic gets disabled, which costs them every other check it
+  carries.
 
   **Base64 text is the grammar a measurement added** (#166). Over 4 captures,
   15 of 421 raw request bodies belonged to none of the other five, and all 15
@@ -2452,14 +2453,15 @@ and in CI. It fails on:
   | Guard | Why | Measured |
   |---|---|---|
   | **At least 128 characters** | `REDACTED`, `SCRUBBED`, `REDACTEDBODY` are base64 too; only length separates them | the longest base64-alphabet value the scrubber writes is its 64-character hex fake; the shortest real base64 body is 836 |
-  | **Not one unit repeated** | past the floor, the natural placeholder is a length-preserving mask (`XXXX...`, `REDACTEDREDACTED...`) | none of the 15 real bodies is a repeated unit |
+  | **Not a mask** | past the floor, the natural placeholder is a length-preserving mask (`XXXX...`, `REDACTEDREDACTED...`), often keeping the original's last quantum, its padding or a short label; it is reported when one unit repeated at least twice runs over 90% of the text from either end | over 16 raw and 12 scrubbed real base64 bodies, the longest such run is 0 characters |
 
   Line-wrapped and URL-safe base64 are not recognised (neither occurred, and
   the URL-safe `-` and `_` are the separators sentinels are spelled with). A
-  128+-character placeholder in the base64 alphabet that is not a repeated
-  unit is cleared: the price of recognising base64 at all, the same trade XML
-  makes for `<REDACTED>body was removed</REDACTED>`. The measurement table is
-  in `har/har-body-grammar.js` beside the recogniser;
+  128+-character placeholder in the base64 alphabet that is not a mask -- one
+  with a differing head AND tail, say -- is cleared: the price of recognising
+  base64 at all, the same trade XML makes for
+  `<REDACTED>body was removed</REDACTED>`. The measurement table is in
+  `har/har-body-grammar.js` beside the recogniser;
 - an unredacted credential header, parameter, or multipart field;
 - a secret nested inside a JSON-valued parameter;
 - any caller-supplied forbidden literal;
