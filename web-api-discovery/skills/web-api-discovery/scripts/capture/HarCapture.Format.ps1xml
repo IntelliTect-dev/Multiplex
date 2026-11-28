@@ -326,12 +326,15 @@
                 <PropertyName>Catalogue</PropertyName>
               </ListItem>
               <!--
-                  What the catalogue phase last did, from session.json (issue
-                  #167): Catalogue above says only that the file exists, which
-                  an untouched scaffold satisfies.
+                  What the catalogue holds (issue #167), read from catalogue.json
+                  itself, or from session.json's record when there is no such
+                  file. Catalogue above says only that the file exists, which an
+                  untouched scaffold satisfies. A catalogue with some rows
+                  described is a pass that stopped part-way, and says so.
               -->
               <ListItem>
-                <PropertyName>CataloguePending</PropertyName>
+                <Label>CataloguePending</Label>
+                <ScriptBlock>if ($_.CataloguePending -and $_.CatalogueDescribed) { "True (partially described: $($_.CatalogueDescribed) of $($_.CatalogueRows) rows)" } else { $_.CataloguePending }</ScriptBlock>
               </ListItem>
               <ListItem>
                 <Label>CatalogueActions</Label>

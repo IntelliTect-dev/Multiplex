@@ -592,7 +592,39 @@ section('the catalogue file decides pending and actions, and which catalogue err
     fs.writeFileSync(cataloguePath, '{ not a list');
     entry = store.describeCaptureDir(dir);
     assert.deepStrictEqual([entry.cataloguePending, entry.catalogueActions], [true, ['from-the-record']]);
+    assert.deepStrictEqual([entry.catalogueDescribed, entry.catalogueRows], [null, null],
+        'no file that says anything: no counts');
+
+    // Some rows described is a pass that stopped part-way: a finished
+    // catalogue describes every row, Observed ones included.
+    writeSession({ errors: ['catalogue: claude exited 137'],
+        catalogue: { path: cataloguePath, delegatedTo: 'claude-cli', pending: true, actions: ['things-list'] } });
+    writeRows([worked[0], scaffold[1]]);
+    entry = store.describeCaptureDir(dir);
+    assert.strictEqual(entry.cataloguePending, true, 'partially described is still pending');
+    assert.deepStrictEqual([entry.catalogueDescribed, entry.catalogueRows], [1, 2]);
+    assert.deepStrictEqual(entry.catalogueActions, ['things-list']);
+    assert.deepStrictEqual(entry.postProcessErrors, ['catalogue: claude exited 137'],
+        'and the failure that stopped it stands');
     fs.rmSync(cataloguePath);
+});
+
+section('a copied store reads its own catalogue, not the one its record was written beside', () => {
+    // The record names the ORIGINAL's catalogue.json. A copy of the store must
+    // describe the copy -- the capture it is listing.
+    const original = path.join(tmp, 'original', '.har-captures', 'www.copy.test', '2026-09-01-000001');
+    const copy = path.join(tmp, 'copied', '.har-captures', 'www.copy.test', '2026-09-01-000001');
+    for (const d of [original, copy]) { fs.mkdirSync(d, { recursive: true }); writeHar(path.join(d, 'raw.har')); }
+    fs.writeFileSync(path.join(original, 'catalogue.json'),
+        JSON.stringify([{ Action: 'things-list', Status: 'Exercised', Description: 'Listed.' }]));
+    fs.writeFileSync(path.join(copy, 'catalogue.json'), JSON.stringify([{ Action: 'get-things', Status: 'Observed' }]));
+    fs.writeFileSync(path.join(copy, 'session.json'), JSON.stringify({
+        sessionDir: original,
+        postProcess: { catalogue: { path: path.join(original, 'catalogue.json'), pending: true, actions: [] } }
+    }));
+    const entry = store.describeCaptureDir(copy);
+    assert.strictEqual(entry.cataloguePending, true, 'the copy\'s own catalogue is the untouched one');
+    assert.deepStrictEqual(entry.catalogueActions, []);
 });
 
 section('a hand-imported capture is described, not merely unrecognised', () => {

@@ -4880,7 +4880,7 @@ function referenceNoticeLines(reference, pp, describe) {
     return lines;
 }
 
-function postProcessLines(session) {
+function postProcessLines(session, sessionDir = session.sessionDir) {
     const pp = session.postProcess || {};
     const lines = [['verbose', `  raw:       ${session.harPath}  (unscrubbed -- never commit it)`]];
     if (pp.scrubbed && pp.scrubbed.path) {
@@ -4942,16 +4942,21 @@ function postProcessLines(session) {
     // warnings are printed, labelled with it. The recording's are printed as
     // before, because they are what `stop`'s exit code reports; the ones that
     // no longer stand are marked, by the store listing's own rule.
+    // Each origin is marked from its own list: the same text from both -- a
+    // repeated failure -- is a replaced one and a current one.
     const later = pp.catalogue && typeof pp.catalogue === 'object' && pp.catalogue.command ? pp.catalogue : null;
-    const gone = new Set(later ? captureStore.sortRecordedErrors(session, session.sessionDir).superseded : []);
-    const mark = (err) => (gone.has(`${err}`) ? '  (superseded -- no longer true of this capture)' : '');
+    const sorted = later ? captureStore.sortRecordedErrors(session, sessionDir) : null;
+    const marker = (gone) => (err) =>
+        (gone.has(`${err}`) ? '  (superseded -- no longer true of this capture)' : '');
+    const mark = marker(new Set(sorted ? sorted.supersededRecording : []));
+    const markLater = marker(new Set(sorted ? sorted.supersededLater : []));
     for (const err of pp.errors || []) lines.push(['error', `  ERROR:     ${err}${mark(err)}`]);
     for (const warn of pp.warnings || []) {
         for (const line of `${warn}`.split('\n')) lines.push(['warn', `  WARNING:   ${line}`]);
     }
     if (later) {
         const run = `catalogue run ${later.completedUtc || '(time not recorded)'}`;
-        for (const err of later.errors || []) lines.push(['error', `  ERROR:     ${run}: ${err}${mark(err)}`]);
+        for (const err of later.errors || []) lines.push(['error', `  ERROR:     ${run}: ${err}${markLater(err)}`]);
         for (const warn of later.warnings || []) {
             for (const line of `${warn}`.split('\n')) lines.push(['warn', `  WARNING:   ${run}: ${line}`]);
         }
@@ -6554,8 +6559,8 @@ function postProcessExitCode(pp, assembled) {
     return assembled ? 5 : 0;
 }
 
-function reportPostProcess(session) {
-    log.lines(postProcessLines(session));
+function reportPostProcess(session, sessionDir) {
+    log.lines(postProcessLines(session, sessionDir));
 }
 
 /**
@@ -6884,7 +6889,9 @@ async function stop(args, deps = {}) {
         log.info(`  raw kept, not post-processed: ${session.harPath}`);
         return result(0);
     }
-    reportPostProcess(session);
+    // The directory this ran on, not the one the record was written in: a
+    // moved store still reads its own catalogue (#167).
+    reportPostProcess(session, sessionDir);
 
     // `ownsRecordHar !== false` rather than a truthiness test: a session.json
     // written before #73 has no such field, and the mode it recorded under is

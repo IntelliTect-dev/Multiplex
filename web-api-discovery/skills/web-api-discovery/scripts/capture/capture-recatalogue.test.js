@@ -822,6 +822,110 @@ test('`stop` on a re-catalogued capture prints the later run\'s errors and marks
         `and the recording's error it replaced marked as such:\n${text}`);
 });
 
+test('`stop` marks the recording\'s error superseded, never the later run\'s identical one (#167)', () => {
+    // A repeat failure is the common case: the same exit code, or the fixed
+    // #149 message. Each origin is marked by its own rule.
+    const dir = repo('record-stop-same');
+    const s = recordedFailure(dir);
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 1 }) });
+
+    const text = capture.postProcessLines(readRecord(s)).map(([level, line]) => `${level} ${line}`).join('\n');
+    assert.match(text, /^error\s+ERROR:\s+catalogue run \S+: catalogue: claude exited 1$/m,
+        `the later run's error is current and must not be marked:\n${text}`);
+    assert.match(text, /^error\s+ERROR:\s+catalogue: claude exited 1\s+\(superseded/m,
+        `the recording's, replaced by that later attempt, is:\n${text}`);
+});
+
+// ---------------------------------------------------------------------------
+// A finished catalogue describes EVERY row -- Exercised and Observed alike
+// (catalogue-prompt.md step 4, SKILL.md 3a). Some rows described is a pass that
+// stopped part-way: still pending, and the failure that stopped it stands.
+// ---------------------------------------------------------------------------
+
+/** A capture with two digest groups, so the scaffold has two rows. */
+function twoGroups(dir) {
+    const s = session(dir, '2026-01-01-120000',
+        [okEntry, entry('https://api.example.com/v1/other')]);
+    s.outputPath = s.sessionDir;
+    return s;
+}
+
+/** An AI pass that describes the first row only, then dies. */
+function diesPartWay(command, args, options) {
+    const p = path.join(options.cwd, CATALOGUE_FILE);
+    const rows = JSON.parse(fs.readFileSync(p, 'utf8'));
+    Object.assign(rows[0], { Status: 'Exercised', Action: 'thing-read', Description: 'Read the thing.' });
+    fs.writeFileSync(p, JSON.stringify(rows, null, 2), 'utf8');
+    return { status: 137 };
+}
+
+function describeTheRest(s) {
+    const p = path.join(s.sessionDir, CATALOGUE_FILE);
+    const rows = JSON.parse(fs.readFileSync(p, 'utf8'));
+    for (const r of rows) if (!r.Description) r.Description = 'Seen, not driven.';
+    fs.writeFileSync(p, JSON.stringify(rows, null, 2), 'utf8');
+}
+
+test('a recording whose own AI pass died part-way is listed pending, with its error, until the rest is done (#167)', () => {
+    const dir = repo('partial-recording');
+    const s = twoGroups(dir);
+    s.postProcess = quietly(() => inDir(dir, () => capture.postProcess(s,
+        { runnerContext: AT_A_TERMINAL, spawn: diesPartWay }))).result;
+    capture.writeSessionWhole(s);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(s.sessionDir, CATALOGUE_FILE), 'utf8')).length, 2,
+        'fixture: two rows, one of them described');
+
+    let listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, true, 'one row of two described is not a finished catalogue');
+    assert.deepStrictEqual(listed.postProcessErrors, ['catalogue: claude exited 137'],
+        'and the failure that stopped it stands');
+    assert.deepStrictEqual([listed.catalogueDescribed, listed.catalogueRows], [1, 2]);
+
+    describeTheRest(s);
+    listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, false, 'every row described: finished');
+    assert.deepStrictEqual(listed.postProcessErrors, [], 'and the failure no longer stands');
+});
+
+test('`stop` on a copied store reads the copy\'s catalogue, not the original\'s (#167)', () => {
+    // The record names the directory it was written in, which still exists:
+    // the original. `stop` on the copy must describe the copy.
+    const dir = repo('record-stop-copied');
+    const s = recordedFailure(dir);
+    recatalogue(dir, s, { runnerContext: AN_AGENT });
+    const copy = path.join(dir, 'copied', 'app.example.com', '2026-01-01-120000');
+    fs.cpSync(s.sessionDir, copy, { recursive: true });
+    agentCatalogues({ sessionDir: copy }, 'thing-read');   // finished in the copy only
+
+    const run = spawnSync(process.execPath, [captureJs, 'stop', '--session', copy, '--min-bytes', '1'], {
+        cwd: dir, encoding: 'utf8', windowsHide: true,
+        env: Object.assign({}, process.env, { CLAUDECODE: '', CLAUDE_CODE_ENTRYPOINT: '' })
+    });
+    assert.match(run.stderr, /ERROR:\s+catalogue: claude exited 1\s+\(superseded/,
+        `the copy's finished catalogue replaces the recording's failure:\n${run.stderr}`);
+});
+
+test('a later run that died part-way is listed pending, with its error, until the rest is done (#167)', () => {
+    const dir = repo('partial-later');
+    const s = twoGroups(dir);
+    s.postProcess = quietly(() => inDir(dir, () => capture.postProcess(s, { runnerContext: NO_RUNNER }))).result;
+    capture.writeSessionWhole(s);
+
+    const { code, said } = recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: diesPartWay });
+    assert.strictEqual(code, 6, said);
+    let listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, true);
+    assert.deepStrictEqual(listed.catalogueErrors, ['catalogue: claude exited 137']);
+    const text = capture.postProcessLines(readRecord(s)).map(([, line]) => line).join('\n');
+    assert.match(text, /catalogue run \S+: catalogue: claude exited 137$/m,
+        `stop must not mark the run's own failure superseded:\n${text}`);
+
+    describeTheRest(s);
+    listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, false);
+    assert.deepStrictEqual(listed.catalogueErrors, []);
+});
+
 // ---------------------------------------------------------------------------
 // 3 -- invariant 4 survives the new door
 // ---------------------------------------------------------------------------
