@@ -176,7 +176,10 @@ function createE2eKit(prefix) {
     /**
      * The local site. `/api/limited` throttles its first request with 429 and
      * Retry-After: 3 and answers after; `/challenge` is a bot-check
-     * interstitial. `limitedHits` is when each request reached the SERVER --
+     * interstitial; `/blocked` a DataDome-shaped 403 and `/blocked-cf` a
+     * Cloudflare one known by its header; `/start` a solid blue page and
+     * `/sw-home` one that installs `/sw.js`, a service worker that fetches
+     * `/blocked*` itself (#168). `limitedHits` is when each request reached the SERVER --
      * a click the browser held is not here until the hold lets it go.
      */
     async function fixtureServer() {
@@ -201,6 +204,56 @@ function createE2eKit(prefix) {
             if (req.url.startsWith('/challenge')) {
                 res.writeHead(200, { 'content-type': 'text/html' });
                 res.end('<html><head><title>Just a moment...</title></head><body>Checking your browser</body></html>');
+                return;
+            }
+            // A DataDome-shaped block: a small HTML 403 whose only marker is
+            // the `dd` object naming its CAPTCHA host -- what pacing.js's
+            // recogniser looks for, written by hand (pacing.test.js's shape),
+            // never taken from a capture. White, with black text, as the
+            // block page is (#168).
+            // Cloudflare's challenge, known by its header alone -- so even a
+            // copy whose body nobody can read (a service worker's) is one.
+            if (req.url.startsWith('/blocked-cf')) {
+                res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cf-mitigated': 'challenge' });
+                res.end('<html><body style="margin:0;background:#fff;color:#000">' +
+                    '<p style="text-align:center;margin-top:40vh">Checking your browser (fixture)</p></body></html>');
+                return;
+            }
+            if (req.url.startsWith('/blocked')) {
+                res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' });
+                res.end('<html><head><title>fixture.invalid</title></head>' +
+                    '<body style="margin:0;background:#fff;color:#000">' +
+                    '<p style="text-align:center;margin-top:40vh">You have been blocked (fixture)</p>' +
+                    '<script>var dd={\'rt\':\'c\',\'cid\':\'AHrlqAAAAAMAfixture\',\'hsh\':\'0123456789ABCDEF\',' +
+                    '\'t\':\'fe\',\'s\':12345,\'host\':\'geo.captcha-delivery.com\'}</script></body></html>');
+                return;
+            }
+            // A SERVICE WORKER of the site that passes /blocked through:
+            // its fetch has no frame, so the recorder learns of the block
+            // with no tab attached (#168).
+            if (req.url.startsWith('/sw.js')) {
+                res.writeHead(200, { 'content-type': 'text/javascript' });
+                res.end('self.addEventListener("install", (e) => self.skipWaiting());' +
+                    'self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));' +
+                    'self.addEventListener("fetch", (e) => {' +
+                    ' if (new URL(e.request.url).pathname.startsWith("/blocked")) e.respondWith(fetch(e.request)); });');
+                return;
+            }
+            if (req.url.startsWith('/sw-home')) {
+                res.writeHead(200, { 'content-type': 'text/html' });
+                res.end('<html><body><p>worker home</p><script>' +
+                    'navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then(() => {' +
+                    ' const mark = () => { document.title = "controlled"; };' +
+                    ' if (navigator.serviceWorker.controller) mark();' +
+                    ' else navigator.serviceWorker.addEventListener("controllerchange", mark); });' +
+                    '</script></body></html>');
+                return;
+            }
+            // A start page of one solid colour, so a frame of it is told
+            // apart from a frame of the white block page (#168).
+            if (req.url.startsWith('/start')) {
+                res.writeHead(200, { 'content-type': 'text/html' });
+                res.end('<html><body style="margin:0;background:#0000ff"><h1 style="color:#0000ff">start</h1></body></html>');
                 return;
             }
             res.writeHead(200, { 'content-type': 'text/html' });
