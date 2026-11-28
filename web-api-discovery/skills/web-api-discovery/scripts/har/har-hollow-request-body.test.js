@@ -152,6 +152,36 @@ function nonCanonical(encoded) {
 
 const TEXT_PLAIN = 'text/plain;charset=UTF-8';
 
+// Pad text with spaces until its UTF-8 length leaves `rem` over a multiple of
+// three: 0 encodes with no `=`, 1 with `==`, 2 with `=`.
+function padTo(text, rem) {
+    let s = text;
+    while (Buffer.byteLength(s) % 3 !== rem) s += ' ';
+    return s;
+}
+
+// A JSON document of exactly `n` bytes, its filler varied so its base64 has no
+// long run at either end.
+function docOfBytes(n) {
+    const filler = 'abcdefghijklmnopqrstuvwxyz'.repeat(Math.ceil(n / 26)).slice(0, n - 8);
+    return JSON.stringify({ k: filler });
+}
+
+// Bodies that ENCODE something no text gate can read (review round 3): each was
+// cleared by gate 7 at c8c1b00 and scanned by no engine, and each was reported
+// on main. `u32be` is a big-endian length, the framing gRPC-web uses.
+const u32be = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const readable = syntheticDoc(0);
+const zlib = require('zlib');
+// Base64 with NO `=`: the bytes are filled to a multiple of three first. A
+// forward-padded fixture would be cleared by the FORM grammar (`QQ==` is a
+// field) before base64 is consulted, and pass for the wrong reason.
+const unpaddedB64 = (bytes, fill = 0x20) => {
+    let buf = Buffer.from(bytes);
+    while (buf.length % 3) buf = Buffer.concat([buf, Buffer.from([fill])]);
+    return buf.toString('base64');
+};
+
 function writeHar(dir, name, entries) {
     fs.writeFileSync(path.join(dir, name), JSON.stringify({
         log: { version: '1.2', creator: { name: 't', version: '1' }, entries },
@@ -323,16 +353,24 @@ const SHAPES = [
         post: body(reversed(b64(syntheticDoc(2))), TEXT_PLAIN) },
     { label: 'base64 read backwards, two pads at the front', hollow: false,
         post: body(reversed(b64(syntheticDoc(1))), TEXT_PLAIN) },
-    // Decodes to no grammar at all, and is still a body: 3 of the 15 measured
-    // decode to binary in both directions.
-    { label: 'base64 of binary bytes', hollow: false,
-        post: body(b64(syntheticBytes(300, 7)), 'application/octet-stream') },
     // THE FLOOR, pinned at both sides. Every alphanumeric string whose length
     // is a multiple of four IS well-formed base64 -- `SCRUBBED` above is --
     // so length is the only thing separating a short sentinel from an
-    // encoding. 96 bytes encode to 128 characters; 93 encode to 124.
+    // encoding. 96 bytes encode to 128 characters; 93 encode to 124. Both are
+    // JSON, so the floor is the only thing that can tell them apart.
     { label: 'base64 at the 128-character floor', hollow: false,
-        post: body(b64(syntheticBytes(96, 11)), TEXT_PLAIN) },
+        post: body(b64(docOfBytes(96)), TEXT_PLAIN) },
+    // RECOGNISED ONLY WHEN IT DECODES TO A BODY (review round 3): the base64 of
+    // a document in one of the other five grammars, so the decoded body is one
+    // the gate already knows how to read. Each grammar, once.
+    { label: 'base64 of a form body', hollow: false,
+        post: body(b64(padTo(`alpha=one&beta=two&gamma=${'x'.repeat(100)}`, 0)), TEXT_PLAIN) },
+    { label: 'base64 of ndjson', hollow: false,
+        post: body(b64(padTo(`${syntheticDoc(0, 3)}\n${syntheticDoc(0, 4)}`, 0)), TEXT_PLAIN) },
+    { label: 'base64 of an xml document', hollow: false,
+        post: body(b64(padTo(`<root><a>${'y'.repeat(100)}</a></root>`, 0)), TEXT_PLAIN) },
+    { label: 'base64 of a multipart body', hollow: false,
+        post: body(b64(padTo(multipartBody({ boundary: 'b64mp' }), 0)), TEXT_PLAIN) },
 
     // --- not a body at all: must PASS ---
     { label: 'GET, no postData', hollow: false, post: null },
@@ -464,7 +502,7 @@ const SHAPES = [
     { label: 'hex64-fake-shaped body, 64 characters', hollow: true,
         post: body('f00ded' + 'a1b2c3d4e5'.repeat(5) + '0123456a', TEXT_PLAIN) },
     { label: 'real base64 one quantum below the floor', hollow: true,
-        post: body(b64(syntheticBytes(93, 11)), TEXT_PLAIN) },
+        post: body(b64(docOfBytes(93)), TEXT_PLAIN) },
     // A length-preserving MASK: one unit repeated. Well-formed base64 above
     // the floor, and it encodes one repeated value -- a fill, not a payload.
     { label: 'a mask of one repeated character', hollow: true, post: body('X'.repeat(256), TEXT_PLAIN) },
@@ -517,6 +555,71 @@ const SHAPES = [
         post: body(b64(syntheticBytes(300, 13)).replace(/.{76}/g, '$&\r\n'), TEXT_PLAIN) },
     { label: 'url-safe base64', hollow: true,
         post: body(syntheticBytes(300, 7).toString('base64url'), TEXT_PLAIN) },
+    // --- base64 that ENCODES something no text gate can read: REPORTED ---
+    //
+    // Review round 3. At c8c1b00 every one of these was cleared by gate 7 and
+    // scanned by no engine -- the third member of one set, "base64 the gate
+    // accepts but cannot read" -- and every one was reported on main. The set
+    // is closed by restricting the language rather than by a fourth special
+    // case: base64 is a body only when it decodes to strict UTF-8 that is a
+    // body under the other five grammars. Binary is the measured case (3 of 15).
+    { label: 'base64 of binary bytes', hollow: true,
+        post: body(b64(syntheticBytes(300, 7)), 'application/octet-stream') },
+    { label: 'base64 of a length-prefixed frame (gRPC-web-text style)', hollow: true,
+        post: body(unpaddedB64(Buffer.concat([Buffer.from([0]), u32be(Buffer.byteLength(readable)),
+            Buffer.from(readable)]), 0), 'application/grpc-web-text') },
+    { label: 'base64 of a json document plus one control character', hollow: true,
+        post: body(b64(padTo(readable + '\u0001', 0)), TEXT_PLAIN) },
+    { label: 'base64 read backwards of a json document plus one control character', hollow: true,
+        post: body(reversed(b64(padTo(readable + '\u0001', 1))), TEXT_PLAIN) },
+    { label: 'base64 of a json document behind a 4-byte length', hollow: true,
+        post: body(unpaddedB64(Buffer.concat([u32be(Buffer.byteLength(readable)), Buffer.from(readable)])),
+            TEXT_PLAIN) },
+    { label: 'base64 of utf-16 json', hollow: true,
+        post: body(unpaddedB64(Buffer.from(readable, 'utf16le'), 0), TEXT_PLAIN) },
+    // The one that makes the control-character rule load-bearing: UTF-16 of a
+    // FORM body is valid UTF-8 -- letters with a NUL after each -- and still
+    // parses as form pairs, while no engine can read `p\0a\0s\0s\0...`.
+    { label: 'base64 of a utf-16 form body', hollow: true,
+        post: body(unpaddedB64(Buffer.from(`alpha=one&beta=two&gamma=${'x'.repeat(60)}`, 'utf16le'), 0),
+            TEXT_PLAIN) },
+    // The accent sits INSIDE a JSON string, so a lenient decoder (one that
+    // substitutes U+FFFD) would hand back valid JSON -- the strict one is what
+    // reports this.
+    { label: 'base64 of latin-1 json with one accented character', hollow: true,
+        post: body(unpaddedB64(Buffer.from(JSON.stringify({ k: `caf\u00e9 ${'x'.repeat(120)}` }), 'latin1')),
+            TEXT_PLAIN) },
+    { label: 'base64 of gzip', hollow: true,
+        post: body(unpaddedB64(zlib.gzipSync(readable + readable), 0), TEXT_PLAIN) },
+    // NESTED: the decoded text is base64 again, so what the gates would read is
+    // an encoding, not a body. Not a grammar of the five, so not recognised --
+    // whatever spelling the inner layer takes.
+    { label: 'base64 of base64', hollow: true, post: body(b64(padTo(b64(readable), 0)), TEXT_PLAIN) },
+    { label: 'base64 of backwards base64', hollow: true,
+        post: body(b64(padTo(reversed(b64(padTo(readable, 1))), 0)), TEXT_PLAIN) },
+    { label: 'base64 of line-wrapped base64', hollow: true,
+        post: body(b64(padTo(b64(readable).replace(/.{76}/g, '$&\n'), 0)), TEXT_PLAIN) },
+    { label: 'base64 of url-safe base64', hollow: true,
+        post: body(b64(padTo(syntheticBytes(120, 5).toString('base64url'), 0)), TEXT_PLAIN) },
+    // Text, but in no grammar: what a plain body of the same text gets.
+    { label: 'base64 of prose', hollow: true,
+        post: body(b64(padTo('the request body was removed by the operator before this reference was '
+            + 'committed, see the capture notes for what it held', 0)), TEXT_PLAIN) },
+    { label: 'base64 of a json string literal', hollow: true,
+        post: body(b64(padTo(JSON.stringify(readable), 0)), TEXT_PLAIN) },
+    { label: 'base64 of prefixed json', hollow: true, post: body(b64(padTo(`v1:${readable}`, 0)), TEXT_PLAIN) },
+    // THE MASK GUARD, now that the decode does most of the work: a fill of
+    // `XXXX` or `REDACTED` decodes to binary and is reported for that, so the
+    // guard is pinned by masks whose unit DECODES to a form fragment. `YT1i`
+    // is `a=b`; repeated, it is one form field whose value is `ba=ba=b...`.
+    { label: 'a mask whose unit decodes to a form fragment', hollow: true,
+        post: body(b64('a=b'.repeat(43)), TEXT_PLAIN) },
+    { label: 'that mask keeping a differing last quantum', hollow: true,
+        post: body(b64('a=b'.repeat(42) + '&k='), TEXT_PLAIN) },
+    { label: 'that mask behind a short label', hollow: true,
+        post: body(b64('k=1&q=' + 'a=b'.repeat(40)), TEXT_PLAIN) },
+    { label: 'that mask keeping its padding, read backwards', hollow: true,
+        post: body(reversed(b64('a=b'.repeat(42) + 'z')), TEXT_PLAIN) },
 ];
 
 // --- 1. The classification, over adjacent shapes, in ONE file. ---
@@ -846,8 +949,8 @@ const SHAPES = [
 
 // --- 8. Base64 text (#166): the property, in both directions. ---
 //
-//   C1. The base64 of ANY document or byte string of at least 96 bytes, read
-//       forwards or backwards, with or without a mimeType, is never reported.
+//   C1. The base64 of ANY JSON document of at least 96 bytes, read forwards
+//       or backwards, with or without a mimeType, is never reported.
 //   C2. ANY string over the base64 alphabet shorter than 128 characters is
 //       reported -- including every one that is well-formed base64, which is
 //       every alphanumeric string whose length is a multiple of four. This is
@@ -859,6 +962,13 @@ const SHAPES = [
 //       replaced: a differing tail of up to one quantum, a differing head of
 //       up to 12 characters (a label), or the original's padding (written
 //       first, so it is read backwards).
+//   C5. The base64 of anything NO TEXT GATE CAN READ is reported (review
+//       round 3): random bytes, and a JSON document with one control
+//       character in it, forwards or backwards.
+//   C6. A mask whose unit decodes to a FORM FRAGMENT (`x=y`, repeated) is
+//       reported, pure or keeping a tail, a label or its padding. C3 and C4
+//       masks decode to binary and are reported by the decode alone; C6 is
+//       what pins the mask guard itself.
 //
 // C1 is a claim about a wire format, not a restatement of the predicate: it
 // is the shape of 15 of 15 measured raw bodies the grammar rule used to
@@ -894,7 +1004,7 @@ const SHAPES = [
 
     const encoded = [];
     for (let i = 0; i < 60; i++) {
-        const raw = rnd() < 0.7 ? Buffer.from(randomDoc(96 + int(0, 900)), 'utf8') : syntheticBytes(96 + int(0, 900), i + 1);
+        const raw = Buffer.from(randomDoc(96 + int(0, 900)), 'utf8');
         const text = b64(raw);
         encoded.push(post(rnd() < 0.5 ? text : reversed(text)));
     }
@@ -902,8 +1012,8 @@ const SHAPES = [
     writeHar(dirC1, 'reference.har', encoded.map((p) => entry(p)));
     const gotC1 = hollowIndexes(verify(dirC1).out);
     assert.deepStrictEqual(gotC1, [],
-        `8.a: the gate reported ${gotC1.length} of ${encoded.length} base64-encoded documents and byte ` +
-        'strings -- an SDK that base64-encodes its body is ordinary traffic');
+        `8.a: the gate reported ${gotC1.length} of ${encoded.length} base64-encoded JSON documents ` +
+        '-- an SDK that base64-encodes its body is ordinary traffic');
 
     // Forward base64 that ENDS in `=` is left out, and only that: the form
     // grammar already clears it as a field whose value is `=` (see the
@@ -911,7 +1021,10 @@ const SHAPES = [
     // is here -- unpadded real base64, a backwards reading that opens with its
     // padding, and plain alphanumeric and whole-alphabet sentinels.
     const short = [];
-    for (let i = 0; i < 40; i++) short.push(b64(syntheticBytes(3 * int(1, 31), 500 + i)));      // real base64, short
+    // Real base64 of JSON under the floor -- the only shape here the decode
+    // rule would clear on its own, so it is what pins the floor.
+    for (let i = 0; i < 40; i++) short.push(b64(docOfBytes(3 * int(4, 31))));                    // real base64, short
+    for (let i = 0; i < 20; i++) short.push(reversed(b64(padTo(docOfBytes(3 * int(4, 30)), 1))));  // ... backwards
     for (let i = 0; i < 40; i++) short.push(drawFrom(ALNUM, 4 * int(1, 31)));                    // all-letter sentinel
     for (let i = 0; i < 20; i++) short.push(drawFrom(STD, 4 * int(1, 31)));                      // whole alphabet
     for (let i = 0; i < 20; i++) short.push(reversed(b64(syntheticBytes(int(1, 93), 900 + i)))); // backwards
@@ -981,6 +1094,50 @@ const SHAPES = [
     const clearedFwd = forwards.filter((s) => isBase64Body(s));
     assert.strictEqual(clearedFwd.length, 0,
         `8.e: isBase64Body cleared ${clearedFwd.length} of ${forwards.length} masks that kept their padding`);
+
+    // C5. Unreadable payloads, each unpadded or backwards so the form grammar
+    // cannot clear it first.
+    const CONTROLS = Array.from({ length: 32 }, (_, c) => String.fromCharCode(c))
+        .filter((c) => !'\t\n\r\v\f'.includes(c));
+    const unreadable = [];
+    for (let i = 0; i < 30; i++) {
+        const bytes = syntheticBytes(3 * int(32, 300), 700 + i);
+        unreadable.push(rnd() < 0.5 ? bytes.toString('base64') : reversed(b64(Buffer.concat([bytes, Buffer.from([1])]))));
+    }
+    for (let i = 0; i < 30; i++) {
+        const doc = randomDoc(96 + int(0, 600));
+        const at = int(1, doc.length - 1);
+        const withControl = doc.slice(0, at) + CONTROLS[int(0, CONTROLS.length - 1)] + doc.slice(at);
+        unreadable.push(rnd() < 0.5 ? b64(padTo(withControl, 0)) : reversed(b64(padTo(withControl, 1))));
+    }
+    const dirC5 = project('property-base64-unreadable');
+    writeHar(dirC5, 'reference.har', unreadable.map((t) => entry(post(t))));
+    const gotC5 = hollowIndexes(verify(dirC5).out);
+    const missedC5 = unreadable.map((_, i) => i).filter((i) => !gotC5.includes(i));
+    assert.deepStrictEqual(missedC5, [],
+        `8.f: ${missedC5.length} of ${unreadable.length} base64 bodies that decode to binary or to text with a ` +
+        'control character were cleared -- the secret gates cannot read what is inside them');
+
+    // C6. `x=y` repeated is one form field; its base64 is a 4-character unit
+    // repeated. `&k=` (a field), `k=1&q=` (a two-field label) and a lone
+    // trailing byte (padding, read backwards) are the things a mask keeps.
+    const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+    const formMasks = [];
+    for (let i = 0; i < 40; i++) {
+        const unit = `${LOWER[int(0, 25)]}=${LOWER[int(0, 25)]}`;
+        const copies = int(43, 300);
+        const shape = i % 4;
+        if (shape === 0) formMasks.push(b64(unit.repeat(copies)));
+        else if (shape === 1) formMasks.push(b64(unit.repeat(copies) + '&k='));
+        else if (shape === 2) formMasks.push(b64('k=1&q=' + unit.repeat(copies)));
+        else formMasks.push(reversed(b64(unit.repeat(copies) + 'z')));
+    }
+    const dirC6 = project('property-base64-form-masks');
+    writeHar(dirC6, 'reference.har', formMasks.map((t) => entry(post(t))));
+    const gotC6 = hollowIndexes(verify(dirC6).out);
+    const missedC6 = formMasks.map((_, i) => i).filter((i) => !gotC6.includes(i));
+    assert.deepStrictEqual(missedC6, [],
+        `8.g: ${missedC6.length} of ${formMasks.length} masks whose unit decodes to a form fragment were cleared`);
 }
 
 // --- 9. The base64 recogniser on its OWN terms (#166). ---
@@ -1012,26 +1169,35 @@ const SHAPES = [
         ['forwards, line-wrapped', doc2.replace(/.{76}/g, '$&\n'), false],
         ['url-safe alphabet', syntheticBytes(300, 7).toString('base64url'), false],
         ['padding at both ends', '=' + doc1.slice(0, -1), false],
-        ['forwards, one quantum below the floor', b64(syntheticBytes(93, 11)), false],
+        ['forwards, one quantum below the floor', b64(docOfBytes(93)), false],
+        // Review round 3: a body is recognised only when what it encodes is a
+        // body the gates read -- not binary, not nested base64, not prose.
+        ['base64 of binary bytes', b64(syntheticBytes(300, 7)), false],
+        ['base64 of base64', b64(padTo(b64(readable), 0)), false],
+        ['base64 of prose', b64(padTo('the body was removed by the operator before it was committed, '
+            + 'see the notes for what it held at the time', 0)), false],
+        ['base64 of a form body', b64(padTo(`alpha=one&beta=two&gamma=${'x'.repeat(100)}`, 0)), true],
         ['a mask past the floor', 'QUJD'.repeat(64), false],
         // The review's three probes, the first of them unreachable through the
         // chain because the form grammar clears it first.
         ['a mask that keeps its padding, forwards', 'A'.repeat(130) + '==', false],
         ['a mask with a differing last quantum', 'REDACTED'.repeat(20) + 'BODY', false],
         ['a two-character mask with a differing last pair', 'AB'.repeat(63) + 'AC', false],
-        // THE 90% REACH, pinned on both sides at the floor: a 12-character
-        // label leaves the run 116 of 128 (90.6%), a 13-character one 115
-        // (89.8%) -- the known limit, cleared.
-        ['a 12-character label and a 116-character run', 'REDACTEDBODY' + 'X'.repeat(116), false],
-        ['a 13-character label and a 115-character run', 'REDACTEDBODY0' + 'X'.repeat(115), true],
+        // THE 90% REACH, pinned on both sides at the floor, with masks that
+        // DECODE TO A FORM BODY so the mask guard is the only thing deciding:
+        // `YT1i` is `a=b`. A 12-character label leaves the run 116 of 128
+        // (90.6%), a 16-character one 112 (87.5%) -- the known limit, cleared.
+        ['a 12-character label and a 116-character run', b64('k=1&q=2&z') + 'YT1i'.repeat(29), false],
+        ['a 16-character label and a 112-character run', b64('k=1&q=2&r=3&') + 'YT1i'.repeat(28), true],
         // A run of a repeated unit needs TWO WHOLE COPIES (smallest period at
         // most half its length), pinned on both sides because a mutation to
         // "at most a third" survived without them. One copy and a partial one
-        // is not a run by this definition, and is cleared.
+        // is not a run by this definition, and is cleared. Both decode to a
+        // one-field form body (`a=...a=...`).
         ['exactly two copies of a 64-character unit',
-            b64(syntheticBytes(48, 21)).repeat(2), false],
+            b64('a=' + 'abcdefghijklmnopqrstuvwxyz'.repeat(2).slice(0, 46)).repeat(2), false],
         ['one 68-character unit and 60 characters of a second copy',
-            (b64(syntheticBytes(51, 21)) + b64(syntheticBytes(51, 21))).slice(0, 128), true],
+            b64('a=' + 'abcdefghijklmnopqrstuvwxyz'.repeat(2).slice(0, 49)).repeat(2).slice(0, 128), true],
     ]) {
         assert.strictEqual(isBase64Body(text), want, `9: ${label} -- expected ${want}`);
     }
@@ -1067,6 +1233,36 @@ const SHAPES = [
         '9.d4: base64 of text carrying a control character decoded as text');
     for (const notBody of ['REDACTED', 'X'.repeat(256), docText, nonCanonical(b64(docText))]) {
         assert.strictEqual(decodeBase64Body(notBody), null, '9.d5: decoded something that is not a base64 body');
+    }
+
+    // The SCAN decoder (review round 3, M3): every reading of a body that is
+    // exactly encoder output and decodes to text, with NO floor and NO mask
+    // check -- those decide what gate 7 recognises, not what the secret gates
+    // read. A short login body padded with `=` is cleared by the FORM grammar
+    // (pre-existing) and never reaches the recogniser; the secret gates must
+    // read it all the same.
+    assert.strictEqual(typeof grammar.base64TextReadings, 'function',
+        '9.t0: har-body-grammar.js exports no scan decoder');
+    const { base64TextReadings } = grammar;
+    const login = padTo(JSON.stringify({ username: 'someone@example.invalid', password: 'synthetic-0' }), 1);
+    assert.ok(b64(login).length < 128 && b64(login).endsWith('=='), '9.t1: the login fixture is not short and padded');
+    assert.deepStrictEqual(base64TextReadings(b64(login)), [{ text: login, reading: 'forwards' }],
+        '9.t1: a short padded base64 body was not decoded for the secret scan');
+    assert.strictEqual(decodeBase64Body(b64(login)), null, '9.t2: the floor no longer decides recognition');
+    assert.deepStrictEqual(base64TextReadings(b64(syntheticBytes(300, 7))), [],
+        '9.t3: base64 of binary was handed to the secret scan');
+    assert.deepStrictEqual(base64TextReadings(b64(continuation)), [],
+        '9.t3b: base64 of invalid UTF-8 was handed to the secret scan');
+    assert.deepStrictEqual(base64TextReadings(b64(padTo(`${docText}\u0001`, 0))), [],
+        '9.t4: base64 of text with a control character was handed to the secret scan');
+    // Whatever gate 7 recognises, the secret scan reads: the recogniser's
+    // reading is always among the scan's readings.
+    for (const text of [b64(syntheticDoc(0)), reversed(b64(syntheticDoc(0))), b64(syntheticDoc(1)),
+        reversed(b64(syntheticDoc(2))), b64(padTo(`alpha=one&beta=two&gamma=${'x'.repeat(100)}`, 0))]) {
+        const recognised = decodeBase64Body(text);
+        assert.ok(recognised, '9.t5: a fixture expected to be recognised was not');
+        assert.ok(base64TextReadings(text).some((r) => r.text === recognised.text && r.reading === recognised.reading),
+            '9.t5: gate 7 recognised a reading the secret scan does not read');
     }
 }
 

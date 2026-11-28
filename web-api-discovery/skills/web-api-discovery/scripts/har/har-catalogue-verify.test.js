@@ -266,7 +266,9 @@ test('the catalogue and verify-har-reference.js agree, entry by entry, on what a
     assert.deepStrictEqual(gate, catalogue,
         'verify-har-reference.js and the catalogue disagree about which entries carry a body');
     // And the agreement is about the RIGHT answer, not a shared wrong one.
-    assert.deepStrictEqual(catalogue, [3, 4, 5, 6],
+    // Entry 2 is base64 of BINARY: not a body the secret gates can read, so
+    // since review round 3 it is not a body to either engine (as on main).
+    assert.deepStrictEqual(catalogue, [2, 3, 4, 5, 6],
         'the shared predicate cleared a sentinel or reported a real body');
 });
 

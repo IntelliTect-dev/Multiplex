@@ -2336,47 +2336,59 @@ and in CI. It fails on:
   somebody's traffic gets disabled, which costs them every other check it
   carries.
 
-  **Base64 text is the grammar a measurement added** (#166). Over 4 captures,
+  **Base64 text is the grammar a measurement added** (#166), and it is
+  recognised only when the gates can read what it carries. Over 4 captures,
   15 of 421 raw request bodies belonged to none of the other five, and all 15
-  were base64 of 836 to 1064 characters: a feature-flag SDK that POSTs its JSON
-  as `text/plain` base64 with the characters reversed, and one endpoint's
-  binary payload. None decodes to a recognised grammar as sent, so the
-  recogniser is the ENCODING, not what it decodes to: exactly what an RFC 4648
-  encoder writes (standard alphabet, `=` only at the end, pad bits zero), read
-  backwards when the text opens with its padding, since the forward reading
-  alone left 2 of that SDK's 12 bodies reported. Two guards keep a placeholder
-  out, because every alphanumeric string whose length is a multiple of four
-  *is* well-formed base64:
+  were base64 of 836 to 1064 characters: 12 from a feature-flag SDK that POSTs
+  its JSON as `text/plain` base64 with the characters reversed, 3 from one
+  endpoint's binary payload. A body is base64 text when it is exactly what an
+  RFC 4648 encoder writes (standard alphabet, `=` only at the end, pad bits
+  zero), read forwards or backwards, AND in that reading it decodes to strict
+  UTF-8 that is itself a body under one of the other five grammars. That
+  recognises the SDK's 12 and reports the 3 binary bodies, as before #166.
+
+  **Restricted, because the first two versions were not.** One that recognised
+  the encoding alone cleared binary, length-prefixed frames, UTF-16, Latin-1,
+  text with a control character, and base64 of base64 -- bodies no secret gate
+  can read, all reported before #166 -- and fixing them one at a time was the
+  third member of one set. So the language is restricted instead: the decoded
+  body must be one the gate already reads, and since base64 is not among the
+  five, nested base64 in any spelling cannot be expressed. A reported base64
+  body is handled like any other body the gate cannot vouch for: leave the
+  entry out of the reference and describe it in an Observed row; a row that
+  then declares `POST` with no body says why in `RequestBodiesAbsent`. Base64
+  with an `=` after its first character is still cleared by the FORM grammar
+  (`QQ==` parses as a field `QQ` valued `=`), as it was before #166. Two
+  guards keep a placeholder out, because every alphanumeric string whose length
+  is a multiple of four *is* well-formed base64:
 
   | Guard | Why | Measured |
   |---|---|---|
   | **At least 128 characters** | `REDACTED`, `SCRUBBED`, `REDACTEDBODY` are base64 too; only length separates them | the longest base64-alphabet value the scrubber writes is its 64-character hex fake; the shortest real base64 body is 836 |
-  | **Not a mask** | past the floor, the natural placeholder is a length-preserving mask (`XXXX...`, `REDACTEDREDACTED...`), often keeping the original's last quantum, its padding or a short label; it is reported when one unit repeated at least twice runs over 90% of the text from either end | over 16 raw and 12 scrubbed real base64 bodies, the longest such run is 0 characters |
+  | **Not a mask** | past the floor, the natural placeholder is a length-preserving mask, often keeping the original's last quantum, its padding or a short label; it is reported when one unit repeated at least twice runs over 90% of the text from either end | over 16 raw and 12 scrubbed real base64 bodies, the longest such run is 0 characters |
 
-  Line-wrapped and URL-safe base64 are not recognised (neither occurred, and
-  the URL-safe `-` and `_` are the separators sentinels are spelled with).
-  The mask guard has a known limit and a known false positive, both
-  acceptable on a report path. ANY fill whose single-unit run from either end
-  stays under 90% is cleared: multi-unit fills (`X` x64 + `Y` x64,
-  `REDACTED` x8 + `SCRUBBED` x8), a label longer than a tenth of the text, a
-  mask differing at both ends, long alphanumeric prose whose length is a
-  multiple of four -- the price of recognising base64 at all, the same trade
-  XML makes for `<REDACTED>body was removed</REDACTED>`. And the base64 of a
-  LOW-ENTROPY payload (300 zero bytes; 20 random bytes then 400 zero bytes) is
-  reported as a mask, because textually it is one. The measurement table is in
-  `har/har-body-grammar.js` beside the recogniser.
+  Most fills (`XXXX...`, `REDACTED...`) decode to binary and are reported by
+  the decode rule alone; the mask guard is what catches a fill whose unit
+  happens to decode to a grammar fragment (`YT1i` repeated is `a=b` repeated, a
+  one-field form body). Its known limit: a fill whose single-unit run from
+  either end stays under 90%, AND which decodes to a body, is cleared -- the
+  price of recognising base64 at all, the same trade XML makes for
+  `<REDACTED>body was removed</REDACTED>`. Line-wrapped and URL-safe base64
+  are not recognised. The measurement tables are in `har/har-body-grammar.js`
+  beside the recogniser.
 
   **A base64 body is decoded for the secret gates below; the SCRUB does not
-  decode it.** Recognising base64 made gate 7 clear bodies that used to fail
-  it, and that failure was the only thing keeping one out of a committed
-  reference: the scrub passes base64 request bodies through untouched, so a
+  decode it.** The scrub passes base64 request bodies through untouched, so a
   password, token or email inside one survives scrubbing. The credential-name,
   nested-secret, forbidden-literal and shape gates therefore also run over the
-  decoded text of every base64 request body, and a finding names the entry and
-  the reading (`decoded forwards` / `decoded backwards`), never the value. A
-  body that decodes to binary is opaque and adds nothing. So a base64 body
-  that carries a secret FAILS the reference gate, and must be left out of the
-  reference or handled by hand -- the scrub will not fix it;
+  decoded text of EVERY request body that is exactly base64 encoder output and
+  decodes to text -- with no floor and no mask check, which decide what gate 7
+  recognises, never what the gates read: a short padded login body is cleared
+  by the form grammar and its password is still found. A finding names the
+  entry and the reading (`decoded forwards` / `decoded backwards`), never the
+  value. So a base64 body that carries a secret FAILS the reference gate, and
+  must be left out of the reference or handled by hand -- the scrub will not
+  fix it;
 - an unredacted credential header, parameter, or multipart field;
 - a secret nested inside a JSON-valued parameter;
 - any caller-supplied forbidden literal;
