@@ -905,6 +905,44 @@ test('`stop` on a copied store reads the copy\'s catalogue, not the original\'s 
         `the copy's finished catalogue replaces the recording's failure:\n${run.stderr}`);
 });
 
+test('a copied capture catalogued into the original\'s directory is not recorded in the copy (#167)', () => {
+    // Without --output-path the command takes the output path the record
+    // names -- the ORIGINAL's, which still exists. The copy's record must not
+    // claim a catalogue the copy does not have.
+    const dir = repo('record-copy-no-output');
+    const s = recorded(dir);
+    const copy = path.join(dir, 'copied', 'app.example.com', '2026-01-01-120000');
+    fs.cpSync(s.sessionDir, copy, { recursive: true });
+    const bytes = fs.readFileSync(path.join(copy, SESSION_FILE), 'utf8');
+
+    const run = quietly(() => withEnv(NO_AGENT, () => inDir(dir, () => capture.catalogueCommand(
+        { _: [copy] },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(run.result, 0, run.said);
+    assert.strictEqual(fs.readFileSync(path.join(copy, SESSION_FILE), 'utf8'), bytes,
+        'the copy\'s record is left exactly as it was');
+    assert.match(run.said, /not this capture's own directory, so .*session\.json is left as it is/, run.said);
+});
+
+test('`stop` on a copied store shows the copy\'s catalogue in its table and its hint, as in its marks (#167)', () => {
+    // The original is finished; the copy is still a scaffold. Everything
+    // `stop` prints about the catalogue must come from the same file.
+    const dir = repo('record-stop-copy-table');
+    const s = recordedFailure(dir);
+    recatalogue(dir, s, { runnerContext: AN_AGENT });
+    const copy = path.join(dir, 'copied', 'app.example.com', '2026-01-01-120000');
+    fs.cpSync(s.sessionDir, copy, { recursive: true });
+    agentCatalogues(s, 'done-in-the-original');   // the original only
+
+    const text = capture.postProcessLines(JSON.parse(fs.readFileSync(path.join(copy, SESSION_FILE), 'utf8')), copy)
+        .map(([, line]) => line).join('\n');
+    assert.doesNotMatch(text, /done-in-the-original/, `the table must not show the original's rows:\n${text}`);
+    assert.match(text, /Every row is still Observed -- the catalogue needs its AI pass/,
+        `the copy is a scaffold, and the hint must say so:\n${text}`);
+    assert.match(text, /ERROR:\s+catalogue: claude exited 1$/m,
+        `and its recording's failure stands, unmarked:\n${text}`);
+});
+
 test('a later run that died part-way is listed pending, with its error, until the rest is done (#167)', () => {
     const dir = repo('partial-later');
     const s = twoGroups(dir);
