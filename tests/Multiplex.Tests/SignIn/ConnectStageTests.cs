@@ -13,8 +13,8 @@ namespace Multiplex.Tests.SignIn;
 /// </summary>
 public sealed class ConnectStageTests
 {
-    private const string Warning = "Stub Site could lock your account, possibly for good.";
-    private const string Notice = "This service is in Beta and may have problems. " + Warning;
+    // HTML-special characters, so the page is seen to encode it.
+    private const string Warning = "Stub Site could <b>lock</b> your account & keep it locked.";
     private static readonly string NoBrowser = Path.Combine(Path.GetTempPath(), "no-such-chrome.exe");
 
     [Fact]
@@ -71,9 +71,12 @@ public sealed class ConnectStageTests
 
     private static void AssertWarnsBefore(string html, string form)
     {
-        var warning = html.IndexOf($"""<p class="warning beta">{WebUtility.HtmlEncode(Notice)}</p>""", StringComparison.Ordinal);
+        var warning = html.IndexOf(
+            """<p class="warning beta">This service is in Beta and may have problems. Stub Site could &lt;b&gt;lock&lt;/b&gt; your account &amp; keep it locked.</p>""",
+            StringComparison.Ordinal);
         var button = html.IndexOf(form, StringComparison.Ordinal);
         Assert.True(warning >= 0, $"no Beta warning in:\n{html}");
+        Assert.DoesNotContain("<b>", html);
         Assert.True(button > warning, "the Beta warning comes after the button that goes on");
     }
 }

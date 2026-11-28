@@ -31,8 +31,9 @@ public static class ConnectEndpoints
     private static async Task ShowAsync(HttpContext context, string slug, string? p)
     {
         if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
-        // A Beta service warns here, before the one button that goes on (#172).
-        var notice = context.RequestServices.GetService<AuthenticatedEndpoints>()?.FindBySlug(pending.Site)?.StageNotice;
+        // A Beta service warns here, before the one button that goes on (#172). Every later page of the connection
+        // (the live sign-in, a check that the person is human) is reached only through this one.
+        var notice = context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
             : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), notice));

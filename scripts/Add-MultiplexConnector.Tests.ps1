@@ -124,9 +124,9 @@ Describe 'finding the services that can go on an account' {
 
     It 'keeps a Beta service''s warning, without control or formatting characters, since it is printed' {
         Use-FakeMultiplex -Slugs tripit -Resources @{ tripit = @{ resource = "$Base/tripit/mcp"; resource_name = 'TripIt'
-            multiplex_stage = 'beta'; multiplex_warning = "This service is in Beta.`e[31m It may$([char]0x202E) lock your account." } }
+            multiplex_stage = 'beta'; multiplex_warning = "This service is in Beta.`e[31m It may$([char]0x202E) lock$([char]0x2028) your account." } }
         $warning = (Get-MultiplexAccountService -BaseUrl $Base).Warning
-        $warning | Should -Not -Match '[\p{Cc}\p{Cf}]'
+        $warning | Should -Not -Match '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]'
         $warning | Should -BeLike 'This service is in Beta.*It may lock your account.'
     }
 

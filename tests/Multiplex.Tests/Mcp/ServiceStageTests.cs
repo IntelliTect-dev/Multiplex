@@ -17,7 +17,8 @@ namespace Multiplex.Tests.Mcp;
 /// </summary>
 public sealed class ServiceStageTests(ServiceStageTests.BetaAmazonApp app) : IClassFixture<ServiceStageTests.BetaAmazonApp>
 {
-    private const string Warning = "Amazon could lock your account, possibly for good.";
+    // HTML-special characters, so the pages are seen to encode it.
+    private const string Warning = "Amazon could <b>lock</b> your account & keep it locked.";
     private const string Notice = "This service is in Beta and may have problems. " + Warning;
 
     public sealed class BetaAmazonApp : AuthTestApp
@@ -68,7 +69,8 @@ public sealed class ServiceStageTests(ServiceStageTests.BetaAmazonApp app) : ICl
 
         var beta = ItemFor(html, "amazon");
         Assert.Contains("""<span class="badge">Beta</span>""", beta);
-        Assert.Contains($"""<p class="warning">{WebUtility.HtmlEncode(Notice)}</p>""", beta);
+        Assert.Contains("""<p class="warning">This service is in Beta and may have problems. Amazon could &lt;b&gt;lock&lt;/b&gt; your account &amp; keep it locked.</p>""", beta);
+        Assert.DoesNotContain("<b>", beta);
 
         var production = ItemFor(html, "google-flights");
         Assert.DoesNotContain("Beta", production);
@@ -89,6 +91,9 @@ public sealed class ServiceStageTests(ServiceStageTests.BetaAmazonApp app) : ICl
     [InlineData("")]
     [InlineData("  ")]
     [InlineData("Two\nlines")]
+    [InlineData("Two\u2028lines")]
+    [InlineData("Hidden\u202Etext")]
+    [InlineData("Zero\u200Bwidth")]
     public void A_Beta_warning_is_one_line_of_text(string warning)
     {
         var auth = new ServiceCollection().AddMultiplexAuth(new ConfigurationBuilder().Build());
@@ -96,6 +101,27 @@ public sealed class ServiceStageTests(ServiceStageTests.BetaAmazonApp app) : ICl
         var error = Assert.Throws<ArgumentException>(() => auth.RequireAuthFor("example", "Example", stage: ServiceStage.Beta, warning: warning));
 
         Assert.Equal("warning", error.ParamName);
+    }
+
+    /// <summary>A second, different registration of a service would be dropped, and with it a Beta warning.</summary>
+    [Fact]
+    public void A_service_registered_twice_differently_stops_startup()
+    {
+        using var app = new ConflictingAmazonApp();
+
+        var error = Assert.ThrowsAny<Exception>(() => app.CreateClient());
+
+        Assert.Contains("'amazon' is registered twice", error.ToString());
+    }
+
+    private sealed class ConflictingAmazonApp : AuthTestApp
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureServices(services => services.AddMultiplexAuth(new ConfigurationBuilder().Build())
+                .RequireAuthFor("amazon", "Amazon", needsSiteAccount: false, websiteUrl: "https://www.amazon.com/", stage: ServiceStage.Beta));
+        }
     }
 
     [Fact]
