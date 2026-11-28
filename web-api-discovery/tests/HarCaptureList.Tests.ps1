@@ -587,6 +587,34 @@ process.exitCode = require(captureJs).catalogueCommand({ _: [dir], 'output-path'
             'the record is not rewritten: what the recording reported stays in it')
     }
 
+    It 'reads a catalogue finished after its record was written from the file, not the record' {
+        # Every capture catalogued before #167, and any an agent catalogued
+        # itself: session.json says pending, catalogue.json says otherwise.
+        $capture = script:New-PendingCapture -Name 'prefix'
+        $rows = @(@{ Action = 'things-list'; Status = 'Exercised'; Description = 'Listed the things.'
+                Methods = @('GET'); Endpoints = @('api.example.test/v1/things'); EntryCount = 1 })
+        Set-Content -LiteralPath (Join-Path $capture.Dir 'catalogue.json') -Encoding utf8 -Value (
+            ConvertTo-Json -Depth 6 -InputObject $rows)
+
+        $listed = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $listed.CataloguePending | Should -BeFalse -Because 'the file holds a described row'
+        @($listed.CatalogueActions) | Should -Be @('things-list')
+    }
+
+    It 'has the batch drivers warn about a later run''s own errors, saying whose they are' {
+        $capture = script:New-PendingCapture -Name 'batch' -RecordedErrors @('catalogue: claude exited 1')
+        $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass fail
+        $run.ExitCode | Should -Be 6 -Because $run.Text
+
+        Import-Module (Join-Path $script:ScriptsDir 'har/HarStoreBatch.psm1') -Force
+        $inventory = Get-HarCaptureInventory -Path $capture.Dir -CaptureStoreJs (Join-Path $script:ScriptsDir 'capture/capture-store.js')
+        $null = Invoke-HarCaptureBatch -Inventory $inventory -Stage 'catalogued' -IsProcessed { $true } `
+            -Process { @{ Outcome = 'processed'; Reason = $null } } -WarningVariable said -WarningAction SilentlyContinue
+        $text = @($said | ForEach-Object { "$_" }) -join "`n"
+        $text | Should -Match 'recorded by a later catalogue run -- catalogue: claude exited 2'
+        $text | Should -Not -Match 'claude exited 1' -Because 'the later run replaced the recording''s attempt'
+    }
+
     It 'lists the error of a later run that failed, in place of the recording''s' {
         $capture = script:New-PendingCapture -Name 'failed' -RecordedErrors @('catalogue: claude exited 1')
 

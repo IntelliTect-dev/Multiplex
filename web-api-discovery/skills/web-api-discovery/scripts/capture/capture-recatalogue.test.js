@@ -657,6 +657,172 @@ test('a run that catalogued nothing writes nothing into session.json (#167)', ()
 });
 
 // ---------------------------------------------------------------------------
+// 2c -- the catalogue FILE is the truth about what was catalogued (#167 review)
+//
+// Inside an agent the command delegates (`delegatedTo: agent`, pending) and the
+// agent then edits catalogue.json itself; nothing writes session.json after
+// that, and a second run is refused because the rows are described. So the
+// listing reads the file, and the record only when there is no file.
+// ---------------------------------------------------------------------------
+
+const AN_AGENT = { env: { CLAUDECODE: '1' } };
+const store = require(path.join(__dirname, 'capture-store.js'));
+
+/** A recording, default layout, whose own AI pass ran and failed. */
+function recordedFailure(dir) {
+    const s = session(dir, '2026-01-01-120000');
+    s.outputPath = s.sessionDir;
+    s.postProcess = quietly(() => inDir(dir, () => capture.postProcess(s,
+        { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 1 }) }))).result;
+    capture.writeSessionWhole(s);
+    return s;
+}
+
+/** The agent doing its work: describe the first row and exercise it. */
+function agentCatalogues(s, action) {
+    const p = path.join(s.sessionDir, CATALOGUE_FILE);
+    const rows = JSON.parse(fs.readFileSync(p, 'utf8'));
+    Object.assign(rows[0], { Status: 'Exercised', Action: action, Description: `Did ${action}.` });
+    fs.writeFileSync(p, JSON.stringify(rows, null, 2), 'utf8');
+}
+
+test('an in-agent catalogue run, then the agent\'s own work, are what the listing shows (#167)', () => {
+    const dir = repo('file-agent');
+    const s = recordedFailure(dir);
+
+    // 1. Catalogued inside an agent: delegated, so still pending.
+    const first = recatalogue(dir, s, { runnerContext: AN_AGENT });
+    assert.strictEqual(first.code, 0, first.said);
+    let listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, true, 'delegated is not done');
+    assert.deepStrictEqual(listed.postProcessErrors, ['catalogue: claude exited 1'],
+        'while the work is still pending, the recording\'s failed AI pass is still the latest attempt');
+
+    // 2. The agent does the work, in the file, and nothing else.
+    agentCatalogues(s, 'thing-read');
+    listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, false, 'the file holds described rows');
+    assert.deepStrictEqual(listed.catalogueActions, ['thing-read'], 'the Exercised rows, from the file');
+    assert.deepStrictEqual(listed.postProcessErrors, [],
+        'and a failed pass whose work has since been done is no longer a failure of the capture');
+
+    // 3. Another run is refused, writes nothing, and the listing stays true.
+    const bytes = fs.readFileSync(sessionFile(s), 'utf8');
+    const again = recatalogue(dir, s, { runnerContext: AN_AGENT });
+    assert.strictEqual(again.code, 2, again.said);
+    assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), bytes, 'a refusal writes nothing');
+    assert.deepStrictEqual(
+        [store.describeCaptureDir(s.sessionDir).cataloguePending, store.describeCaptureDir(s.sessionDir).catalogueActions],
+        [false, ['thing-read']]);
+});
+
+test('a capture catalogued before this fix is listed from its catalogue.json, not its stale record (#167)', () => {
+    // The record says what the recording's post-process said -- pending, no
+    // actions -- and the catalogue was finished afterwards by hand or by an
+    // agent. That is every capture catalogued before #167.
+    const dir = repo('file-prefix');
+    const s = recorded(dir);
+    agentCatalogues(s, 'thing-listed');
+    const record = readRecord(s).postProcess.catalogue;
+    assert.deepStrictEqual([record.pending, record.actions, record.command], [true, [], undefined],
+        'fixture: the record is stale, as a pre-fix one is');
+
+    const listed = store.describeCaptureDir(s.sessionDir);
+    assert.strictEqual(listed.cataloguePending, false);
+    assert.deepStrictEqual(listed.catalogueActions, ['thing-listed']);
+});
+
+test('a session.json that cannot be read is said to leave the run unrecorded, and is left alone (#167)', () => {
+    const dir = repo('record-unreadable');
+    const s = recorded(dir);
+    fs.writeFileSync(sessionFile(s), '{ "truncated": ', 'utf8');
+
+    const { code, said } = recatalogue(dir, s,
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+    assert.strictEqual(code, 0, said);
+    assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), '{ "truncated": ',
+        'an unreadable record is never replaced with a reconstruction of it');
+    assert.match(said, /session\.json could not be read, so this catalogue run will not be recorded/,
+        `a run nothing records must say so:\n${said}`);
+});
+
+test('a run into another output path is not recorded; one into the recording\'s own is (#167)', () => {
+    // Elsewhere: the capture's own digest and catalogue were not regenerated,
+    // so its record must not claim they were.
+    const dir = repo('record-elsewhere');
+    const s = recorded(dir);
+    const elsewhere = path.join(dir, 'elsewhere');
+    fs.mkdirSync(elsewhere, { recursive: true });
+    fs.copyFileSync(path.join(s.sessionDir, SCRUBBED_HAR), path.join(elsewhere, SCRUBBED_HAR));
+    const bytes = fs.readFileSync(sessionFile(s), 'utf8');
+    const away = quietly(() => withEnv(NO_AGENT, () => inDir(dir, () => capture.catalogueCommand(
+        { _: [s.sessionDir], 'output-path': elsewhere },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(away.result, 0, away.said);
+    assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), bytes);
+    assert.match(away.said, /not this capture's own directory, so .*session\.json is left as it is/, away.said);
+
+    // The recording's own output path, which is not its session directory:
+    // a capture recorded with -OutputPath. That is the capture's own output.
+    const dir2 = repo('record-own-output');
+    const t = session(dir2, '2026-01-01-120000');
+    t.postProcess = quietly(() => inDir(dir2, () => capture.postProcess(t, { runnerContext: NO_RUNNER }))).result;
+    capture.writeSessionWhole(t);
+    const own = quietly(() => withEnv(NO_AGENT, () => inDir(dir2, () => capture.catalogueCommand(
+        { _: [t.sessionDir] },
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') }))));
+    assert.strictEqual(own.result, 0, own.said);
+    assert.strictEqual(readRecord(t).postProcess.catalogue.command, 'catalogue',
+        'a run into the output path the recording used is that capture\'s own');
+});
+
+test('a recording whose digest failed, then a later successful run: the listing drops it, the record keeps it (#167)', () => {
+    // The digest stage's error, by its real text: the scrub stage is stubbed
+    // to publish a file that passes the gate but is not a HAR document.
+    const dir = repo('record-digest-failed');
+    const s = session(dir, '2026-01-01-120000');
+    s.outputPath = s.sessionDir;
+    const notAHar = (script, argv) => {
+        const out = argv[argv.indexOf('--out') + 1];
+        if (script.endsWith('sanitize-har.js')) {
+            fs.writeFileSync(out, JSON.stringify({ log: { version: '1.2', entries: 'none' } }), 'utf8');
+        }
+        return { ok: true, status: 0, stdout: '', stderr: '' };
+    };
+    s.postProcess = quietly(() => inDir(dir, () => capture.postProcess(s,
+        { run: notAHar, runnerContext: NO_RUNNER }))).result;
+    capture.writeSessionWhole(s);
+    const recordedErrors = readRecord(s).postProcess.errors;
+    assert.ok(recordedErrors.length === 1 && /^digest: /.test(recordedErrors[0]),
+        `fixture: the recording's digest failed; errors were ${JSON.stringify(recordedErrors)}`);
+    assert.deepStrictEqual(store.describeCaptureDir(s.sessionDir).postProcessErrors, recordedErrors);
+
+    // Scrubbed again (as -Scrub would), then catalogued.
+    fs.writeFileSync(path.join(s.sessionDir, SCRUBBED_HAR), JSON.stringify(har([okEntry])), 'utf8');
+    const { code, said } = recatalogue(dir, s,
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+    assert.strictEqual(code, 0, said);
+
+    assert.deepStrictEqual(readRecord(s).postProcess.errors, recordedErrors, 'the record keeps what the recording reported');
+    assert.deepStrictEqual(store.describeCaptureDir(s.sessionDir).postProcessErrors, [],
+        'a later run rebuilt the digest, so the recording\'s digest failure no longer stands');
+});
+
+test('`stop` on a re-catalogued capture prints the later run\'s errors and marks what they replaced (#167)', () => {
+    // postProcessLines is what `stop` prints for a capture that is already
+    // finished. Its exit code is still the recording's (see SKILL.md).
+    const dir = repo('record-stop-lines');
+    const s = recordedFailure(dir);
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 2 }) });
+
+    const text = capture.postProcessLines(readRecord(s)).map(([level, line]) => `${level} ${line}`).join('\n');
+    assert.match(text, /^error\s+ERROR:\s+catalogue run \S+: catalogue: claude exited 2$/m,
+        `the later run's own error must be printed:\n${text}`);
+    assert.match(text, /^error\s+ERROR:\s+catalogue: claude exited 1\s+\(superseded/m,
+        `and the recording's error it replaced marked as such:\n${text}`);
+});
+
+// ---------------------------------------------------------------------------
 // 3 -- invariant 4 survives the new door
 // ---------------------------------------------------------------------------
 

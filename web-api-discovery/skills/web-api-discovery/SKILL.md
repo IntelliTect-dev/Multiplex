@@ -403,12 +403,20 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
   stays what the recording reported. An AI pass that leaves the scaffold
   untouched still records `pending: true` and an error (#149), and so does one
   that fails. Nothing is written when nothing was catalogued (a refusal, a
-  scrub the gate refuses), when the recorder's `catalogue` command is pointed
-  at a file or a folder with no `session.json`, or when the capture's
-  `session.json` has no `postProcess` at all: its recording never finished
-  post-processing, and that record is what tells `stop` whether there is
-  still work to do (the run then says it was not recorded). `session.json`
-  is read again when the run ends and replaced whole, never half-written.
+  scrub the gate refuses), or when the recorder's `catalogue` command is
+  pointed at a file or a folder with no `session.json`. The run says so when
+  it leaves a record alone for any other reason: the `session.json` cannot be
+  read; the run wrote somewhere other than the capture's own output (its
+  directory, or the output path its recording used); or there is no
+  `postProcess` at all, because the recording never finished post-processing
+  -- that record is what tells `stop` whether there is still work to do.
+  `session.json` is read again when the run ends and rewritten the way the
+  recorder rewrites it: staged and renamed into place, with a plain rewrite
+  only if the rename keeps failing.
+
+  `stop` on a capture that was catalogued again prints that later run's
+  errors and warnings beside the recording's, and marks the recording's that
+  no longer stand. Its exit code is still the recording's own result.
 * **Both phases work in the capture's own directory** under `.har-captures/`.
   A capture recorded with `-OutputPath` keeps whatever it published there; the
   phases do not republish.
@@ -465,15 +473,20 @@ Get-HarCapture | Where-Object { $_.RunId -and $_.RunId -eq $run } |
   PowerShell's formatting engine applied to them, so `ConvertTo-Json`,
   `Where-Object` and `Sort-Object` all work on the same result. It is a thin
   wrapper over `capture-store.js` -- the one walk -- and not a second one.
-* **`CataloguePending` and `CatalogueActions` say what the catalogue phase last
-  did**, from `session.json` -- the recording's result, or a later
-  `-Catalogue` run's. `Catalogue` and the `catalogued` stage only say the file
-  exists, which an untouched scaffold does too, so
-  `Get-HarCapture | Where-Object CataloguePending` lists the captures still
-  waiting for their AI pass. `Errors` lists what the recording reported, less
-  the digest and catalogue errors a later catalogue run replaced, and then that
-  run's own errors. `session.json` still holds everything the recording
-  reported.
+* **`CataloguePending` and `CatalogueActions` say what the catalogue holds.**
+  They are read from the capture's `catalogue.json`: pending while no row is
+  described, and the actions are its `Exercised` rows -- whoever did the work,
+  including an agent that edited the file itself. Only when there is no such
+  file do they come from `session.json`'s record. `Catalogue` and the
+  `catalogued` stage only say the file exists, which an untouched scaffold
+  does too, so `Get-HarCapture | Where-Object CataloguePending` lists the
+  captures still waiting for their AI pass.
+* **`Errors` lists the recorded errors that still stand.** A catalogue failure
+  stops standing once the catalogue has described rows, or once a later
+  `-Catalogue` run made its own AI attempt -- a run that only handed the work
+  to an agent replaces nothing. A digest failure stops standing once any later
+  run is recorded. A later run's own errors are listed after the recording's.
+  `session.json` still holds everything that was reported.
 * **A recording nobody described is flagged**, not left blank: the table prints
   `(no description)`. An empty cell reads as "the column did not render" just
   as readily as "nobody described this", and only one of those is yours to fix.
