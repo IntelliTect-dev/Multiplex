@@ -1116,18 +1116,25 @@ not sent). Then the browser is yours, still open and still recording:
   for a "Press & Hold" or a slider; pinch to zoom. Two buttons: **I'm done,
   continue** and **End the capture**. Whichever you use first, here or there,
   wins. Until the first picture of the page arrives the view says it is
-  waiting; if the browser sends none within 10 seconds, it says so in words,
-  and both buttons still work. A tab that stops answering never makes them
-  dead: each tap, key or scroll the view passes to it gives up after 5
-  seconds, and **I'm done, continue** waits at most that long for them.
-- **When the view cannot start**, the hand-over goes on without it, and the
-  hand-over line says why instead of giving a link:
-  `No phone link: the phone view could not start (the browser did not answer
-  for the tab).` means the browser did not let the view attach to that tab
-  within 10 seconds (another debugging client may hold it, or it is stuck);
-  `No phone link: no tab of this capture is open.` means what it says. Take
-  over at the PC; with nobody at the terminal the recording ends, as it does
-  without Tailscale.
+  waiting; if the browser sends none within 10 seconds of starting to, it
+  says so in words, and both buttons still work. A tab that stops answering
+  never makes them dead: each tap, key or scroll the view passes to it gives
+  up after 5 seconds, **I'm done, continue** waits at most that long for
+  them, and once it has handed the browser back nothing you sent before it
+  reaches the page.
+- **When the browser will not show the tab** -- it does not let the view
+  attach, or start its picture, within 12 seconds in all (another debugging
+  client may hold the tab, or it is stuck) -- you still get the link, and
+  the phone view has no picture: it says so in words, both buttons work,
+  and nothing is passed to the tab. The recorder says
+  `capture-har: the phone view has no picture of the tab (the browser did
+  not answer for the tab); its two buttons still work.` -- or, when the
+  browser refused rather than said nothing, `(the browser would not show
+  the tab)`. With nobody at the terminal, the 30-minute wait for your
+  answer applies as usual. The hand-over line says `No phone link: ...`
+  instead of giving one only when there can be no view at all: no
+  Tailscale, the view could not listen (`the phone view could not start
+  (...)`), or `no tab of this capture is open`.
 - **The recorder says what happened on the phone's side** (#168), each once,
   and never the link itself:
 
@@ -1145,11 +1152,12 @@ not sent). Then the browser is yours, still open and still recording:
   line never appears, the phone never reached this PC: check that Tailscale
   is connected on the phone, and that your tailnet's access rules let the
   phone reach this PC (the view listens on a port picked at random). When
-  the browser sends nothing, the no-picture line comes 10 seconds after the
-  link whether or not a phone is watching; so if the first line appears,
-  the second never does, and there was no no-picture line, the browser was
-  sending pictures but the page's live picture did not connect: reload it
-  in the same browser.
+  the browser sends nothing, the no-picture line comes about 10 seconds
+  after the link whether or not a phone is watching (with a view that has
+  no picture of the tab, its own line comes with the link instead); so if
+  the first line appears, the second never does, and there was no
+  no-picture line, the browser was sending pictures but the page's live
+  picture did not connect: reload it in the same browser.
 - **You type into the page's own text boxes** (#155). The recorder tells the
   phone where the page's text boxes are (`mirror-fields.js`: every frame, a
   cross-origin one included; never a password's value), and the phone lays a
