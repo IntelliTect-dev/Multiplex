@@ -592,8 +592,16 @@ const NUMERIC_SHAPE_HINT = /\d{32}/;
  * sweep, the literal pass and the floor follow (#23, #68) applies to the
  * shapes too, through the same tokenizer and the same JSON regions
  * (json-number-tokens.js over json-pieces.js): a number token carrying a match
- * becomes a JSON string with the fake in its place. A match inside a string,
- * or in text that is not JSON, keeps the blind replacement it always had.
+ * becomes a JSON string with the fake in its place. A match inside a JSON
+ * string keeps the blind replacement it always had.
+ *
+ * When no JSON region of the text changed, the text is tried as FORM-ENCODED
+ * next (`rewriteFormText`), on any string leaf that carries an `=` and no
+ * whitespace -- not only a form body. So a field whose decoded value is JSON
+ * is rewritten there too, and re-encoded: a header `X-Form: k=[<digits>]` or a
+ * URL `?raw=[<digits>]` comes out as `k=%5B%22<fake>%22%5D`, where main wrote
+ * `k=[<fake>]`. The value is replaced either way; only its spelling differs.
+ * Text that is neither keeps the blind replacement.
  *
  * Returns the text and the fakes written, so the blind pass passes over them.
  * A match is recorded only when it was actually rewritten here, so the run's
