@@ -1107,11 +1107,35 @@ not sent). Then the browser is yours, still open and still recording:
   and continue".
 - **On your phone**, when this PC is on a **Tailscale** tailnet: the hand-over
   line carries a link to a live view of the capture browser's tab
-  (`mirror.js`). It shows the page as it is and relays your taps, scrolling
+  (`mirror.js`) -- the tab the site refused, which need not be the capture's
+  first: an agent may browse in a tab of its own (#168). A refusal the browser
+  reports with no tab attached (the site's service worker fetched it) is shown
+  from the capture's newest tab. It shows the page as it is and relays your taps, scrolling
   and Back into it -- and, in **Press & drag** mode, press, move and release,
   for a "Press & Hold" or a slider; pinch to zoom. Two buttons: **I'm done,
   continue** and **End the capture**. Whichever you use first, here or there,
-  wins.
+  wins. Until the first picture of the page arrives the view says it is
+  waiting; if the browser sends none within 10 seconds, it says so in words,
+  and both buttons still work.
+- **The recorder says what happened on the phone's side** (#168), each once,
+  and never the link itself:
+
+  ```text
+  capture-har: the hand-over link was opened -- the phone view is now held by that browser.
+  capture-har: the phone view is live: the first picture of the capture browser was sent to it.
+  capture-har: the hand-over link was opened again by another browser and refused -- it works once.
+  capture-har: the capture browser has sent no picture of the page in 10 s; the phone view says so, and its buttons still work.
+  ```
+
+  The last one adds `(Chrome reports the tab as hidden)` when Chrome said
+  that is why it sent none.
+
+  If your phone shows a blank page and the first line never appears, the
+  phone never reached this PC: check that Tailscale is connected on the
+  phone, and that your tailnet's access rules let the phone reach this PC
+  (the view listens on a port picked at random). If the first line appears
+  but neither the second nor the no-picture line does, the page opened but
+  its live picture did not connect: reload it in the same browser.
 - **You type into the page's own text boxes** (#155). The recorder tells the
   phone where the page's text boxes are (`mirror-fields.js`: every frame, a
   cross-origin one included; never a password's value), and the phone lays a
@@ -1165,7 +1189,9 @@ not sent). Then the browser is yours, still open and still recording:
   background command and watch its output. When a line says `Handed over to
   you` (a check, or `the site asks you to sign in`), pass the `Open on your
   phone:` link on to the person at once, as plain text -- with what the site
-  asked for -- and never open it yourself. The person has 30 minutes.
+  asked for -- and never open it yourself. The person has 30 minutes. Keep
+  watching: the lines about the phone's side (above) say whether their phone
+  reached the view -- pass on what they mean if the person says it is blank.
 - **With nobody at the terminal** (`--no-wait`, or no console): with a phone
   view, the recording waits up to 30 minutes for the phone's answer; without
   one, nobody can take over, so the recording ends (`endedBy: handed-over`), the

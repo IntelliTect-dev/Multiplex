@@ -13,6 +13,10 @@
   Events; input goes back as small JSON POSTs, in order. Phone-first, after the
   Multiplex server's live sign-in page, which is proven on a phone.
 
+  NO PICTURE (#168): until the first picture arrives, the stage says so in
+  words -- and when the browser has sent none in time, why -- with the two
+  buttons above it; never an empty picture or a blank page.
+
   THE PAGE'S OWN TEXT BOXES (#155): a real box is laid over the picture of
   each, with the same type and autocomplete, inside one form -- so tapping one
   opens this phone's keyboard there, and its password manager can fill a
@@ -44,7 +48,8 @@ button[disabled]{opacity:.6}
 .hint{margin:6px 2px 0;font-size:13px;color:var(--muted)}
 .stage{position:relative;width:100%;min-height:240px;background:var(--card);touch-action:pinch-zoom;user-select:none;-webkit-user-select:none}
 .stage img{display:block;width:100%;height:auto;-webkit-touch-callout:none;touch-action:pinch-zoom}
-.stage .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.stage:not(.has-frame) img{display:none}
+.stage .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center;color:var(--muted)}
 .stage.has-frame .loading{display:none}
 .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin:12px 10px}
 #fields{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;pointer-events:none}
@@ -80,7 +85,7 @@ button[disabled]{opacity:.6}
   </div>
   <p class="hint">Tap a box in the page to type in it; your password manager can fill it. Pinch with two fingers to zoom. For "press and hold" or a slider, switch Tap &amp; scroll to Press &amp; drag.</p>
 </header>
-<main id="stage" class="stage"><img id="screen" alt="Live view of the capture browser" draggable="false"><form id="fields" autocomplete="on" novalidate></form><span class="loading">Waiting for the browser...</span></main>
+<main id="stage" class="stage"><img id="screen" alt="Live view of the capture browser" draggable="false"><form id="fields" autocomplete="on" novalidate></form><span id="waiting" class="loading" role="status">Waiting for the browser...</span></main>
 <section id="over" class="card" hidden><p id="over-msg"></p></section>
 <script nonce="__NONCE__">
 (function () {
@@ -129,6 +134,11 @@ button[disabled]{opacity:.6}
         img.src = 'data:image/jpeg;base64,' + m.d;
         stage.classList.add('has-frame');
       } catch (_) { }
+    });
+    // NO PICTURE (#168): the browser has sent none. Said, in words, where the
+    // picture would be; the buttons above still work. A picture replaces it.
+    es.addEventListener('noframe', function (e) {
+      try { document.getElementById('waiting').textContent = JSON.parse(e.data).text; } catch (_) { }
     });
     es.addEventListener('fields', function (e) {
       try { var m = JSON.parse(e.data); gen = m.g; boxes = m.f || []; render(); } catch (_) { }

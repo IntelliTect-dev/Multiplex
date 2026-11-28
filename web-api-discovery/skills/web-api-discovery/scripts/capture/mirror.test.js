@@ -74,6 +74,18 @@
 //       sign-in form: a real box of the right type over each of the page's,
 //       filling them (as a password manager does) types into the page as key
 //       presses, Enter submits the form, and the password reaches the scrub
+//   T15 THE RECORDER IS TOLD (#168), in lines that never carry the token or
+//       the link: the link was opened (once, not on a reload), the first
+//       picture reached the phone (once), and a second browser opened the
+//       spent link and was refused; a wrong token is not a line
+//   T16 NO PICTURE (#168): when the browser sends none in time, the recorder
+//       says so and the phone is told in words that name its two buttons --
+//       a phone that connects later at once; a picture that comes after is
+//       shown, and a view whose picture came in time never says there is none;
+//       when Chrome reported the tab hidden, the line says that is why
+//   E5  the phone page in a real browser at a phone's size, with no picture:
+//       it says so in words, shows no empty picture, and "I'm done, continue"
+//       and "End the capture" are there -- and the first works
 
 'use strict';
 
@@ -861,6 +873,105 @@ test('T14: "End the capture" acts at once, even behind a long typing replay -- a
     }
 });
 
+test('T15: the recorder is told -- never the token -- that the link was opened, that the picture reaches the phone, and of a second opener', async () => {
+    // #168: a phone saw only white and the recorder's output said nothing
+    // about it, so nobody could tell a phone that never arrived from a view
+    // that sent it nothing.
+    const cdp = fakeCdp();
+    const said = [];
+    const view = await mirror.startMirror({ host: '127.0.0.1', cdp, say: (line) => said.push(line) });
+    const { cookie, stream } = await claim(view);
+    try {
+        assert.strictEqual(said.filter((l) => /hand-over link was opened -- the phone view is now held/.test(l)).length, 1,
+            `the opening is said, once:\n${said.join('\n')}`);
+        assert.ok(!said.some((l) => /is live/.test(l)), 'no picture has reached the phone yet');
+        cdp.frame(800, 600, '/9j/AAAA', 1);
+        await stream.next('frame');
+        cdp.frame(800, 600, '/9j/BBBB', 2);
+        await stream.next('frame');
+        assert.strictEqual(said.filter((l) => /phone view is live: the first picture of the capture browser was sent to it/.test(l)).length, 1,
+            `the first picture is said, once:\n${said.join('\n')}`);
+        // The browser holding the view reloading and reconnecting is not news.
+        assert.strictEqual((await request(view.url, { headers: { cookie } })).status, 200);
+        const again = events(view.url + 'events', cookie);
+        await again.next('frame');
+        again.close();
+        assert.strictEqual(said.length, 2, `a reload says nothing new:\n${said.join('\n')}`);
+        // A SECOND HOLDER of the link: refused, and the recorder says so -- a
+        // link preview that got there first is how a phone ends up shut out.
+        assert.strictEqual((await request(view.url)).status, 410);
+        assert.ok(said.some((l) => /opened again by another browser and refused/.test(l)), said.join('\n'));
+        // A WRONG token is nobody: not a line.
+        assert.strictEqual((await request(view.url.replace(view.token, 'A'.repeat(view.token.length)))).status, 404);
+        assert.strictEqual(said.length, 3, said.join('\n'));
+        for (const line of said) {
+            assert.ok(!line.includes(view.token) && !line.includes('/m/') && !line.includes(String(view.port)),
+                `a line about the phone view never carries the link: ${line}`);
+        }
+    } finally {
+        stream.close();
+        await view.close();
+    }
+});
+
+test('T16: no picture from the browser -- the recorder and the phone are told in words; a picture that comes later is shown', async () => {
+    // A view whose picture comes in time never says there is none.
+    const quick = fakeCdp();
+    const quickSaid = [];
+    const fine = await mirror.startMirror({ host: '127.0.0.1', cdp: quick, firstFrameWaitMs: 200,
+        say: (line) => quickSaid.push(line) });
+    quick.frame(800, 600, '/9j/SOON', 1);
+    const watching = await claim(fine);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(!quickSaid.some((l) => /no picture/.test(l)), quickSaid.join('\n'));
+    assert.ok(!watching.stream.got.some((g) => g.event === 'noframe'), 'a phone with a picture is not told there is none');
+    watching.stream.close();
+    await fine.close();
+
+    const cdp = fakeCdp();
+    const said = [];
+    const view = await mirror.startMirror({ host: '127.0.0.1', cdp, firstFrameWaitMs: 200, say: (line) => said.push(line) });
+    const { cookie, stream } = await claim(view);
+    try {
+        const words = await stream.next('noframe', 5000);
+        assert.match(words.text, /No picture of the capture browser has arrived/);
+        assert.match(words.text, /"I'm done, continue" or "End the capture"/, 'the buttons are named: they still work');
+        assert.ok(said.some((l) => /capture browser has sent no picture of the page in \d+ s; the phone view says so/.test(l)),
+            said.join('\n'));
+        // A PHONE THAT CONNECTS AFTER is told at once -- not a blank wait.
+        const late = events(view.url + 'events', cookie);
+        assert.match((await late.next('noframe', 2000)).text, /No picture/);
+        late.close();
+        // The picture comes after all: it is shown, and said.
+        cdp.frame(800, 600, '/9j/LATE', 1);
+        assert.strictEqual((await stream.next('frame')).d, '/9j/LATE');
+        assert.ok(said.some((l) => /phone view is live/.test(l)), said.join('\n'));
+        const later = events(view.url + 'events', cookie);
+        assert.strictEqual((await later.next('frame')).d, '/9j/LATE', 'a phone that connects now gets the picture');
+        assert.ok(!later.got.some((g) => g.event === 'noframe'), 'and not the words');
+        later.close();
+    } finally {
+        stream.close();
+        await view.close();
+    }
+
+    // WHY, when Chrome says: a tab it reports hidden sends no picture, and
+    // the line says so -- the next real run tells "hidden" from "no reason".
+    const hiddenCdp = fakeCdp();
+    const hiddenSaid = [];
+    const hidden = await mirror.startMirror({ host: '127.0.0.1', cdp: hiddenCdp, firstFrameWaitMs: 200,
+        say: (line) => hiddenSaid.push(line) });
+    try {
+        hiddenCdp.emit('Page.screencastVisibilityChanged', { visible: false });
+        await new Promise((r) => setTimeout(r, 400));
+        assert.ok(hiddenSaid.some((l) => /sent no picture of the page in \d+ s \(Chrome reports the tab as hidden\)/.test(l)),
+            hiddenSaid.join('\n'));
+        assert.ok(!said.some((l) => /hidden/.test(l)), 'a tab never reported hidden is not said to be');
+    } finally {
+        await hidden.close();
+    }
+});
+
 function integrationRequired(ciValue) {
     if (ciValue === undefined || ciValue === null) return false;
     const value = String(ciValue).trim();
@@ -1137,6 +1248,46 @@ test('E4: a box the password manager filled is sent before a tap on the picture\
         const deadline = Date.now() + 5000;
         while (typed.length < 2 && Date.now() < deadline) await settle();
         assert.deepStrictEqual(typed.map((t) => t.kind).sort(), ['password', 'username'], 'both reached the scrub');
+    } finally {
+        if (view) await view.close();
+        await browser.close();
+    }
+});
+
+test('E5: with no picture of the browser, the phone page says so in words, and its two buttons are there and work', async () => {
+    // #168: a phone saw a page with nothing to read and nothing to tap. When
+    // no picture comes, the page itself -- in a real browser at a phone's
+    // size -- says so, and "I'm done, continue" and "End the capture" stay.
+    const found = browserBlocker();
+    if (found.why) {
+        if (integrationRequired(process.env.CI)) throw new Error(`E5 cannot run: ${found.why} -- in CI that is a failure`);
+        skipped.push(`E5 (${found.why})`);
+        return;
+    }
+    const browser = await found.playwright.chromium.launch({ executablePath: found.chrome, headless: true });
+    let view = null;
+    try {
+        let done = 0;
+        // A browser that never sends a picture.
+        view = await mirror.startMirror({ host: '127.0.0.1', cdp: fakeCdp(), firstFrameWaitMs: 300,
+            status: mirror.handOverStatus({ reason: 'the site refused the visitor' }), onDone: () => { done++; } });
+        const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true });
+        const phone = await phoneContext.newPage();
+        const errors = [];
+        phone.on('pageerror', (e) => errors.push(e.message));
+        await phone.goto(view.url);
+        await phone.waitForFunction(() => /No picture of the capture browser has arrived/
+            .test(document.getElementById('stage').innerText), null, { timeout: 15000 });
+        assert.ok(await phone.isVisible('.stage .loading'), 'the words are on screen');
+        assert.strictEqual(await phone.isVisible('#screen'), false, 'no empty picture, and no broken-image icon');
+        assert.ok(await phone.isVisible('#done') && await phone.isEnabled('#done'), '"I\'m done, continue" is there');
+        assert.ok(await phone.isVisible('#end') && await phone.isEnabled('#end'), '"End the capture" is there');
+        assert.match(await phone.textContent('#status'), /Handed over to you/);
+        await phone.click('#done');
+        const deadline = Date.now() + 10000;
+        while (!done && Date.now() < deadline) await settle();
+        assert.strictEqual(done, 1, '"I\'m done, continue" reached the recorder');
+        assert.deepStrictEqual(errors, [], 'no script error on the phone page');
     } finally {
         if (view) await view.close();
         await browser.close();

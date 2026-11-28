@@ -2520,6 +2520,23 @@ function isMainFrameDocument(request) {
 }
 
 /**
+ * The tab a hand-over shows on the phone (#168): the one the response came
+ * from. A response with no tab -- a service worker's fetch has none -- names
+ * none, so the NEWEST open tab of this capture: where whatever drives was
+ * working last. Never the first tab merely because it is first: an agent
+ * that browses in a tab of its own leaves the recorder's first tab behind,
+ * and showing that one shows the person the wrong page (and brings it in
+ * front of the one they need). Null when no tab is open.
+ */
+function handOverPage(pages, info, scope) {
+    if (info && info.page && !info.page.isClosed()) return info.page;
+    const open = pages.filter((p) => !p.isClosed());
+    const ours = scope ? open.filter((p) => scope.owns(p)) : open;
+    const from = ours.length ? ours : open;
+    return from.length ? from[from.length - 1] : null;
+}
+
+/**
  * Adapt Playwright events onto buildEntry.
  *
  * `requestfinished` and `requestfailed` rather than `response`, for two
@@ -5883,8 +5900,8 @@ async function start(args) {
             noLink = `No phone link: ${tailnet.reason}.`;
         } else {
             try {
-                const page = (info && info.page && !info.page.isClosed()) ? info.page
-                    : context.pages().find((p) => !p.isClosed());
+                const page = handOverPage(context.pages(), info, scope);
+                if (!page) throw new Error('no tab is open');
                 const cdp = await context.newCDPSession(page);
                 h.phone = await mirror.startMirror({
                     host: tailnet.address,
@@ -5896,7 +5913,10 @@ async function start(args) {
                     // (#155) -- and what the person types into a password or
                     // sign-in name goes to the scrub, as a filled one does.
                     fields: () => mirrorFields.readFields(page),
-                    onTyped: (t) => { if (signInWatcherRef) signInWatcherRef.addTyped(t); }
+                    onTyped: (t) => { if (signInWatcherRef) signInWatcherRef.addTyped(t); },
+                    // The phone's side, on the operator's output -- never the
+                    // token or the link, and never to the agent (#168).
+                    say: (line) => log.info(`capture-har: ${line}`)
                 });
             } catch (e) {
                 noLink = `No phone link: the phone view could not start (${e.message}).`;
@@ -7105,6 +7125,7 @@ module.exports = {
     startBannerLines,
     detachedLines,
     createCaptureScope,
+    handOverPage,
     postProcessLines,
     buildEntry,
     assembleFromLog,

@@ -84,6 +84,17 @@
  * typing pace, and the person ending the capture is not kept waiting behind
  * it -- the replay stops.
  *
+ * WHAT THE RECORDER IS TOLD (#168), through `opts.say`, once each: the link
+ * was opened, the first picture was sent to the phone, a second browser
+ * opened the spent link and was refused, the browser sent no picture in time
+ * (and, when Chrome said so, that it holds the tab hidden). Constant lines:
+ * never the token, the link or anything typed. A phone that
+ * shows nothing while no "opened" line appears never reached this PC.
+ *
+ * NO PICTURE IS SAID, NEVER LEFT BLANK: when the browser has sent none within
+ * FIRST_FRAME_WAIT_MS, the phone is told so in words that name the two
+ * buttons, which still work; a picture that comes later replaces the words.
+ *
  * Zero dependencies. The CDP session is anything with send(method, params)
  * and on/off(event, fn) -- Playwright's CDPSession, or a test's fake.
  */
@@ -124,6 +135,10 @@ const FIELD_KINDS = ['password', 'otp', 'username', 'email', 'tel', 'number', 't
 const FIELD_TYPES = ['text', 'email', 'password', 'tel', 'number', 'search', 'url'];
 const INPUT_MODES = ['text', 'numeric', 'decimal', 'tel', 'email', 'url', 'search'];
 const SECRET_KINDS = ['password', 'username'];
+// How long the browser has to send its first picture before the phone, and
+// the recorder's output, are told there is none (#168). Chrome sends one as
+// soon as the screencast starts, and again whenever the page changes.
+const FIRST_FRAME_WAIT_MS = 10000;
 
 // The only keys the phone may press, as CDP describes them.
 const KEYS = Object.freeze({
@@ -528,6 +543,24 @@ const LOST = Object.freeze({ text: 'That box changed on the page -- tap it again
 
 const SPENT_TEXT = 'This link was already opened on another device. Use that device, or the terminal on the PC.';
 
+// What the phone is told when the browser has sent no picture (#168): in
+// words, naming the two buttons that still work -- never a blank page.
+const NO_PICTURE = Object.freeze({
+    text: 'No picture of the capture browser has arrived -- the page on the PC may still be loading, or the ' +
+        'browser is not drawing it. You can still tap "I\'m done, continue" or "End the capture" above.'
+});
+
+// What the recorder's output is told about the phone's side (#168), so a
+// phone that never arrived can be told apart from a view that showed it
+// nothing. CONSTANT TEXT: never the token, the link, or anything typed.
+const SAID = Object.freeze({
+    opened: 'the hand-over link was opened -- the phone view is now held by that browser.',
+    live: 'the phone view is live: the first picture of the capture browser was sent to it.',
+    refused: 'the hand-over link was opened again by another browser and refused -- it works once.',
+    noPicture: (ms, hidden) => `the capture browser has sent no picture of the page in ${Math.round(ms / 1000)} s` +
+        `${hidden ? ' (Chrome reports the tab as hidden)' : ''}; the phone view says so, and its buttons still work.`
+});
+
 /**
  * The GENUINE link, already spent, opened by a browser that does not hold it.
  * Said, so the person reopening it knows why it does not work -- and nothing
@@ -563,7 +596,12 @@ function spentPage(res) {
  *            fallback keyboard box.
  *   onTyped  optional: ({kind, value}) -- a password or sign-in name the
  *            person typed, once final, for the scrub. Never logged here.
- *   keyGapMs, fieldPollMs   tests only: the typing pace and the read interval
+ *   say      optional: (line) -- what happened on the phone's side, for the
+ *            recorder's output: the link opened, the first picture sent, a
+ *            second browser refused, no picture from the browser. Constant
+ *            text: never the token, the link or anything typed (#168).
+ *   keyGapMs, fieldPollMs, firstFrameWaitMs   tests only: the typing pace,
+ *            the read interval, and the wait for the first picture
  *
  * @returns {Promise<{url, token, port, host, setStatus, close, clients}>}
  */
@@ -589,6 +627,19 @@ async function startMirror(opts) {
     const clients = new Set();
     let inputChain = Promise.resolve();
     const gapMs = opts.keyGapMs === undefined ? KEY_GAP_MS : opts.keyGapMs;
+    // THE PHONE'S SIDE, told to the recorder (SAID) -- each once.
+    const said = new Set();
+    const say = (key, line) => {
+        if (said.has(key) || !opts.say) return;
+        said.add(key);
+        try { opts.say(line); } catch (e) { void e; }
+    };
+    // No picture in time: what the phone is told instead, until one comes.
+    let noPicture = null;
+    let noPictureTimer = null;
+    // Chrome says when it holds the screencast back because the tab is
+    // hidden: the reason, when there is one, for no picture.
+    let tabHidden = false;
 
     // THE PAGE'S TEXT BOXES: read while a phone watches, sent when they change.
     let fieldsJson = null;
@@ -706,8 +757,10 @@ async function startMirror(opts) {
         focused = { kind: box.k, value: '' };
     };
     const sendFrame = (client) => {
-        if (!lastFrame || client.busy) return;
-        if (!sse(client, 'frame', lastFrame)) {
+        if (!lastFrame || client.busy || client.res.writableEnded) return;
+        const written = sse(client, 'frame', lastFrame);
+        say('live', SAID.live);
+        if (!written) {
             client.busy = true;
             client.res.once('drain', () => { client.busy = false; if (client.stale) { client.stale = false; sendFrame(client); } });
         }
@@ -731,7 +784,9 @@ async function startMirror(opts) {
             if (!claim) {
                 claim = newSecret();
                 res.setHeader('set-cookie', `hm=${claim}; Path=${prefix}; HttpOnly; SameSite=Strict`);
+                say('opened', SAID.opened);
             } else if (!holder(req)) {
+                say('refused', SAID.refused);
                 spentPage(res);
                 return;
             }
@@ -772,7 +827,9 @@ async function startMirror(opts) {
             sse(client, 'status', status);
             if (lastFields) sse(client, 'fields', lastFields);
             if (focusLost) sse(client, 'lost', LOST);
-            sendFrame(client);
+            // The current picture -- or, when the browser has sent none, the words.
+            if (lastFrame) sendFrame(client);
+            else if (noPicture) sse(client, 'noframe', noPicture);
             void readFields();
             return;
         }
@@ -875,6 +932,7 @@ async function startMirror(opts) {
         throw e;
     }
 
+    const onVisibility = (params) => { tabHidden = !!params && params.visible === false; };
     const onFrame = (params) => {
         if (!params) return;
         void Promise.resolve(cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId })).catch(() => {});
@@ -888,13 +946,26 @@ async function startMirror(opts) {
         // The tab on top, so the browser renders it and the screencast has frames.
         await Promise.resolve(cdp.send('Page.bringToFront')).catch(() => {});
         cdp.on('Page.screencastFrame', onFrame);
+        cdp.on('Page.screencastVisibilityChanged', onVisibility);
         await cdp.send('Page.startScreencast', {
             format: 'jpeg', quality: FRAME_QUALITY, maxWidth: FRAME_MAX_WIDTH, maxHeight: FRAME_MAX_HEIGHT, everyNthFrame: 1
         });
+        // NO PICTURE IN TIME (#168): the phone is told in words, and the
+        // recorder's output says so -- never a blank page and silence. A
+        // picture that comes later still replaces the words.
+        const waitMs = opts.firstFrameWaitMs || FIRST_FRAME_WAIT_MS;
+        noPictureTimer = setTimeout(() => {
+            if (closed || lastFrame) return;
+            noPicture = NO_PICTURE;
+            say('no-picture', SAID.noPicture(waitMs, tabHidden));
+            broadcast('noframe', noPicture);
+        }, waitMs);
+        if (typeof noPictureTimer.unref === 'function') noPictureTimer.unref();
     } catch (e) {
         closed = true;
         stopFields();
         cdp.off('Page.screencastFrame', onFrame);
+        cdp.off('Page.screencastVisibilityChanged', onVisibility);
         await Promise.resolve(cdp.send('Page.stopScreencast')).catch(() => {});
         await detach();
         await new Promise((resolve) => server.close(() => resolve()));
@@ -919,6 +990,7 @@ async function startMirror(opts) {
             if (closed) return;
             closed = true;
             stopFields();
+            if (noPictureTimer) clearTimeout(noPictureTimer);
             // Whatever is in a box when the view closes is final. Typing still
             // on its way stops (closed), and the chain is let through first,
             // so the value is the last one the person sent.
@@ -929,6 +1001,7 @@ async function startMirror(opts) {
             for (const c of clients) { try { c.res.end(); } catch (e) { void e; } }
             clients.clear();
             cdp.off('Page.screencastFrame', onFrame);
+            cdp.off('Page.screencastVisibilityChanged', onVisibility);
             await Promise.resolve(cdp.send('Page.stopScreencast')).catch(() => {});
             if (typeof cdp.detach === 'function') await Promise.resolve(cdp.detach()).catch(() => {});
             await new Promise((resolve) => {

@@ -282,6 +282,36 @@ async function driveTheRecording(prompt) {
             return 0;
         }
 
+        // THE AGENT THAT BROWSES IN A TAB OF ITS OWN, on request (#168): what
+        // an extension-driven agent does -- it opens a second tab in the same
+        // browser, no opener, and the recorder's own tab goes to the
+        // background. That tab meets a block; then it waits, as told.
+        // In 'second-tab-worker-block' the site's service worker fetches the
+        // blocked page for the tab, as a site with a worker does.
+        const mode = process.env.HAR_STUB_AGENT_MODE;
+        if (mode === 'second-tab-block' || mode === 'second-tab-worker-block') {
+            // A TAB, in the window the recorder's tab is in, and in front --
+            // what an extension's chrome.tabs.create makes. (context.newPage()
+            // opens a window of its own, and both tabs would stay on screen.)
+            const opened = context.waitForEvent('page', { timeout: 30000 });
+            const cdp = await browser.newBrowserCDPSession();
+            await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: false, background: false });
+            const own = await opened;
+            if (mode === 'second-tab-worker-block') {
+                await own.goto(new URL('/sw-home', session.uri).href, { waitUntil: 'domcontentloaded' });
+                await own.waitForFunction(() => document.title === 'controlled', null, { timeout: 30000 });
+                step('the site\'s service worker controls my tab');
+            }
+            const blocked = process.env.HAR_STUB_AGENT_BLOCK_PATH || '/blocked';
+            await own.goto(new URL(blocked, session.uri).href, { waitUntil: 'domcontentloaded' });
+            step(`opened ${blocked} in a tab of its own (${context.pages().length} tabs)`);
+            const told = await messageMatching(/A person is taking over/, 30000);
+            step(told ? 'the recorder said a person is taking over; waiting' : 'nobody said anything');
+            await messageMatching(/The person has finished|The capture has ended/, 120000);
+            say('SUMMARY: met a block in its own tab and waited for the person.');
+            return 0;
+        }
+
         // ONE ACTION, at a human pace, in the tab the recorder opened -- the
         // shape the rules in drive-prompt.md demand, performed rather than
         // asserted. The click is what produces traffic no other part of this run
