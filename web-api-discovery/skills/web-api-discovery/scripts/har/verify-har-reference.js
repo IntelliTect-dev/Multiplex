@@ -62,6 +62,18 @@
  * findings are noise. `.har-captures`, `node_modules` and `.git` are skipped
  * outright; nothing else is guessed at.
  *
+ * A CAPTURE'S SESSION DIRECTORY is the one place the walk leaves anything else
+ * out (issue #150). With the default output path the catalogue pass writes its
+ * references into `.har-captures/<host>/<stamp>/` itself, beside the raw and
+ * the substitution tables -- so this gate reported the raw's live cookies and
+ * both tables, and a correct catalogue could never pass. When `--dir` holds the
+ * recorder's `session.json`, the recorder's own working files AT ITS TOP LEVEL
+ * (`raw.har`, `scrubbed.har`, a quarantined `scrubbed.rejected[.<n>].har`, the
+ * two tables) are not scanned -- but only those git reports as IGNORED, and
+ * every one is named on stderr with the reason. A tracked raw, an unprotected
+ * session directory, a stray `.har` beside them, and the same names under
+ * `<provider>/` are all gated exactly as before. See session-working-files.js.
+ *
  * Exit codes:
  *   0 -- every reference is clean
  *   1 -- the reference directory is missing or a file cannot be parsed
@@ -85,6 +97,10 @@ const harDocument = require(path.join(__dirname, 'har-document.js'));
 // (issue #446). This gate refuses a reference tree containing one, so a name
 // spelled differently here than by the scrub is a table waved through.
 const subsDestination = require(path.join(__dirname, 'subs-destination.js'));
+// Which files at the top of a capture's session directory are its own working
+// state, gitignored, and so not references (issue #150). One answer, shared
+// with verify-har-catalogue.js, so the two gates cannot disagree about it.
+const sessionFiles = require(path.join(__dirname, 'session-working-files.js'));
 
 // Matches extract-har-reference.js: references live beside the capture output,
 // not under a second 'docs/har-reference' nested inside it.
@@ -370,17 +386,28 @@ function main() {
     const violations = [];
     const advisories = [];
 
+    // The capture's own working files, when `dir` is its session directory
+    // (#150). Said BEFORE anything else, and whatever the verdict: a reader
+    // must see what this run did not scan, and why, before reading that it
+    // passed.
+    const working = sessionFiles.classifySessionDir(dir);
+    const unscanned = new Set(working.skipped.map((name) => path.join(dir, name)));
+    for (const line of sessionFiles.noteLines(dir, working)) {
+        console.error(`verify-har-reference: ${line}`);
+    }
+
     // Checked before the "is there anything to verify" question: a directory
     // holding a substitution table and no reference at all is the worst case,
     // not an exempt one. Only the path is reported -- naming a key would
     // relocate the leak into the log that reports it.
     for (const found of listForbiddenFiles(dir)) {
+        if (unscanned.has(found)) continue;
         violations.push(
             `${path.relative(dir, found)}: substitution table in the reference directory -- ` +
             'its keys are the values the scrub replaced; it belongs in the gitignored capture tree');
     }
 
-    const files = listHarFiles(dir);
+    const files = listHarFiles(dir).filter((file) => !unscanned.has(file));
     if (files.length === 0 && violations.length === 0) {
         console.error(`verify-har-reference: no .har reference found under ${dir}.`);
         process.exit(1);
@@ -445,7 +472,8 @@ function main() {
         console.log(
             `verify-har-reference: ${files.length} reference(s) under ${dir} -- clean` +
             `${advisories.length ? `, ${advisories.length} advisory` : ''} ` +
-            `(literal check: ${literalStatus})`);
+            `(literal check: ${literalStatus})` +
+            (unscanned.size ? `; ${unscanned.size} session working file(s) not scanned, see NOTE` : ''));
         process.exit(0);
     }
 

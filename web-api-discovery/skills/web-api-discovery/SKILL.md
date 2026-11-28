@@ -2389,6 +2389,32 @@ Wire **both** commands into CI. `verify-har-reference.js` gates the artifact's
 safety; `verify-har-catalogue.js` gates whether the catalogue tells the truth
 about it. Neither substitutes for the other.
 
+**Both gates scan everything under `--dir`, with one exception: a capture's own
+session directory.** With the default `-OutputPath` the catalogue pass writes
+its references and catalogue into `.har-captures/<host>/<stamp>/` itself,
+beside the raw. The safety gate used to report the raw's live cookies and the
+substitution tables, the catalogue gate called `raw.har` and `scrubbed.har`
+uncatalogued references, and a correct catalogue could never pass (#150). When `--dir` holds the recorder's
+`session.json`, the recorder's working files **at its top level** -- `raw.har`,
+`scrubbed.har`, a quarantined `scrubbed.rejected[.<n>].har`, and the two
+substitution tables -- are left unscanned, on two conditions, both recognised
+positively rather than as "whatever the catalogue does not name":
+
+- **they are the recorder's files**: exact names (and the quarantine's own
+  numbering), regular files, top level only. The same names under
+  `<provider>/` are somebody's copy inside the shipped tree, and are gated;
+- **they cannot ship**: git reports each one as ignored, asked through the same
+  probe that decides where a substitution table may be written. `check-ignore`
+  consults the index, so a raw that `git add -f` put there is **not** ignored
+  and is gated; so is one in an unprotected or out-of-tree session directory.
+
+Each gate prints a `NOTE` naming every file it left out and why, and another for
+every working file it gated because git would not vouch for it. A directory
+without `session.json` -- `docs/har-reference/<host>/`, CI's case -- is gated in
+full, exactly as before. One implementation serves both gates
+(`scripts/har/session-working-files.js`), so they cannot disagree about which
+files those are.
+
 #### 4b. `api.json` -- the generated description of the SERVER
 
 A reference is a record of one session. It is not a specification. It carries
