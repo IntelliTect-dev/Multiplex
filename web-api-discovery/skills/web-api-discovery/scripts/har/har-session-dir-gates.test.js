@@ -17,14 +17,14 @@
 // from either gate means the catalogue is not done -- so it was never done.
 //
 // THE CONCEPT, said out loud: a file the gates must not judge is one that is
-// the capture's OWN WORKING STATE and CANNOT SHIP. Each half is recognised
-// positively, never as "whatever the catalogue does not name":
+// the capture's OWN WORKING STATE and that GIT WILL NOT ADD. Each half is
+// recognised positively, never as "whatever the catalogue does not name":
 //
-//   * working state -- the directory holds the recorder's `session.json`, and
+//   * working state   -- the directory holds the recorder's `session.json`, and
 //     the file sits at its TOP LEVEL under a name the recorder writes there;
-//   * cannot ship   -- git reports the file as ignored. A tracked raw.har, or
-//     one no ignore rule covers, is one `git add` from a remote, and is gated
-//     exactly as it was before.
+//   * git will not add -- git reports the file as ignored. A tracked raw.har,
+//     or one no ignore rule covers, is one `git add` from a remote, and is
+//     gated exactly as it was before.
 //
 // Everything else is still gated: a stray reference at the top level, a leak
 // in `<provider>/`, a working-file NAME inside `<provider>/`, and every file of
@@ -52,6 +52,9 @@ const render = path.join(__dirname, 'render-har-catalogue.js');
 // realpath: os.tmpdir() can be an 8.3 short path on Windows, which git
 // resolves differently than node does.
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'har-session-gates-')));
+// On EVERY exit, a failed assertion included: a run that fails is exactly the
+// run whose fixtures would otherwise be left behind in the temp directory.
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 
 let passed = 0;
 function test(name, fn) {
@@ -131,6 +134,7 @@ function initUnprotectedRepo(dir) {
  *                   bare repository) or 'none' (no repository at all)
  *   files        -- extra files, path relative to the session dir -> content
  *   rows         -- extra catalogue rows
+ *   noReference  -- extract nothing: the one row stays Observed, naming no file
  *   afterWrite   -- hook run once the tree exists, before the README renders
  */
 function makeSession(name, mutate) {
@@ -141,6 +145,7 @@ function makeSession(name, mutate) {
         reference: CLEAN_HAR,
         files: {},
         rows: [],
+        noReference: false,
         afterWrite: null,
     };
     if (mutate) mutate(state);
@@ -184,12 +189,27 @@ function makeSession(name, mutate) {
     write('.har-substitutions.json', JSON.stringify({ 'synthetic-original': 'synthetic-fake' }));
     write('.substitutions.json', JSON.stringify({ 'synthetic-original': 'synthetic-fake' }));
     // What the catalogue pass produced.
-    write(REF, state.reference);
+    if (!state.noReference) write(REF, state.reference);
     for (const [rel, content] of Object.entries(state.files)) write(rel, content);
     if (state.afterWrite) state.afterWrite({ repo, dir });
 
-    const facts = cat.measureReference(path.join(dir, REF));
-    const row = Object.assign({
+    // Nothing extracted: the row an AI pass leaves at Observed -- an endpoint
+    // seen, nobody drove it, so no worked example and no file to measure.
+    const row = state.noReference ? {
+        Action: 'post-v1-posts',
+        Description: 'Appears to create a post; driving the composer would exercise it',
+        Provider: PROVIDER,
+        Status: 'Observed',
+        HarFile: null,
+        CapturedUtc: '2026-11-28T12:00:00.000Z',
+        Related: [],
+        Methods: ['POST'],
+        Endpoints: ['api.example.invalid/v1/posts'],
+        EntryCount: 1,
+        RequestBodies: null,
+        RequestBytes: null,
+        ResponseBytes: null,
+    } : Object.assign({
         Action: 'create-post',
         Description: 'Published one post',
         Provider: PROVIDER,
@@ -197,7 +217,8 @@ function makeSession(name, mutate) {
         HarFile: REF,
         CapturedUtc: '2026-11-28T12:00:00.000Z',
         Related: [150],
-    }, Object.fromEntries(cat.MEASURED_FIELDS.map((f) => [f, facts[f]])));
+    }, Object.fromEntries(cat.MEASURED_FIELDS.map((f) =>
+        [f, cat.measureReference(path.join(dir, REF))[f]])));
     fs.writeFileSync(path.join(dir, 'catalogue.json'),
         JSON.stringify([row, ...state.rows], null, 2) + '\n');
     const rendered = spawnSync(process.execPath, [render, '--dir', dir], { encoding: 'utf8' });
@@ -301,14 +322,49 @@ test('a name that only resembles a working file is gated: the recorder\'s gramma
     const { dir } = makeSession('lookalikes', (s) => {
         s.files['scrubbed.rejected.2.har'] = LEAKY_HAR;          // the recorder's: skipped
         s.files['scrubbed.rejected-notes.har'] = LEAKY_HAR;      // not the recorder's
+        s.files['scrubbed.rejected-2b.har'] = LEAKY_HAR;         // not the recorder's
+        s.files['scrubbed.rejected--2.har'] = LEAKY_HAR;         // not the recorder's
         s.files['raw.har.har'] = LEAKY_HAR;                      // not the recorder's
     });
     const r = run(verifyReference, dir);
     assert.strictEqual(r.code, 3, `a look-alike passed as a working file:\n${r.out}`);
     assert.match(r.out, /scrubbed\.rejected-notes\.har: /);
+    assert.match(r.out, /scrubbed\.rejected-2b\.har: /);
+    assert.match(r.out, /scrubbed\.rejected--2\.har: /);
     assert.match(r.out, /raw\.har\.har: /);
     assert.doesNotMatch(r.out, /scrubbed\.rejected\.2\.har: /,
         'the recorder\'s own second quarantine is a working file');
+});
+
+test('the batch scrub\'s second quarantine, scrubbed.rejected-2.har, is a working file too', () => {
+    // Two writers, two spellings, one artifact: the recorder numbers a second
+    // refused scrub `scrubbed.rejected.2.har` (capture-har.js freeName), the
+    // store batch `scrubbed.rejected-2.har` (HarStoreBatch.psm1
+    // Get-HarFreeName). The catalogue pass is told never to rename capture
+    // files, so a gate that knew only one spelling could never pass the other.
+    const { dir } = makeSession('batch-quarantine', (s) => {
+        s.files['scrubbed.rejected-2.har'] = LEAKY_HAR;
+    });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 0, `the batch scrub's quarantine failed the safety gate:\n${r.out}`);
+    assert.match(r.out, /Not scanned, at its top level only: [^\n]*scrubbed\.rejected-2\.har/);
+    const c = run(verifyCatalogue, dir);
+    assert.strictEqual(c.code, 0, `the batch scrub's quarantine failed the catalogue gate:\n${c.out}`);
+    assert.match(c.out, /Not scanned, at its top level only: [^\n]*scrubbed\.rejected-2\.har/);
+});
+
+test('a tracked scrubbed.rejected-2.har is gated, and the NOTE says why', () => {
+    const { dir } = makeSession('batch-quarantine-tracked', (s) => {
+        s.files['scrubbed.rejected-2.har'] = LEAKY_HAR;
+        s.afterWrite = ({ repo, dir: sessionDir }) => {
+            execFileSync('git', ['add', '-f', '--', path.join(sessionDir, 'scrubbed.rejected-2.har')],
+                { cwd: repo, stdio: 'ignore' });
+        };
+    });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 3, `a tracked quarantine passed the safety gate:\n${r.out}`);
+    assert.match(r.out, /- scrubbed\.rejected-2\.har: /);
+    assert.match(r.out, /scrubbed\.rejected-2\.har[^\n]*not report it as ignored/);
 });
 
 test('a row naming a working file is told so, not that the file is missing', () => {
@@ -362,6 +418,41 @@ test('a session directory no ignore rule covers is gated in full', () => {
     const c = run(verifyCatalogue, dir);
     assert.notStrictEqual(c.code, 0);
     assert.match(c.out, /scrubbed\.har: is committed but no catalogue entry names it/);
+});
+
+test('a session directory where nothing was extracted yet passes the safety gate, and says so', () => {
+    // Every row Observed: the pass found endpoints and drove none of them --
+    // prompt step 4 says to leave such rows exactly so. Nothing under the
+    // directory but the capture's own working files, all skipped, so nothing
+    // here ships. The catalogue gate alone then decides whether the catalogue
+    // is right; a non-zero exit from the safety gate would make an honest
+    // all-Observed catalogue impossible to finish.
+    const { dir } = makeSession('nothing-extracted', (s) => { s.noReference = true; });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 0, `an all-Observed session directory failed the safety gate:\n${r.out}`);
+    assert.match(r.out, /no reference has been extracted/i,
+        `the gate must say it found nothing to check, distinctly from a clean reference:\n${r.out}`);
+    assert.match(r.out, /Not scanned, at its top level only: [^\n]*raw\.har/);
+    assert.doesNotMatch(r.out, /-- clean/, 'nothing was checked, so nothing may be called clean');
+
+    const c = run(verifyCatalogue, dir);
+    assert.strictEqual(c.code, 0, `an all-Observed catalogue failed the catalogue gate:\n${c.out}`);
+    assert.match(c.out, /0 reference\(s\)/);
+});
+
+test('outside a session directory, finding no reference at all is still an error', () => {
+    // The exit-1 refusal is what catches a gate pointed at the wrong folder,
+    // and only a session directory's own manifest says the folder is right.
+    const { dir } = makeSession('nothing-not-a-session', (s) => {
+        s.noReference = true;
+        s.session = false;
+        s.afterWrite = ({ dir: d }) => {
+            for (const name of WORKING_HARS.concat(WORKING_TABLES)) fs.unlinkSync(path.join(d, name));
+        };
+    });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 1, `an empty non-session directory passed:\n${r.out}`);
+    assert.match(r.out, /no \.har reference found/);
 });
 
 // ---------------------------------------------------------------------------
@@ -511,5 +602,4 @@ test('without session.json the same tree is gated in full, exactly as before', (
     assert.doesNotMatch(c.out, /session directory/i);
 });
 
-fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`All har-session-dir-gates tests passed (${passed} tests)`);

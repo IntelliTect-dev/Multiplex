@@ -20,7 +20,7 @@
  * those files were.
  *
  * SAY THE CONCEPT OUT LOUD: a file the gates may leave unjudged is one that is
- * the capture's OWN WORKING STATE and CANNOT SHIP. Both halves are recognised
+ * the capture's OWN WORKING STATE and that GIT WILL NOT ADD. Both halves are recognised
  * positively. Neither is "whatever the catalogue does not name" -- that would
  * let any stray file through by leaving it out of the catalogue.
  *
@@ -28,9 +28,11 @@
  *   `session.json` test capture-store.js's walk decides "is this a recorder
  *   capture" by, consumed from there rather than restated), and the file sits
  *   at the TOP LEVEL under a name the recorder writes there: `raw.har`,
- *   `scrubbed.har`, a quarantined `scrubbed.rejected[.<n>].har`, or one of the
- *   two substitution tables. Exact names and the quarantine's own grammar, not
- *   a prefix: `scrubbed.rejected-notes.har` is somebody's file. Exact CASE as
+ *   `scrubbed.har`, a quarantined `scrubbed.rejected.har` (numbered
+ *   `scrubbed.rejected.<n>.har` by the recorder, `scrubbed.rejected-<n>.har`
+ *   by the batch scrub), or one of the two substitution tables. Exact names
+ *   and the quarantine's own grammar, not a prefix: `scrubbed.rejected-notes.har`
+ *   is somebody's file. Exact CASE as
  *   well -- the recorder writes these lower-case, so `RAW.HAR` is not its file
  *   and is gated. A regular file only: a symlink under a working name points
  *   somewhere this module has not looked. The same names one level down, under
@@ -40,7 +42,7 @@
  *   and the gate's NOTE says why -- a directory that looked like a session and
  *   was not treated as one must not read like a directory that never was.
  *
- *   CANNOT SHIP. git reports the file as ignored, asked through
+ *   GIT WILL NOT ADD IT. git reports the file as ignored, asked through
  *   subs-destination.js's probe -- the one that already decides whether a
  *   substitution table may be written somewhere, with its defences against an
  *   environment that forges the answer. `check-ignore` consults the index, so
@@ -48,10 +50,19 @@
  *   ignore rule covers, one outside any work tree, and one git would not answer
  *   for: on a gate path the failure direction is a REPORT, never a pass.
  *
- * `scrubbed.har` is the leak gate's artifact, not a reference: verify-scrub.js
- * checks it at scrub time (a refused scrub is quarantined, never left under
- * that name) and the catalogue command asks that gate again before any
- * catalogue pass. The reference rules are written for an extracted reference.
+ *   That is a statement about what the NEXT `git add` takes, not about history.
+ *   A raw committed earlier stays in history whatever any gate says, and one
+ *   `git rm --cached` took out of the index is still in HEAD until that removal
+ *   is committed. A HEAD check would cover one commit of that history and none
+ *   of the rest, so none is attempted; no gate here inspects history.
+ *
+ * `scrubbed.har` is the leak gate's to judge, not this one's: it is the whole
+ * scrubbed session, not an extracted reference, and the reference rules
+ * (truncation, body grammar) are written for a reference. The catalogue command
+ * asks verify-scrub.js about it again before any AI catalogue pass starts. That
+ * is the expectation, not a proof about every file of that name: a hand-run
+ * scrub straight onto `scrubbed.har`, or a quarantine whose rename failed, can
+ * leave an unverified one -- which, being ignored, `git add` still will not take.
  *
  * What is skipped is always said, by name, with the reason -- in the gate's own
  * output, on every run. A gate that silently scanned less would read exactly
@@ -75,10 +86,17 @@ const subsDestination = require(path.join(__dirname, 'subs-destination.js'));
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The quarantine names a refused scrub `scrubbed.rejected.har`, then
-// `scrubbed.rejected.2.har`, `.3`, ... (capture-har.js `freeName`). That
-// grammar and nothing looser.
-const REJECTED_SCRUB = new RegExp(`^${escapeRegExp(captureStore.REJECTED_PREFIX)}(?:\\.[0-9]+)?\\.har$`);
+// A refused scrub is quarantined as `scrubbed.rejected.har`, and a second one
+// beside it is numbered -- by TWO writers, in two spellings:
+//
+//   scrubbed.rejected.2.har   capture-har.js `freeName` (the recorder)
+//   scrubbed.rejected-2.har   HarStoreBatch.psm1 `Get-HarFreeName` (the batch
+//                             scrub, Invoke-SanitizeHar.ps1 over a folder)
+//
+// Both, and nothing looser: one separator and digits, then `.har`. A gate that
+// knew one spelling would fail every capture the other writer quarantined
+// twice, and the catalogue pass is told never to rename capture files.
+const REJECTED_SCRUB = new RegExp(`^${escapeRegExp(captureStore.REJECTED_PREFIX)}(?:[.-][0-9]+)?\\.har$`);
 
 const WORKING_NAMES = new Set([
     captureStore.RAW_HAR,
@@ -208,14 +226,13 @@ function noteLines(dir, working) {
         lines.push(
             `NOTE -- ${dir} is a capture session directory (it holds ${captureStore.SESSION_FILE}). ` +
             `Not scanned, at its top level only: ${working.skipped.join(', ')} -- the capture's own ` +
-            'working files, which git reports as ignored, so they are never committed. ' +
+            'working files, which git reports as ignored, so `git add` will not take them. ' +
             // Why the scrub in particular is not this gate's to judge (#150
-            // review): it is the leak gate's artifact, and the reference rules
-            // (truncation, body grammar) are for an extracted reference.
+            // review), said as the expectation it is -- see the header.
             (working.skipped.includes(captureStore.SCRUBBED_HAR)
-                ? `${captureStore.SCRUBBED_HAR} is the leak gate's artifact, not a reference: ` +
-                  'verify-scrub.js checked it when it was scrubbed, and the catalogue command asks ' +
-                  'that gate again before any catalogue pass. '
+                ? `${captureStore.SCRUBBED_HAR} is the leak gate's to judge, not a reference: ` +
+                  'the catalogue command asks verify-scrub.js about it again before any AI ' +
+                  'catalogue pass. '
                 : '') +
             'Everything else under it is gated.');
     }

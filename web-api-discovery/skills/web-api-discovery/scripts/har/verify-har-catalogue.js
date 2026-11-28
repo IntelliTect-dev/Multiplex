@@ -54,9 +54,9 @@
  *
  * In a capture's SESSION DIRECTORY (`--dir` holds the recorder's
  * `session.json`), the recorder's own `raw.har`, `scrubbed.har` and quarantined
- * `scrubbed.rejected[.<n>].har` at its top level are not references and are not
- * counted -- when git reports them as ignored, and named on stderr either way
- * (issue #150). verify-har-reference.js documents the rule;
+ * `scrubbed.rejected.har` / `.<n>.har` / `-<n>.har` at its top level are not
+ * references and are not counted -- when git reports them as ignored, and named
+ * on stderr either way (issue #150). verify-har-reference.js documents the rule;
  * session-working-files.js is its one implementation.
  *
  * Exit codes:
@@ -166,7 +166,7 @@ function verifyDirectory(dir, working = sessionWorkingReferences(dir)) {
 
     // Every reference on disk, so coverage can be checked in both directions --
     // less the capture's own working files when this is its session directory
-    // (#150). They are not uncatalogued references; they are never committed.
+    // (#150). They are not uncatalogued references, and `git add` will not take them.
     const workingFiles = new Set(working.skipped);
     const onDisk = new Set(cat.listReferences(dir).filter((file) => !workingFiles.has(file)));
     const claimedBy = new Map();
@@ -208,7 +208,7 @@ function verifyDirectory(dir, working = sessionWorkingReferences(dir)) {
         // while the file sits right there.
         if (workingFiles.has(harFile)) {
             report(`names ${harFile}, which is this capture session's own working file -- `
-                + 'gitignored, never committed, and not a reference. Extract the action '
+                + 'gitignored and not a reference. Extract the action '
                 + 'with extract-har-reference.js and name the file it writes');
             return;
         }
