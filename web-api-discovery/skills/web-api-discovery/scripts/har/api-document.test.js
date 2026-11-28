@@ -1228,7 +1228,8 @@ test('a directory that does not exist is an error, not an empty document', () =>
 
 test('a directory with no references is an error, not an empty document', () => {
     // Being pointed at nothing is a wiring mistake, not a pass -- the same
-    // reading verify-har-reference.js takes of an empty reference directory.
+    // reading verify-har-reference.js takes of an empty reference directory
+    // outside a capture session directory (#150).
     const empty = path.join(tmp, 'no-references');
     fs.mkdirSync(empty, { recursive: true });
     fs.writeFileSync(path.join(empty, 'README.md'), 'nothing here\n', 'utf8');

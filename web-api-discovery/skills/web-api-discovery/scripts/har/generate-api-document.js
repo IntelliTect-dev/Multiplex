@@ -216,7 +216,9 @@ function fail(msg) {
  * Being pointed at a directory with no reference is a WIRING MISTAKE, not a
  * pass: an empty document is a specification asserting the API has nothing in
  * it, and it would be committed and believed. Same reading
- * `verify-har-reference.js` takes of an empty reference directory.
+ * `verify-har-reference.js` takes of an empty reference directory outside a
+ * capture session directory (#150: inside one, holding only its own skipped
+ * working files, it reports "no reference has been extracted yet" instead).
  *
  * A reference that will not parse is likewise an error rather than a skip. A
  * committed reference has already been through the leak gate; one that is not

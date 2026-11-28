@@ -78,7 +78,8 @@
  *
  * Exit codes:
  *   0 -- every reference is clean; or, in a capture's session directory only,
- *        no reference has been extracted yet (said distinctly, never "clean")
+ *        no reference has been extracted yet -- nothing there but the working
+ *        files it skipped (said distinctly, never "clean")
  *   1 -- the reference directory is missing, a file cannot be parsed, or --
  *        outside a session directory -- no .har reference is found at all
  *   3 -- one or more gate violations (reported on stderr)
@@ -419,7 +420,14 @@ function main() {
         // the catalogue prompt asks for. Refusing it would leave that honest
         // catalogue impossible to finish. Said distinctly, never as "clean":
         // nothing was checked, and the catalogue gate decides the rest.
-        if (working.session) {
+        //
+        // ONLY WHEN SOMETHING WAS SKIPPED. A real session always holds its
+        // ignored raw.har, so that is what proves "this folder is a capture
+        // whose only .har files are its own working state". A manifest with
+        // nothing skipped beside it proves no such thing -- `{}` alone in a
+        // committable folder would otherwise pass, pointing at a NOTE that
+        // was never printed.
+        if (working.session && working.skipped.length > 0) {
             console.log(
                 `verify-har-reference: no reference has been extracted under ${dir} yet -- ` +
                 'it holds no .har file but this capture session\'s own working files, which are ' +
