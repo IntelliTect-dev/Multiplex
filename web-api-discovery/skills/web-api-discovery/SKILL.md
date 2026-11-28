@@ -2328,12 +2328,36 @@ and in CI. It fails on:
   in this pipeline, and the next one will be spelled differently. A body is a
   body when it belongs to a recognised wire grammar — **composite JSON**
   (`{}` and `[]` are legal minimal bodies), **form-urlencoded**, **multipart**,
-  **NDJSON**, or **XML** — and is reported otherwise. Enumerate the grammars
-  from a measurement over real captures, but do not let a measurement's SCOPE
-  masquerade as its authority: a corpus of JSON-era providers says nothing
-  about whether a consumer wraps a SOAP API, and this template ships to
-  consumers nobody sampled. A gate that fires on 100% of somebody's traffic
-  gets disabled, which costs them every other check it carries;
+  **NDJSON**, **XML**, or **base64 text** — and is reported otherwise.
+  Enumerate the grammars from a measurement over real captures, but do not
+  let a measurement's SCOPE masquerade as its authority: a corpus of JSON-era
+  providers says nothing about whether a consumer wraps a SOAP API, and this
+  template ships to consumers nobody sampled. A gate that fires on 100% of somebody's traffic
+  gets disabled, which costs them every other check it carries.
+
+  **Base64 text is the grammar a measurement added** (#166). Over 4 captures,
+  15 of 421 raw request bodies belonged to none of the other five, and all 15
+  were base64 of 836 to 1064 characters: a feature-flag SDK that POSTs its JSON
+  as `text/plain` base64 with the characters reversed, and one endpoint's
+  binary payload. None decodes to a recognised grammar as sent, so the
+  recogniser is the ENCODING, not what it decodes to: exactly what an RFC 4648
+  encoder writes (standard alphabet, `=` only at the end, pad bits zero), read
+  backwards when the text opens with its padding, since the forward reading
+  alone left 2 of that SDK's 12 bodies reported. Two guards keep a placeholder
+  out, because every alphanumeric string whose length is a multiple of four
+  *is* well-formed base64:
+
+  | Guard | Why | Measured |
+  |---|---|---|
+  | **At least 128 characters** | `REDACTED`, `SCRUBBED`, `REDACTEDBODY` are base64 too; only length separates them | the longest base64-alphabet value the scrubber writes is its 64-character hex fake; the shortest real base64 body is 836 |
+  | **Not one unit repeated** | past the floor, the natural placeholder is a length-preserving mask (`XXXX...`, `REDACTEDREDACTED...`) | none of the 15 real bodies is a repeated unit |
+
+  Line-wrapped and URL-safe base64 are not recognised (neither occurred, and
+  the URL-safe `-` and `_` are the separators sentinels are spelled with). A
+  128+-character placeholder in the base64 alphabet that is not a repeated
+  unit is cleared: the price of recognising base64 at all, the same trade XML
+  makes for `<REDACTED>body was removed</REDACTED>`. The measurement table is
+  in `har/har-body-grammar.js` beside the recogniser;
 - an unredacted credential header, parameter, or multipart field;
 - a secret nested inside a JSON-valued parameter;
 - any caller-supplied forbidden literal;

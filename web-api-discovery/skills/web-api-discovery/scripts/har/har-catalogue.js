@@ -41,9 +41,9 @@ const path = require('path');
 // ONE definition of "is this a body", shared with the gate that needs it too.
 //
 // Recognised by WIRE GRAMMAR -- composite JSON, form-urlencoded, multipart,
-// NDJSON, XML -- rather than by a list of known placeholders, because the
-// sentinel that prompted the rule was emitted by no tool in this pipeline and
-// the next one will be spelled differently.
+// NDJSON, XML, base64 text -- rather than by a list of known placeholders,
+// because the sentinel that prompted the rule was emitted by no tool in this
+// pipeline and the next one will be spelled differently.
 //
 // This used to import the predicate from verify-har-reference.js, a CLI, which
 // is a dependency pointing the wrong way and forced that script to grow a

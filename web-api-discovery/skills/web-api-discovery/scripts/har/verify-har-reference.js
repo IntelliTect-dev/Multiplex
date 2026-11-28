@@ -39,10 +39,10 @@
  *      carry a 29-character sentinel where a form body used to be, pass every
  *      gate, and be catalogued as documenting a protocol it contains none of
  *      (issue #358). A body is a body when it belongs to a recognised wire
- *      grammar: composite JSON, form-urlencoded, multipart, NDJSON, or XML. Two
- *      earlier versions counted punctuation instead and both fell to a
- *      hand-written note; see the gate for why the answer was not a third
- *      threshold.
+ *      grammar: composite JSON, form-urlencoded, multipart, NDJSON, XML, or
+ *      base64 text (#166). Two earlier versions counted punctuation instead
+ *      and both fell to a hand-written note; see the gate for why the answer
+ *      was not a third threshold.
  *
  * No failure message ever echoes an offending value: that would relocate the
  * leak into the CI log that reports it.
@@ -265,9 +265,18 @@ function checkTruncation(entries, report) {
 // 208 real bodies in an earlier sample. Noise on that scale destroys a gate's
 // authority, which is how real leaks survive.
 //
+// BASE64 TEXT WAS ADDED THAT WAY (#166), and it is the worked example of the
+// sentence at the end of this block. A later measurement over 4 captures found
+// 15 of 421 raw request bodies in none of the five grammars, and all 15 were
+// base64 text of 836 to 1064 characters -- one SDK's encoded-body mode and one
+// endpoint's binary payload. A raw base64 blob used to sit in the list below;
+// it is now a recogniser, with its measurement and its length floor, in
+// har-body-grammar.js.
+//
 // RESIDUAL FALSE POSITIVES, stated rather than papered over: a body in a
 // grammar not listed here -- raw GraphQL SOURCE (`application/graphql`),
-// protobuf, a raw base64 blob, plain prose -- is reported. GraphQL is the one
+// raw protobuf bytes, unpadded base64 shorter than 128 characters,
+// line-wrapped or URL-safe base64, plain prose -- is reported. GraphQL is the one
 // worth naming, because it looks like a bigger gap than it is: GraphQL over
 // HTTP is conventionally POSTed as `{"query": "..."}`, which is composite JSON
 // and already recognised. A raw `query { me { id } }` body needs
