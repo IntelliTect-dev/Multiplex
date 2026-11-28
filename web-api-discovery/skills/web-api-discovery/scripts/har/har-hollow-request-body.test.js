@@ -365,6 +365,13 @@ const SHAPES = [
     // the gate already knows how to read. Each grammar, once.
     { label: 'base64 of a form body', hollow: false,
         post: body(b64(padTo(`alpha=one&beta=two&gamma=${'x'.repeat(100)}`, 0)), TEXT_PLAIN) },
+    // What the real-value rule must NOT refuse: an empty field beside a valued
+    // one, and a field whose value is itself a padded token -- base64 inside a
+    // form field, which a plain form body carries the same way.
+    { label: 'base64 of a form body with an empty field', hollow: false,
+        post: body(b64(padTo(`alpha=&beta=${'y'.repeat(110)}`, 0)), TEXT_PLAIN) },
+    { label: 'base64 of a form body whose value is a padded token', hollow: false,
+        post: body(b64(padTo(`sig=${b64(padTo(readable, 1))}&v=1`, 0)), TEXT_PLAIN) },
     { label: 'base64 of ndjson', hollow: false,
         post: body(b64(padTo(`${syntheticDoc(0, 3)}\n${syntheticDoc(0, 4)}`, 0)), TEXT_PLAIN) },
     { label: 'base64 of an xml document', hollow: false,
@@ -592,9 +599,25 @@ const SHAPES = [
     { label: 'base64 of gzip', hollow: true,
         post: body(unpaddedB64(zlib.gzipSync(readable + readable), 0), TEXT_PLAIN) },
     // NESTED: the decoded text is base64 again, so what the gates would read is
-    // an encoding, not a body. Not a grammar of the five, so not recognised --
-    // whatever spelling the inner layer takes.
+    // an encoding, not a body. UNPADDED, an inner layer is in none of the five
+    // grammars. PADDED, it is a form body of NAMES ONLY -- `QQ==` is a field
+    // `QQ` valued `=`, `QQ=` one valued nothing -- which is why a decoded form
+    // body must carry at least one real value (review round 4).
     { label: 'base64 of base64', hollow: true, post: body(b64(padTo(b64(readable), 0)), TEXT_PLAIN) },
+    { label: 'base64 of one-pad base64', hollow: true,
+        post: body(b64(padTo(b64(padTo(readable, 2)), 0)), TEXT_PLAIN) },
+    { label: 'base64 of two-pad base64', hollow: true,
+        post: body(b64(padTo(b64(padTo(readable, 1)), 0)), TEXT_PLAIN) },
+    { label: 'base64 of padded url-safe base64', hollow: true,
+        post: body(b64(padTo(`${Buffer.from(padTo(readable, 1)).toString('base64url')}==`, 0)), TEXT_PLAIN) },
+    { label: 'base64 of padded base64 of binary', hollow: true,
+        post: body(b64(padTo(b64(syntheticBytes(202, 3)), 0)), TEXT_PLAIN) },
+    { label: 'backwards padded base64 of padded base64', hollow: true,
+        post: body(reversed(b64(padTo(b64(padTo(readable, 1)), 1))), TEXT_PLAIN) },
+    { label: 'base64 of padded base64 of padded base64', hollow: true,
+        post: body(b64(padTo(b64(padTo(b64(padTo(readable, 1)), 1)), 0)), TEXT_PLAIN) },
+    { label: 'base64 of prefixed one-pad base64', hollow: true,
+        post: body(b64(padTo(`v1:${b64(padTo(readable, 2))}`, 0)), TEXT_PLAIN) },
     { label: 'base64 of backwards base64', hollow: true,
         post: body(b64(padTo(reversed(b64(padTo(readable, 1))), 0)), TEXT_PLAIN) },
     { label: 'base64 of line-wrapped base64', hollow: true,
@@ -1138,6 +1161,26 @@ const SHAPES = [
     const missedC6 = formMasks.map((_, i) => i).filter((i) => !gotC6.includes(i));
     assert.deepStrictEqual(missedC6, [],
         `8.g: ${missedC6.length} of ${formMasks.length} masks whose unit decodes to a form fragment were cleared`);
+
+    // C7 (review round 4). Base64 of PADDED base64 -- one or two pads, the
+    // inner layer standard or URL-safe, the outer forwards or backwards,
+    // sometimes behind a short prefix -- is reported: to the form grammar the
+    // inner layer is a body of names only.
+    const nested = [];
+    for (let i = 0; i < 40; i++) {
+        const doc = randomDoc(96 + int(0, 400));
+        const rem = rnd() < 0.5 ? 1 : 2;                       // 1 -> `==`, 2 -> `=`
+        let inner = rnd() < 0.7 ? b64(padTo(doc, rem))
+            : `${Buffer.from(padTo(doc, rem)).toString('base64url')}${rem === 1 ? '==' : '='}`;
+        if (rnd() < 0.25) inner = `v${int(1, 9)}:${inner}`;
+        nested.push(rnd() < 0.5 ? b64(padTo(inner, 0)) : reversed(b64(padTo(inner, 1))));
+    }
+    const dirC7 = project('property-base64-padded-nesting');
+    writeHar(dirC7, 'reference.har', nested.map((t) => entry(post(t))));
+    const gotC7 = hollowIndexes(verify(dirC7).out);
+    const missedC7 = nested.map((_, i) => i).filter((i) => !gotC7.includes(i));
+    assert.deepStrictEqual(missedC7, [],
+        `8.h: ${missedC7.length} of ${nested.length} base64 bodies whose decoding is PADDED base64 were cleared`);
 }
 
 // --- 9. The base64 recogniser on its OWN terms (#166). ---
@@ -1233,6 +1276,58 @@ const SHAPES = [
         '9.d4: base64 of text carrying a control character decoded as text');
     for (const notBody of ['REDACTED', 'X'.repeat(256), docText, nonCanonical(b64(docText))]) {
         assert.strictEqual(decodeBase64Body(notBody), null, '9.d5: decoded something that is not a base64 body');
+    }
+
+    // M1 (review round 4): when BOTH readings decode to text, the one that is a
+    // body is the one recognised -- not merely the first. Built from 3-byte
+    // chunks whose base64 quantum still decodes to printable text reversed
+    // (second character in `QUY`, third in `H`-`Z`), so a form body spelled from
+    // them reads as text forwards too -- text that is no body. Synthetic: the
+    // chunks are searched for, the body is generated.
+    {
+        const printable = (b) => [...b].every((x) => x >= 0x20 && x <= 0x7e);
+        const reversibleChunks = (first) => {
+            const found = [];
+            for (const c1 of 'QUY') for (const c2 of 'HIJKLMNOPQRSTUVWXYZ') {
+                const q = Buffer.from(first + c1 + c2, 'latin1').toString('base64');
+                const r = Buffer.from(q.split('').reverse().join(''), 'base64');
+                // ... and whose forwards text carries none of the characters
+                // any of the five grammars needs, so the forwards reading
+                // cannot be a body by accident.
+                if (r.length === 3 && printable(r) && !/[=&{}[\]<>-]/.test(r.toString('latin1'))) {
+                    found.push(first + c1 + c2);
+                }
+            }
+            return found;
+        };
+        let rs = 7;
+        const rn = (n) => ((rs = (Math.imul(rs, 1103515245) + 12345) & 0x7fffffff) >>> 8) % n;
+        const choose = (first) => { const c = reversibleChunks(first); return c[rn(c.length)]; };
+        const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.split('').filter((l) => reversibleChunks(l).length > 0);
+        const letter = () => LETTERS[rn(LETTERS.length)];
+        let form = '';
+        for (let f = 0; f < 8; f++) {
+            if (f) form += choose('&');
+            form += choose(letter()) + choose('=') + choose(letter()) + choose(letter());
+        }
+        const bothWays = reversed(Buffer.from(form, 'latin1').toString('base64'));
+        const readingsOf = grammar.base64TextReadings(bothWays).map((r) => r.reading);
+        assert.deepStrictEqual(readingsOf, ['forwards', 'backwards'],
+            '9.m0: the M1 fixture does not decode to text in both readings');
+        assert.deepStrictEqual(decodeBase64Body(bothWays), { text: form, reading: 'backwards' },
+            '9.m1: with two text readings, the recogniser did not pick the one that is a body');
+    }
+
+    // Padded inner layers on the recogniser's own terms (review round 4), and a
+    // form body of names only is not a body the gates can read.
+    for (const [label, text] of [
+        ['one-pad inner', b64(padTo(b64(padTo(docText, 2)), 0))],
+        ['two-pad inner', b64(padTo(b64(padTo(docText, 1)), 0))],
+        ['url-safe padded inner', b64(padTo(`${Buffer.from(padTo(docText, 1)).toString('base64url')}==`, 0))],
+        ['triple', b64(padTo(b64(padTo(b64(padTo(docText, 1)), 1)), 0))],
+        ['names only', b64(padTo(`alpha=&beta=&${'gamma'.repeat(25)}=`, 0))],
+    ]) {
+        assert.strictEqual(isBase64Body(text), false, `9.n: ${label} -- recognised`);
     }
 
     // The SCAN decoder (review round 3, M3): every reading of a body that is
