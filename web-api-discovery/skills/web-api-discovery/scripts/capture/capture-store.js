@@ -548,31 +548,38 @@ function exercisedActions(rows) {
  * refused, because the rows are described. Every capture catalogued before
  * #167 is the same. So the file is read.
  *
- * WHICH FILE. The capture's own catalogue.json, in `dir`, when the record names
- * one inside the session directory it was written in -- so a copied or moved
- * store describes the capture it is listing, not the original. A path outside
- * that directory (a capture recorded with -OutputPath) is read where it is,
- * and the capture's own file is the fallback when it is not there.
- *
- * Null for an empty or unreadable file: it says nothing either way, and the
- * record is then the only witness.
+ * Which file: catalogueFile. Null for an empty or unreadable file: it says
+ * nothing either way, and the record is then the only witness.
  */
 function catalogueRows(session, dir) {
-    const c = session && session.postProcess && session.postProcess.catalogue;
-    const named = c && typeof c === 'object' && typeof c.path === 'string' ? c.path : null;
-    const own = dir ? path.join(dir, CATALOGUE_FILE) : null;
-    const found = (insideSessionDir(session, named) ? [own] : [named, own]).find((p) => p && exists(p));
+    const found = catalogueFile(session, dir);
     if (!found) return null;
     const rows = readJson(found);
     return Array.isArray(rows) && rows.length ? rows : null;
 }
 
-/** Was `p` inside the session directory the record was written in? */
-function insideSessionDir(session, p) {
+/**
+ * The catalogue file a capture's listing -- and `stop` -- reads, or null.
+ *
+ * `dir` is where the capture is NOW. The record names a path as it was when it
+ * was written, and a store can since have been copied or moved:
+ *  - a path inside the session directory the record was written in is mapped
+ *    onto the same place under `dir`, so a copy describes the copy;
+ *  - a path outside it (a capture recorded with -OutputPath) is read where it
+ *    is, with the capture's own catalogue.json as the fallback;
+ *  - a record that does not say where it was written cannot be mapped, so the
+ *    capture's own catalogue.json comes first and the named path second.
+ */
+function catalogueFile(session, dir) {
+    const c = session && session.postProcess && session.postProcess.catalogue;
+    const named = c && typeof c === 'object' && typeof c.path === 'string' ? c.path : null;
+    const own = dir ? path.join(dir, CATALOGUE_FILE) : null;
     const sessionDir = session && typeof session.sessionDir === 'string' ? session.sessionDir : null;
-    if (!sessionDir || !p) return false;
-    const rel = path.relative(path.resolve(sessionDir), path.resolve(p));
-    return !rel.startsWith('..') && !path.isAbsolute(rel);
+    const rel = named && sessionDir ? path.relative(path.resolve(sessionDir), path.resolve(named)) : null;
+    const inside = rel !== null && !rel.startsWith('..') && !path.isAbsolute(rel);
+    const candidates = inside && dir ? [path.join(dir, rel)]
+        : sessionDir ? [named, own] : [own, named];
+    return candidates.find((p) => p && exists(p)) || null;
 }
 
 // The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
@@ -810,6 +817,7 @@ module.exports = {
     describedRowCount,
     isScaffoldOnly,
     exercisedActions,
+    catalogueFile,
     sortRecordedErrors,
     classifySessionDir,
     CLASS_SESSION,

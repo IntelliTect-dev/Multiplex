@@ -625,6 +625,25 @@ section('a copied store reads its own catalogue, not the one its record was writ
     const entry = store.describeCaptureDir(copy);
     assert.strictEqual(entry.cataloguePending, true, 'the copy\'s own catalogue is the untouched one');
     assert.deepStrictEqual(entry.catalogueActions, []);
+
+    // A named path in a SUBFOLDER of the session directory maps onto the same
+    // subfolder of the copy, not onto <copy>/catalogue.json.
+    for (const d of [original, copy]) fs.mkdirSync(path.join(d, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(copy, 'nested', 'catalogue.json'),
+        JSON.stringify([{ Action: 'nested-list', Status: 'Exercised', Description: 'Listed.' }]));
+    fs.writeFileSync(path.join(copy, 'session.json'), JSON.stringify({
+        sessionDir: original,
+        postProcess: { catalogue: { path: path.join(original, 'nested', 'catalogue.json'), pending: true, actions: [] } }
+    }));
+    assert.deepStrictEqual(store.describeCaptureDir(copy).catalogueActions, ['nested-list']);
+
+    // A record with no sessionDir cannot say where it was written, so the
+    // capture's own file comes before the one it names.
+    fs.writeFileSync(path.join(copy, 'session.json'), JSON.stringify({
+        postProcess: { catalogue: { path: path.join(original, 'catalogue.json'), pending: true, actions: [] } }
+    }));
+    assert.strictEqual(store.describeCaptureDir(copy).cataloguePending, true,
+        'the copy\'s own scaffold, not the original\'s finished catalogue');
 });
 
 section('a hand-imported capture is described, not merely unrecognised', () => {

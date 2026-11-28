@@ -4905,8 +4905,14 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
         }
     }
     if (pp.digest) lines.push(['verbose', `  digest:    ${pp.digest.path}`]);
+    // ONE catalogue file for everything below -- the path, the table, the
+    // hint, the suggested row and the marks -- found by the listing's own rule
+    // (#167): for a copied or moved store that is the capture's copy, not the
+    // file its record was written beside.
+    const shown = pp.catalogue
+        ? (captureStore.catalogueFile(session, sessionDir) || pp.catalogue.path) : null;
     if (pp.catalogue) {
-        lines.push(['info', `  catalogue: ${pp.catalogue.path}  (${pp.catalogue.delegatedTo})`]);
+        lines.push(['info', `  catalogue: ${shown}  (${pp.catalogue.delegatedTo})`]);
         if (pp.catalogue.skippedReason) lines.push(['warn', `             ${pp.catalogue.skippedReason}`]);
         // THE CATALOGUE ITSELF, not just its path (#377 s5b).
         //
@@ -4921,7 +4927,7 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
         // front door killed between spawning us and reaching its own epilogue
         // cannot take it away, and a notice that goes missing exactly when
         // something went wrong is not a safety net.
-        for (const line of catalogueTableLines(readJson(pp.catalogue.path))) {
+        for (const line of catalogueTableLines(readJson(shown))) {
             lines.push(['info', `  ${line}`]);
         }
         // Keyed on Description and NOT on Status, for the reason
@@ -4930,13 +4936,14 @@ function postProcessLines(session, sessionDir = session.sessionDir) {
         // cannot tell a finished catalogue from an untouched scaffold.
         // Describing a row is the one thing the AI does that the scaffold never
         // can.
-        if (isScaffoldOnly(pp.catalogue.path)) {
+        if (isScaffoldOnly(shown)) {
             lines.push(['info',
                 '  Every row is still Observed -- the catalogue needs its AI pass. See ' +
                 path.join(__dirname, CATALOGUE_PROMPT)]);
         }
     }
-    for (const line of referenceNoticeLines(pp.reference, pp, session.describe)) { lines.push(line); }
+    const read = pp.catalogue ? Object.assign({}, pp, { catalogue: Object.assign({}, pp.catalogue, { path: shown }) }) : pp;
+    for (const line of referenceNoticeLines(pp.reference, read, session.describe)) { lines.push(line); }
     // A LATER `catalogue` RUN (#167) -- what `stop` prints for a capture that
     // was catalogued again after it finished. That run's own errors and
     // warnings are printed, labelled with it. The recording's are printed as
@@ -7134,9 +7141,9 @@ function catalogueCommand(args, opts = {}) {
  *  - no session.json was read (a file, or a folder without one, was named):
  *    there is no record;
  *  - the run wrote somewhere other than the capture's own output -- its
- *    session directory, or the output path its recording used: the capture's
- *    own digest and catalogue were not regenerated, so its record must not
- *    say they were;
+ *    session directory, or the output path its recording used while the
+ *    record is still where it was written: the capture's own digest and
+ *    catalogue were not regenerated, so its record must not say they were;
  *  - the record has no postProcess: its recording never finished one, and a
  *    postProcess is what tells `stop` and `status` that it did. Inventing one
  *    would stop `stop` running what was left undone;
@@ -7158,7 +7165,13 @@ function recordCatalogueRun(recordDir, outputPath, state) {
             'it still describes the catalogue as it was before this run.');
         return;
     }
-    const own = [recordDir, record.outputPath]
+    // The output path the recording used counts as the capture's own only
+    // while the record is where it was written. In a copied or moved store it
+    // names the ORIGINAL's directory, and a run that wrote there did not
+    // catalogue this copy.
+    const inPlace = typeof record.sessionDir === 'string'
+        && path.resolve(record.sessionDir) === path.resolve(recordDir);
+    const own = [recordDir, inPlace ? record.outputPath : null]
         .filter((p) => typeof p === 'string' && p.length > 0).map((p) => path.resolve(p));
     if (!own.includes(path.resolve(outputPath))) {
         log.info(`capture-har: this catalogue run wrote to ${outputPath}, not this capture's own ` +

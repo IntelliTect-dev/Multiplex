@@ -402,12 +402,15 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
   Everything else in `postProcess` -- its `errors` and `warnings` included --
   stays what the recording reported. An AI pass that leaves the scaffold
   untouched still records `pending: true` and an error (#149), and so does one
-  that fails. Nothing is written when nothing was catalogued (a refusal, a
+  that fails. One that exits 0 having described only SOME rows records
+  `pending: false` with no error; `Get-HarCapture` lists it as pending and
+  partially described, because a finished catalogue describes every row. Nothing is written when nothing was catalogued (a refusal, a
   scrub the gate refuses), or when the recorder's `catalogue` command is
   pointed at a file or a folder with no `session.json`. The run says so when
   it leaves a record alone for any other reason: the `session.json` cannot be
   read; the run wrote somewhere other than the capture's own output (its
-  directory, or the output path its recording used); or there is no
+  directory, or the output path its recording used -- unless the store was
+  copied or moved since, when that path is the original's); or there is no
   `postProcess` at all, because the recording never finished post-processing
   -- that record is what tells `stop` whether there is still work to do.
   `session.json` is read again when the run ends and rewritten the way the
@@ -484,9 +487,11 @@ Get-HarCapture | Where-Object { $_.RunId -and $_.RunId -eq $run } |
   * Only when there is no such file do they come from `session.json`'s
     record.
 
-  `node capture-har.js status` shows that record as it was written, so after
-  an agent finishes the file by hand the two can differ; `Get-HarCapture` is
-  the one that reads the file. `Catalogue` and the `catalogued` stage only say
+  `node capture-har.js status` shows that record as it was written, and
+  `Get-HarCapture` is the one that reads the file, so the two can differ:
+  after an agent finishes the file by hand, and after a pass that exited 0
+  having described only some rows (recorded `pending: false`, listed as
+  partially described). `Catalogue` and the `catalogued` stage only say
   the file exists, which an untouched scaffold does too, so
   `Get-HarCapture | Where-Object CataloguePending` lists the captures still
   waiting for their AI pass.
