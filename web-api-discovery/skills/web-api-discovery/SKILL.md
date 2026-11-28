@@ -1108,15 +1108,26 @@ not sent). Then the browser is yours, still open and still recording:
 - **On your phone**, when this PC is on a **Tailscale** tailnet: the hand-over
   line carries a link to a live view of the capture browser's tab
   (`mirror.js`) -- the tab the site refused, which need not be the capture's
-  first: an agent may browse in a tab of its own (#168). A refusal the browser
-  reports with no tab attached (the site's service worker fetched it) is shown
-  from the capture's newest tab. It shows the page as it is and relays your taps, scrolling
+  first: an agent may browse in a tab of its own (#168). A refusal the
+  browser reports with no tab attached (the site's service worker fetched it)
+  is shown from the capture's newest tab -- never from a tab that is not the
+  capture's. It shows the page as it is and relays your taps, scrolling
   and Back into it -- and, in **Press & drag** mode, press, move and release,
   for a "Press & Hold" or a slider; pinch to zoom. Two buttons: **I'm done,
   continue** and **End the capture**. Whichever you use first, here or there,
   wins. Until the first picture of the page arrives the view says it is
   waiting; if the browser sends none within 10 seconds, it says so in words,
-  and both buttons still work.
+  and both buttons still work. A tab that stops answering never makes them
+  dead: each tap, key or scroll the view passes to it gives up after 5
+  seconds, and **I'm done, continue** waits at most that long for them.
+- **When the view cannot start**, the hand-over goes on without it, and the
+  hand-over line says why instead of giving a link:
+  `No phone link: the phone view could not start (the browser did not answer
+  for the tab).` means the browser did not let the view attach to that tab
+  within 10 seconds (another debugging client may hold it, or it is stuck);
+  `No phone link: no tab of this capture is open.` means what it says. Take
+  over at the PC; with nobody at the terminal the recording ends, as it does
+  without Tailscale.
 - **The recorder says what happened on the phone's side** (#168), each once,
   and never the link itself:
 
@@ -1130,12 +1141,15 @@ not sent). Then the browser is yours, still open and still recording:
   The last one adds `(Chrome reports the tab as hidden)` when Chrome said
   that is why it sent none.
 
-  If your phone shows a blank page and the first line never appears, the
-  phone never reached this PC: check that Tailscale is connected on the
-  phone, and that your tailnet's access rules let the phone reach this PC
-  (the view listens on a port picked at random). If the first line appears
-  but neither the second nor the no-picture line does, the page opened but
-  its live picture did not connect: reload it in the same browser.
+  If you were given a link, your phone shows a blank page, and the first
+  line never appears, the phone never reached this PC: check that Tailscale
+  is connected on the phone, and that your tailnet's access rules let the
+  phone reach this PC (the view listens on a port picked at random). When
+  the browser sends nothing, the no-picture line comes 10 seconds after the
+  link whether or not a phone is watching; so if the first line appears,
+  the second never does, and there was no no-picture line, the browser was
+  sending pictures but the page's live picture did not connect: reload it
+  in the same browser.
 - **You type into the page's own text boxes** (#155). The recorder tells the
   phone where the page's text boxes are (`mirror-fields.js`: every frame, a
   cross-origin one included; never a password's value), and the phone lays a

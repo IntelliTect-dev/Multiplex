@@ -95,6 +95,13 @@
  * FIRST_FRAME_WAIT_MS, the phone is told so in words that name the two
  * buttons, which still work; a picture that comes later replaces the words.
  *
+ * A TAB THAT DOES NOT ANSWER (review of #168) -- one another debugging client
+ * holds, or a stuck one -- never hangs anything: starting the view gives up on
+ * it after START_DEADLINE_MS a call (and the hand-over goes on without the
+ * phone, saying why), each relayed step, text-box read and the closing after
+ * STEP_DEADLINE_MS, and "I'm done, continue" waits for the input before it at
+ * most that long.
+ *
  * Zero dependencies. The CDP session is anything with send(method, params)
  * and on/off(event, fn) -- Playwright's CDPSession, or a test's fake.
  */
@@ -139,6 +146,14 @@ const SECRET_KINDS = ['password', 'username'];
 // the recorder's output, are told there is none (#168). Chrome sends one as
 // soon as the screencast starts, and again whenever the page changes.
 const FIRST_FRAME_WAIT_MS = 10000;
+// A TAB MAY NOT ANSWER (review of #168): one another debugging client holds
+// (an extension's chrome.debugger), or a stuck one. Starting the view waits
+// on the browser at most START_DEADLINE_MS a call; each relayed step, a read
+// of the text boxes, and closing at most STEP_DEADLINE_MS -- then gives up on
+// it rather than wait for ever. NO_ANSWER is the plain reason.
+const START_DEADLINE_MS = 10000;
+const STEP_DEADLINE_MS = 5000;
+const NO_ANSWER = 'the browser did not answer for the tab';
 
 // The only keys the phone may press, as CDP describes them.
 const KEYS = Object.freeze({
@@ -394,6 +409,24 @@ async function relayInput(cdp, input, size, gapMs = KEY_GAP_MS, stop = null) {
     }
 }
 
+/**
+ * `promise`, or a rejection with `message` once `ms` have passed. A promise
+ * that resolves after that is not leaked: `onLate(value)` lets go of what it
+ * brought (a session the browser handed over late).
+ */
+function withDeadline(promise, ms, message = NO_ANSWER, onLate = null) {
+    return new Promise((resolve, reject) => {
+        let late = false;
+        const timer = setTimeout(() => { late = true; reject(new Error(message)); }, ms);
+        Promise.resolve(promise).then((value) => {
+            if (!late) { clearTimeout(timer); resolve(value); return; }
+            if (onLate) { try { onLate(value); } catch (e) { void e; } }
+        }, (e) => {
+            if (!late) { clearTimeout(timer); reject(e); }
+        });
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Typing: key presses, and the difference between two values
 // ---------------------------------------------------------------------------
@@ -600,8 +633,9 @@ function spentPage(res) {
  *            recorder's output: the link opened, the first picture sent, a
  *            second browser refused, no picture from the browser. Constant
  *            text: never the token, the link or anything typed (#168).
- *   keyGapMs, fieldPollMs, firstFrameWaitMs   tests only: the typing pace,
- *            the read interval, and the wait for the first picture
+ *   keyGapMs, fieldPollMs, firstFrameWaitMs, deadlineMs   tests only: the
+ *            typing pace, the read interval, the wait for the first picture,
+ *            and how long a call to the tab may go unanswered
  *
  * @returns {Promise<{url, token, port, host, setStatus, close, clients}>}
  */
@@ -612,7 +646,9 @@ async function startMirror(opts) {
         assertBindable(host);
     } catch (e) {
         // It owns the CDP session it was handed, started or not.
-        if (cdp && typeof cdp.detach === 'function') await Promise.resolve(cdp.detach()).catch(() => {});
+        if (cdp && typeof cdp.detach === 'function') {
+            await withDeadline(cdp.detach(), opts.deadlineMs || STEP_DEADLINE_MS).catch(() => {});
+        }
         throw e;
     }
     const token = opts.token || newSecret();
@@ -627,6 +663,13 @@ async function startMirror(opts) {
     const clients = new Set();
     let inputChain = Promise.resolve();
     const gapMs = opts.keyGapMs === undefined ? KEY_GAP_MS : opts.keyGapMs;
+    // A TAB THAT STOPS ANSWERING (review of #168): every call that relays the
+    // person's input is bounded, so one unanswered step can never leave the
+    // input behind it -- or the buttons -- waiting for ever.
+    const startMs = opts.deadlineMs || START_DEADLINE_MS;
+    const stepMs = opts.deadlineMs || STEP_DEADLINE_MS;
+    const relay = { send: (method, params) => withDeadline(cdp.send(method, params), stepMs) };
+    const settleWithin = (promise) => withDeadline(promise, stepMs).catch(() => {});
     // THE PHONE'S SIDE, told to the recorder (SAID) -- each once.
     const said = new Set();
     const say = (key, line) => {
@@ -692,7 +735,8 @@ async function startMirror(opts) {
         if (reading) { readAgain = true; return; }
         reading = true;
         try {
-            const list = phoneFields(await opts.fields());
+            // Bounded: a read the tab never answers must not stop the next.
+            const list = phoneFields(await withDeadline(Promise.resolve().then(() => opts.fields()), stepMs));
             const json = JSON.stringify(list);
             if (closed || json === fieldsJson) return;
             fieldsJson = json;
@@ -735,7 +779,7 @@ async function startMirror(opts) {
             if (!focused) return;
             const prev = focused.value;
             focused.value = input.v;
-            await replayEdit(cdp, prev, input.v, gapMs, stopTyping);
+            await replayEdit(relay, prev, input.v, gapMs, stopTyping);
             return;
         }
         // focus
@@ -748,12 +792,12 @@ async function startMirror(opts) {
             return;
         }
         focusLost = false;
-        await relayInput(cdp, { t: 'tap', x: box.x + box.w / 2, y: box.y + box.h / 2 }, size, gapMs);
+        await relayInput(relay, { t: 'tap', x: box.x + box.w / 2, y: box.y + box.h / 2 }, size, gapMs);
         // CLEARED, whatever it held: the phone sends its box's whole text next,
         // so the page's box is exactly what the phone shows -- not what a
         // list read before the last keystroke said it held.
-        await selectAll(cdp);
-        await pressKey(cdp, NAV_KEYS.Backspace);
+        await selectAll(relay);
+        await pressKey(relay, NAV_KEYS.Backspace);
         focused = { kind: box.k, value: '' };
     };
     const sendFrame = (client) => {
@@ -860,12 +904,14 @@ async function startMirror(opts) {
                 // typing before "done" makes it final. Never logged: a typed
                 // value may be anything.
                 // "I'm done" waits for the typing before it to land: the page
-                // is handed back as the person left it.
+                // is handed back as the person left it. But it is not IN the
+                // queue, and it waits a bounded time: input stuck on a tab
+                // that stopped answering never makes the button dead.
                 if (input.t === 'done') {
-                    inputChain = inputChain.then(() => {
+                    void settleWithin(inputChain).then(() => {
                         commit();
                         if (!closed && opts.onDone) opts.onDone();
-                    }).catch(() => {});
+                    });
                     return;
                 }
                 // "End the capture" does not: the typing stops, what was typed
@@ -900,7 +946,7 @@ async function startMirror(opts) {
                     if (input.t === 'key' && input.k === 'Backspace' && fallbackSecret) {
                         fallbackSecret = Array.from(fallbackSecret).slice(0, -1).join('');
                     }
-                    return relayInput(cdp, input, size, gapMs, stopTyping);
+                    return relayInput(relay, input, size, gapMs, stopTyping);
                 }).catch(() => {}).then(readSoon);
             });
             return;
@@ -919,8 +965,7 @@ async function startMirror(opts) {
 
     // LISTENING FIRST, then the screencast: a view that cannot listen (the
     // port taken, the address gone) must leave nothing running in the browser.
-    const detach = () => (typeof cdp.detach === 'function'
-        ? Promise.resolve(cdp.detach()).catch(() => {}) : Promise.resolve());
+    const detach = () => (typeof cdp.detach === 'function' ? settleWithin(cdp.detach()) : Promise.resolve());
     try {
         await new Promise((resolve, reject) => {
             server.once('error', reject);
@@ -942,31 +987,44 @@ async function startMirror(opts) {
         lastFrame = { d: params.data, w: size.w, h: size.h };
         for (const c of clients) { if (c.busy) c.stale = true; else sendFrame(c); }
     };
+    // NO PICTURE IN TIME (#168): the phone is told in words, and the
+    // recorder's output says so -- never a blank page and silence. A picture
+    // that comes later still replaces the words. Counted from now, when the
+    // view listens -- not from whenever the browser starts the screencast --
+    // but said only once the view has started: one that never starts has no
+    // phone to tell, and no buttons that "still work".
+    const waitMs = opts.firstFrameWaitMs || FIRST_FRAME_WAIT_MS;
+    let started = false;
+    let noPictureDue = false;
+    const tellNoPicture = () => {
+        if (closed || lastFrame) return;
+        noPicture = NO_PICTURE;
+        say('no-picture', SAID.noPicture(waitMs, tabHidden));
+        broadcast('noframe', noPicture);
+    };
+    noPictureTimer = setTimeout(() => { if (started) tellNoPicture(); else noPictureDue = true; }, waitMs);
+    if (typeof noPictureTimer.unref === 'function') noPictureTimer.unref();
     try {
-        // The tab on top, so the browser renders it and the screencast has frames.
-        await Promise.resolve(cdp.send('Page.bringToFront')).catch(() => {});
+        // The tab on top, so the browser renders it and the screencast has
+        // frames -- best effort, and bounded: a tab that does not answer it
+        // may still send its picture.
+        await withDeadline(cdp.send('Page.bringToFront'), startMs).catch(() => {});
         cdp.on('Page.screencastFrame', onFrame);
         cdp.on('Page.screencastVisibilityChanged', onVisibility);
-        await cdp.send('Page.startScreencast', {
+        // BOUNDED (review of #168): a tab that never answers this fails the
+        // view with NO_ANSWER, and the hand-over goes on without the phone.
+        await withDeadline(cdp.send('Page.startScreencast', {
             format: 'jpeg', quality: FRAME_QUALITY, maxWidth: FRAME_MAX_WIDTH, maxHeight: FRAME_MAX_HEIGHT, everyNthFrame: 1
-        });
-        // NO PICTURE IN TIME (#168): the phone is told in words, and the
-        // recorder's output says so -- never a blank page and silence. A
-        // picture that comes later still replaces the words.
-        const waitMs = opts.firstFrameWaitMs || FIRST_FRAME_WAIT_MS;
-        noPictureTimer = setTimeout(() => {
-            if (closed || lastFrame) return;
-            noPicture = NO_PICTURE;
-            say('no-picture', SAID.noPicture(waitMs, tabHidden));
-            broadcast('noframe', noPicture);
-        }, waitMs);
-        if (typeof noPictureTimer.unref === 'function') noPictureTimer.unref();
+        }), startMs);
+        started = true;
+        if (noPictureDue) tellNoPicture();
     } catch (e) {
         closed = true;
         stopFields();
+        clearTimeout(noPictureTimer);
         cdp.off('Page.screencastFrame', onFrame);
         cdp.off('Page.screencastVisibilityChanged', onVisibility);
-        await Promise.resolve(cdp.send('Page.stopScreencast')).catch(() => {});
+        await settleWithin(cdp.send('Page.stopScreencast'));
         await detach();
         await new Promise((resolve) => server.close(() => resolve()));
         throw e;
@@ -993,8 +1051,9 @@ async function startMirror(opts) {
             if (noPictureTimer) clearTimeout(noPictureTimer);
             // Whatever is in a box when the view closes is final. Typing still
             // on its way stops (closed), and the chain is let through first,
-            // so the value is the last one the person sent.
-            await inputChain.catch(() => {});
+            // so the value is the last one the person sent -- a bounded wait:
+            // a tab that stopped answering does not keep the view open.
+            await settleWithin(inputChain);
             commit();
             focused = null;
             broadcast('end', { text: text || 'This hand-over is over. You can close this page.' });
@@ -1002,8 +1061,8 @@ async function startMirror(opts) {
             clients.clear();
             cdp.off('Page.screencastFrame', onFrame);
             cdp.off('Page.screencastVisibilityChanged', onVisibility);
-            await Promise.resolve(cdp.send('Page.stopScreencast')).catch(() => {});
-            if (typeof cdp.detach === 'function') await Promise.resolve(cdp.detach()).catch(() => {});
+            await settleWithin(cdp.send('Page.stopScreencast'));
+            await detach();
             await new Promise((resolve) => {
                 server.close(() => resolve());
                 if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
@@ -1042,6 +1101,9 @@ function phonePage(nonce) {
 module.exports = {
     findTailnetAddress,
     tailscaleCandidates,
+    withDeadline,
+    NO_ANSWER,
+    START_DEADLINE_MS,
     isTailnetAddress,
     allowLoopbackForTests,
     startMirror,

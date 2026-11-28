@@ -280,8 +280,10 @@ function createE2eKit(prefix) {
      */
     function startStubDrivenCapture(repo, uri, env, opts = {}) {
         const ai = opts.ai !== false;
+        // `opts.preloads`: more test-only preloads, after the stub's.
+        const more = (opts.preloads || []).flatMap((p) => ['-r', p]);
         return spawn(process.execPath, [
-            '-r', HEADLESS_PRELOAD, '-r', STUB_AGENT_PRELOAD, captureJs, 'start',
+            '-r', HEADLESS_PRELOAD, '-r', STUB_AGENT_PRELOAD, ...more, captureJs, 'start',
             '--uri', uri,
             '--describe', ai ? 'ai drive: search once on the fixture page' : 'by hand: browse the fixture page',
             ...(ai ? ['--ai'] : ['--browser', 'native']),
