@@ -336,6 +336,25 @@ test('a name that only resembles a working file is gated: the recorder\'s gramma
         'the recorder\'s own second quarantine is a working file');
 });
 
+test('working-file names are matched in exact case: RAW.HAR is not the recorder\'s file', () => {
+    // The recorder writes lower case. Removed first, so that on a
+    // case-insensitive filesystem the upper-case name is the one stored rather
+    // than an overwrite of raw.har that keeps the old spelling.
+    const { dir } = makeSession('upper-case-raw', (s) => {
+        s.afterWrite = ({ dir: sessionDir }) => {
+            fs.unlinkSync(path.join(sessionDir, 'raw.har'));
+            fs.writeFileSync(path.join(sessionDir, 'RAW.HAR'), LEAKY_HAR);
+        };
+    });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 3, `RAW.HAR passed as the recorder's raw.har:\n${r.out}`);
+    assert.match(r.out, /- RAW\.HAR: [^\n]*sessionid/);
+    assert.doesNotMatch(r.out, /Not scanned, at its top level only: [^\n]*RAW\.HAR/);
+    const c = run(verifyCatalogue, dir);
+    assert.notStrictEqual(c.code, 0);
+    assert.match(c.out, /- RAW\.HAR: is committed but no catalogue entry names it/);
+});
+
 test('the batch scrub\'s second quarantine, scrubbed.rejected-2.har, is a working file too', () => {
     // Two writers, two spellings, one artifact: the recorder numbers a second
     // refused scrub `scrubbed.rejected.2.har` (capture-har.js freeName), the
@@ -438,6 +457,46 @@ test('a session directory where nothing was extracted yet passes the safety gate
     const c = run(verifyCatalogue, dir);
     assert.strictEqual(c.code, 0, `an all-Observed catalogue failed the catalogue gate:\n${c.out}`);
     assert.match(c.out, /0 reference\(s\)/);
+});
+
+test('a session.json with nothing skipped beside it is not "nothing extracted yet": no reference is still exit 1', () => {
+    // The exit-0 branch speaks for a SESSION whose only .har files are its
+    // own skipped working files. A manifest alone proves no such thing -- a
+    // real session always holds an ignored raw.har -- so a folder holding
+    // nothing but a session.json, committable or not, is still a wrong --dir.
+    for (const repoKind of ['unprotected', 'protected']) {
+        const repo = path.join(tmp, `only-manifest-${repoKind}`);
+        if (repoKind === 'protected') initProtectedRepo(repo); else initUnprotectedRepo(repo);
+        const dir = path.join(repo, '.har-captures', 'app.example.invalid', '2026-11-28-120000');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'session.json'), '{}');
+        const r = run(verifyReference, dir);
+        assert.strictEqual(r.code, 1,
+            `a folder holding only session.json (${repoKind}) passed as "nothing extracted yet":\n${r.out}`);
+        assert.match(r.out, /no \.har reference found/);
+        assert.doesNotMatch(r.out, /no reference has been extracted/);
+    }
+});
+
+test('the exit 0 for "nothing extracted yet" cannot hide a missing reference: the catalogue gate fails', () => {
+    // The pair the exit 0 relies on. An Exercised row naming a reference that
+    // was never written leaves the safety gate nothing to check, and the
+    // catalogue gate -- which checks coverage both ways -- must refuse it.
+    const { dir } = makeSession('exercised-but-absent', (s) => {
+        s.noReference = true;
+        s.rows.push({
+            Action: 'create-post', Description: 'Published one post', Provider: PROVIDER,
+            Status: 'Exercised', HarFile: REF, CapturedUtc: '2026-11-28T12:00:00.000Z', Related: [150],
+            Methods: ['POST'], Endpoints: ['api.example.invalid/v1/posts'], EntryCount: 1,
+            RequestBodies: 1, RequestBytes: Buffer.byteLength(FORM_BODY), ResponseBytes: 2,
+        });
+    });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 0, `expected nothing for the safety gate to check:\n${r.out}`);
+    assert.match(r.out, /no reference has been extracted/);
+    const c = run(verifyCatalogue, dir);
+    assert.strictEqual(c.code, 3, `an Exercised row naming no file on disk passed the catalogue gate:\n${c.out}`);
+    assert.match(c.out, /row 'create-post': names example\/example-create-post-2026-11-28\.har, which is not in this directory/);
 });
 
 test('outside a session directory, finding no reference at all is still an error', () => {

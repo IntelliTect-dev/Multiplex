@@ -494,7 +494,8 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
 
 // --- 18b. The gate fires even when there is no reference to verify. ---
 {
-    // "No .har found" exits 1 and says nothing about the table. A directory
+    // "No .har found" exits 1 (outside a capture session directory, which this
+    // fixture is not -- #150) and says nothing about the table. A directory
     // holding only the credential-bearing file is the worst case, not an
     // exempt one.
     const dir = makeProject('gate-subs-only');
@@ -567,7 +568,7 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     //
     // Asserting merely "non-zero" would pass for the wrong reason: a skipped
     // file leaves NO references at all, and the verifier exits 1 complaining it
-    // found none. The point is that the leak inside it is REPORTED, so assert
+    // found none (outside a capture session directory, as here -- #150). The point is that the leak inside it is REPORTED, so assert
     // the violation exit code and the finding itself.
     fs.writeFileSync(path.join(dir, 'capture.HAR'), JSON.stringify(leaky));
     let r = runNode(verifyRef, ['--dir', dir], dir);

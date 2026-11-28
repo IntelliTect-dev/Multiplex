@@ -187,9 +187,12 @@ not say -- means the failure that follows is real: that file could be
 committed. Report it; do not move, rename or delete the capture's files to make
 a gate pass.
 
-If you extracted **no** reference -- every row stays `Observed` -- the safety
-gate exits 0 saying no reference has been extracted yet: there is nothing for
-it to check. The catalogue gate then decides whether the catalogue is done.
+If you extracted **no** reference -- every row stays `Observed` -- and the
+output path is the capture's session directory, the safety gate exits 0 saying
+no reference has been extracted yet: there is nothing for it to check beyond
+the working files it skipped. The catalogue gate then decides whether the
+catalogue is done. With any other output path there is no `session.json`, and
+finding no reference is still exit 1.
 
 **A non-zero exit from either gate means the catalogue is not done.** Fix the
 reference or the row and re-run; never hand back a catalogue whose gates did

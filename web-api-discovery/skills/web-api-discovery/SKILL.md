@@ -2429,8 +2429,10 @@ pass starts.
 Each gate prints a `NOTE` naming every file it left out and why, another for
 every working file it gated and why, and one for a `session.json` it could not
 read as a manifest. A session directory with **no reference extracted yet** --
-every row `Observed` -- passes the safety gate with a message saying there was
-nothing to check, never "clean"; the catalogue gate then decides. A directory
+every row `Observed`, nothing there but the working files it skipped -- passes
+the safety gate with a message saying there was nothing to check, never
+"clean"; the catalogue gate then decides. A `session.json` with nothing skipped
+beside it is not such a directory, and is still exit 1. A directory
 without `session.json` -- `docs/har-reference/<host>/`, CI's case -- is gated
 in full, exactly as before, and finding no reference there is still exit 1.
 One implementation serves both gates (`scripts/har/session-working-files.js`),
