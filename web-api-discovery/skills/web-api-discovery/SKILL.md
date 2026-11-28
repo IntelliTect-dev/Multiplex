@@ -2354,12 +2354,29 @@ and in CI. It fails on:
   | **Not a mask** | past the floor, the natural placeholder is a length-preserving mask (`XXXX...`, `REDACTEDREDACTED...`), often keeping the original's last quantum, its padding or a short label; it is reported when one unit repeated at least twice runs over 90% of the text from either end | over 16 raw and 12 scrubbed real base64 bodies, the longest such run is 0 characters |
 
   Line-wrapped and URL-safe base64 are not recognised (neither occurred, and
-  the URL-safe `-` and `_` are the separators sentinels are spelled with). A
-  128+-character placeholder in the base64 alphabet that is not a mask -- one
-  with a differing head AND tail, say -- is cleared: the price of recognising
-  base64 at all, the same trade XML makes for
-  `<REDACTED>body was removed</REDACTED>`. The measurement table is in
-  `har/har-body-grammar.js` beside the recogniser;
+  the URL-safe `-` and `_` are the separators sentinels are spelled with).
+  The mask guard has a known limit and a known false positive, both
+  acceptable on a report path. ANY fill whose single-unit run from either end
+  stays under 90% is cleared: multi-unit fills (`X` x64 + `Y` x64,
+  `REDACTED` x8 + `SCRUBBED` x8), a label longer than a tenth of the text, a
+  mask differing at both ends, long alphanumeric prose whose length is a
+  multiple of four -- the price of recognising base64 at all, the same trade
+  XML makes for `<REDACTED>body was removed</REDACTED>`. And the base64 of a
+  LOW-ENTROPY payload (300 zero bytes; 20 random bytes then 400 zero bytes) is
+  reported as a mask, because textually it is one. The measurement table is in
+  `har/har-body-grammar.js` beside the recogniser.
+
+  **A base64 body is decoded for the secret gates below; the SCRUB does not
+  decode it.** Recognising base64 made gate 7 clear bodies that used to fail
+  it, and that failure was the only thing keeping one out of a committed
+  reference: the scrub passes base64 request bodies through untouched, so a
+  password, token or email inside one survives scrubbing. The credential-name,
+  nested-secret, forbidden-literal and shape gates therefore also run over the
+  decoded text of every base64 request body, and a finding names the entry and
+  the reading (`decoded forwards` / `decoded backwards`), never the value. A
+  body that decodes to binary is opaque and adds nothing. So a base64 body
+  that carries a secret FAILS the reference gate, and must be left out of the
+  reference or handled by hand -- the scrub will not fix it;
 - an unredacted credential header, parameter, or multipart field;
 - a secret nested inside a JSON-valued parameter;
 - any caller-supplied forbidden literal;

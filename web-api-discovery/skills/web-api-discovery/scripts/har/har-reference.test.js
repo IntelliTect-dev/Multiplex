@@ -592,5 +592,121 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
         'inside it: ' + r.stdout + r.stderr);
 }
 
+// --- 20. Gates 2-5 see INSIDE a base64 request body (#166, review I1). ---
+//
+// Widen after you narrow. #166 taught gate 7 that base64 text is a body, so a
+// reference carrying one no longer fails for "no grammar" -- and until this,
+// that failure was the only thing keeping such a body out of a committed
+// reference, because neither the scrub nor gates 2-5 decode base64. Measured
+// by an independent review with a synthetic probe: a JSON body with a
+// password, a bearer token and an email fails the gate as plain JSON and
+// passed it CLEAN as base64 text, forwards or backwards.
+//
+// So the gates now run over the DECODED text of every request body the
+// shared grammar reads as base64, and report the entry, the decoding and the
+// finding -- never the value. A body that decodes to binary is opaque either
+// way and adds nothing. Everything here is synthetic.
+{
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+    const backwards = (s) => s.split('').reverse().join('');
+    const PASSWORD = 'synthetic-pass-phrase-000';
+    const EMAIL = 'synthetic.person@example.org';
+    const BEARER = 'Bearer ' + 'ab12'.repeat(12);
+    const SECRET_DOC = JSON.stringify({
+        user: { userID: 'synthetic-user-0001', email: EMAIL, custom: { note: ACCOUNT_ID } },
+        password: PASSWORD,
+        authorization: BEARER,
+        sdk: { type: 'js-client', version: '1.2.3' },
+    });
+    const CLEAN_DOC = JSON.stringify({
+        user: { tier: 'free', locale: 'en-US' },
+        events: [{ name: 'page_view', seq: 1 }, { name: 'click', seq: 2 }, { name: 'exposure', seq: 3 }],
+        sdk: { type: 'js-client', version: '1.2.3' },
+    });
+    // Padded so the encoder writes `==`, and so its reversal OPENS with it.
+    const padTo = (s, rem) => { while (Buffer.byteLength(s) % 3 !== rem) s += ' '; return s; };
+    let seed = 20;
+    const binary = Buffer.from(Array.from({ length: 300 },
+        () => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >>> 16) & 0xff)).toString('base64');
+
+    const run = (name, text) => {
+        const dir = makeProject(`base64-gates-${name}`);
+        fs.mkdirSync(path.join(dir, 'example'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'example', 'example-flags-2026-11-28.har'), JSON.stringify({
+            log: {
+                version: '1.2', creator: { name: 't', version: '1' }, entries: [
+                    entry({}),
+                    entry({ request: { postData: { mimeType: 'text/plain;charset=UTF-8', text } } }),
+                ],
+            },
+        }));
+        const r = runNode(verifyRef, ['--dir', dir], dir);
+        return { code: r.code, out: r.stdout + r.stderr };
+    };
+
+    // The control: the same document as plain JSON is caught by gates 2, 4
+    // and 5, so each base64 case below differs from it in its encoding alone.
+    const plain = run('plain', SECRET_DOC);
+    assert.strictEqual(plain.code, 3, '20.0: the plain-JSON control did not fail the gate: ' + plain.out);
+
+    // `backwards-unpadded` is the measured majority: an UNPADDED reversal is
+    // also valid base64 read forwards, where it decodes to binary -- so a
+    // decoder that took the first reading and stopped would skip 10 of the 12
+    // real bodies of the SDK that prompted #166. Measured, not imagined.
+    for (const [label, text, reading] of [
+        ['forwards', b64(SECRET_DOC), 'forwards'],
+        ['backwards', backwards(b64(padTo(SECRET_DOC, 1))), 'backwards'],
+        ['backwards-unpadded', backwards(b64(padTo(SECRET_DOC, 0))), 'backwards'],
+    ]) {
+        const r = run(label, text);
+        const inside = r.out.split('\n').filter((l) => /entry 1\b.*inside a base64 request body/.test(l));
+        assert.strictEqual(r.code, 3,
+            `20.a (${label}): a reference whose base64 request body carries a password, a bearer token, ` +
+            `an email and a forbidden literal passed the gate: ${r.out}`);
+        for (const [what, re] of [
+            ['the credential name', /credential 'password' is readable in the clear/],
+            ['the bearer shape', /bearer \[secret/],
+            ['the email shape', /email \[identity/],
+            ['the forbidden literal', /forbidden literal <AccountId>/],
+        ]) {
+            assert.ok(inside.some((l) => re.test(l)),
+                `20.b (${label}): no finding for ${what} inside the decoded base64 body: ${r.out}`);
+        }
+        assert.ok(inside.every((l) => l.includes(`decoded ${reading}`)),
+            `20.c (${label}): a finding does not say how the body was decoded: ${inside.join('\n')}`);
+        for (const value of [PASSWORD, EMAIL, ACCOUNT_ID, BEARER, 'ab12ab12ab12']) {
+            assert.ok(!r.out.includes(value), `20.d (${label}): the gate echoed a decoded value`);
+        }
+    }
+
+    const clean = run('clean', b64(CLEAN_DOC));
+    assert.strictEqual(clean.code, 0,
+        '20.e: a base64 request body with nothing secret in it failed the gate: ' + clean.out);
+    const opaque = run('binary', binary);
+    assert.strictEqual(opaque.code, 0,
+        '20.f: a base64 request body that decodes to binary failed the gate: ' + opaque.out);
+
+    // A class the project turned OFF stays non-blocking inside a decoded body,
+    // exactly as on a plain one, and is still printed as an advisory -- the
+    // decoded view must not quietly harden, or soften, the project's posture.
+    // spawnSync, because an advisory is printed on stderr alongside exit 0.
+    const { spawnSync } = require('child_process');
+    const dirG = makeProject('base64-gates-policy-off');
+    fs.writeFileSync(path.join(dirG, '.har-policy.project.json'),
+        JSON.stringify({ classes: { identity: { email: 'off' } } }));
+    fs.mkdirSync(path.join(dirG, 'example'), { recursive: true });
+    fs.writeFileSync(path.join(dirG, 'example', 'example-flags-2026-11-28.har'), JSON.stringify({
+        log: { version: '1.2', creator: { name: 't', version: '1' }, entries: [entry({ request: { postData: {
+            mimeType: 'text/plain', text: b64(JSON.stringify({ contact: { email: EMAIL }, pad: CLEAN_DOC })),
+        } } })] },
+    }));
+    const g = spawnSync(process.execPath, [verifyRef, '--dir', dirG], { cwd: dirG, encoding: 'utf8' });
+    assert.strictEqual(g.status, 0,
+        '20.g: an email class the project turned off failed the gate inside a base64 body: ' + g.stdout + g.stderr);
+    assert.ok(/not blocking email .*inside a base64 request body, decoded forwards/.test(g.stderr),
+        '20.h: the off-class finding inside the decoded body was not printed as an advisory: ' + g.stderr);
+    assert.ok(!(g.stdout + g.stderr).includes(EMAIL), '20.i: the advisory echoed the decoded value');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('All har-reference tests passed');
