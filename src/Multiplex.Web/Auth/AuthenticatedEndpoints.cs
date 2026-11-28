@@ -22,11 +22,7 @@ public sealed record AuthenticatedEndpoint(
     public string Title => Stage == ServiceStage.Beta ? $"{DisplayName} (Beta)" : DisplayName;
 
     /// <summary>What to tell everyone who meets a Beta service, before they connect it; null for a Production one.</summary>
-    public string? StageNotice => Stage switch
-    {
-        ServiceStage.Beta => Warning is null ? BetaNotice : $"{BetaNotice} {Warning}",
-        _ => null,
-    };
+    public string? StageNotice => Stage != ServiceStage.Beta ? null : Warning is null ? BetaNotice : $"{BetaNotice} {Warning}";
 }
 
 /// <summary>The registry of authenticated slugs (see <see cref="MultiplexAuthBuilder.RequireAuthFor"/>).</summary>
@@ -36,8 +32,7 @@ public sealed class AuthenticatedEndpoints
 
     public AuthenticatedEndpoints(IOptions<AuthenticatedEndpointOptions> options, AuthIssuer issuer)
     {
-        _all = new Lazy<IReadOnlyList<AuthenticatedEndpoint>>(() => options.Value.Endpoints
-            .DistinctBy(e => e.Slug, StringComparer.Ordinal)
+        _all = new Lazy<IReadOnlyList<AuthenticatedEndpoint>>(() => Distinct(options.Value.Endpoints)
             .Select(e => new AuthenticatedEndpoint(
                 e.Slug,
                 e.DisplayName,
@@ -48,6 +43,23 @@ public sealed class AuthenticatedEndpoints
                 e.Stage,
                 e.Warning))
             .ToList());
+    }
+
+    /// <summary>
+    /// Each slug once. The same registration made twice is harmless, but two different ones would silently drop the
+    /// second, and with it perhaps a Beta warning (#172), so they stop startup.
+    /// </summary>
+    private static IEnumerable<AuthenticatedEndpointOptions.Registration> Distinct(
+        IEnumerable<AuthenticatedEndpointOptions.Registration> registrations)
+    {
+        foreach (var group in registrations.GroupBy(e => e.Slug, StringComparer.Ordinal))
+        {
+            if (group.Distinct().Skip(1).Any())
+            {
+                throw new InvalidOperationException($"'{group.Key}' is registered twice, differently. Register each service once.");
+            }
+            yield return group.First();
+        }
     }
 
     /// <summary>In registration order; the first is described by the root resource metadata.</summary>

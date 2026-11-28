@@ -107,8 +107,8 @@ function Get-MultiplexAccountService {
             # Printed and shown as a hint, so no control or formatting characters (escape
             # sequences, line breaks, right-to-left overrides that could disguise it).
             $name = ("$(Get-JsonProperty $resource 'resource_name')" -replace '[\p{Cc}\p{Cf}]', '').Trim()
-            # A Beta service's warning (#172), printed the same way.
-            $warning = ("$(Get-JsonProperty $resource 'multiplex_warning')" -replace '[\p{Cc}\p{Cf}]', '').Trim()
+            # A Beta service's warning (#172), printed the same way, and kept on one line.
+            $warning = ("$(Get-JsonProperty $resource 'multiplex_warning')" -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', '').Trim()
         }
         [pscustomobject]@{ Slug = "$slug"; Name = $name ? $name : "$slug"; Address = $address; Named = [bool]$resource; Warning = $warning }
     }

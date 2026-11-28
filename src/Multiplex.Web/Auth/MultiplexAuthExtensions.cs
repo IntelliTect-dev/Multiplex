@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
@@ -53,15 +54,19 @@ public sealed partial class MultiplexAuthBuilder(IServiceCollection services)
         {
             throw new ArgumentException("Only a Beta service has a warning; a Production one says nothing of the kind.", nameof(warning));
         }
-        // Shown on pages and printed in a terminal, so one line of text.
-        if (warning is not null && (string.IsNullOrWhiteSpace(warning) || warning.Any(char.IsControl)))
+        // Shown on pages, given to the assistant and printed in a terminal, so one line of plain text: no control
+        // characters, no line breaks, and no invisible formatting (such as a right-to-left override) that could disguise it.
+        if (warning is not null && (string.IsNullOrWhiteSpace(warning) || warning.Any(IsHiddenOrBreaking)))
         {
-            throw new ArgumentException("A warning is one line of text.", nameof(warning));
+            throw new ArgumentException("A warning is one line of plain text.", nameof(warning));
         }
         var registration = new AuthenticatedEndpointOptions.Registration(slug, displayName ?? slug, needsSiteAccount, websiteUrl, stage, warning?.Trim());
         Services.Configure<AuthenticatedEndpointOptions>(o => o.Endpoints.Add(registration));
         return this;
     }
+
+    private static bool IsHiddenOrBreaking(char c) => char.GetUnicodeCategory(c) is
+        UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]*$")]
     private static partial Regex SlugPattern();
