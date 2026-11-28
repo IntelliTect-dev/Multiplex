@@ -201,6 +201,10 @@ foreach ($capture in $inventory) {
         $errors.Add("the recorder could not read back the HAR it wrote: $($capture.summaryParseError)")
     }
     foreach ($e in @($capture.postProcessErrors)) { if ($e) { $errors.Add([string]$e) } }
+    # A `catalogue` run after the recording (#167) records its own errors with
+    # its result. The recording's, above, are kept: a re-run does not erase
+    # what the recording reported.
+    foreach ($e in @($capture.catalogueErrors)) { if ($e) { $errors.Add([string]$e) } }
 
     [pscustomobject]@{
         PSTypeName     = 'WebApiDiscovery.HarCapture.StoreEntry'
@@ -229,6 +233,11 @@ foreach ($capture in $inventory) {
         Rejected       = [bool]$capture.rejected
         Digest         = [bool]$capture.digest
         Catalogue      = [bool]$capture.catalogue
+        # WHAT THE CATALOGUE PHASE LAST DID (#167), from session.json, and not
+        # only from the recording: `Catalogue` above says a file exists, which a
+        # scaffold nobody worked on satisfies. $null when nothing was recorded.
+        CataloguePending = $capture.cataloguePending
+        CatalogueActions = [string[]]@($capture.catalogueActions)
         # EXISTENCE ONLY, which is as far as the walk goes and as far as this
         # goes. These tables are keyed by the plaintext values a scrub replaced,
         # so one of them is a reverse lookup of live credentials -- never which

@@ -376,7 +376,11 @@ function describeCaptureDir(dir) {
             // Carried, not judged. This walk classifies; it does not decide
             // what a failure means. Callers render it.
             postProcessErrors: recordedErrors(session),
-            summaryParseError: recordedParseError(session)
+            summaryParseError: recordedParseError(session),
+            // THE CATALOGUE AS IT WAS LAST RUN (#167), which is not always by
+            // the recording: `catalogue` writes its own result over the
+            // recording's there. Carried, like the errors above.
+            ...recordedCatalogue(session)
         };
     }
 
@@ -436,7 +440,8 @@ function describeCaptureDir(dir) {
         // No session.json, so there is nothing recorded to carry. Empty and
         // null are the honest answers, not "no failures".
         postProcessErrors: [],
-        summaryParseError: null
+        summaryParseError: null,
+        ...recordedCatalogue(null)
     };
 }
 
@@ -483,6 +488,27 @@ function recordedErrors(session) {
     const errors = session && session.postProcess && session.postProcess.errors;
     if (!Array.isArray(errors)) return [];
     return errors.map((e) => `${e}`).filter((e) => e.length > 0);
+}
+
+/**
+ * What `session.json` says the catalogue phase last did (#167).
+ *
+ * `postProcess.catalogue` is the LATEST catalogue result: the recording's, or a
+ * later `catalogue` run's. Only the later run's carries `errors` of its own --
+ * the recording's are in `postProcess.errors`, above -- so nothing is counted
+ * twice. `cataloguePending` is null when nothing was recorded or the value is
+ * not a boolean: "not known", which is not "done". Defensive about shape for
+ * the reason recordedErrors gives.
+ */
+function recordedCatalogue(session) {
+    const c = session && session.postProcess && session.postProcess.catalogue;
+    const strings = (v) => (Array.isArray(v) ? v.map((x) => `${x}`).filter((x) => x.length > 0) : []);
+    const record = c && typeof c === 'object' ? c : {};
+    return {
+        cataloguePending: typeof record.pending === 'boolean' ? record.pending : null,
+        catalogueActions: strings(record.actions),
+        catalogueErrors: strings(record.errors)
+    };
 }
 
 /**

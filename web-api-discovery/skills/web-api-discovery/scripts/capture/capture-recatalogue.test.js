@@ -353,6 +353,279 @@ test('re-entry through the session directory recovers the capture it belongs to'
 });
 
 // ---------------------------------------------------------------------------
+// 2b -- the run is written back into the capture's own record (#167)
+//
+// `session.json` is what `status`, `Get-HarCapture` and anyone asking "did the
+// catalogue name actions?" read. The command used to leave it exactly as the
+// recording's post-process wrote it, so a capture catalogued successfully
+// afterwards went on saying `delegatedTo: none, pending: true, actions: []`.
+// That is the inverse of #149: there the record claimed work that never
+// happened, here it denied work that did.
+//
+// The record now says what the LAST catalogue run did, and keeps what the
+// recording reported beside it instead of erasing it.
+// ---------------------------------------------------------------------------
+
+// The runner a human at a terminal gets, with no real CLI behind it: the AI
+// pass is a stub, exactly as capture-har.test.js stubs it for #149.
+const AT_A_TERMINAL = { env: {}, isTty: true, claudeOnPath: true };
+const NO_RUNNER = { env: {}, isTty: false };
+
+/** An AI pass that promotes the first row, as a real one does. */
+function promotes(action, harFile, write) {
+    return (command, args, options) => {
+        const p = path.join(options.cwd, CATALOGUE_FILE);
+        const rows = JSON.parse(fs.readFileSync(p, 'utf8'));
+        Object.assign(rows[0], {
+            Status: 'Exercised', Action: action, Description: `Did ${action}.`, HarFile: harFile
+        });
+        (write || fs.writeFileSync).call(fs, p, JSON.stringify(rows, null, 2), 'utf8');
+        return { status: 0 };
+    };
+}
+
+function quietly(fn) {
+    let said = '';
+    const original = process.stderr.write;
+    process.stderr.write = (chunk) => { said += String(chunk); return true; };
+    try { return { result: fn(), said }; } finally { process.stderr.write = original; }
+}
+
+/**
+ * A capture exactly as #167 found it: recorded with no terminal, so its own
+ * post-process had no AI runner, in the default layout (the output path IS the
+ * session directory), with that post-process written into session.json the way
+ * the recorder writes it.
+ */
+function recorded(dir) {
+    const s = session(dir, '2026-01-01-120000');
+    s.outputPath = s.sessionDir;
+    // Something the catalogue run knows nothing about, so it can be seen to
+    // survive.
+    s.pauses = [{ reason: 'site-refused', phone: true, startedUtc: '2026-01-01T12:01:00Z' }];
+    s.postProcess = quietly(() => inDir(dir, () =>
+        capture.postProcess(s, { runnerContext: NO_RUNNER }))).result;
+    capture.writeSessionWhole(s);
+    return s;
+}
+
+function sessionFile(s) { return path.join(s.sessionDir, SESSION_FILE); }
+function readRecord(s) { return JSON.parse(fs.readFileSync(sessionFile(s), 'utf8')); }
+
+/** What `Invoke-HarCapture <capture> -Catalogue` runs, with the AI pass stubbed. */
+function recatalogue(dir, s, opts) {
+    const { result: code, said } = quietly(() => withEnv(NO_AGENT, () => inDir(dir, () =>
+        capture.catalogueCommand({ _: [s.sessionDir], 'output-path': s.sessionDir }, opts))));
+    return { code, said };
+}
+
+test('a catalogue run writes what it did into session.json (#167)', () => {
+    const dir = repo('record-updated');
+    const s = recorded(dir);
+    const was = readRecord(s).postProcess.catalogue;
+    assert.deepStrictEqual([was.delegatedTo, was.pending, was.actions], ['none', true, []],
+        'fixture: the recording had no runner, so its catalogue is pending');
+
+    const { code, said } = recatalogue(dir, s,
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'example/thing-read.har') });
+    assert.strictEqual(code, 0, said);
+
+    const now = readRecord(s).postProcess.catalogue;
+    assert.strictEqual(now.delegatedTo, 'claude-cli',
+        'the record must name the runner THIS run used, not the recording\'s');
+    assert.strictEqual(now.pending, false, 'the pass named an action, so nothing is outstanding');
+    assert.deepStrictEqual(now.actions, ['thing-read'], 'the actions are the Exercised rows');
+    assert.ok(now.files.includes('example/thing-read.har'), `files: ${JSON.stringify(now.files)}`);
+    assert.strictEqual(now.path, path.join(s.sessionDir, CATALOGUE_FILE));
+    assert.deepStrictEqual(now.errors, [], 'a clean run records that it had no errors');
+    assert.deepStrictEqual(now.warnings, []);
+});
+
+test('the record says when and by which command, and keeps what the recording reported (#167)', () => {
+    const dir = repo('record-provenance');
+    const s = recorded(dir);
+    const before = readRecord(s);
+    const from = Date.now();
+
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+    const after = readRecord(s);
+    const now = after.postProcess.catalogue;
+    assert.strictEqual(now.command, 'catalogue', 'which command produced this result');
+    const started = Date.parse(now.startedUtc);
+    const completed = Date.parse(now.completedUtc);
+    assert.ok(started >= from - 1000 && completed >= started && completed <= Date.now(),
+        `when: ${now.startedUtc} .. ${now.completedUtc}`);
+    assert.deepStrictEqual(after.postProcess.recordingCatalogue, before.postProcess.catalogue,
+        'the recording\'s own result must be kept, unchanged, under its own name');
+    // Everything else is the recording's, field for field -- its scrub verdict,
+    // its errors and warnings, its times, and every field outside postProcess.
+    const rest = (r) => {
+        const c = JSON.parse(JSON.stringify(r));
+        delete c.postProcess.catalogue;
+        delete c.postProcess.recordingCatalogue;
+        return c;
+    };
+    assert.deepStrictEqual(rest(after), rest(before));
+
+    // A second run replaces the latest result -- never the recording's.
+    fs.renameSync(path.join(s.sessionDir, CATALOGUE_FILE), path.join(s.sessionDir, 'catalogue.reviewed.json'));
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-listed', 'a/thing-listed.har') });
+    const third = readRecord(s);
+    assert.deepStrictEqual(third.postProcess.catalogue.actions, ['thing-listed']);
+    assert.deepStrictEqual(third.postProcess.recordingCatalogue, before.postProcess.catalogue,
+        'still the recording\'s result, not the first re-run\'s');
+});
+
+test('an AI pass that leaves the scaffold untouched records pending and an error (#149, #167)', () => {
+    const dir = repo('record-noop');
+    const s = recorded(dir);
+
+    const { code, said } = recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 0 }) });
+    assert.strictEqual(code, 6, said);
+
+    const now = readRecord(s).postProcess.catalogue;
+    assert.strictEqual(now.delegatedTo, 'claude-cli');
+    assert.ok((now.errors || []).some((e) => /^catalogue: .*AI pass.*no row/i.test(e)),
+        `exit 0 is not a catalogue -- the record must say so; errors were ${JSON.stringify(now.errors)}`);
+    assert.strictEqual(now.pending, true, 'and the phase is still outstanding');
+    assert.deepStrictEqual(now.actions, []);
+});
+
+test('a failing AI pass records its error (#167)', () => {
+    const dir = repo('record-failed');
+    const s = recorded(dir);
+
+    const { code, said } = recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 3 }) });
+    assert.strictEqual(code, 6, said);
+
+    const now = readRecord(s).postProcess.catalogue;
+    assert.deepStrictEqual(now.errors, ['catalogue: claude exited 3']);
+    assert.strictEqual(now.pending, true);
+});
+
+test('the gate\'s warnings for this run are recorded with it (#167)', () => {
+    const dir = repo('record-advisory');
+    const s = recorded(dir);
+    // As in the advisory case above: the CATALOGUE stage asks the real gate, so
+    // the artifact must genuinely provoke exit 4.
+    fs.writeFileSync(path.join(s.sessionDir, SCRUBBED_HAR), JSON.stringify(har([advisoryEntry])), 'utf8');
+
+    const { code, said } = recatalogue(dir, s, { runnerContext: NO_RUNNER });
+    assert.strictEqual(code, 7, said);
+
+    const now = readRecord(s).postProcess.catalogue;
+    assert.ok((now.warnings || []).some((w) => /^verify-scrub/.test(w)),
+        `the advisory verdict belongs to this run; warnings were ${JSON.stringify(now.warnings)}`);
+    assert.deepStrictEqual(readRecord(s).postProcess.warnings, [],
+        'and the recording\'s own warnings are left as the recording reported them');
+});
+
+test('`status` reports the catalogue as it was last run (#167)', () => {
+    const dir = repo('record-status');
+    const s = recorded(dir);
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+
+    const run = spawnSync(process.execPath, [captureJs, 'status', '--session', s.sessionDir], {
+        cwd: dir, encoding: 'utf8', windowsHide: true
+    });
+    assert.strictEqual(run.status, 0, run.stderr);
+    const reported = JSON.parse(run.stdout).postProcess;
+    assert.deepStrictEqual(reported.catalogue.actions, ['thing-read']);
+    assert.strictEqual(reported.catalogue.pending, false);
+    assert.strictEqual(reported.catalogue.command, 'catalogue');
+    assert.strictEqual(reported.recordingCatalogue.pending, true,
+        'and what the recording reported is still there to see');
+});
+
+test('session.json is re-read when the run ends, not overwritten with a copy from its start (#167)', () => {
+    const dir = repo('record-reread');
+    const s = recorded(dir);
+    // Another writer adds a field WHILE the AI pass runs. The record written
+    // back must be the one on disk then, with only the catalogue changed.
+    const pass = promotes('thing-read', 'a/thing-read.har');
+    const spawn = (command, args, options) => {
+        const r = readRecord(s);
+        r.addedDuringThePass = { by: 'another writer' };
+        fs.writeFileSync(sessionFile(s), JSON.stringify(r, null, 2), 'utf8');
+        return pass(command, args, options);
+    };
+
+    recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn });
+    const after = readRecord(s);
+    assert.deepStrictEqual(after.postProcess.catalogue.actions, ['thing-read']);
+    assert.deepStrictEqual(after.addedDuringThePass, { by: 'another writer' },
+        'a field written while the pass ran must survive the write-back');
+});
+
+test('session.json is never seen half-written by a reader (#167)', () => {
+    // `status` may read it from another process at any instant. This stops
+    // halfway through every write the run makes, and looks.
+    const dir = repo('record-atomic');
+    const s = recorded(dir);
+    const realWrite = fs.writeFileSync;
+    const realRename = fs.renameSync;
+    const seen = [];
+    const look = (when) => {
+        let text;
+        try { text = fs.readFileSync(sessionFile(s), 'utf8'); } catch (e) { seen.push(`${when}: unreadable (${e.code})`); return; }
+        try { JSON.parse(text); } catch (e) { seen.push(`${when}: ${text.length} bytes, not whole`); }
+    };
+    fs.writeFileSync = function (file, data, ...rest) {
+        if (typeof file === 'string' && typeof data === 'string' && data.length > 1) {
+            realWrite.call(fs, file, data.slice(0, Math.floor(data.length / 2)), ...rest);
+            look(`halfway through writing ${path.basename(file)}`);
+        }
+        return realWrite.call(fs, file, data, ...rest);
+    };
+    fs.renameSync = function (from, to) {
+        look(`before renaming ${path.basename(from)}`);
+        return realRename.call(fs, from, to);
+    };
+    try {
+        recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har', realWrite) });
+    } finally {
+        fs.writeFileSync = realWrite;
+        fs.renameSync = realRename;
+    }
+    assert.deepStrictEqual(readRecord(s).postProcess.catalogue.actions, ['thing-read'],
+        'the record must have been written at all, or the look below proves nothing');
+    assert.deepStrictEqual(seen, [], 'a reader found session.json half-written');
+    assert.ok(!fs.existsSync(`${sessionFile(s)}.writing`), 'nothing is left staged');
+});
+
+test('a capture whose recording never finished post-processing keeps its record as it is (#167)', () => {
+    // A recorder killed during its AI pass leaves "ended, no postProcess" --
+    // the case -Catalogue exists for. To `stop` and `status` a postProcess
+    // means "post-processing finished", so writing one here would tell `stop`
+    // there is nothing left for it to do. That record is `stop`'s to write.
+    const dir = repo('record-unfinished');
+    const s = recorded(dir);
+    const r = readRecord(s);
+    delete r.postProcess;
+    fs.writeFileSync(sessionFile(s), JSON.stringify(r, null, 2) + '\n', 'utf8');
+    const bytes = fs.readFileSync(sessionFile(s), 'utf8');
+
+    const { code, said } = recatalogue(dir, s,
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+    assert.strictEqual(code, 0, said);
+    assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), bytes,
+        'no postProcess may be invented for a capture whose recording never finished one');
+});
+
+test('a run that catalogued nothing writes nothing into session.json (#167)', () => {
+    // The gate refusing the scrubbed HAR: the command says "Nothing was
+    // written", and the record must agree.
+    const dir = repo('record-refused');
+    const s = recorded(dir);
+    fs.writeFileSync(path.join(s.sessionDir, SCRUBBED_HAR), JSON.stringify(har([rawEntry])), 'utf8');
+    const bytes = fs.readFileSync(sessionFile(s), 'utf8');
+
+    const { code, said } = recatalogue(dir, s, { runnerContext: AT_A_TERMINAL, spawn: promotes('x', 'a/x.har') });
+    assert.strictEqual(code, 6, said);
+    assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), bytes);
+});
+
+// ---------------------------------------------------------------------------
 // 3 -- invariant 4 survives the new door
 // ---------------------------------------------------------------------------
 

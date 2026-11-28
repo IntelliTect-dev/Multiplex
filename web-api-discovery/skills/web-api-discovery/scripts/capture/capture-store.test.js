@@ -478,6 +478,51 @@ section('a malformed or older session.json does not crash the walk', () => {
     assert.strictEqual(entry.summaryParseError, null);
 });
 
+// What the catalogue phase LAST did is carried too (#167): a later `catalogue`
+// run writes its result over the recording's in session.json, and the listing
+// read nothing of either.
+section('the catalogue as it was last run is carried into the inventory', () => {
+    const dir = path.join(hostB, '2026-08-30-000001');
+    fs.mkdirSync(dir, { recursive: true });
+    writeHar(path.join(dir, 'raw.har'));
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
+        sessionDir: dir,
+        endedUtc: '2026-08-30T00:05:00.000Z',
+        postProcess: {
+            errors: ['catalogue: claude exited 1'],
+            catalogue: { delegatedTo: 'claude-cli', pending: true, actions: [], command: 'catalogue',
+                errors: ['catalogue: claude exited 2'] },
+            recordingCatalogue: { delegatedTo: 'claude-cli', pending: true, actions: [] }
+        }
+    }));
+    const failed = store.describeCaptureDir(dir);
+    assert.strictEqual(failed.cataloguePending, true);
+    assert.deepStrictEqual(failed.catalogueErrors, ['catalogue: claude exited 2'], "the later run's own error");
+    assert.deepStrictEqual(failed.postProcessErrors, ['catalogue: claude exited 1'],
+        "and the recording's, still where the recording put it");
+
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
+        sessionDir: dir,
+        postProcess: { catalogue: { delegatedTo: 'claude-cli', pending: false, actions: ['things-list'] } }
+    }));
+    const named = store.describeCaptureDir(dir);
+    assert.strictEqual(named.cataloguePending, false);
+    assert.deepStrictEqual(named.catalogueActions, ['things-list']);
+    assert.deepStrictEqual(named.catalogueErrors, []);
+
+    // Not known is not done: nothing recorded, or a value that is not a
+    // boolean, is null -- never false.
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
+        sessionDir: dir, postProcess: { catalogue: { pending: 'no', actions: 'not an array' } }
+    }));
+    const odd = store.describeCaptureDir(dir);
+    assert.strictEqual(odd.cataloguePending, null);
+    assert.deepStrictEqual(odd.catalogueActions, []);
+    const none = store.describeCaptureDir(mitm);
+    assert.strictEqual(none.cataloguePending, null);
+    assert.deepStrictEqual([none.catalogueActions, none.catalogueErrors], [[], []]);
+});
+
 section('a hand-imported capture is described, not merely unrecognised', () => {
     // THE FINDING (#102). Measured in a consuming repo on 2026-10-14: of 122
     // entries, 6 were `foreign` -- and all 6 were phone-app captures somebody

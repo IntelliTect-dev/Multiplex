@@ -461,3 +461,122 @@ Describe 'HarCapture.Format.ps1xml renders the store entry' {
         $labels | Should -Contain $Needle
     }
 }
+
+Describe 'Get-HarCapture shows the catalogue as it was last run' {
+
+    # Issue #167. `session.json` is what this listing reads, and the recorder's
+    # `catalogue` command -- `Invoke-HarCapture <capture> -Catalogue` -- left it
+    # saying what the RECORDING's post-process said. A capture recorded with no
+    # terminal (no AI runner, so `pending`, no actions) went on reading that way
+    # after a later run's AI pass had named its actions.
+    #
+    # The AI pass is stubbed the way the recorder's own tests stub it -- an
+    # injected spawn -- so no AI CLI is ever run. Every byte is invented.
+
+    BeforeAll {
+        $script:CaptureHarJs = Join-Path $script:ScriptsDir 'capture/capture-har.js'
+
+        # One capture as a recording with no terminal leaves it: scrubbed, and
+        # its catalogue pending because nothing could run the AI pass.
+        function script:New-PendingCapture {
+            param([Parameter(Mandatory)][string]$Name, [string[]]$RecordedErrors = @())
+
+            $base = Join-Path $TestDrive $Name
+            $dir = Join-Path $base '.har-captures/app.example.test/2026-05-01-000001'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $har = @{ log = @{ version = '1.2'; creator = @{ name = 'fixture'; version = '1' }; entries = @(@{
+                            startedDateTime = '2026-05-01T00:00:00.000Z'; time = 1
+                            request         = @{ method = 'GET'; url = 'https://api.example.test/v1/things'
+                                httpVersion = 'HTTP/1.1'; headers = @(); queryString = @(); cookies = @()
+                                headersSize = -1; bodySize = 0 }
+                            response        = @{ status = 200; statusText = 'OK'; httpVersion = 'HTTP/1.1'
+                                headers = @(); cookies = @(); redirectURL = ''; headersSize = -1; bodySize = 11
+                                content = @{ size = 11; mimeType = 'application/json'; text = '{"ok":true}' } }
+                            cache           = @{}; timings = @{ send = 0; wait = 1; receive = 0 } }) } } |
+                ConvertTo-Json -Depth 12
+            Set-Content -LiteralPath (Join-Path $dir 'raw.har') -Encoding utf8 -Value $har
+            Set-Content -LiteralPath (Join-Path $dir 'scrubbed.har') -Encoding utf8 -Value $har
+            $catalogue = Join-Path $dir 'catalogue.json'
+            Set-Content -LiteralPath (Join-Path $dir 'session.json') -Encoding utf8 -Value (
+                [ordered]@{
+                    uri         = 'https://app.example.test/'
+                    describe    = 'list the things'
+                    sessionDir  = $dir
+                    harPath     = (Join-Path $dir 'raw.har')
+                    outputPath  = $dir
+                    startedUtc  = '2026-05-01T00:00:00.000Z'
+                    endedUtc    = '2026-05-01T00:05:00.000Z'
+                    postProcess = [ordered]@{
+                        startedUtc   = '2026-05-01T00:05:01.000Z'
+                        errors       = @($RecordedErrors)
+                        warnings     = @()
+                        scrubbed     = @{ path = (Join-Path $dir 'scrubbed.har'); verified = $true; advisory = $false }
+                        digest       = @{ path = (Join-Path $dir 'digest.json') }
+                        catalogue    = [ordered]@{ path = $catalogue; actions = @(); files = @()
+                            delegatedTo = 'none'; pending = $true; skippedReason = 'no AI runner available' }
+                        completedUtc = '2026-05-01T00:05:09.000Z'
+                    }
+                } | ConvertTo-Json -Depth 8)
+            [pscustomobject]@{ Base = $base; Dir = $dir }
+        }
+
+        # `capture-har.js catalogue <capture> --output-path <capture>`, exactly
+        # as -Catalogue runs it, with a stub where the AI CLI would be: it
+        # either promotes the first row, as a real pass does, or exits non-zero.
+        function script:Invoke-StubbedCatalogue {
+            param([Parameter(Mandatory)][object]$Capture, [ValidateSet('promote', 'fail')][string]$Pass)
+
+            $js = @'
+const fs = require('fs'), path = require('path');
+const [captureJs, dir, pass] = process.argv.slice(1);
+const spawn = (command, args, options) => {
+    if (pass === 'fail') return { status: 2 };
+    const p = path.join(options.cwd, 'catalogue.json');
+    const rows = JSON.parse(fs.readFileSync(p, 'utf8'));
+    Object.assign(rows[0], { Status: 'Exercised', Action: 'things-list', Description: 'Listed the things.' });
+    fs.writeFileSync(p, JSON.stringify(rows, null, 2));
+    return { status: 0 };
+};
+process.exitCode = require(captureJs).catalogueCommand({ _: [dir], 'output-path': dir },
+    { runnerContext: { env: {}, isTty: true, claudeOnPath: true }, spawn });
+'@
+            Push-Location -LiteralPath $Capture.Base
+            try {
+                $out = & node -e $js $script:CaptureHarJs $Capture.Dir $Pass 2>&1
+                [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($out | Out-String) }
+            }
+            finally { Pop-Location }
+        }
+    }
+
+    It 'shows the actions a later catalogue run named, and that nothing is pending' {
+        $capture = script:New-PendingCapture -Name 'promoted'
+        $before = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $before.CataloguePending | Should -BeTrue -Because 'fixture: the recording could not run the AI pass'
+        @($before.CatalogueActions).Count | Should -Be 0
+
+        $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass promote
+        $run.ExitCode | Should -Be 0 -Because $run.Text
+
+        $after = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $after.CataloguePending | Should -BeFalse -Because 'the later run named an action'
+        @($after.CatalogueActions) | Should -Be @('things-list')
+        $after.Errors | Should -BeNullOrEmpty
+        $list = $after | Format-List | Out-String -Width 200
+        $list | Should -Match 'CataloguePending\s+:\s+False'
+        $list | Should -Match 'CatalogueActions\s+:\s+things-list'
+    }
+
+    It 'lists the error of a later run that failed, beside what the recording reported' {
+        $capture = script:New-PendingCapture -Name 'failed' -RecordedErrors @('catalogue: claude exited 1')
+
+        $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass fail
+        $run.ExitCode | Should -Be 6 -Because $run.Text
+
+        $after = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $after.CataloguePending | Should -BeTrue
+        @($after.Errors) | Should -Contain 'catalogue: claude exited 2' -Because 'the later run failed, and says so'
+        @($after.Errors) | Should -Contain 'catalogue: claude exited 1' -Because (
+            'what the recording reported is kept, not erased by a re-run')
+    }
+}
