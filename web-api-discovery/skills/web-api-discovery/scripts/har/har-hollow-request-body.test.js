@@ -975,13 +975,12 @@ const SHAPES = [
     // these in the chain (a field named by the mask, valued `=` or `==`), so
     // they are asserted on the recogniser's own terms, as in 9.
     const { isBase64Body } = require(path.join(__dirname, 'har-body-grammar.js'));
-    if (typeof isBase64Body === 'function') {
-        const forwards = Array.from({ length: 40 }, () =>
-            fill(drawFrom(STD, int(1, 24)), 4 * int(32, 256) - 4) + paddedQuantum());
-        const clearedFwd = forwards.filter((s) => isBase64Body(s));
-        assert.strictEqual(clearedFwd.length, 0,
-            `8.e: isBase64Body cleared ${clearedFwd.length} of ${forwards.length} masks that kept their padding`);
-    }
+    assert.strictEqual(typeof isBase64Body, 'function', '8.e: har-body-grammar.js exports no base64 recogniser');
+    const forwards = Array.from({ length: 40 }, () =>
+        fill(drawFrom(STD, int(1, 24)), 4 * int(32, 256) - 4) + paddedQuantum());
+    const clearedFwd = forwards.filter((s) => isBase64Body(s));
+    assert.strictEqual(clearedFwd.length, 0,
+        `8.e: isBase64Body cleared ${clearedFwd.length} of ${forwards.length} masks that kept their padding`);
 }
 
 // --- 9. The base64 recogniser on its OWN terms (#166). ---
@@ -1035,6 +1034,39 @@ const SHAPES = [
             (b64(syntheticBytes(51, 21)) + b64(syntheticBytes(51, 21))).slice(0, 128), true],
     ]) {
         assert.strictEqual(isBase64Body(text), want, `9: ${label} -- expected ${want}`);
+    }
+
+    // The DECODER the reference gate consumes (#166 review): the same reading
+    // as the recogniser, the decoded text and its direction -- and null for
+    // anything that is not a base64 body, and for a body that encodes binary,
+    // which is opaque to every text gate and must add nothing to the report.
+    assert.strictEqual(typeof grammar.decodeBase64Body, 'function',
+        '9.d0: har-body-grammar.js exports no base64 decoder');
+    const { decodeBase64Body } = grammar;
+    const docText = syntheticDoc(1);
+    assert.deepStrictEqual(decodeBase64Body(b64(docText)), { text: docText, reading: 'forwards' },
+        '9.d1: forwards base64 of a document did not decode to it');
+    assert.deepStrictEqual(decodeBase64Body(reversed(b64(docText))), { text: docText, reading: 'backwards' },
+        '9.d2: backwards base64 of a document did not decode to it, read backwards');
+    // Unpadded, it reads as base64 in BOTH directions; forwards it is binary,
+    // so the decoder must take the other reading before calling it opaque.
+    const unpadded = syntheticDoc(0);
+    assert.deepStrictEqual(decodeBase64Body(reversed(b64(unpadded))), { text: unpadded, reading: 'backwards' },
+        '9.d2b: unpadded backwards base64 of a document was not decoded backwards');
+    assert.strictEqual(decodeBase64Body(b64(syntheticBytes(300, 7))), null,
+        '9.d3: base64 of binary bytes decoded to text a gate would scan');
+    // Invalid UTF-8 with NO control character in it -- lone continuation
+    // bytes -- is binary too. Without a strict decoder it becomes a string of
+    // replacement characters that every text gate would then scan.
+    let s = 31;
+    const continuation = Buffer.from(Array.from({ length: 300 },
+        () => 0x80 | (((s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) >>> 16) & 0x3f)));
+    assert.strictEqual(decodeBase64Body(b64(continuation)), null,
+        '9.d3b: base64 of invalid UTF-8 decoded as text');
+    assert.strictEqual(decodeBase64Body(b64(`${docText}\u0001${docText}`)), null,
+        '9.d4: base64 of text carrying a control character decoded as text');
+    for (const notBody of ['REDACTED', 'X'.repeat(256), docText, nonCanonical(b64(docText))]) {
+        assert.strictEqual(decodeBase64Body(notBody), null, '9.d5: decoded something that is not a base64 body');
     }
 }
 

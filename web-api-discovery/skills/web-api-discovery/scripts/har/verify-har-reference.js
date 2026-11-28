@@ -28,6 +28,11 @@
  *      per-session token belongs to neither set, and the reference is the
  *      file that actually ships. Same list verify-scrub.js uses, so the
  *      committed artifact is gated at least as hard as the intermediate.
+ *
+ *      Gates 2, 4 and 5 (and 3, which is part of 2's walk) also run over the
+ *      DECODED text of every request body the shared grammar reads as base64
+ *      (#166). The scrub does not decode base64 request bodies, so a secret
+ *      inside one survives it; this is where it is caught.
  *   6. A substitution table anywhere in the directory. Both tables are keyed
  *      by the plaintext values the scrub replaced, so either one here is a
  *      reverse lookup of live credentials one `git add -A` away from a
@@ -356,6 +361,62 @@ function checkHollowRequestBody(entries, report) {
     }
 }
 
+// Gates 2-5 over the DECODED text of a base64 request body (#166 review).
+//
+// WIDEN AFTER YOU NARROW. Gate 7 recognising base64 text as a body made this
+// gate see more, and nothing limited what it did with what it saw: neither
+// the scrub nor gates 2-5 decode base64, so before #166 the gate-7 failure was
+// the only thing keeping such a body out of a committed reference, and after
+// it a password, a bearer token or an email inside one was reported clean.
+//
+// So every request body the shared grammar reads as base64 is decoded -- by
+// `decodeBase64Body`, consumed whole from the engine that owns the reading,
+// never re-derived here -- and the SAME three engines run over the decoded
+// text: the credential-name walk (including nested JSON), the shape
+// detectors, and the forbidden literals. Each finding names the entry, says
+// it sits inside a base64 request body and which way it was read, and quotes
+// nothing. A body that decodes to binary is opaque to all of them, so it adds
+// nothing here and keeps exactly its earlier treatment.
+function checkBase64RequestBodies(entries, { policy, literals }, report, advise) {
+    const decoded = [];
+    for (const [index, entry] of entries.entries()) {
+        const postData = entry && entry.request && entry.request.postData;
+        if (!postData || typeof postData.text !== 'string') continue;
+        const body = bodyGrammar.decodeBase64Body(postData.text.trim());
+        if (body) decoded.push({ index, reading: body.reading, mimeType: postData.mimeType, text: body.text });
+    }
+    if (decoded.length === 0) return;
+
+    const inside = (d) => `inside a base64 request body, decoded ${d.reading}`;
+    // An entry-shaped view of each decoded body, so the engines walk it exactly
+    // as they walk a plain one; their entry index is the position in this view.
+    const view = { log: { entries: decoded.map((d) => ({
+        request: { postData: { mimeType: d.mimeType, text: d.text } },
+    })) } };
+
+    // The walk's own location text, re-pointed from the view's entry index to
+    // the reference's, so a finding here reads exactly like one on a plain body.
+    harSecrets.walkForUnredactedSecrets(view, (name, where, at) => {
+        const d = decoded[at.entryIndex];
+        report(`${where.replace(/^entry \d+/, `entry ${d.index}`)} (${inside(d)}): ` +
+            `credential '${name}' is readable in the clear`);
+    }, { policy });
+
+    for (const leak of harShapes.findLeaksInHar(view, policy)) {
+        const d = decoded[leak.entryIndex];
+        const message = `${harShapes.describeLeak(Object.assign({}, leak, { entryIndex: d.index }))} (${inside(d)})`;
+        if (blocks(leak)) report(message);
+        else advise(`not blocking ${message}`);
+    }
+
+    for (const d of decoded) {
+        for (const hit of harLiterals.findLiteralHits(d.text, literals)) {
+            report(`entry ${d.index} (${inside(d)}): forbidden literal ${hit.sentinel} ` +
+                `appears ${hit.count} time(s) unscrubbed`);
+        }
+    }
+}
+
 // Does a finding fail the run? One definition, in har-shapes.js, so the gate
 // on the committed reference cannot drift away from the gate on the
 // intermediate it came from. See `blocksLeak` there for what each setting
@@ -490,6 +551,9 @@ function main() {
         for (const hit of harLiterals.findLiteralHits(raw, literals)) {
             report(`forbidden literal ${hit.sentinel} appears ${hit.count} time(s) unscrubbed`);
         }
+
+        checkBase64RequestBodies(entries, { policy, literals }, report,
+            (message) => advisories.push(`${rel}: ${message}`));
     }
 
     // Printed whether or not the run passes: a loosening the project chose
@@ -530,4 +594,4 @@ function main() {
 // the requiring script's own directory and exit the process.
 if (require.main === module) main();
 
-module.exports = { bodyCarriesPayloadStructure };
+module.exports = { bodyCarriesPayloadStructure, checkBase64RequestBodies };

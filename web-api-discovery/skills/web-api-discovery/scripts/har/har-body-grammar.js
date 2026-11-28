@@ -302,17 +302,33 @@ function isXmlBody(text) {
 // threshold sits where it does for two reasons. At the 128-character floor,
 // 90% leaves 12 characters outside the unit -- room for a kept last quantum
 // plus padding, or a label as long as `REDACTEDBODY` -- and the allowance
-// grows with the length. And real data does not come close: over the 16 raw
-// and 12 scrubbed base64 bodies measured, the longest such run from either
+// grows with the length. And real traffic does not come close: over the 16
+// raw and 12 scrubbed base64 bodies measured, the longest such run from either
 // end is 0 characters (neither the first two nor the last two characters are
-// alike), so the margin is the whole range. A real payload whose first or last 90% is one
-// repeated value with a short exception would be a fill by any reading.
+// alike), so the margin is the whole range.
 //
-// KNOWN LIMIT: a mask with a differing head AND a differing tail
-// (`REDACTED` + `XXXX...` + `BODY`) leaves no long run at either end and is
-// cleared. Finding the longest run anywhere is a harder problem than a linear
-// gate should carry, and that shape is a deliberate construction rather than
-// what a fill tool writes.
+// KNOWN FALSE POSITIVE: the base64 of a LOW-ENTROPY payload is reported as a
+// mask, because it is one -- textually. 300 zero bytes encode to `AAAA...`,
+// and 20 random bytes followed by 400 zero bytes end in a run of `A` that
+// covers over 90% of the text. Neither occurred in the measured traffic, and
+// on a report path the cost is one look at the file.
+//
+// KNOWN LIMIT, and it is wider than one shape: ANY fill whose single-unit run
+// from either end stays under 90% is cleared. That takes in multi-unit fills
+// (`X` x64 + `Y` x64, `REDACTED` x8 + `SCRUBBED` x8), a label longer than a
+// tenth of the text, a mask differing at both ends (`REDACTED` + `XXXX...` +
+// `BODY`), and long alphanumeric prose whose length is a multiple of four.
+// Finding the longest run anywhere, or recognising prose, is a harder problem
+// than a linear gate should carry; this is a report path, and the shapes left
+// are deliberate constructions rather than what a fill tool writes.
+//
+// DECODED FOR THE SECRET GATES (#166 review). Recognising base64 widened gate
+// 7: before, such a body failed it, and that failure was the only thing
+// keeping a base64 body out of a committed reference -- the SCRUB DOES NOT
+// DECODE BASE64 REQUEST BODIES, so a password or token inside one survives
+// scrubbing untouched. `decodeBase64Body` hands verify-har-reference.js the
+// decoded text and the reading it took, and gates 2-5 run over it too. A body
+// that decodes to binary returns null: it is opaque either way.
 //
 // NEVER GATED ON THE MIMETYPE: the measured bodies declared `text/plain` and
 // `application/octet-stream`, and a hand-edited reference may declare nothing.
@@ -349,17 +365,21 @@ function isEncoderOutput(text) {
 
 const reverse = (text) => text.split('').reverse().join('');
 
-// The longest prefix that is one unit repeated at least twice, the last copy
-// perhaps cut short: the largest L whose smallest period -- L minus its
-// longest border, from the prefix function -- is at most L / 2. One linear
-// pass, so a several-hundred-KB body costs one scan per direction.
-function longestRepeatedPrefix(text) {
+// The longest run from one END of the text that is one unit repeated at least
+// twice, the last copy perhaps cut short: the largest L whose smallest period
+// -- L minus its longest border, from the prefix function -- is at most L / 2.
+// `fromEnd` reads the text right to left by index rather than reversing a
+// copy, and the caller lends the border buffer, so both directions cost one
+// linear pass over one shared array.
+function longestRun(text, fromEnd, border) {
     const n = text.length;
-    const border = new Int32Array(n);
+    const at = fromEnd ? (i) => text.charCodeAt(n - 1 - i) : (i) => text.charCodeAt(i);
     let longest = 0;
+    border[0] = 0;
     for (let i = 1, k = 0; i < n; i++) {
-        while (k > 0 && text[i] !== text[k]) k = border[k - 1];
-        if (text[i] === text[k]) k++;
+        const c = at(i);
+        while (k > 0 && c !== at(k)) k = border[k - 1];
+        if (c === at(k)) k++;
         border[i] = k;
         if (2 * (i + 1 - k) <= i + 1) longest = i + 1;
     }
@@ -368,17 +388,64 @@ function longestRepeatedPrefix(text) {
 
 // A mask: one repeated unit reaches MASK_REACH of the text from either end.
 function isMask(text) {
-    const reach = Math.max(longestRepeatedPrefix(text), longestRepeatedPrefix(reverse(text)));
+    const border = new Int32Array(text.length);
+    const reach = Math.max(longestRun(text, false, border), longestRun(text, true, border));
     return reach >= MASK_REACH * text.length;
 }
 
-// Text that OPENS with `=` is read backwards; anything else, forwards. A
-// non-ASCII character mangled by the reversal only makes a text that was
-// never base64 fail the round trip anyway.
+// The one reading of a body as base64 text, shared by the recogniser and the
+// decoder so the two cannot disagree: the encoder's output and which way it
+// was read, or null. Text that OPENS with `=` is read backwards; anything
+// else, forwards. A non-ASCII character mangled by the reversal only makes a
+// text that was never base64 fail the round trip anyway.
+function readBase64Body(text) {
+    if (text.length < BASE64_MIN_LENGTH) return null;
+    const backwards = text.startsWith('=');
+    const encoded = backwards ? reverse(text) : text;
+    if (!isEncoderOutput(encoded) || isMask(encoded)) return null;
+    return { encoded, reading: backwards ? 'backwards' : 'forwards' };
+}
+
 function isBase64Body(text) {
-    if (text.length < BASE64_MIN_LENGTH) return false;
-    const encoded = text.startsWith('=') ? reverse(text) : text;
-    return isEncoderOutput(encoded) && !isMask(encoded);
+    return readBase64Body(text) !== null;
+}
+
+// The decoded TEXT of a base64 body and the reading it took, or null: null
+// when the text is not a base64 body, and null when what it encodes is not
+// text -- invalid UTF-8, or C0 control characters other than tab and line
+// breaks. Binary is opaque to every text gate, so there is nothing to hand on.
+const BINARY_CONTROL = /[\u0000-\u0008\u000e-\u001f\u007f]/;
+
+function decodeAsText(encoded) {
+    let decoded;
+    try {
+        decoded = new TextDecoder('utf-8', { fatal: true })
+            .decode(Buffer.from(encoded, 'base64'));
+    } catch {
+        return null;
+    }
+    return BINARY_CONTROL.test(decoded) ? null : decoded;
+}
+
+// BOTH READINGS, when both exist. Padding fixes the direction, but UNPADDED
+// base64 is encoder output read either way -- reversing it moves no `=` -- so
+// the recogniser cannot tell which way it was written and takes it forwards.
+// The SDK that prompted #166 writes it backwards: 10 of its 12 measured bodies
+// are unpadded, decode to binary forwards and to its JSON backwards. Stopping
+// at the first reading would hand the secret gates nothing for exactly the
+// bodies this exists for, so the other reading is tried before a body is
+// called opaque. A padded body has only one reading: its reversal puts the
+// `=` at the front, which is not encoder output.
+function decodeBase64Body(text) {
+    const read = readBase64Body(text);
+    if (!read) return null;
+    const first = decodeAsText(read.encoded);
+    if (first !== null) return { text: first, reading: read.reading };
+    const other = reverse(read.encoded);
+    if (!isEncoderOutput(other)) return null;
+    const second = decodeAsText(other);
+    if (second === null) return null;
+    return { text: second, reading: read.reading === 'forwards' ? 'backwards' : 'forwards' };
 }
 
 function bodyCarriesPayloadStructure(text, mimeType) {
@@ -397,5 +464,6 @@ module.exports = {
     isNdjsonBody,
     isXmlBody,
     isBase64Body,
+    decodeBase64Body,
     bodyCarriesPayloadStructure,
 };
