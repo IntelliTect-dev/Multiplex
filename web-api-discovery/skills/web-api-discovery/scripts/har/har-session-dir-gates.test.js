@@ -66,8 +66,9 @@ function test(name, fn) {
 
 // spawnSync, not execFileSync: both streams are read on success AND failure,
 // because what the gate says it did NOT scan is part of the contract.
-function run(script, dir) {
-    const r = spawnSync(process.execPath, [script, '--dir', dir], { encoding: 'utf8' });
+function run(script, dir, opts = {}) {
+    const r = spawnSync(process.execPath, [script, '--dir', dir],
+        { encoding: 'utf8', cwd: opts.cwd, env: opts.env });
     return { code: r.status, out: `${r.stdout || ''}\n${r.stderr || ''}` };
 }
 
@@ -124,7 +125,10 @@ function initUnprotectedRepo(dir) {
  *
  * `state` knobs:
  *   session      -- write session.json (false: an ordinary directory)
- *   protectedRepo-- the repository ignores `.har-captures/` (false: bare repo)
+ *   manifest     -- session.json's content instead of the recorder's: a string
+ *                   is written as-is, 'directory' makes session.json a directory
+ *   repo         -- 'protected' (ignores `.har-captures/`), 'unprotected' (a
+ *                   bare repository) or 'none' (no repository at all)
  *   files        -- extra files, path relative to the session dir -> content
  *   rows         -- extra catalogue rows
  *   afterWrite   -- hook run once the tree exists, before the README renders
@@ -132,7 +136,8 @@ function initUnprotectedRepo(dir) {
 function makeSession(name, mutate) {
     const state = {
         session: true,
-        protectedRepo: true,
+        manifest: null,
+        repo: 'protected',
         reference: CLEAN_HAR,
         files: {},
         rows: [],
@@ -141,7 +146,9 @@ function makeSession(name, mutate) {
     if (mutate) mutate(state);
 
     const repo = path.join(tmp, name);
-    if (state.protectedRepo) initProtectedRepo(repo); else initUnprotectedRepo(repo);
+    if (state.repo === 'protected') initProtectedRepo(repo);
+    else if (state.repo === 'unprotected') initUnprotectedRepo(repo);
+    else fs.mkdirSync(repo, { recursive: true });
     const dir = path.join(repo, '.har-captures', 'app.example.invalid', '2026-11-28-120000');
     fs.mkdirSync(path.join(dir, PROVIDER), { recursive: true });
 
@@ -150,7 +157,11 @@ function makeSession(name, mutate) {
         fs.writeFileSync(path.join(dir, rel), content);
     };
 
-    if (state.session) {
+    if (state.session && state.manifest === 'directory') {
+        fs.mkdirSync(path.join(dir, 'session.json'));
+    } else if (state.session && typeof state.manifest === 'string') {
+        write('session.json', state.manifest);
+    } else if (state.session) {
         write('session.json', JSON.stringify({
             uri: 'https://app.example.invalid/',
             describe: 'create a post',
@@ -342,7 +353,7 @@ test('a tracked raw.har in a session directory still fails the safety gate, and 
 });
 
 test('a session directory no ignore rule covers is gated in full', () => {
-    const { dir } = makeSession('unprotected', (s) => { s.protectedRepo = false; });
+    const { dir } = makeSession('unprotected', (s) => { s.repo = 'unprotected'; });
     const r = run(verifyReference, dir);
     assert.strictEqual(r.code, 3, `an unprotected session directory passed:\n${r.out}`);
     assert.match(r.out, /- raw\.har: /);
@@ -351,6 +362,133 @@ test('a session directory no ignore rule covers is gated in full', () => {
     const c = run(verifyCatalogue, dir);
     assert.notStrictEqual(c.code, 0);
     assert.match(c.out, /scrubbed\.har: is committed but no catalogue entry names it/);
+});
+
+// ---------------------------------------------------------------------------
+// FAIL CLOSED. Every case the skip cannot vouch for is gated, and the NOTE says
+// why -- a gate that quietly scanned more would be safe and unexplained, and
+// one that quietly scanned less would be the defect.
+// ---------------------------------------------------------------------------
+
+/** A directory holding no git, so `git` is not on PATH for a child given it. */
+const NO_GIT_PATH = fs.mkdtempSync(path.join(tmp, 'no-git-on-path-'));
+
+/** Is `dir` outside every git work tree? Asked as the probe asks it. */
+function outsideAnyWorkTree(dir) {
+    const r = spawnSync('git', ['rev-parse', '--is-inside-work-tree'],
+        { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return r.status !== 0 || (r.stdout || '').trim() !== 'true';
+}
+
+/** Make a symlink, or say why this platform cannot and skip the test. */
+function trySymlink(target, link, type) {
+    try {
+        fs.symlinkSync(target, link, type);
+        return true;
+    } catch (e) {
+        console.log(`  (skipped: cannot create a symlink here -- ${e.code})`);
+        return false;
+    }
+}
+
+test('when git cannot be run, the working files are gated and the NOTE says git did not answer', () => {
+    const { dir } = makeSession('git-missing');
+    const env = Object.assign({}, process.env, { PATH: NO_GIT_PATH, Path: NO_GIT_PATH });
+    const r = run(verifyReference, dir, { env });
+    assert.strictEqual(r.code, 3, `working files passed with no git to vouch for them:\n${r.out}`);
+    assert.match(r.out, /- raw\.har: /);
+    assert.match(r.out, /- \.substitutions\.json: substitution table/);
+    assert.match(r.out, /raw\.har[^\n]*git did not answer whether it is ignored/,
+        `the NOTE must say why raw.har was gated:\n${r.out}`);
+
+    const c = run(verifyCatalogue, dir, { env });
+    assert.notStrictEqual(c.code, 0);
+    assert.match(c.out, /- scrubbed\.har: is committed but no catalogue entry names it/);
+    assert.match(c.out, /scrubbed\.har[^\n]*git did not answer whether it is ignored/);
+});
+
+test('a session directory reached through a symlink is gated: git will not answer beyond one', () => {
+    const { repo, dir } = makeSession('dir-through-symlink');
+    const link = path.join(repo, 'linked-session');
+    if (!trySymlink(dir, link, 'dir')) return;
+    const r = run(verifyReference, link);
+    assert.strictEqual(r.code, 3, `working files passed when reached through a symlink:\n${r.out}`);
+    assert.match(r.out, /- raw\.har: /);
+    assert.match(r.out, /raw\.har[^\n]*git did not answer whether it is ignored/,
+        `the NOTE must say why raw.har was gated:\n${r.out}`);
+});
+
+test('a session directory outside any git work tree is gated, and the NOTE says so', () => {
+    if (!outsideAnyWorkTree(tmp)) {
+        console.log(`  (skipped: ${tmp} is inside a git work tree, so there is no outside to test)`);
+        return;
+    }
+    const { dir } = makeSession('no-repo', (s) => { s.repo = 'none'; });
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 3, `working files passed outside any repository:\n${r.out}`);
+    assert.match(r.out, /- raw\.har: /);
+    assert.match(r.out, /- \.har-substitutions\.json: substitution table/);
+    assert.match(r.out, /raw\.har[^\n]*not inside a work tree/,
+        `the NOTE must say why raw.har was gated:\n${r.out}`);
+
+    const c = run(verifyCatalogue, dir);
+    assert.notStrictEqual(c.code, 0);
+    assert.match(c.out, /- raw\.har: is committed but no catalogue entry names it/);
+});
+
+test('a working-file name that is a symlink is gated: it is not the recorder\'s file', () => {
+    // The ignore rule matches the LINK; the bytes it serves live wherever it
+    // points, and nothing here has looked there.
+    const { dir } = makeSession('raw-symlink', (s) => {
+        s.afterWrite = ({ repo, dir: sessionDir }) => {
+            const target = path.join(repo, 'elsewhere', 'capture-copy.json');
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, LEAKY_HAR);
+            fs.unlinkSync(path.join(sessionDir, 'raw.har'));
+            s.linked = trySymlink(target, path.join(sessionDir, 'raw.har'), 'file');
+        };
+    });
+    if (!fs.existsSync(path.join(dir, 'raw.har'))) return;   // symlinks unavailable: skipped above
+    const r = run(verifyReference, dir);
+    assert.strictEqual(r.code, 3, `a symlinked raw.har passed as a working file:\n${r.out}`);
+    assert.match(r.out, /- raw\.har: [^\n]*sessionid/);
+    assert.match(r.out, /raw\.har[^\n]*not a regular file/,
+        `the NOTE must say why raw.har was gated:\n${r.out}`);
+});
+
+for (const [label, manifest, why] of [
+    ['malformed', '{ "uri": "https://app.example.invalid/", ', /not valid JSON/],
+    ['an array', '[]', /not a JSON object/],
+    ['a directory', 'directory', /not a regular file/],
+]) {
+    test(`a session.json that is ${label} recognises nothing, and the NOTE says why`, () => {
+        const { dir } = makeSession(`manifest-${label.replace(/\W+/g, '-')}`, (s) => { s.manifest = manifest; });
+        const r = run(verifyReference, dir);
+        assert.strictEqual(r.code, 3, `a directory with an unreadable manifest skipped files:\n${r.out}`);
+        assert.match(r.out, /- raw\.har: /);
+        assert.match(r.out, /- \.substitutions\.json: substitution table/);
+        assert.match(r.out, /session\.json[^\n]*not treated as a capture session directory/,
+            `the NOTE must say the manifest was not accepted:\n${r.out}`);
+        assert.match(r.out, why, `the NOTE must say what is wrong with the manifest:\n${r.out}`);
+
+        const c = run(verifyCatalogue, dir);
+        assert.notStrictEqual(c.code, 0);
+        assert.match(c.out, /- raw\.har: is committed but no catalogue entry names it/);
+        assert.match(c.out, /not treated as a capture session directory/);
+    });
+}
+
+test('a relative --dir with a trailing separator is the same session directory', () => {
+    const { repo } = makeSession('relative-dir');
+    const rel = ['.har-captures', 'app.example.invalid', '2026-11-28-120000'].join(path.sep) + path.sep;
+    const r = run(verifyReference, rel, { cwd: repo });
+    assert.strictEqual(r.code, 0, `the relative spelling of a session directory failed:\n${r.out}`);
+    assert.match(r.out, /Not scanned, at its top level only: [^\n]*raw\.har/);
+    assert.match(r.out, /1 reference\(s\)/);
+
+    const c = run(verifyCatalogue, rel, { cwd: repo });
+    assert.strictEqual(c.code, 0, `the relative spelling of a session directory failed:\n${c.out}`);
+    assert.match(c.out, /Not scanned, at its top level only: [^\n]*raw\.har/);
 });
 
 // ---------------------------------------------------------------------------
