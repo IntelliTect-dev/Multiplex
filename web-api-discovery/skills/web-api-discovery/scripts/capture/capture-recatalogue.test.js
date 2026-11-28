@@ -610,6 +610,37 @@ test('a capture whose recording never finished post-processing keeps its record 
     assert.strictEqual(code, 0, said);
     assert.strictEqual(fs.readFileSync(sessionFile(s), 'utf8'), bytes,
         'no postProcess may be invented for a capture whose recording never finished one');
+    // Said at the DEFAULT level: a multi-minute AI pass that leaves no trace
+    // in the record must not do so silently.
+    assert.match(said, /session\.json records no finished post-processing, so this catalogue run is not recorded there/,
+        `the operator must be told the run was not recorded:\n${said}`);
+});
+
+test("a later run's result supersedes the recording's catalogue error in the listing, not in the record (#167)", () => {
+    // The recording's own AI pass failed -- the real error text, from the real
+    // runCatalogue -- and a later run then succeeded. The record keeps what the
+    // recording reported; the store listing stops presenting a failure that is
+    // no longer true of the capture.
+    const dir = repo('record-superseded');
+    const s = session(dir, '2026-01-01-120000');
+    s.outputPath = s.sessionDir;
+    s.postProcess = quietly(() => inDir(dir, () => capture.postProcess(s,
+        { runnerContext: AT_A_TERMINAL, spawn: () => ({ status: 1 }) }))).result;
+    capture.writeSessionWhole(s);
+    const store = require(path.join(__dirname, 'capture-store.js'));
+    assert.deepStrictEqual(store.describeCaptureDir(s.sessionDir).postProcessErrors,
+        ['catalogue: claude exited 1'], 'fixture: the recording reports its failed pass');
+
+    const { code, said } = recatalogue(dir, s,
+        { runnerContext: AT_A_TERMINAL, spawn: promotes('thing-read', 'a/thing-read.har') });
+    assert.strictEqual(code, 0, said);
+
+    assert.deepStrictEqual(readRecord(s).postProcess.errors, ['catalogue: claude exited 1'],
+        'session.json keeps what the recording reported');
+    const listed = store.describeCaptureDir(s.sessionDir);
+    assert.deepStrictEqual(listed.postProcessErrors, [],
+        'a catalogue failure a later run has since replaced is not a failure of this capture any more');
+    assert.deepStrictEqual([listed.cataloguePending, listed.catalogueActions], [false, ['thing-read']]);
 });
 
 test('a run that catalogued nothing writes nothing into session.json (#167)', () => {

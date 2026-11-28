@@ -476,6 +476,10 @@ function recordedIdentity(session) {
     };
 }
 
+// The prefixes catalogueScrubbed's two stages, in capture-har.js, give their
+// errors -- see recordedErrors.
+const SUPERSEDED_BY_A_CATALOGUE_RUN = /^(digest|catalogue): /;
+
 /**
  * The post-processing errors `session.json` recorded, as strings.
  *
@@ -483,11 +487,22 @@ function recordedIdentity(session) {
  * been written by an older recorder, hand-edited, or truncated. A session whose
  * `postProcess` is missing is not a session that succeeded -- but it is also not
  * one this walk can claim failed, so it reports nothing rather than guessing.
+ *
+ * LESS WHAT A LATER `catalogue` RUN REPLACED (#167). That run re-ran the
+ * recording's digest and catalogue stages -- catalogueScrubbed in capture-har.js,
+ * whose errors read `digest: ...` and `catalogue: ...` -- and its result, with
+ * its own errors, is now postProcess.catalogue, marked by `command`. The
+ * recording's errors from those two stages describe a result the capture no
+ * longer has, so they are left out here. session.json itself keeps them: they
+ * are what the recording reported. Every other stage's error still stands.
  */
 function recordedErrors(session) {
-    const errors = session && session.postProcess && session.postProcess.errors;
+    const pp = session && session.postProcess;
+    const errors = pp && pp.errors;
     if (!Array.isArray(errors)) return [];
-    return errors.map((e) => `${e}`).filter((e) => e.length > 0);
+    const replaced = !!(pp.catalogue && typeof pp.catalogue === 'object' && pp.catalogue.command);
+    return errors.map((e) => `${e}`).filter((e) => e.length > 0)
+        .filter((e) => !(replaced && SUPERSEDED_BY_A_CATALOGUE_RUN.test(e)));
 }
 
 /**

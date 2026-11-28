@@ -7134,7 +7134,10 @@ function recordCatalogueRun(recordDir, state) {
     }
     const pp = record.postProcess;
     if (!pp || typeof pp !== 'object' || Array.isArray(pp)) {
-        log.verbose(`capture-har: ${file} records no finished post-processing; left as it is.`);
+        // At the default level: the AI pass may have run for minutes, and an
+        // operator who later reads `status` must not be surprised by its absence.
+        log.info(`capture-har: ${SESSION_FILE} records no finished post-processing, so this ` +
+            `catalogue run is not recorded there (${file}).`);
         return;
     }
     if (!Object.prototype.hasOwnProperty.call(pp, 'recordingCatalogue')) {

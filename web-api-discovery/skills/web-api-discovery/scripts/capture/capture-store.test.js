@@ -489,7 +489,7 @@ section('the catalogue as it was last run is carried into the inventory', () => 
         sessionDir: dir,
         endedUtc: '2026-08-30T00:05:00.000Z',
         postProcess: {
-            errors: ['catalogue: claude exited 1'],
+            errors: ['sanitize-har: exit 1', 'digest: boom', 'catalogue: claude exited 1'],
             catalogue: { delegatedTo: 'claude-cli', pending: true, actions: [], command: 'catalogue',
                 errors: ['catalogue: claude exited 2'] },
             recordingCatalogue: { delegatedTo: 'claude-cli', pending: true, actions: [] }
@@ -498,8 +498,22 @@ section('the catalogue as it was last run is carried into the inventory', () => 
     const failed = store.describeCaptureDir(dir);
     assert.strictEqual(failed.cataloguePending, true);
     assert.deepStrictEqual(failed.catalogueErrors, ['catalogue: claude exited 2'], "the later run's own error");
-    assert.deepStrictEqual(failed.postProcessErrors, ['catalogue: claude exited 1'],
-        "and the recording's, still where the recording put it");
+    // The later run re-ran the digest and the catalogue, so the recording's
+    // errors from those two are superseded. Every other stage's still stands.
+    assert.deepStrictEqual(failed.postProcessErrors, ['sanitize-har: exit 1'],
+        "the recording's errors, less the ones a later catalogue run replaced");
+
+    // Without a later run nothing is superseded: the recording's catalogue
+    // error is the latest word on the catalogue.
+    fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
+        sessionDir: dir,
+        postProcess: {
+            errors: ['digest: boom', 'catalogue: claude exited 1'],
+            catalogue: { delegatedTo: 'claude-cli', pending: true, actions: [] }
+        }
+    }));
+    assert.deepStrictEqual(store.describeCaptureDir(dir).postProcessErrors,
+        ['digest: boom', 'catalogue: claude exited 1']);
 
     fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
         sessionDir: dir,

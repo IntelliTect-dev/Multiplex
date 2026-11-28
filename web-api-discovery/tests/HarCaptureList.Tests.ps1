@@ -567,7 +567,27 @@ process.exitCode = require(captureJs).catalogueCommand({ _: [dir], 'output-path'
         $list | Should -Match 'CatalogueActions\s+:\s+things-list'
     }
 
-    It 'lists the error of a later run that failed, beside what the recording reported' {
+    It 'stops listing the recording''s catalogue failure once a later run succeeds' {
+        # The recording's own AI pass failed; a later run then named an action.
+        # session.json keeps the recording's error -- that is its report -- but
+        # it is no longer true of the capture, so the listing does not show it
+        # beside CataloguePending = False.
+        $capture = script:New-PendingCapture -Name 'recovered' -RecordedErrors @('catalogue: claude exited 1')
+        (@(& $script:ListPs1 -Path $capture.Dir)[0]).Errors | Should -Be @('catalogue: claude exited 1') `
+            -Because 'fixture: before the later run, the recording''s failure is the latest word'
+
+        $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass promote
+        $run.ExitCode | Should -Be 0 -Because $run.Text
+
+        $after = @(& $script:ListPs1 -Path $capture.Dir)[0]
+        $after.CataloguePending | Should -BeFalse
+        $after.Errors | Should -BeNullOrEmpty
+        $record = Get-Content -LiteralPath (Join-Path $capture.Dir 'session.json') -Raw | ConvertFrom-Json
+        @($record.postProcess.errors) | Should -Be @('catalogue: claude exited 1') -Because (
+            'the record is not rewritten: what the recording reported stays in it')
+    }
+
+    It 'lists the error of a later run that failed, in place of the recording''s' {
         $capture = script:New-PendingCapture -Name 'failed' -RecordedErrors @('catalogue: claude exited 1')
 
         $run = script:Invoke-StubbedCatalogue -Capture $capture -Pass fail
@@ -575,8 +595,7 @@ process.exitCode = require(captureJs).catalogueCommand({ _: [dir], 'output-path'
 
         $after = @(& $script:ListPs1 -Path $capture.Dir)[0]
         $after.CataloguePending | Should -BeTrue
-        @($after.Errors) | Should -Contain 'catalogue: claude exited 2' -Because 'the later run failed, and says so'
-        @($after.Errors) | Should -Contain 'catalogue: claude exited 1' -Because (
-            'what the recording reported is kept, not erased by a re-run')
+        @($after.Errors) | Should -Be @('catalogue: claude exited 2') -Because (
+            'the later run failed and says so; the recording''s catalogue failure is superseded by it')
     }
 }

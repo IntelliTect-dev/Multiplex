@@ -407,8 +407,8 @@ Invoke-HarCapture https://example.com -Scrub -Catalogue   # scrub, then catalogu
   at a file or a folder with no `session.json`, or when the capture's
   `session.json` has no `postProcess` at all: its recording never finished
   post-processing, and that record is what tells `stop` whether there is
-  still work to do. `session.json` is read again when the run ends and
-  replaced whole, never left half-written.
+  still work to do (the run then says it was not recorded). `session.json`
+  is read again when the run ends and replaced whole, never half-written.
 * **Both phases work in the capture's own directory** under `.har-captures/`.
   A capture recorded with `-OutputPath` keeps whatever it published there; the
   phases do not republish.
@@ -470,8 +470,10 @@ Get-HarCapture | Where-Object { $_.RunId -and $_.RunId -eq $run } |
   `-Catalogue` run's. `Catalogue` and the `catalogued` stage only say the file
   exists, which an untouched scaffold does too, so
   `Get-HarCapture | Where-Object CataloguePending` lists the captures still
-  waiting for their AI pass. `Errors` lists what the recording reported and,
-  after it, a later catalogue run's own errors.
+  waiting for their AI pass. `Errors` lists what the recording reported, less
+  the digest and catalogue errors a later catalogue run replaced, and then that
+  run's own errors. `session.json` still holds everything the recording
+  reported.
 * **A recording nobody described is flagged**, not left blank: the table prints
   `(no description)`. An empty cell reads as "the column did not render" just
   as readily as "nobody described this", and only one of those is yours to fix.

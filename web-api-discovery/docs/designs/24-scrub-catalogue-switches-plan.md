@@ -400,7 +400,10 @@ would send the operator away from the cause.
   (`Get-HarCaptureStoreRoot` / `Test-HarCaptureStorePath` in
   `HarStoreBatch.psm1`) and the wildcard rule; one resolver for both is
   deferred.
-- `session.json`'s `postProcess` record is not refreshed by either phase, so a
-  failure recorded at capture time is still listed after a successful re-run.
+- `session.json`'s `postProcess` record is not refreshed by `-Scrub`, so a
+  scrub failure recorded at capture time is still listed after a successful
+  re-scrub. (`-Catalogue` records its own run there since #167, and the store
+  listing then leaves out the recording's digest and catalogue errors it
+  replaced.)
 - `-WhatIf` is not offered on `Invoke-HarCapture` (existing guard); #48's
   `-WhatIf` constraint therefore has nothing to apply to yet.
