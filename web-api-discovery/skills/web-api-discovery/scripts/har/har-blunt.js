@@ -255,7 +255,8 @@ function bluntEntry(entry, entryIndex, opts) {
     // that no longer parses, shipped (review of #165). The rule the sweep and
     // the literal pass already follow (#23, #68) applies here too: such a hit
     // becomes a QUOTED sentinel, found by json-number-tokens.js's tokenizer --
-    // its predicate, not a copy -- and only inside text that parses as JSON.
+    // its predicate, not a copy -- and only inside the JSON regions
+    // json-pieces.js names, the ones the parse-parity guard holds.
     if (shapeKinds.size) {
         const needles = new Map();
         forEachLeaf(entry, (text, keyPath) => {
@@ -271,19 +272,21 @@ function bluntEntry(entry, entryIndex, opts) {
         });
         const numeric = jsonNumbers.numericNeedles([...needles.values()]);
         if (numeric.length) {
-            const before = JSON.stringify(entry);
-            jsonNumbers.rewriteEntryNumbers(entry, numeric);
-            const after = JSON.stringify(entry);
-            if (after !== before) {
-                // A sentinel carries no character JSON escapes, so counting it
-                // in the serialized entry counts the hits rewritten.
-                const count = (s, t) => s.split(t).length - 1;
-                for (const n of numeric) {
-                    const hits = count(after, n.replacement) - count(before, n.replacement);
-                    for (let i = 0; i < hits; i++) {
-                        note(n.kind, n.needle, n.at, 'value', n.needle.length,
-                            { class: PATTERN_BY_KIND.get(n.kind).class });
-                    }
+            // The guard says how often it replaced each needle, so a hit it
+            // wrote back percent-encoded -- a form field, a URL, params[] --
+            // is counted like one it wrote raw (re-review m1).
+            //
+            // By CONTAINMENT, like every caller of the number guard: a needle
+            // the gate found standing on its own is also blunted inside a
+            // longer number token that carries its digits (`<card>.5`), which
+            // the gate's own pattern would not call a card. That over-blunts
+            // one token and can never leave the digits readable (re-review m2).
+            const counts = new Map();
+            jsonNumbers.rewriteEntryNumbers(entry, numeric, counts);
+            for (const n of numeric) {
+                for (let i = 0; i < (counts.get(n.needle) || 0); i++) {
+                    note(n.kind, n.needle, n.at, 'value', n.needle.length,
+                        { class: PATTERN_BY_KIND.get(n.kind).class });
                 }
             }
         }

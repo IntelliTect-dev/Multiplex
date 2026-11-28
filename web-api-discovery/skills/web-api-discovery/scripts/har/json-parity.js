@@ -40,21 +40,10 @@
 const path = require('path');
 const harBlunt = require(path.join(__dirname, 'har-blunt.js'));
 
-// The anti-hijacking prefix some providers put in front of a JSON response.
-const XSSI_PREFIX = /^\s*for\s*\(;;\);/;
-// A line `jsonCandidate` would accept: `\s` is the set `trimStart` removes.
-const ANY_JSON_LINE = /(?:^|\n)[^\S\n]*[{[]/;
-
-/** JSON-looking text: the only pieces this holds the scrub to. */
-function jsonCandidate(text) {
-    if (typeof text !== 'string') return false;
-    const t = text.trimStart();
-    return t.startsWith('{') || t.startsWith('[');
-}
-
-function parses(text) {
-    try { JSON.parse(text); return true; } catch { return false; }
-}
+// Where the JSON sits in a body's text is json-pieces.js's answer, consumed
+// whole: the bare-number guard protects exactly these regions, so the two
+// cannot drift into one holding a line the other does not protect.
+const { jsonCandidate, parses, bodyRegions, bodyOf } = require(path.join(__dirname, 'json-pieces.js'));
 
 // A field name is printed as a location, so only a plain one is: anything else
 // could be data wearing a name's position.
@@ -90,14 +79,11 @@ function collectPieces(side, text, params, out, parsed, own) {
         if (known && parsed) parsed.add(`${side}:${where}`);
     };
     if (typeof text === 'string') {
-        const body = text.replace(XSSI_PREFIX, '');
-        if (jsonCandidate(body) && parses(body)) add('body', body, true);
-        // Split only when some line could be a piece: the live scrub sees
-        // every HTML and script body, and copying each into lines to find none
-        // is most of what this would otherwise cost.
-        else if (body.includes('\n') && ANY_JSON_LINE.test(body)) {
-            body.split('\n').forEach((line, i) => { if (line.trim()) add(`line ${i + 1}`, line); });
-        } else add('body', body);
+        const regions = bodyRegions(text);
+        for (const r of regions) add(r.where, r.text, r.parsed === true);
+        // A body cut into lines is still a body: a piece held as the whole
+        // body is compared against it, so its offset is reported (review m3).
+        if (own && regions.length && regions[0].where !== 'body') own.set(`${side}:body`, bodyOf(text));
         const pairs = formPairs(text);
         if (pairs) {
             pairs.forEach((p, i) => { if (p.value !== null) add(`field ${safeName(p.name)}#${i}`, p.value); });
@@ -204,7 +190,7 @@ function percentDecodedOrSelf(t) {
 /**
  * The pieces `snap` holds that no longer parse in `after`: `{ where, offset }`,
  * where `offset` is the scrub's first change in the piece, or null when the
- * piece is gone (the body no longer even looks like JSON).
+ * piece is gone altogether.
  *
  * A piece REPLACED WHOLE is not a break: a JSON-valued form field, parameter or
  * body that is now exactly one fake is the redaction itself, and refusing it
@@ -241,8 +227,12 @@ function brokenPieces(snap, after, options) {
         const twin = now.get(where);
         if (twin === text) continue;
         if (twin !== undefined && (nowParsed.has(where) || parses(twin))) continue;
-        if (isWhole(own.get(where)) || isWhole(containingLeaf(after, where))) continue;
-        broken.push({ where, offset: twin === undefined ? null : firstDifference(text, twin) });
+        const ownText = own.get(where);
+        if (isWhole(ownText) || isWhole(containingLeaf(after, where))) continue;
+        // Measured against the piece as it now stands, JSON-looking or not:
+        // a body cut into lines after the scrub is still that body.
+        const current = twin !== undefined ? twin : ownText;
+        broken.push({ where, offset: current === undefined ? null : firstDifference(text, current) });
     }
     return broken;
 }
@@ -261,7 +251,7 @@ function placeOf(where) {
 function describeBreak(b) {
     const at = `entry ${b.entryIndex} ${placeOf(b.where)}`;
     return b.offset === null || b.offset === undefined
-        ? `${at} (no longer JSON-looking)`
+        ? `${at} (no longer present)`
         : `${at} (first change at offset ${b.offset})`;
 }
 

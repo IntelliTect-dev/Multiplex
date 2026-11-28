@@ -198,7 +198,8 @@ test('check 3 finds the #25 damage: JSON inside a form-encoded field', () => {
     fs.writeFileSync(before, JSON.stringify(har([form('{"id":"123456789"}'), prefixed])));
     fs.writeFileSync(after, JSON.stringify(har([form('{"id":B422112590"}'), prefixed])));
     const r = check.comparePayloads(before, after);
-    assert.deepStrictEqual(r.locations, [{ entry: 0, where: 'request:field variables#1' }]);
+    // A place, never a name: a field name can be data (review m5).
+    assert.deepStrictEqual(r.locations, [{ entry: 0, where: 'request:field #1' }]);
     assert.strictEqual(r.broken, 1);
     assert.strictEqual(r.parsedBefore, 3, 'the form field, the prefixed response, and the plain {} response');
 });

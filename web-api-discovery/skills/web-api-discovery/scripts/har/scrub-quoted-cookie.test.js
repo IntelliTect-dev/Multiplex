@@ -514,6 +514,107 @@ test('(f) a gated shape standing as a bare JSON NUMBER is blunted to a QUOTED se
     assert.strictEqual(r.verify.status, 0, r.verify.stdout + r.verify.stderr);
 });
 
+// --- I-A. The number guard protects exactly what the parity guard holds --------
+// The parity guard holds each line of a body that parses on its own, behind a
+// `for (;;);` prefix too. The bare-number guard used to protect a line only
+// when EVERY line parsed and there was no prefix, so in the gap the literal
+// pass, the sweep and the shape pass still wrote an unquoted replacement over
+// a bare number -- and the guard then refused the whole capture (re-review).
+const LIT = '100012345678901'; // a synthetic numeric operator id
+const lines = (t) => t.split('\n').map((l) => { try { JSON.parse(l); return 'ok'; } catch { return 'x'; } }).join(',');
+test('I-A. a literal as a bare number on a line of a body that does not parse whole is quoted', () => {
+    const r = scrub([
+        // (R1) line-delimited, last line truncated
+        entry('https://a.test/r1', { resText: `{"actor":${LIT},"n":1}\n{"b":2}\n{"c":"trunc` }),
+        // (R2) HTML carrying a JSON line
+        entry('https://a.test/r2', { resText: `<html><script type="application/json">\n{"userID":${LIT},"x":1}\n</script></html>` }),
+        // (R3) behind a prefix, several lines
+        entry('https://a.test/r3', { resText: `for (;;);{"userID":${LIT}}\n{"b":2}` }),
+    ], { literals: { [LIT]: '<ProbeUserId>' } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.includes(LIT), 'the literal survived');
+    const [r1, r2, r3] = r.entries.map((e) => e.response.content.text);
+    assert.strictEqual(lines(r1), 'ok,ok,x', 'the truncated line stays as it was, the others parse');
+    assert.strictEqual(JSON.parse(r1.split('\n')[0]).actor, '<ProbeUserId>');
+    assert.strictEqual(JSON.parse(r2.split('\n')[1]).userID, '<ProbeUserId>');
+    assert.ok(r3.startsWith('for (;;);'), 'the prefix is kept');
+    assert.strictEqual(JSON.parse(r3.slice('for (;;);'.length).split('\n')[0]).userID, '<ProbeUserId>');
+    assert.strictEqual(lines(r3.slice('for (;;);'.length)), 'ok,ok');
+});
+
+test('I-A. a swept cookie echoed as a bare number on a JSON line inside HTML is quoted (R4)', () => {
+    const uid = '1234567890123456789';
+    const r = scrub([entry('https://a.test/r4', {
+        reqCookies: [{ name: 'uid', value: uid }], resText: `<html>\n{"uid":${uid},"k":1}\n</html>` })]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.includes(uid));
+    const line = JSON.parse(r.entries[0].response.content.text.split('\n')[1]);
+    assert.strictEqual(line.uid, r.entries[0].request.cookies[0].value, 'the line carries the cookie\'s own fake, quoted');
+});
+
+test('I-A. a hex shape that is a bare JSON number is written as a QUOTED fake (S3)', () => {
+    const D32 = '12345678901234567890123456789012';
+    const D64 = `${D32}${D32.split('').reverse().join('')}`;
+    const r = scrub([
+        entry('https://a.test/s3', { resText: `{"big":${D32},"f":0.5}` }),
+        entry('https://a.test/s3d', { resText: `{"dec":${D32}.5,"huge":${D64}}` }),
+        entry('https://a.test/s3l', { resText: `<p>\n{"big":${D32}}\n</p>` }),
+        // Controls: inside a JSON string, and in prose -- the blind
+        // replacement they always had, no quotes added.
+        entry('https://a.test/s3s', { resText: `{"s":"id ${D32} end"}` }),
+        entry('https://a.test/s3p', { resText: `total ${D32} units` }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.includes(D32), 'the shape survived');
+    const [one, two, three, str, prose] = r.entries.map((e) => e.response.content.text);
+    const HEX32_FAKE = /^deaf00[0-9a-f]{26}$/;
+    assert.match(JSON.parse(one).big, HEX32_FAKE);
+    assert.strictEqual(JSON.parse(one).f, 0.5);
+    assert.match(JSON.parse(two).dec, /^deaf00[0-9a-f]{26}\.5$/);
+    assert.match(JSON.parse(two).huge, /^f00ded[0-9a-f]{58}$/);
+    assert.match(JSON.parse(three.split('\n')[1]).big, HEX32_FAKE);
+    assert.match(JSON.parse(str).s, /^id deaf00[0-9a-f]{26} end$/);
+    assert.match(prose, /^total deaf00[0-9a-f]{26} units$/);
+    // One fake per value, wherever it was written.
+    assert.strictEqual(JSON.parse(one).big, JSON.parse(str).s.slice(3, 35));
+    assert.strictEqual(r.verify.status, 0, r.verify.stdout + r.verify.stderr);
+});
+
+test('I-A. the number guard rewrites exactly the lines the parity guard holds', () => {
+    const numbers = require(path.join(__dirname, 'json-number-tokens.js'));
+    const needles = [{ needle: LIT, replacement: '<L>' }];
+    const t = (s) => numbers.rewriteJsonText(s, needles);
+    assert.strictEqual(t(`{"a":${LIT}}\n{"b":"x`), `{"a":"<L>"}\n{"b":"x`, 'a line that parses, beside one that does not');
+    assert.strictEqual(t(`for (;;);{"a":${LIT}}\n[${LIT}]`), 'for (;;);{"a":"<L>"}\n["<L>"]');
+    assert.strictEqual(t(`<b>\n {"a":${LIT}}\n</b>`), '<b>\n {"a":"<L>"}\n</b>');
+    // A line that does not parse is never tokenized: its number keeps the
+    // blind replacement it always had.
+    assert.strictEqual(t(`{"a":${LIT},\n"b":1`), `{"a":${LIT},\n"b":1`);
+    assert.strictEqual(t(`id ${LIT}`), `id ${LIT}`);
+});
+
+test('m1. the floor\'s record counts a bare-number blunt wherever it was written, encoded too', () => {
+    const CARD = '4111111111111111'; // a published test card number
+    const v = encodeURIComponent(`{"amount":${CARD}}`);
+    const r = scrub([entry(`https://a.test/q2?v=${v}`, {
+        method: 'POST', queryString: [{ name: 'v', value: v }],
+        postData: { mimeType: 'application/x-www-form-urlencoded', text: `a=1&variables=${v}`,
+            params: [{ name: 'variables', value: `{"amount":${CARD}}` }] },
+    })], { projectPolicy: { schemaVersion: 1, classes: { identity: { 'credit-card': 'gate' } } } });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.includes(CARD));
+    assert.match(r.stdout, /^sanitize-har: blunted: 1 value\(s\), 64 byte\(s\)$/m,
+        'four places carried the card -- url, queryString[], postData.text, params[] -- so 64 bytes');
+});
+
+test('m3. a pretty-printed body broken by the sweep is named as the body, with an offset', () => {
+    const cookie = `{"id":"${token(20)}","z":1}`;
+    const r = scrub([entry('https://a.test/r5', {
+        reqCookies: [{ name: 'cfg', value: cookie }], resText: `{\n "cfg":${cookie},\n "m":2\n}` })]);
+    assert.strictEqual(r.status, 6, r.stderr);
+    assert.match(r.stderr, /entry 0 response:body \(first change at offset 9\)/);
+});
+
 // --- 2. The sweep, as a unit ---------------------------------------------------
 test('2. an original that begins or ends with a quote is swept as its inner value, with the same fake', () => {
     for (let i = 0; i < 20; i++) {
