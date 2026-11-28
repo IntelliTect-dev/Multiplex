@@ -16,7 +16,8 @@
  * RECOGNISE THE GRAMMARS, NEVER A KNOWN SENTINEL. The placeholder that prompted
  * this was emitted by no tool in this pipeline, and the next one will be spelled
  * differently. A body is a body when it belongs to a recognised wire grammar --
- * composite JSON, form-urlencoded, multipart, NDJSON, or XML.
+ * composite JSON, form-urlencoded, multipart, NDJSON, XML, or base64 text
+ * (#166, the one added since, with its measurement and its length floor).
  *
  * The measurements behind each recogniser, the two earlier versions that counted
  * punctuation and both fell to a hand-written note, and the accepted limits are
@@ -220,12 +221,141 @@ function isXmlBody(text) {
     return opening ? rest.endsWith(`</${opening[1]}>`) : false;
 }
 
+// BASE64 TEXT (#166): RFC 4648 section 4 base64, read forwards or backwards,
+// at least 128 characters long, and not one unit repeated.
+//
+// WHY IT IS HERE. A feature-flag SDK POSTs its request as `text/plain`: the
+// base64 of its JSON document with the characters of the base64 REVERSED. The
+// gate reported every such body as a placeholder, and the catalogue pass for
+// that capture took them out of the reference to get past it -- the hollow
+// reference this gate exists to prevent, reached from the other side.
+//
+// MEASURED, counts only, over every capture on the dev box (4 captures, 2
+// providers, raw.har and scrubbed.har each) and every committed reference:
+//
+//   | Corpus                      | Bodies | JSON | Form | Multipart | Rejected |
+//   |-----------------------------|--------|------|------|-----------|----------|
+//   | raw.har (4)                 |    421 |  389 |   16 |         1 |       15 |
+//   | scrubbed.har (4)            |    421 |  389 |   15 |         1 |       16 |
+//   | capture-dir references (7)  |      4 |    3 |    1 |         0 |        0 |
+//   | committed references (22)   |     81 |    0 |   81 |         0 |        0 |
+//
+//   Of the 15 raw bodies rejected:
+//   | Shape                                              | Count | Length   |
+//   |----------------------------------------------------|-------|----------|
+//   | RFC 4648 base64, forwards (no `=` at all)          |    13 | 840-1064 |
+//   | RFC 4648 base64 read backwards (`=` at the FRONT)  |     2 |      836 |
+//   | unpadded base64 of a length not a multiple of 4    |     0 |          |
+//   | URL-safe alphabet (RFC 4648 section 5)             |     0 |          |
+//   | line-wrapped, or anything else                     |     0 |          |
+//
+//   What they decode to: 0 of 15 decode to a recognised grammar directly; 12
+//   decode to a JSON document when read backwards (the SDK's mode, declared
+//   `text/plain`); 3 decode to binary either way (another endpoint,
+//   `application/octet-stream`). Of the 16 scrubbed rejections, 12 are the
+//   same base64 bodies and 4 are base64 or form bodies the SCRUB had put
+//   spaces into -- corrupted, so reported, and correctly.
+//
+// So the grammar is the ENCODING, not what it decodes to. "Base64 whose
+// decoding is itself a body" would clear none of the 15 without special-casing
+// the reversal, and 3 of them are binary in both directions -- an encrypted or
+// compressed payload is still a payload.
+//
+// BACKWARDS, because the measurement says so: forwards alone leaves 2 of the
+// SDK's 12 bodies reported, so the gate keeps firing on one body in six of
+// ordinary traffic. Read backwards only when the text OPENS with its padding,
+// which is the one shape reversal produces that forwards cannot read; reversing
+// unpadded base64 is still unpadded base64. Padding at both ends is neither.
+//
+// THE FLOOR IS LOAD-BEARING, and it is the only thing that can be. Every
+// alphanumeric string whose length is a multiple of four IS well-formed
+// base64 -- `REDACTED`, `SCRUBBED`, `REDACTEDBODY` -- so no structural test
+// tells a short all-letter sentinel from a short encoding. Length does:
+//
+//   | Shape                                                     | Length |
+//   |-----------------------------------------------------------|--------|
+//   | the sentinel behind #358, REDACTED_FORM_URLENCODED_BODY   |     29 |
+//   | sanitize-har hex32 fake (base64 alphabet)                 |     32 |
+//   | sanitize-har hex64 fake (base64 alphabet, the longest)    |     64 |
+//   | longest base64-alphabet shape the hollow-body generator   |        |
+//   |   in har-hollow-request-body.test.js (property A) can emit |    123 |
+//   | FLOOR                                                     |    128 |
+//   | shortest real base64 body measured                        |    836 |
+//
+// 128 characters is 96 encoded bytes: twice the longest base64-alphabet value
+// this pipeline writes, past every sentinel shape its tests generate, and
+// well short of the shortest real body. Short real base64 below it IS
+// reported -- a false positive on a report path costs one look at the file.
+//
+// NOT ONE UNIT REPEATED. Past the floor, the natural placeholder is a
+// length-preserving MASK -- `XXXX...` or `REDACTEDREDACTED...` over the body
+// it replaced -- and that is well-formed base64 too. A text whose smallest
+// period is at most half its length is a unit repeated (the last copy perhaps
+// cut short): it encodes one repeated value, which is a fill, not a payload.
+// That is a structural property of the text, not a count of anything, and
+// none of the 15 measured bodies has it.
+//
+// NEVER GATED ON THE MIMETYPE: the measured bodies declared `text/plain` and
+// `application/octet-stream`, and a hand-edited reference may declare nothing.
+//
+// KNOWN LIMITS, pinned in the suite. Line-wrapped (MIME, RFC 2045) base64 and
+// the URL-safe alphabet are reported: neither occurred once, and the URL-safe
+// alphabet adds `-` and `_`, the separators a hand-written sentinel is spelled
+// with. A placeholder of 128+ characters of the base64 alphabet that is not a
+// repeated unit is cleared -- the price of recognising base64 at all, the same
+// trade XML makes for `<REDACTED>body was removed</REDACTED>`.
+//
+// OVERLAP WITH THE FORM GRAMMAR, stated so nobody goes looking for it: base64
+// with an `=` after its first character already reads as a form pair (`QQ==`
+// is a field `QQ` with the value `=`) and is cleared before this recogniser is
+// consulted -- the form grammar's existing price. So in the chain, this
+// recogniser decides only base64 with no padding and base64 that opens with
+// it. Its own definition is pinned directly as well, so a reordering of the
+// chain cannot quietly change what it means.
+const BASE64_MIN_LENGTH = 128;
+
+// Exactly what an RFC 4648 encoder writes for SOME byte string: the section 4
+// alphabet, padded to a multiple of four with `=` only at the end, pad bits
+// zero (section 3.5). The round trip is the whole check, and deliberately the
+// only one -- Node's decoder is lenient (it skips whitespace, takes the
+// URL-safe `-` and `_`, ignores pad bits and stops at an interior `=`), but
+// its ENCODER writes none of those, so any of them makes the two differ. A
+// separate alphabet regex in front of it was measured inert by mutation: it
+// could be loosened every way it was tried and no verdict moved.
+function isEncoderOutput(text) {
+    return Buffer.from(text, 'base64').toString('base64') === text;
+}
+
+// Is the text one unit repeated, the last copy perhaps cut short? Its
+// smallest period, from the prefix function, is at most half its length.
+// Linear, so a several-hundred-KB body costs one pass.
+function isRepeatedUnit(text) {
+    const n = text.length;
+    const border = new Int32Array(n);
+    for (let i = 1, k = 0; i < n; i++) {
+        while (k > 0 && text[i] !== text[k]) k = border[k - 1];
+        if (text[i] === text[k]) k++;
+        border[i] = k;
+    }
+    return n - border[n - 1] <= n / 2;
+}
+
+// Text that OPENS with `=` is read backwards; anything else, forwards. A
+// non-ASCII character mangled by the reversal only makes a text that was
+// never base64 fail the round trip anyway.
+function isBase64Body(text) {
+    if (text.length < BASE64_MIN_LENGTH) return false;
+    const encoded = text.startsWith('=') ? text.split('').reverse().join('') : text;
+    return isEncoderOutput(encoded) && !isRepeatedUnit(encoded);
+}
+
 function bodyCarriesPayloadStructure(text, mimeType) {
     return hasCompositeJsonRoot(text)
         || isFormUrlEncodedBody(text)
         || isMultipartBody(text, mimeType)
         || isNdjsonBody(text)
-        || isXmlBody(text);
+        || isXmlBody(text)
+        || isBase64Body(text);
 }
 
 module.exports = {
@@ -234,5 +364,6 @@ module.exports = {
     isMultipartBody,
     isNdjsonBody,
     isXmlBody,
+    isBase64Body,
     bodyCarriesPayloadStructure,
 };

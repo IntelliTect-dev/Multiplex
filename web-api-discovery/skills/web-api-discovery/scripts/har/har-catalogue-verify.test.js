@@ -55,14 +55,32 @@ const GOOGLE_RPC_BODY =
     'f.req=%5Bnull%2C%22%5Bnull%2C%5Bnull%2Cnull%2C2%2Cnull%2C%5B%5D%2C1%2C%5B1%2C0%2C0%2C0%5D%5D%5D%22%5D&';
 const REF ='example/example-create-post-2026-08-26.har';
 
-function entryFor(body) {
+// Base64 text (#166), built from synthetic content: an SDK that POSTs its JSON
+// document as `text/plain` base64 -- forwards, or with the characters of the
+// base64 reversed, which moves the encoder's padding to the front. Both
+// spellings were measured on real traffic; neither value below came from it.
+const SYNTHETIC_DOC = JSON.stringify({
+    user: { tier: 'free', locale: 'en-US' },
+    events: [{ name: 'page_view', seq: 1 }, { name: 'click', seq: 2 }, { name: 'exposure', seq: 3 }],
+    sdk: { name: 'example-sdk', version: '1.2.3' },
+});
+const BASE64_BODY = Buffer.from(SYNTHETIC_DOC + ' '.repeat((3 - (Buffer.byteLength(SYNTHETIC_DOC) % 3)) % 3))
+    .toString('base64');
+const BACKWARDS_BASE64_BODY = Buffer.from(SYNTHETIC_DOC + ' '.repeat((4 - (Buffer.byteLength(SYNTHETIC_DOC) % 3)) % 3))
+    .toString('base64').split('').reverse().join('');
+// A short sentinel made only of letters, at a length that is a multiple of
+// four: well-formed base64, and still a placeholder.
+const ALL_LETTER_SENTINEL = 'REDACTEDREQUESTBODY0';
+const TEXT_PLAIN = 'text/plain;charset=UTF-8';
+
+function entryFor(body, mimeType = 'application/x-www-form-urlencoded') {
     const request = {
         method: 'POST', url: 'https://api.example.invalid/v1/posts',
         httpVersion: 'HTTP/1.1', headers: [], queryString: [], cookies: [],
         headersSize: -1, bodySize: -1,
     };
     if (body !== null) {
-        request.postData = { mimeType: 'application/x-www-form-urlencoded', text: body };
+        request.postData = { mimeType, text: body };
     }
     return {
         startedDateTime: '2026-08-26T00:00:00.000Z', time: 1,
@@ -110,7 +128,7 @@ function makeProject(name, mutate) {
     fs.writeFileSync(path.join(dir, REF), JSON.stringify({
         log: {
             version: '1.2', creator: { name: 'test', version: '1' },
-            entries: [...state.extraEntries, entryFor(state.body)],
+            entries: [...state.extraEntries, entryFor(state.body, state.mimeType)],
         },
     }, null, 2));
     for (const [rel, content] of Object.entries(state.extraFiles)) {
@@ -171,6 +189,85 @@ test('a POST whose one field is followed by a trailing ampersand passes the fals
 
     const r = runVerify(dir);
     assert.strictEqual(r.code, 0, `${r.stdout}\n${r.stderr}`);
+});
+
+test('a POST whose only body is base64 text passes the falsifier (#166)', () => {
+    // The catalogue pass for a real capture had to take an SDK's base64 bodies
+    // OUT of a trimmed reference and describe them in an Observed row instead,
+    // because the shared grammar called them placeholders. That is the
+    // hollow-reference outcome this guard exists to prevent, reached from the
+    // other side. Both spellings the measurement found, through the CLI.
+    for (const [label, text] of [['forwards', BASE64_BODY], ['backwards', BACKWARDS_BASE64_BODY]]) {
+        const dir = makeProject(`base64-${label}`, (s) => {
+            s.body = text;
+            s.mimeType = TEXT_PLAIN;
+            s.row.RequestBytes = Buffer.byteLength(text);
+        });
+        const r = runVerify(dir);
+        assert.strictEqual(r.code, 0, `${label}: ${r.stdout}\n${r.stderr}`);
+    }
+});
+
+test('a POST whose only body is a short all-letter sentinel still FAILS the falsifier', () => {
+    // The other side of the same rule: every alphanumeric string whose length
+    // is a multiple of four is well-formed base64, so recognising base64 must
+    // not clear a short one.
+    const dir = makeProject('all-letter-sentinel', (s) => {
+        s.body = ALL_LETTER_SENTINEL;
+        s.mimeType = TEXT_PLAIN;
+        s.row.RequestBodies = 0;
+        s.row.RequestBytes = 0;
+    });
+    const r = runVerify(dir);
+    assert.notStrictEqual(r.code, 0, 'a short all-letter sentinel passed as a request body');
+    assert.match(r.stderr, /POST/);
+});
+
+test('the catalogue and verify-har-reference.js agree, entry by entry, on what a body is', () => {
+    // ONE predicate, consumed whole by both engines (#429) -- asserted rather
+    // than assumed, over the shapes #166 adds and the ones it must not move.
+    // The gate's gate-7 findings must be EXACTLY the entries the catalogue
+    // does not count as carrying a body.
+    const verifyRef = path.join(__dirname, 'verify-har-reference.js');
+    const bodies = [
+        [BASE64_BODY, TEXT_PLAIN],
+        [BACKWARDS_BASE64_BODY, TEXT_PLAIN],
+        [Buffer.from(Array.from({ length: 240 }, (_, i) => (i * 73 + 41) & 0xff)).toString('base64'),
+            'application/octet-stream'],
+        [ALL_LETTER_SENTINEL, TEXT_PLAIN],
+        ['REDACTED', TEXT_PLAIN],
+        ['X'.repeat(256), TEXT_PLAIN],
+        [HOLLOW_BODY, undefined],
+        [FORM_BODY, undefined],
+        [GOOGLE_RPC_BODY, undefined],
+        ['{}', 'application/json'],
+        ['[]', 'application/json'],
+        ['{"a":1}\n{"b":2}', 'text/plain'],
+        ['<a><b>1</b></a>', 'application/xml'],
+        ['--b\r\nContent-Disposition: form-data; name="a"\r\n\r\none\r\n--b--', 'multipart/form-data; boundary=b'],
+    ];
+    const entries = bodies.map(([text, mimeType]) => entryFor(text, mimeType));
+
+    const dir = path.join(tmp, 'engine-agreement');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.har-profile.json'), JSON.stringify({ salt: 'agreement', literals: {} }));
+    fs.writeFileSync(path.join(dir, 'reference.har'), JSON.stringify({
+        log: { version: '1.2', creator: { name: 'test', version: '1' }, entries },
+    }));
+
+    const r = spawnSync(process.execPath, [verifyRef, '--dir', dir], { encoding: 'utf8' });
+    const gate = [];
+    const re = /entry (\d+): request body is present but carries NO payload structure/g;
+    let m;
+    while ((m = re.exec((r.stdout || '') + (r.stderr || ''))) !== null) gate.push(Number(m[1]));
+    gate.sort((a, b) => a - b);
+
+    const catalogue = entries.map((e, i) => (cat.hasRequestBody(e) ? -1 : i)).filter((i) => i >= 0);
+    assert.deepStrictEqual(gate, catalogue,
+        'verify-har-reference.js and the catalogue disagree about which entries carry a body');
+    // And the agreement is about the RIGHT answer, not a shared wrong one.
+    assert.deepStrictEqual(catalogue, [3, 4, 5, 6],
+        'the shared predicate cleared a sentinel or reported a real body');
 });
 
 test('a body on a GET does not let a hollow POST reference through', () => {

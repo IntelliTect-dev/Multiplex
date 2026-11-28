@@ -111,6 +111,47 @@ const multipartBody = ({ boundary = "b1", preamble = "", leadingCrlf = false } =
     + `--${boundary}\r\nContent-Disposition: form-data; name="beta"\r\n\r\ntwo\r\n`
     + `--${boundary}--\r\n`;
 
+// --- Base64 text (#166), built here from synthetic content, never pasted. ---
+//
+// A feature-flag SDK POSTs its request as `text/plain` base64 text: the
+// base64 of its JSON document, with the CHARACTERS OF THE BASE64 REVERSED.
+// Measured over every capture on the dev box (counts only): 15 of 15 raw
+// request bodies the grammar rule rejected were base64-alphabet text of 836 to
+// 1064 characters -- 12 that SDK's, 3 another endpoint's binary payload.
+// 2 of the 12 carry their padding at the FRONT, which is what reversal does to
+// an encoder's trailing `=`.
+const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+const reversed = (s) => s.split('').reverse().join('');
+
+// A synthetic JSON document whose UTF-8 length leaves `rem` bytes over a
+// multiple of three, so its base64 ends in no `=` (0), `==` (1) or `=` (2).
+// Long enough (well past 96 bytes) that its base64 clears the length floor.
+function syntheticDoc(rem, seed = 1) {
+    const events = Array.from({ length: 4 }, (_, i) => ({
+        name: ['page_view', 'click', 'scroll', 'exposure'][i], seq: seed + i, value: `v${seed * 7 + i}`,
+    }));
+    for (let filler = '';; filler += 'z') {
+        const text = JSON.stringify({ user: { tier: 'free' }, events, note: filler });
+        if (Buffer.byteLength(text) % 3 === rem) return text;
+    }
+}
+
+// Deterministic, aperiodic bytes -- the shape of an encrypted or binary payload.
+function syntheticBytes(n, seed) {
+    let s = seed;
+    return Buffer.from(Array.from({ length: n }, () => ((s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) >>> 16) & 0xff));
+}
+
+// Base64 whose last quantum carries a non-zero PAD BIT: decodable by a lenient
+// decoder, but never what an encoder writes (RFC 4648 section 3.5).
+function nonCanonical(encoded) {
+    const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const at = encoded.indexOf('=') - 1;
+    return encoded.slice(0, at) + ALPHA[ALPHA.indexOf(encoded[at]) | 1] + encoded.slice(at + 1);
+}
+
+const TEXT_PLAIN = 'text/plain;charset=UTF-8';
+
 function writeHar(dir, name, entries) {
     fs.writeFileSync(path.join(dir, name), JSON.stringify({
         log: { version: '1.2', creator: { name: 't', version: '1' }, entries },
@@ -261,6 +302,37 @@ const SHAPES = [
     // an oversight.
     { label: 'raw graphql source body', hollow: true, post: body('query { me { id } }') },
     { label: 'newline-delimited json', hollow: false, post: body('{"a":1}\n{"b":2}') },
+    // BASE64 TEXT (#166). RFC 4648 section 4: the standard alphabet, padded
+    // to a multiple of four with `=` only at the end, pad bits zero -- what an
+    // encoder writes -- and at least 128 characters long. Never gated on the
+    // mimeType: the measured bodies declared `text/plain` and
+    // `application/octet-stream`.
+    { label: 'base64 of a json document, no padding', hollow: false,
+        post: body(b64(syntheticDoc(0)), TEXT_PLAIN) },
+    // Cleared before AND after #166: the form grammar reads a trailing `=` as
+    // a field separator (see the negatives below). Pinned so the verdict holds
+    // whichever recogniser gives it.
+    { label: 'base64 of a json document, one pad', hollow: false,
+        post: body(b64(syntheticDoc(2)), TEXT_PLAIN) },
+    { label: 'base64 of a json document, two pads', hollow: false,
+        post: body(b64(syntheticDoc(1)), TEXT_PLAIN) },
+    // The measured SDK shape: the encoder's output READ BACKWARDS, so its
+    // padding sits at the front. Without the backwards reading, 2 of that
+    // SDK's 12 measured bodies stay reported.
+    { label: 'base64 read backwards, one pad at the front', hollow: false,
+        post: body(reversed(b64(syntheticDoc(2))), TEXT_PLAIN) },
+    { label: 'base64 read backwards, two pads at the front', hollow: false,
+        post: body(reversed(b64(syntheticDoc(1))), TEXT_PLAIN) },
+    // Decodes to no grammar at all, and is still a body: 3 of the 15 measured
+    // decode to binary in both directions.
+    { label: 'base64 of binary bytes', hollow: false,
+        post: body(b64(syntheticBytes(300, 7)), 'application/octet-stream') },
+    // THE FLOOR, pinned at both sides. Every alphanumeric string whose length
+    // is a multiple of four IS well-formed base64 -- `SCRUBBED` above is --
+    // so length is the only thing separating a short sentinel from an
+    // encoding. 96 bytes encode to 128 characters; 93 encode to 124.
+    { label: 'base64 at the 128-character floor', hollow: false,
+        post: body(b64(syntheticBytes(96, 11)), TEXT_PLAIN) },
 
     // --- not a body at all: must PASS ---
     { label: 'GET, no postData', hollow: false, post: null },
@@ -380,6 +452,53 @@ const SHAPES = [
     { label: 'a bare token and a trailing ampersand', hollow: true, post: body('REDACTED&') },
     { label: 'a lone ampersand', hollow: true, post: body('&') },
     { label: 'nothing but ampersands', hollow: true, post: body('&&&') },
+    // --- base64 text (#166): the shapes one step sideways, all REPORTED ---
+    //
+    // Short sentinels made only of the base64 alphabet, at a length that is a
+    // multiple of four, so every one of them is well-formed base64. The floor
+    // is what reports them, and the longest is the scrubber's own 64-character
+    // hex fake.
+    { label: 'all-letter sentinel, 8 characters', hollow: true, post: body('REDACTED', TEXT_PLAIN) },
+    { label: 'all-letter sentinel, 12 characters', hollow: true, post: body('REDACTEDBODY', TEXT_PLAIN) },
+    { label: 'alphanumeric sentinel, 20 characters', hollow: true, post: body('redactedrequestbody0', TEXT_PLAIN) },
+    { label: 'hex64-fake-shaped body, 64 characters', hollow: true,
+        post: body('f00ded' + 'a1b2c3d4e5'.repeat(5) + '0123456a', TEXT_PLAIN) },
+    { label: 'real base64 one quantum below the floor', hollow: true,
+        post: body(b64(syntheticBytes(93, 11)), TEXT_PLAIN) },
+    // A length-preserving MASK: one unit repeated. Well-formed base64 above
+    // the floor, and it encodes one repeated value -- a fill, not a payload.
+    { label: 'a mask of one repeated character', hollow: true, post: body('X'.repeat(256), TEXT_PLAIN) },
+    { label: 'a mask of one repeated word', hollow: true, post: body('REDACTED'.repeat(32), TEXT_PLAIN) },
+    { label: 'a mask whose last unit is cut short', hollow: true,
+        post: body('REDACTEDBODY'.repeat(20).slice(0, 236), TEXT_PLAIN) },
+    // Not what an encoder writes, so not RFC 4648 base64 in either reading.
+    //
+    // All three OPEN with `=`, and that is the whole point of the spelling.
+    // Base64 with an `=` anywhere after its first character is already a
+    // FORM PAIR to the form grammar (`QQ==` is a field `QQ` with the value
+    // `=`), so a forward non-canonical or interior-padded string is cleared
+    // before the base64 recogniser is ever consulted -- the form grammar's
+    // existing price, not this one's. A string that opens with `=` has an empty
+    // field name, the form grammar rejects it, and these fixtures reach the
+    // base64 recogniser's own checks through the backwards reading.
+    { label: 'base64 read backwards, with a non-zero pad bit', hollow: true,
+        post: body(reversed(nonCanonical(b64(syntheticDoc(2)))), TEXT_PLAIN) },
+    { label: 'base64 read backwards, with padding in the interior', hollow: true,
+        post: body(reversed(b64(syntheticDoc(2)) + b64(syntheticDoc(2, 9))), TEXT_PLAIN) },
+    // Reading backwards moves the padding from one end to the other; it does
+    // not make padding legal at both.
+    { label: 'base64 with padding at both ends', hollow: true,
+        post: body('=' + b64(syntheticDoc(1)).slice(0, -1), TEXT_PLAIN) },
+    // KNOWN, ACCEPTED LIMITS -- false positives, pinned so a later widening is
+    // a decision rather than an accident. Neither occurred once in the
+    // measured bodies. Line-wrapped (MIME, RFC 2045) base64 and the URL-safe
+    // alphabet (RFC 4648 section 5) are not recognised; the URL-safe alphabet
+    // adds `-` and `_`, which are exactly the separators a hand-written
+    // sentinel is spelled with.
+    { label: 'base64 wrapped at 76 columns', hollow: true,
+        post: body(b64(syntheticBytes(300, 13)).replace(/.{76}/g, '$&\r\n'), TEXT_PLAIN) },
+    { label: 'url-safe base64', hollow: true,
+        post: body(syntheticBytes(300, 7).toString('base64url'), TEXT_PLAIN) },
 ];
 
 // --- 1. The classification, over adjacent shapes, in ONE file. ---
@@ -704,6 +823,141 @@ const SHAPES = [
         const got = hollowIndexes(verify(dir).out);
         assert.deepStrictEqual(got, [],
             `${label}: the gate reported ${got.length} of ${posts.length} ${why}`);
+    }
+}
+
+// --- 8. Base64 text (#166): the property, in both directions. ---
+//
+//   C1. The base64 of ANY document or byte string of at least 96 bytes, read
+//       forwards or backwards, with or without a mimeType, is never reported.
+//   C2. ANY string over the base64 alphabet shorter than 128 characters is
+//       reported -- including every one that is well-formed base64, which is
+//       every alphanumeric string whose length is a multiple of four. This is
+//       the short all-letter sentinel, generated rather than listed.
+//   C3. A unit repeated to any length past the floor -- a length-preserving
+//       mask -- is reported, however long the unit, whether or not its last
+//       copy is cut short.
+//
+// C1 is a claim about a wire format, not a restatement of the predicate: it
+// is the shape of 15 of 15 measured raw bodies the grammar rule used to
+// reject. Deterministic PRNG, as in 7.
+{
+    let seed = 166;
+    const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
+    const int = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1));
+    const STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const ALNUM = STD.slice(0, 62);
+    const drawFrom = (alphabet, n) => Array.from({ length: n }, () => alphabet[int(0, alphabet.length - 1)]).join('');
+    const word = () => drawFrom(ALNUM, int(1, 10));
+    const MIMES = [TEXT_PLAIN, 'text/plain', 'application/octet-stream', undefined];
+    const post = (text) => {
+        const mimeType = MIMES[int(0, MIMES.length - 1)];
+        return mimeType ? body(text, mimeType) : { text };
+    };
+
+    // A random JSON document of at least `minBytes`: nested objects, arrays,
+    // numbers, strings with non-ASCII and escapes -- the base64 of it must
+    // never depend on what is inside.
+    const value = (depth) => {
+        const r = rnd();
+        if (depth > 2 || r < 0.3) return rnd() < 0.5 ? int(-1e6, 1e6) : `${word()} é中 "${word()}"`;
+        if (r < 0.6) return Array.from({ length: int(0, 4) }, () => value(depth + 1));
+        return Object.fromEntries(Array.from({ length: int(0, 4) }, () => [word(), value(depth + 1)]));
+    };
+    const randomDoc = (minBytes) => {
+        const doc = { [word()]: value(0) };
+        while (Buffer.byteLength(JSON.stringify(doc)) < minBytes) doc[word()] = value(0);
+        return JSON.stringify(doc);
+    };
+
+    const encoded = [];
+    for (let i = 0; i < 60; i++) {
+        const raw = rnd() < 0.7 ? Buffer.from(randomDoc(96 + int(0, 900)), 'utf8') : syntheticBytes(96 + int(0, 900), i + 1);
+        const text = b64(raw);
+        encoded.push(post(rnd() < 0.5 ? text : reversed(text)));
+    }
+    const dirC1 = project('property-base64-bodies');
+    writeHar(dirC1, 'reference.har', encoded.map((p) => entry(p)));
+    const gotC1 = hollowIndexes(verify(dirC1).out);
+    assert.deepStrictEqual(gotC1, [],
+        `8.a: the gate reported ${gotC1.length} of ${encoded.length} base64-encoded documents and byte ` +
+        'strings -- an SDK that base64-encodes its body is ordinary traffic');
+
+    // Forward base64 that ENDS in `=` is left out, and only that: the form
+    // grammar already clears it as a field whose value is `=` (see the
+    // fixtures in 1), so it says nothing about this floor. Every other shape
+    // is here -- unpadded real base64, a backwards reading that opens with its
+    // padding, and plain alphanumeric and whole-alphabet sentinels.
+    const short = [];
+    for (let i = 0; i < 40; i++) short.push(b64(syntheticBytes(3 * int(1, 31), 500 + i)));      // real base64, short
+    for (let i = 0; i < 40; i++) short.push(drawFrom(ALNUM, 4 * int(1, 31)));                    // all-letter sentinel
+    for (let i = 0; i < 20; i++) short.push(drawFrom(STD, 4 * int(1, 31)));                      // whole alphabet
+    for (let i = 0; i < 20; i++) short.push(reversed(b64(syntheticBytes(int(1, 93), 900 + i)))); // backwards
+    assert.ok(short.every((s) => s.length < 128), 'C2 generator produced a string at or past the floor');
+    const dirC2 = project('property-base64-short');
+    writeHar(dirC2, 'reference.har', short.map((t) => entry(post(t))));
+    const gotC2 = hollowIndexes(verify(dirC2).out);
+    const missedC2 = short.map((_, i) => i).filter((i) => !gotC2.includes(i));
+    assert.deepStrictEqual(missedC2, [],
+        `8.b: ${missedC2.length} of ${short.length} base64-alphabet strings under 128 characters were ` +
+        'cleared -- a short all-letter sentinel is well-formed base64, and only length tells them apart');
+
+    const masks = [];
+    for (let i = 0; i < 40; i++) {
+        const unit = drawFrom(rnd() < 0.5 ? ALNUM : STD, int(1, 24));
+        const length = 4 * int(32, 256);
+        masks.push(unit.repeat(Math.ceil(length / unit.length)).slice(0, length));
+    }
+    const dirC3 = project('property-base64-masks');
+    writeHar(dirC3, 'reference.har', masks.map((t) => entry(post(t))));
+    const gotC3 = hollowIndexes(verify(dirC3).out);
+    const missedC3 = masks.map((_, i) => i).filter((i) => !gotC3.includes(i));
+    assert.deepStrictEqual(missedC3, [],
+        `8.c: ${missedC3.length} of ${masks.length} repeated-unit masks past the floor were cleared -- ` +
+        'a fill that preserves a body\'s length is not an encoding of one');
+}
+
+// --- 9. The base64 recogniser on its OWN terms (#166). ---
+//
+// The one departure from driving the CLI, and why: in the chain, the form
+// grammar clears any base64 with an `=` after its first character (`QQ==` is a
+// field named `QQ`), so forward-padded base64 never reaches this recogniser and
+// nothing above can pin how it reads one. The function is exported, and a
+// reordering of the chain would hand it exactly those inputs -- so its own
+// definition is asserted here, the same way the NDJSON line count is judged on
+// its own terms rather than on its position.
+{
+    const grammar = require(path.join(__dirname, 'har-body-grammar.js'));
+    assert.strictEqual(typeof grammar.isBase64Body, 'function',
+        '9.0: har-body-grammar.js exports no base64 recogniser');
+    const { isBase64Body } = grammar;
+    const doc1 = b64(syntheticDoc(1));   // ends `==`
+    const doc2 = b64(syntheticDoc(2));   // ends `=`
+    for (const [label, text, want] of [
+        ['forwards, two pads', doc1, true],
+        ['forwards, one pad', doc2, true],
+        ['forwards, no pad', b64(syntheticDoc(0)), true],
+        ['backwards, two pads', reversed(doc1), true],
+        ['backwards, one pad', reversed(doc2), true],
+        // An encoder never writes these; Node's lenient DECODER takes all four.
+        ['forwards, a non-zero pad bit', nonCanonical(doc2), false],
+        ['forwards, padding in the interior', doc2 + doc2, false],
+        ['forwards, unpadded at a length not a multiple of four', doc1.replace(/=+$/, ''), false],
+        ['forwards, line-wrapped', doc2.replace(/.{76}/g, '$&\n'), false],
+        ['url-safe alphabet', syntheticBytes(300, 7).toString('base64url'), false],
+        ['padding at both ends', '=' + doc1.slice(0, -1), false],
+        ['forwards, one quantum below the floor', b64(syntheticBytes(93, 11)), false],
+        ['a mask past the floor', 'QUJD'.repeat(64), false],
+        // The repeated-unit boundary is TWO WHOLE COPIES (smallest period at
+        // most half the length), pinned on both sides because a mutation to
+        // "at most a third" survived without them. One copy and a partial one
+        // is not a repeated unit by this definition, and is cleared.
+        ['exactly two copies of a 64-character unit',
+            b64(syntheticBytes(48, 21)).repeat(2), false],
+        ['one 68-character unit and 60 characters of a second copy',
+            (b64(syntheticBytes(51, 21)) + b64(syntheticBytes(51, 21))).slice(0, 128), true],
+    ]) {
+        assert.strictEqual(isBase64Body(text), want, `9: ${label} -- expected ${want}`);
     }
 }
 
