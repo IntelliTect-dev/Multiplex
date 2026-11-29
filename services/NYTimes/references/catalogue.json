@@ -1,7 +1,7 @@
 [
   {
     "Action": "gift-link-share",
-    "Description": "\"Share full article\" (gift link) on two articles. First article: two samizdat getShareLink GETs (variables {url}) answering data.user.shareCode {remaining, url} -- the existing gift link and how many gifts remain; no createShareLink was sent for it. Second article: getShareLink, then the createShareLink POST (variables {url, pageId {pageViewId}}), then getShareLink again; none of those three has a response body in the raw capture, so the created link's response shape is not witnessed. The gift-link code (query parameter unlocked_article_code) was scrubbed by an operator literal.",
+    "Description": "\"Share full article\" (gift link) on two articles. First article: two samizdat getShareLink GETs (variables {url}) answering data.user.shareCode {remaining, url} -- the existing gift link and how many gifts remain; no createShareLink was sent for it. Second article: getShareLink, then the createShareLink POST (variables {url, pageId {pageViewId}}), then getShareLink again; none of those three has a response body in the raw capture, so the created link's response shape is not witnessed here; gift-link-create witnesses it. The gift-link code (query parameter unlocked_article_code) was scrubbed by an operator literal.",
     "Provider": "nytimes",
     "Methods": [
       "GET",
