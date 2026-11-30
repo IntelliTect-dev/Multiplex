@@ -179,6 +179,25 @@ test('A. the shape patterns, as a unit: no email match begins inside an escape',
     assert.deepStrictEqual('"\\\\nab@d.test"'.match(new RegExp(email.source, email.flags)), ['nab@d.test']);
 });
 
+test('A. the escape guard stays linear over a long run of backslashes (review I1)', () => {
+    // A lookbehind asked at every position inside a run of k backslashes scans
+    // the run back each time: k^2. Measured by scaling, not by a wall-clock
+    // bound alone: ten times the input must cost far less than a hundred times.
+    const { PATTERNS } = require(SANITIZE);
+    const email = PATTERNS.find((p) => p.kind === 'email').re;
+    const time = (k) => {
+        const text = `${'\\'.repeat(k)}a ${'\\\\'.repeat(k / 2)}${'ab'.repeat(k / 2)}`;
+        const t0 = process.hrtime.bigint();
+        text.match(new RegExp(email.source, email.flags));
+        return Number(process.hrtime.bigint() - t0) / 1e6;
+    };
+    time(2e3); // warm the regex
+    const small = Math.max(time(2e4), 1);
+    const large = time(2e5);
+    assert.ok(large < 2000, `200k backslashes took ${large.toFixed(0)} ms`);
+    assert.ok(large / small < 40, `10x the input cost ${(large / small).toFixed(0)}x the time: not linear`);
+});
+
 // --- B. A typed-PII replacement never lands on a bare JSON number -------------
 // `"1"` under a `countryCode` field enrols the digit as a `country`, which is
 // field-only and replaced by text wherever it occurs. Elsewhere in the capture
@@ -234,6 +253,19 @@ test('B. a string carrying the value in the same line is still rewritten', () =>
 test('B. text outside the JSON regions keeps the replacement it always had', () => {
     assert.match(shapeText('html'), /<body>page ZZ<\/body>/, 'the HTML text around the JSON line');
     assert.strictEqual(shapeText('ndjson').split('\n')[2], '{"cut":[ZZ,', 'a line that never parsed is plain text');
+});
+
+test('B. a match dropped over a number leaves its neighbours in the same line replaced (review S3)', () => {
+    // Unit-level, so each neighbour's position is exact: the string before the
+    // number, the number, and the string after it, on one JSON line in HTML.
+    const pii = require(path.join(__dirname, 'pii.js'));
+    const policy = require(path.join(__dirname, 'har-policy.js')).loadDefaultPolicy();
+    const replacements = [{ type: 'country', value: '1', replacement: 'ZZ' }];
+    const text = '<p>\n{"a":"1","position":1,"b":"x1y"}\n</p> 1';
+    const e = { request: { url: 'https://a.test/', headers: [], queryString: [], cookies: [] },
+        response: { headers: [], cookies: [], content: { mimeType: 'text/html', text } } };
+    pii.applyReplacementsToEntry(e, replacements, policy);
+    assert.strictEqual(e.response.content.text, '<p>\n{"a":"ZZ","position":1,"b":"xZZy"}\n</p> ZZ');
 });
 
 if (process.exitCode) process.exit(process.exitCode);
