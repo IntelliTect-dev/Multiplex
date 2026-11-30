@@ -26,7 +26,8 @@
  * ONE WALK, NOT TWO. The structural rewrite is `har-shapes.js`
  * `rewriteJsonBody` -- the gate's own scanner, with the gate's own grammar,
  * nesting rule and budgets -- and headers are chosen by the gate's own
- * `forEachHarvestHeader`. The gate then BLOCKS any leaf there that is not a
+ * `harvestPairs` (headers, cookies, query and form parameters, the URL's own
+ * query). The gate then BLOCKS any leaf there that is not a
  * fake. Both read `harPolicy.harvestKeyTest`, so they cannot disagree about
  * which keys are covered, and the scrub reaches exactly the leaves the gate
  * checks.
@@ -145,16 +146,31 @@ function isDistinctive(text) {
  * entry, the policy and the salt, so the scrub's two walks reach the same
  * answer for the same entry.
  */
-function createHarvest(policy, salt) {
+function createHarvest(policy, salt, options) {
     const harvestKey = harPolicy.harvestKeyTest(policy);
     const off = !policy || harShapes.settingFor(policy, 'identity', KIND) === 'off';
     if (harvestKey) requireSalt(salt);
     const run = {
         active: Boolean(harvestKey) && !off,
         values: new Map(),
-        produced: new Set(),
+        // The scrub passes ITS identity set, so every other pass sees a harvest
+        // fake as already substituted and never rewrites it (a quoted cookie
+        // fake is 17 characters, which the cookie control would take as a token).
+        produced: (options && options.produced) || new Set(),
         leaves: 0,
+        // Bodies the structural walk could not finish that NAME a harvest key:
+        // their leaves were not replaced, and the run says so (#197).
+        unwalked: 0,
+        // Every JSON key and pair NAME seen, lower-cased, at sweepable length:
+        // a harvested value that equals one is never swept, or the sweep would
+        // rename that key across the capture (#197 review I3).
+        keyNames: new Set(),
         harvestEntry,
+    };
+    const noteName = (name) => {
+        if (typeof name === 'string' && name.length >= SWEEP_MIN_WITH_DIGIT && name.length <= 128) {
+            run.keyNames.add(name.toLowerCase());
+        }
     };
 
     const record = (value) => {
@@ -180,7 +196,9 @@ function createHarvest(policy, salt) {
     const walk = (node, depth, set) => {
         if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return;
         if (typeof node === 'string') {
-            const next = harShapes.rewriteJsonBody(node, harvestKey, rewrite);
+            const status = { unwalked: false };
+            const next = harShapes.rewriteJsonBody(node, harvestKey, rewrite, { onKey: noteName, status });
+            if (status.unwalked && harShapes.harvestKeyInRawText(node, harvestKey)) run.unwalked++;
             if (next !== node) set(next);
             return;
         }
@@ -195,11 +213,9 @@ function createHarvest(policy, salt) {
 
     function harvestEntry(entry) {
         if (!run.active || !entry || typeof entry !== 'object') return;
-        // Headers named by a harvest field go whole, first -- the walk below
-        // then sees a fake and leaves it.
-        harShapes.forEachHarvestHeader(entry, harvestKey, (h) => {
-            if (h.value !== '') h.value = record(h.value);
-        });
+        // Name/value pairs outside JSON first -- headers, cookies, query and
+        // form parameters -- so the walk below sees a fake and leaves it.
+        harShapes.harvestPairs(entry, harvestKey, (value) => (value === '' ? null : record(value)), noteName);
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
             if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
@@ -235,14 +251,43 @@ function chunked(needles, flags) {
  * `exclude` is an identity set: a value this run wrote as a fake is never
  * swept. Returns null when there is nothing to sweep.
  */
-function compileSweeper(values, exclude) {
+const ALNUM_RE = /[A-Za-z0-9]/;
+const HEX_RE = /[0-9A-Fa-f]/;
+
+/**
+ * Is the text before `i` a TOKEN EDGE (#197 review I3)? A text spelling is
+ * swept only where it stands as its own token: a harvested `123456` must not
+ * rewrite the middle of `1712345678` or `a123456b`. A letter or digit before
+ * the match is the middle of a token -- unless it closes an escape that is
+ * itself a delimiter: a percent escape `%3D`, a JSON escape `\u0022` or `\n`.
+ */
+function edgeBefore(text, i) {
+    if (i === 0 || !ALNUM_RE.test(text[i - 1])) return true;
+    if (i >= 3 && text[i - 3] === '%' && HEX_RE.test(text[i - 2]) && HEX_RE.test(text[i - 1])) return true;
+    if (i >= 2 && text[i - 2] === '\\') return true;
+    if (i >= 6 && text[i - 6] === '\\' && text[i - 5] === 'u'
+        && HEX_RE.test(text[i - 4]) && HEX_RE.test(text[i - 3]) && HEX_RE.test(text[i - 2]) && HEX_RE.test(text[i - 1])) return true;
+    return false;
+}
+
+function edgeAfter(text, end) {
+    return end >= text.length || !ALNUM_RE.test(text[end]);
+}
+
+function compileSweeper(values, exclude, keyNames) {
     const originals = [...values.keys()]
-        .filter((v) => isDistinctive(v) && !(exclude && exclude.has(v)))
+        .filter((v) => isDistinctive(v) && !(exclude && exclude.has(v))
+            // A value that is also a KEY NAME stays structural only: sweeping
+            // it would rename that key everywhere (#197 review I3).
+            && !(keyNames && keyNames.has(v.toLowerCase())))
         .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
     if (originals.length === 0) return null;
 
-    const folded = new Map();   // lower-cased text spelling -> { original, fake }
-    const exact = new Map();    // base64 spelling -> { original, fake }
+    // lower-cased text spelling -> [[exact spelling, target], ...]. Two values
+    // that differ only in case each keep their own fake where their exact
+    // spelling matches; any other casing takes the first (review M1).
+    const folded = new Map();
+    const exact = new Map();    // base64 spelling -> target
     for (const original of originals) {
         const target = { original, fake: values.get(original) };
         const base64 = new Set();
@@ -253,14 +298,25 @@ function compileSweeper(values, exclude) {
         for (const form of harLiterals.encodedForms(original)) {
             if (own.has(form)) continue;
             const key = form.toLowerCase();
-            if (!folded.has(key)) folded.set(key, target);
+            if (!folded.has(key)) folded.set(key, []);
+            folded.get(key).push([form, target]);
         }
         for (const form of base64) if (!exact.has(form)) exact.set(form, target);
     }
     const byLength = (m) => [...m.keys()].sort((a, b) => b.length - a.length);
+    const foldedLookup = (m) => {
+        const options = folded.get(m.toLowerCase());
+        const same = options.find(([form]) => form === m);
+        return (same || options[0])[1];
+    };
+    // A text spelling must stand at a token edge on each side where its own
+    // first or last character is a letter or digit; a base64 core is mid-run
+    // by nature (and at least 8 characters, offset-specific), so it is not.
+    const bounded = (m, index, text) => (!ALNUM_RE.test(m[0]) || edgeBefore(text, index))
+        && (!ALNUM_RE.test(m[m.length - 1]) || edgeAfter(text, index + m.length));
     const scanners = [
-        ...chunked(byLength(folded), 'gi').map((re) => ({ re, lookup: (m) => folded.get(m.toLowerCase()) })),
-        ...chunked(byLength(exact), 'g').map((re) => ({ re, lookup: (m) => exact.get(m) })),
+        ...chunked(byLength(folded), 'gi').map((re) => ({ re, lookup: foldedLookup, accept: bounded })),
+        ...chunked(byLength(exact), 'g').map((re) => ({ re, lookup: (m) => exact.get(m), accept: null })),
     ];
 
     // Earliest wins, and at one index the longest -- as subs-survivors.js
@@ -268,10 +324,16 @@ function compileSweeper(values, exclude) {
     // match inside a replacement an earlier one inserted.
     const findMatches = (text) => {
         const hits = [];
-        for (const { re, lookup } of scanners) {
+        for (const { re, lookup, accept } of scanners) {
             re.lastIndex = 0;
             let m;
             while ((m = re.exec(text)) !== null) {
+                if (accept && !accept(m[0], m.index, text)) {
+                    // Not at a token edge: try again one character on, so a
+                    // later edge-standing occurrence is still found.
+                    re.lastIndex = m.index + 1;
+                    continue;
+                }
                 hits.push({ index: m.index, length: m[0].length, target: lookup(m[0]) });
                 if (m[0].length === 0) re.lastIndex++;
             }

@@ -302,7 +302,7 @@ test('6. a provider pattern arrives through the project policy, and only through
 test('6. the committed project policy carries the provider names and loads', () => {
     const policy = harPolicy.loadPolicy({ policyPath: path.join(REPO_ROOT, '.har-policy.project.json') });
     for (const k of ['tlMaskInfo_number', 'tlMaskInfo_phoneNumber', 'crprtAgrmntId', 'crprtName', 'smNumber',
-        'voucherRedemptionKeyText', 'accountNumber']) {
+        'voucherRedemptionKeyText', 'accountNumber', 'caseId', 'caseNumber', 'cityLocalityName']) {
         assert.ok(harPolicy.isHarvestField(policy, k), `${k} is harvested by the project policy`);
     }
     const generic = harPolicy.loadDefaultPolicy();
@@ -562,6 +562,169 @@ test('fakes: deterministic per value, recognised by the gate, never shaped like 
     assert.strictEqual(harvest.fakeFor('12.50', SALT).length, 5);
     assert.ok(/^-\d\d$/.test(harvest.fakeFor('-42', SALT)));
     assert.ok(STRING_FAKE.test(harvest.fakeFor('1'.repeat(32), SALT)), '32 digits would be hex32-shaped: string fake');
+});
+
+// =========================================================================
+// Review round 1 (Sonnet 5.5): I1-I4, M1, and the project additions.
+// =========================================================================
+
+// --- I1. Name/value pairs outside JSON ------------------------------------------
+const PAIR_TICKET = 'TK9988776655';
+// `at(place)` is the value written at each place: one value everywhere for the
+// scrub, a different one per place for the gate (which groups by value).
+function pairEntry(value) {
+    const at = typeof value === 'function' ? value : () => value;
+    const e = entry(`https://www.a.test/trip?ticketNumber=${at('url')}&lang=en#top`, {
+        method: 'POST',
+        reqMime: 'application/x-www-form-urlencoded',
+        reqText: `ticketNumber=${at('form')}&x=1`,
+        queryString: [{ name: 'ticketNumber', value: at('query') }, { name: 'lang', value: 'en' }],
+        headers: [{ name: 'Cookie', value: `sid=abc; ticketNumber=${at('cookieHeader')}; z=1` }],
+        resHeaders: [{ name: 'Set-Cookie', value: `ticketNumber="${at('setCookie')}"; Path=/; Domain=a.test` }],
+    });
+    e.request.postData.params = [{ name: 'ticketNumber', value: at('params') }, { name: 'x', value: '1' }];
+    e.request.cookies = [{ name: 'ticketNumber', value: at('reqCookie') }];
+    e.response.cookies = [{ name: 'ticketNumber', value: at('resCookie') }];
+    return e;
+}
+
+test('I1. a harvest NAME outside JSON is harvested everywhere HAR keeps a pair, with one fake', () => {
+    const r = scrub([pairEntry(PAIR_TICKET)]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.includes(PAIR_TICKET), 'the value survived somewhere');
+    const e = r.entries[0];
+    const fake = e.request.queryString[0].value;
+    assert.ok(STRING_FAKE.test(fake), 'queryString[]');
+    assert.ok(e.request.url.startsWith(`https://www.a.test/trip?ticketNumber=${fake}&lang=en#top`),
+        'the URL and its queryString[] twin carry the same fake');
+    assert.strictEqual(e.request.postData.text, `ticketNumber=${fake}&x=1`, 'form body');
+    assert.strictEqual(e.request.postData.params[0].value, fake, 'params[]');
+    assert.strictEqual(e.request.cookies[0].value, fake, 'request cookies[]');
+    assert.strictEqual(e.response.cookies[0].value, fake, 'response cookies[]');
+    assert.strictEqual(e.request.headers[0].value, `sid=abc; ticketNumber=${fake}; z=1`, 'Cookie header');
+    assert.strictEqual(e.response.headers[0].value, `ticketNumber="${fake}"; Path=/; Domain=a.test`,
+        'Set-Cookie keeps its quotes and attributes');
+    assert.strictEqual(r.verify.status, 0, r.verify.stderr);
+});
+
+test('I1. a SHORT pair value is replaced at its pair, never swept', () => {
+    const e = entry('https://www.a.test/x?areaCode=307&n=307', { queryString: [{ name: 'areaCode', value: '307' }] });
+    const r = scrub([e]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = r.entries[0].request;
+    assert.ok(/^\?areaCode=99\d&n=307$/.test(out.url.slice(out.url.indexOf('?'))), out.url);
+    assert.strictEqual(out.queryString[0].value, out.url.match(/areaCode=(\d+)/)[1]);
+});
+
+test('I1. the gate blocks a live pair value in every place, by location', () => {
+    const places = ['url', 'form', 'query', 'cookieHeader', 'setCookie', 'params', 'reqCookie', 'resCookie'];
+    const g = gate([pairEntry((place) => `${PAIR_TICKET}${places.indexOf(place)}`)]);
+    assert.strictEqual(g.status, 3, g.stderr);
+    for (const at of ['request.url', 'request.queryString[0].value', 'request.postData.text',
+        'request.postData.params[0].value', 'request.cookies[0].value', 'response.cookies[0].value',
+        'request.headers[0].value', 'response.headers[0].value']) {
+        assert.ok(g.stderr.includes(`harvest-field [identity] at entry 0 ${at} `)
+            || g.stderr.includes(`at entry 0 ${at} (`), `no finding at ${at}\n${g.stderr}`);
+    }
+    assert.ok(!g.stderr.includes(PAIR_TICKET), 'no value in the report');
+    const live = gate([entry('https://www.a.test/x?other=1', { queryString: [{ name: 'ticketNumber', value: 'hv-abcdefghijkl' }] })]);
+    assert.strictEqual(live.status, 0, `a fake in a pair passes
+${live.stderr}`);
+});
+
+// --- I2. Several documents in one body; bodies the walk cannot finish ------------
+test('I2a. every document of an NDJSON / concatenated body is harvested and checked', () => {
+    const ndjson = '{"a":1}\n{"dob":"1980-02-03"}\n[{"x":{"birthDate":{"day":4}}}]{"dob":7}';
+    const r = scrub([entry('https://www.a.test/x', { resText: ndjson })]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const lines = r.entries[0].response.content.text;
+    assert.ok(!lines.includes('1980-02-03') && !lines.includes('"day":4') && !lines.includes('"dob":7'), lines);
+    assert.ok(lines.startsWith('{"a":1}\n{"dob":"hv-'), lines);
+    assert.strictEqual(r.verify.status, 0, r.verify.stderr);
+    const g = gate([entry('https://www.a.test/x', { resText: '{"a":1}\n{"dob":"1980-02-03"}' })]);
+    assert.strictEqual(g.status, 3, 'the gate reads past the first document');
+});
+
+test('I2b. a body the walk cannot finish is never a silent miss: NOTE from the scrub, ADVISORY from the gate', () => {
+    let deep = '0';
+    for (let i = 0; i < 70; i++) deep = `[${deep}]`;
+    const text = `{"deep":${deep},"birthDate":"1980"}`;
+    const r = scrub([entry('https://www.a.test/x', { resText: text })]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(/1 body\/bodies not structurally walked that contain a harvest key/.test(r.stderr), r.stderr);
+    assert.strictEqual(r.verify.status, 4, `advisory, not blocking\n${r.verify.stderr}`);
+    assert.ok(/harvest-field \[identity body not walked\]/.test(r.verify.stderr), r.verify.stderr);
+    // A deep body with NO harvest key says nothing.
+    const quiet = scrub([entry('https://www.a.test/x', { resText: `{"deep":${deep},"note":"1980"}` })]);
+    assert.ok(!/not structurally walked/.test(quiet.stderr), quiet.stderr);
+    assert.strictEqual(quiet.verify.status, 0, quiet.verify.stderr);
+});
+
+test('I2b. a body past the size budget is reported as not walked', () => {
+    const status = { unwalked: false };
+    const big = `{"pad":"${'x'.repeat(harShapes.STRUCTURAL_LIMITS.maxChars)}","dob":"1"}`;
+    harShapes.walkJsonBody(big, 'b', () => {}, { harvestKey: harPolicy.harvestKeyTest(harPolicy.loadDefaultPolicy()), status });
+    assert.strictEqual(status.unwalked, true);
+    assert.strictEqual(harShapes.harvestKeyInRawText(big, harPolicy.harvestKeyTest(harPolicy.loadDefaultPolicy())), 'dob');
+});
+
+// --- I3. The sweep never corrupts unrelated text ---------------------------------
+test('I3. a harvested value that is also a KEY NAME is not swept: no key is renamed', () => {
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ voucherCode: 'departureCity' }) }),
+        entry('https://www.a.test/y', { resText: JSON.stringify({ departureCity: 'Zorbton', note: 'departureCity' }) }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(STRING_FAKE.test(body(r.entries[0], 'res').voucherCode), 'still replaced at its own key');
+    const y = body(r.entries[1], 'res');
+    assert.ok(Object.prototype.hasOwnProperty.call(y, 'departureCity'), 'a JSON key was renamed');
+    assert.strictEqual(y.note, 'departureCity', 'structural only: the value is not swept');
+});
+
+test('I3. the sweep matches only at token edges', () => {
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ passportNumber: '123456' }) }),
+        entry('https://www.a.test/p/123456/x', { resText: JSON.stringify({
+            ts: 1712345678, id: 'a123456b', tail: '1234567', head: '0123456',
+            q: 'x%3D123456&y', esc: 'a\n123456', u: 'k"123456"',
+        }) }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const fake = body(r.entries[0], 'res').passportNumber;
+    const y = body(r.entries[1], 'res');
+    assert.strictEqual(y.ts, 1712345678, 'inside a number token');
+    assert.strictEqual(y.id, 'a123456b', 'inside an identifier');
+    assert.strictEqual(y.tail, '1234567');
+    assert.strictEqual(y.head, '0123456');
+    assert.strictEqual(y.q, `x%3D${fake}&y`, 'after a percent escape: an edge');
+    assert.strictEqual(y.esc, `a\n${fake}`, 'after a JSON escape: an edge');
+    assert.strictEqual(y.u, `k"${fake}"`);
+    assert.ok(r.entries[1].request.url.includes(`/p/${fake}/x`), 'a whole path segment is an echo, by design');
+});
+
+// --- M1. Values differing only in case keep their own fakes ----------------------
+test('M1. two values differing only in case each sweep to their own fake', () => {
+    const values = new Map([['AbC123x', 'hv-aaaaaaaaaaaa'], ['abc123x', 'hv-bbbbbbbbbbbb']]);
+    const sweeper = harvest.compileSweeper(values, new Set());
+    const e = entry('https://www.a.test/x', { resText: '{"a":"AbC123x","b":"abc123x","c":"ABC123X"}' });
+    sweeper.sweepEntry(e, 0);
+    assert.strictEqual(e.response.content.text, '{"a":"hv-aaaaaaaaaaaa","b":"hv-bbbbbbbbbbbb","c":"hv-aaaaaaaaaaaa"}');
+});
+
+// --- I4. The form spelling, in the one place every engine reads ------------------
+test('I4. a value with a space and an apostrophe is found in its FORM spelling, by the sweep and the literal pass', () => {
+    const value = "O'Brien Co 42";
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ voucherCode: value }) }),
+        entry('https://www.a.test/y', { method: 'POST', reqMime: 'application/x-www-form-urlencoded',
+            reqText: 'company=O%27Brien+Co+42&n=1' }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(r.entries[1].request.postData.text.startsWith('company=hv-'), r.entries[1].request.postData.text);
+    const lit = harLiterals.applyLiteralPass('company=O%27Brien+Co&x=o%27brien+co', [{ literal: "O'Brien Co", sentinel: '<Co>' }]);
+    assert.strictEqual(lit.text, 'company=<Co>&x=o%27brien+co', 'the literal pass gets the form spelling (exact case)');
+    assert.deepStrictEqual(harLiterals.findLiteralHits('a=O%27Brien+Co', [{ literal: "O'Brien Co", sentinel: '<Co>' }]),
+        [{ sentinel: '<Co>', count: 1 }], 'and the gate finds it');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', FAILURES above' : ''}`);

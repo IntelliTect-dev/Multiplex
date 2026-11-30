@@ -51,6 +51,13 @@ function encodedForms(literal) {
     // serializing the HAR escapes its quotes a second time. A literal inside a
     // JSON body therefore reaches the pass as `\\\"Countess\\\"`.
     const jsonEscapedTwice = JSON.stringify(jsonEscaped).slice(1, -1);
+    // The FORM spelling (application/x-www-form-urlencoded, as a browser writes
+    // a form body): a space is `+`, and `!'()*~` are escaped too, which
+    // `encodeURIComponent` leaves alone. So `O'Brien Co` travels as
+    // `O%27Brien+Co` -- a spelling neither the raw nor the URI-component form
+    // matches (#197 review I4).
+    const form = once.replace(/[!'()*~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+        .replace(/%20/g, '+');
     const candidates = [
         literal,
         jsonEscaped,
@@ -59,6 +66,8 @@ function encodedForms(literal) {
         once,
         once.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()),
         once.replace(/%20/g, '+'),
+        form,
+        form.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()),
         encodeURIComponent(once),
         ...base64Forms(literal),
     ];

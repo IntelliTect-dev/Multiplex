@@ -12,7 +12,10 @@
     "accountNumber -- in this project's captures an account number is always a",
     "person's or a company's (the corporate sales affiliation carries one). It is",
     "NOT in the generic default because elsewhere it can name a merchant or a",
-    "ledger; a project that captures only personal accounts opts it in here."
+    "ledger; a project that captures only personal accounts opts it in here.",
+    "caseId / caseNumber -- a reimbursement case id identifies one person's claim here.",
+    "cityLocalityName -- the provider's city field; its tail word `name` keeps it out",
+    "of the typed-PII city kind, so only its key can catch it."
   ],
   "schemaVersion": 1,
   "secretHeaders": ["x-goog-batchexecute-bgr", "x-client-data"],
@@ -23,6 +26,9 @@
     "crprtName",
     "smNumber",
     "voucherRedemptionKeyText",
-    "accountNumber"
+    "accountNumber",
+    "caseId",
+    "caseNumber",
+    "cityLocalityName"
   ]
 }

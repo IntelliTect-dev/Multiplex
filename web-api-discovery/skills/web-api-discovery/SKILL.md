@@ -1822,25 +1822,37 @@ incidental:
   number, a ticket number, a card's last four or expiry, a voucher code, a
   loyalty number, a phone area code: none has a shape. `harvestFields` names
   the keys, in the same segment-pattern language as `identifierFields`, and a
-  matching key harvests its WHOLE SUBTREE; a header whose name matches is
-  harvested too. Each leaf is replaced at its own key path, whatever its
+  matching key harvests its WHOLE SUBTREE, in every document of a body
+  (NDJSON and back-to-back JSON values included). A NAME/VALUE pair outside
+  JSON whose name matches is harvested too: a header, a `Cookie` /
+  `Set-Cookie` pair, `cookies[]`, `queryString[]` and the URL's own query (the
+  same fake in both), `postData.params[]` and a form-encoded body. Each leaf is replaced at its own key path, whatever its
   length, by a fake that keeps its JSON type: `hv-` and twelve letters a-p for
   a string; for a number, the same digit count starting `99` (`0` for one
   digit). Fakes are salted per value, so one value is one fake everywhere --
   and where typed PII also found the value, the harvest fake wins. Only a
   DISTINCTIVE value (6+ characters with a digit, or 12+) is also swept from
-  the rest of the capture, in every spelling the literal pass knows and any
-  letter case, and a survivor refuses the run (exit 5); a short value is
-  replaced at its key only, because sweeping it rewrites unrelated text. The
+  the rest of the capture, in every spelling the literal pass knows (the form
+  spelling, `O%27Brien+Co`, included) and any letter case, and a survivor
+  refuses the run (exit 5). The sweep matches a text spelling only at a TOKEN
+  EDGE -- no letter or digit beside it, a percent or JSON escape counting as an
+  edge -- so `123456` leaves `1712345678` and `a123456b` alone (a whole path
+  segment `/p/123456/` is an echo and is replaced). A value that equals any
+  JSON key or pair name in the capture is never swept, so no key is renamed. A
+  short value is replaced at its key only, because sweeping it rewrites
+  unrelated text. The
   default list is generic; provider names (a masked-field prefix such as
   `tlMaskInfo*`) go in `.har-policy.project.json`. The gate (`harvest-field`,
   identity class, default `gate`) blocks any leaf under such a key that is not
   a fake; scrub and gate walk the same body with the same scanner and the same
   compiled list. Known limits: the gate accepts a real number that starts
-  `99`, or a real `0`, as a fake (it has no originals); query and form
-  parameters are not harvested by name, only swept when distinctive; a `{name,
-  value}` pair is not read as a key; a body past the structural walk's budget
-  (32 MB, 500k leaves) is not harvested and not checked.
+  `99`, or a real `0`, as a fake (it has no originals); a `{name, value}` pair
+  inside a JSON body is not read as a key; a body past the structural walk's
+  budget (32 MB, 500k leaves, depth 60) is not harvested and not checked --
+  but never silently: the scrub prints how many such bodies name a harvest
+  key, and the gate reports each as an ADVISORY `harvest-field` (`body not
+  walked`, exit 4); a body behind an anti-hijacking prefix is walked as one
+  document only.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —
