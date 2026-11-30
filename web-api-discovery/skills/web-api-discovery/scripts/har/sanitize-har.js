@@ -340,10 +340,18 @@ const PATTERNS = [
     // and is taken whole. Only a valid escape refuses: the nested pass re-reads
     // each string DECODED, where `\user-...` is a literal backslash before this
     // run's own fake, and that must still match whole.
+    // The forward test comes FIRST: the backward one scans a run of backslashes,
+    // and asked at every position inside a long run it is quadratic -- 200k
+    // backslashes took 13 s (review I1). Gated, it runs only where an escape
+    // letter follows.
+    // The cost of not knowing the text's grammar: in text where a backslash is
+    // literal (`C:\new@x.test`), the letter after it is left in the clear. One
+    // character, never a parse break, and JSON text -- where the escape is
+    // real -- is the case that broke.
     // The gate's and pii.js's copies are not changed: neither replaces by this
     // match -- the gate only reads the fakes this writes, and pii.js detects
     // after this pass has already replaced the address.
-    { kind: 'email',  re: /(?!(?<=(?:^|[^\\])(?:\\\\)*\\)(?:[bfnrt]|u[0-9A-Fa-f]{4}))(?<!(?:^|[^\\])(?:\\\\)*\\u[0-9A-Fa-f]{0,3})[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g },
+    { kind: 'email',  re: /(?!(?=[bfnrt]|u[0-9A-Fa-f]{4})(?<=(?:^|[^\\])(?:\\\\)*\\))(?<!(?:^|[^\\])(?:\\\\)*\\u[0-9A-Fa-f]{0,3})[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g },
     { kind: 'uuid',   re: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
     { kind: 'hex64',  re: /\b[0-9a-fA-F]{64}\b/g },
     { kind: 'hex32',  re: /\b[0-9a-fA-F]{32}\b/g },
