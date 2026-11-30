@@ -52,4 +52,4 @@ jobs:
 
       # hosting-package.yml packs and publishes Multiplex.Hosting on main; a packing error shows here first.
       - name: Pack Multiplex.Hosting
-        run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj --no-build -o out
+        run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Debug --no-build -o out   # pack defaults to Release; the build above is Debug
