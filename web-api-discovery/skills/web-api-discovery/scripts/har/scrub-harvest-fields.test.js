@@ -324,8 +324,8 @@ test('the default list covers every category and refuses near-miss keys', () => 
         'passport', 'passportNumber', 'passport_no', 'knownTravelerNumber', 'redressNumber',
         'ticketNumber', 'ticketNum', 'eTicketNumber', 'last4', 'last4Digits', 'cardLast4', 'lastFourDigits',
         'cardExpiry', 'cardExpirationDate', 'voucherRedemptionCode', 'redemptionBarCode', 'voucherCode',
-        'loyaltyNumber', 'frequentFlyerNumber', 'ffNumber', 'areaCode', 'phoneNumber', 'twitterHandle'];
-    const no = ['dobby', 'passportOffice', 'passportRequired', 'ticketNumberLabel', 'phoneNumberType',
+        'loyaltyNumber', 'frequentFlyerNumber', 'ffNumber', 'areaCode', 'phoneNumber', 'phoneNum', 'phone_num', 'twitterHandle'];
+    const no = ['dobby', 'passportOffice', 'passportRequired', 'ticketNumberLabel', 'phoneNumberType', 'phoneNumType',
         'areaCodeDescription', 'last4Label', 'voucherCodeType', 'staffNumber', 'expirationDate', 'birth',
         'number', 'code', 'handle'];
     for (const k of yes) assert.ok(harPolicy.isHarvestField(policy, k), `${k} should be harvested`);
