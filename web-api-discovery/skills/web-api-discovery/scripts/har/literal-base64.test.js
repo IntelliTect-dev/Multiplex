@@ -85,9 +85,10 @@ test('1. the literal pass replaces each spelling in serialized JSON once, and th
             const r = lits.applyLiteralPass(text, [{ literal, sentinel }]);
             const v = JSON.parse(r.text);
             assert.strictEqual(v.other, 'x');
-            // Only the padding may stand after the sentinel: it says the length
-            // modulo 3 and nothing else.
-            assert.match(v.email, new RegExp(`^${sentinel}(?:={0,2}|(?:%3D){0,2})$`), `${name}: not replaced`);
+            // After the sentinel: at most the one edge character the literal
+            // only partly decides, then the padding.
+            assert.match(v.email, new RegExp(`^${sentinel}(?:[A-Za-z0-9_-]|%2[BbFf])?(?:={0,2}|(?:%3[Dd]){0,2})$`),
+                `${name}: not replaced`);
             assert.deepStrictEqual(lits.findLiteralHits(r.text, [{ literal, sentinel }]), []);
         }
     }
@@ -105,6 +106,69 @@ test('2. base64 that merely shares no whole spelling is left alone', () => {
     const other = b64('probe.user@acct.tesX');
     const r = lits.applyLiteralPass(JSON.stringify({ v: other }), [{ literal, sentinel: '<P>' }]);
     assert.strictEqual(JSON.parse(r.text).v, other);
+});
+
+// --- I1 (independent review). The literal INSIDE a longer encoded value --------
+// A beacon that base64-encodes a JSON blob or `id=<literal>` carries the
+// literal at any byte offset, followed by more bytes. Each offset 0, 1, 2 is
+// generated with every amount of text after it, for each literal length mod 3.
+const EMBED = ['Probeuser12', 'Probeuser123', 'Probeuser1234']; // 11, 12, 13 bytes
+const embeddings = (lit) => {
+    const out = [];
+    for (const before of ['', 'a', 'ab', '{"id":"', 'x=1&id=']) {
+        for (const after of ['', 'z', 'yz', '","n":1}', '&k=v']) out.push(`${before}${lit}${after}`);
+    }
+    return out;
+};
+
+test('I1. the gate finds the literal at any offset inside a longer base64 value', () => {
+    for (const literal of EMBED) {
+        for (const plain of embeddings(literal)) {
+            for (const enc of [b64(plain), b64(plain).replace(/=+$/, ''),
+                b64(plain).replace(/\+/g, '-').replace(/\//g, '_'), encodeURIComponent(b64(plain)),
+                encodeURIComponent(b64(plain)).replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())]) {
+                const hits = lits.findLiteralHits(JSON.stringify({ v: enc }), [{ literal, sentinel: '<P>' }]);
+                assert.deepStrictEqual(hits, [{ sentinel: '<P>', count: 1 }],
+                    `a ${literal.length}-byte literal at offset ${plain.indexOf(literal)} with ${plain.length - literal.length - plain.indexOf(literal)} byte(s) after it`);
+            }
+        }
+    }
+});
+
+test('I1. the scrub removes it there, leaving at most one character of the encoding at each edge', () => {
+    for (const literal of EMBED) {
+        for (const plain of embeddings(literal)) {
+            const enc = b64(plain);
+            const r = lits.applyLiteralPass(JSON.stringify({ v: enc }), [{ literal, sentinel: '<P>' }]);
+            const v = JSON.parse(r.text).v;
+            const at = v.indexOf('<P>');
+            assert.ok(at !== -1, `not replaced: ${plain.length}-byte value`);
+            // What is left of the encoding is the surrounding text's own
+            // characters plus at most one partly-determined character per edge.
+            const lead = Math.ceil(plain.indexOf(literal) * 8 / 6);
+            assert.ok(at <= lead + 1, `more than one character of the literal's encoding left before the sentinel`);
+            assert.deepStrictEqual(lits.findLiteralHits(r.text, [{ literal, sentinel: '<P>' }]), []);
+        }
+    }
+});
+
+test('S4. the file scan finds a base64 spelling that straddles a chunk boundary', () => {
+    const literal = EMBED[0];
+    const enc = b64(literal);
+    const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lit-b64-'));
+    try {
+        for (let cut = 1; cut < 8; cut++) {
+            const file = path.join(tmp, `f${cut}.txt`);
+            // A 64-byte chunk with the spelling beginning `cut` characters before its end.
+            const text = `${'.'.repeat(64 - cut)}${enc}${'.'.repeat(40)}`;
+            fs.writeFileSync(file, text);
+            assert.deepStrictEqual(lits.findLiteralHitsInFile(file, [{ literal, sentinel: '<P>' }], 64),
+                lits.findLiteralHits(text, [{ literal, sentinel: '<P>' }]), `cut ${cut}`);
+            assert.deepStrictEqual(lits.findLiteralHits(text, [{ literal, sentinel: '<P>' }]), [{ sentinel: '<P>', count: 1 }]);
+        }
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 });
 
 // --- End to end: the scrub removes it, and the gate refuses it when it is not.

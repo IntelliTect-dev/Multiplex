@@ -69,7 +69,9 @@ function encodedForms(literal) {
 // A base64 spelling shorter than this is not looked for. It is a run that
 // random base64 -- a token, an image body -- carries by chance, and this pass
 // REPLACES what it finds: at 8 characters a chance match is about one in 2^48
-// per position. A literal of 6 bytes or more always clears it.
+// per position. A literal of 6 bytes clears it encoded on its own; one of 7
+// bytes or more clears it at every offset of a longer value. A 4- or 5-byte
+// literal -- MIN_SECRET_LENGTH admits it -- has no base64 spelling at all.
 const BASE64_MIN_LENGTH = 8;
 
 /**
@@ -79,22 +81,34 @@ const BASE64_MIN_LENGTH = 8;
  * UTF-8 bytes, and neither this pass nor the gate -- which reads this same
  * list -- had a spelling for it.
  *
- * UNPADDED, so no needle is a prefix of another: a padded value is matched by
- * its unpadded prefix and keeps only its `=` (or `%3D`), which says the
- * length modulo 3 and nothing else. A padded needle beside the bare one would
- * count one value twice -- the inflated hit count `applyLiteralPass`'s
- * placeholders exist to prevent.
+ * AT ANY OFFSET, NOT ONLY AS A WHOLE VALUE (independent review). A beacon
+ * that encodes a JSON blob or `id=<literal>` carries the literal at byte
+ * offset 0, 1 or 2 of a 3-byte group, with more bytes after it -- and a
+ * base64 character spans a byte boundary, so the characters at each edge
+ * carry bits of the NEIGHBOURS. The needle for each offset is therefore only
+ * the run of characters the literal's own bits decide: its stable core. The
+ * three cores cover every position; at most one character at each edge is
+ * left, which says a few bits of the literal and never the literal. The edge
+ * characters and the `=` padding are why no needle is a prefix of another, so
+ * one occurrence is counted once -- the inflated hit count
+ * `applyLiteralPass`'s placeholders exist to prevent.
  *
- * WHOLE VALUES ONLY. The spellings are of the literal's bytes from a 3-byte
- * boundary, so they match the literal encoded on its own, or at that boundary
- * inside a longer value. One at another offset of a longer encoded blob is
- * spelled differently and is not looked for -- a short needle cut from it
- * would be the chance match the floor above exists to refuse.
+ * NOT COVERED: base64 wrapped into lines (MIME), and a JSON body that writes
+ * `/` as `\/` inside the standard spelling. Neither has been seen; the
+ * URL-safe spelling has no `/` at all.
  */
 function base64Forms(literal) {
-    const bare = Buffer.from(literal, 'utf8').toString('base64').replace(/=+$/, '');
-    return [bare, bare.replace(/\+/g, '-').replace(/\//g, '_'), encodeURIComponent(bare)]
-        .filter((s) => s.length >= BASE64_MIN_LENGTH);
+    const bytes = Buffer.from(literal, 'utf8');
+    const forms = [];
+    for (let offset = 0; offset < 3; offset++) {
+        const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64');
+        // Character i holds bits [6i, 6i + 6); keep those inside the literal's.
+        const core = encoded.slice(Math.ceil((8 * offset) / 6), Math.floor((8 * (offset + bytes.length)) / 6));
+        const percent = encodeURIComponent(core);
+        forms.push(core, core.replace(/\+/g, '-').replace(/\//g, '_'), percent,
+            percent.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()));
+    }
+    return forms.filter((s) => s.length >= BASE64_MIN_LENGTH);
 }
 
 /**
