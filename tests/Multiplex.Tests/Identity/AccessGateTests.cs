@@ -291,7 +291,9 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         Assert.True(endpoints.FindBySlug("linkedin")!.NeedsSiteAccount);
         Assert.False(endpoints.FindBySlug("amazon")!.NeedsSiteAccount);
         Assert.False(endpoints.FindBySlug("google-flights")!.NeedsSiteAccount);
-        Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(endpoints);
+        Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(
+            _app.Services.GetRequiredService<Multiplex.Web.Providers.ProviderCatalog>(),
+            _app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticatedEndpointOptions>>());
     }
 
     [Fact]
@@ -304,9 +306,10 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(config)
             .AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = "Production" });
         services.AddMultiplexAuth(config).RequireAuthFor("tripit", "TripIt");
-        var endpoints = services.BuildServiceProvider().GetRequiredService<AuthenticatedEndpoints>();
+        var registrations = services.BuildServiceProvider().GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticatedEndpointOptions>>();
+        var catalog = Multiplex.Web.Providers.ProviderCatalog.Load(config, typeof(Program).Assembly);
 
-        var refused = Assert.Throws<InvalidOperationException>(() => Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(endpoints));
+        var refused = Assert.Throws<InvalidOperationException>(() => Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(catalog, registrations));
         Assert.Contains("amazon", refused.Message);
         Assert.Contains("linkedin", refused.Message);
     }

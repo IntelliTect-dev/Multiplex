@@ -16,9 +16,9 @@ namespace Multiplex.Tests.Mcp;
 /// </summary>
 public sealed class ServiceIdentityTests(AuthTestApp app) : IClassFixture<AuthTestApp>
 {
-    /// <summary>Every service this host serves, so a new one fails here until it has an icon and a website.</summary>
+    /// <summary>Every built-in service, so a new one fails here until it has an icon and a website.</summary>
     public static TheoryData<string> Slugs =>
-        new(McpEndpointRouting.EndpointPaths.Select(path => path.Trim('/')[..^"/mcp".Length]));
+        new(Multiplex.Web.Providers.ProviderCatalog.Load(new ConfigurationBuilder().Build(), typeof(Program).Assembly).Services.Select(s => s.Slug));
 
     [Theory]
     [InlineData("tripit", "TripIt", "https://www.tripit.com/")]

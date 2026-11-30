@@ -50,4 +50,13 @@ public sealed class SiteSignInBuilder(IServiceCollection services)
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<ISiteSignInDefinition, TDefinition>());
         return this;
     }
+
+    /// <summary>Adds one site's sign-in definition by type, as a provider names it (<see cref="MultiplexService.SignIn"/>).</summary>
+    public SiteSignInBuilder AddSite(Type definition)
+    {
+        if (!typeof(ISiteSignInDefinition).IsAssignableFrom(definition))
+            throw new ArgumentException($"{definition.FullName} is not an ISiteSignInDefinition.", nameof(definition));
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton(typeof(ISiteSignInDefinition), definition));
+        return this;
+    }
 }

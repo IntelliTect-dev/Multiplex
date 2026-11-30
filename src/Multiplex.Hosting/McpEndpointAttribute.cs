@@ -1,4 +1,4 @@
-namespace Multiplex.Web.Mcp;
+namespace Multiplex.Hosting;
 
 /// <summary>
 /// Assigns a tool class to the MCP endpoint at <c>/{slug}/mcp</c>. Tool classes without it are not served.

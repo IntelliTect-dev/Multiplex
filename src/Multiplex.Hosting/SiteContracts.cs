@@ -1,0 +1,58 @@
+using System.Security.Claims;
+
+namespace Multiplex.Hosting;
+
+// The contracts between Multiplex and a provider's site service: the account a person signed in to, the
+// encrypted session the host keeps for it, the refresh the host runs when the site rejects that session,
+// and the claims on a validated MCP request. The host implements the interfaces; a provider uses them.
+
+/// <summary>A signed-in account on a site, e.g. one TripIt account.</summary>
+/// <param name="Site">The endpoint slug, e.g. <c>tripit</c>.</param>
+/// <param name="AccountId">Stable, site-issued account identifier (for TripIt, the profile ref).</param>
+/// <param name="Emails">The account's confirmed email addresses, as the site reports them; display only.</param>
+/// <param name="DisplayName">A human-readable name for logs and consent text; may be empty.</param>
+public sealed record SiteAccount(string Site, string AccountId, IReadOnlyList<string> Emails, string DisplayName);
+
+/// <summary>
+/// Implemented by the host. Encrypted storage of one opaque session snapshot per person and site account
+/// (for TripIt: the JSON shape <c>tools/extract-session.js</c> writes:
+/// <c>{ cookie, csrf_token, spa_headers, captured_at }</c>). One person's sessions are never read for
+/// another, even for the same site account.
+/// </summary>
+public interface ISiteSessionStore
+{
+    Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct);
+    Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct);
+    Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct);
+}
+
+/// <summary>
+/// Implemented by the host. Re-reads the person's session for the account from its server-owned
+/// browser profile after the site rejected it. Returns the new snapshot, or <c>null</c> when they
+/// are signed out of the site (in which case the implementation has already revoked their grants
+/// for the account through the host).
+/// </summary>
+public interface ISiteSessionRefresher
+{
+    Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct);
+}
+
+/// <summary>Claim names on a validated request's principal.</summary>
+public static class SiteClaims
+{
+    /// <summary>The person (Multiplex user) the request is for; on MCP tokens and on the web sign-in cookie.</summary>
+    public const string Owner = "multiplex:user";
+    public const string Site = "multiplex:site";
+    public const string AccountId = "multiplex:account";
+    public const string ClientId = "client_id";
+
+    /// <summary>
+    /// The person and site account a validated MCP request acts for, or null when it has none
+    /// (unauthenticated, or a grant for a service that uses no site account).
+    /// </summary>
+    public static (string Owner, string Site, string AccountId)? AccountOf(ClaimsPrincipal? user) =>
+        user?.FindFirst(Owner)?.Value is { } owner && user.FindFirst(Site)?.Value is { } site
+            && user.FindFirst(AccountId)?.Value is { } account
+            ? (owner, site, account)
+            : null;
+}

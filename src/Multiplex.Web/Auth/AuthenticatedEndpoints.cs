@@ -49,7 +49,7 @@ public sealed class AuthenticatedEndpoints
     /// Each slug once. The same registration made twice is harmless, but two different ones would silently drop the
     /// second, and with it perhaps a Beta warning (#172), so they stop startup.
     /// </summary>
-    private static IEnumerable<AuthenticatedEndpointOptions.Registration> Distinct(
+    internal static IEnumerable<AuthenticatedEndpointOptions.Registration> Distinct(
         IEnumerable<AuthenticatedEndpointOptions.Registration> registrations)
     {
         foreach (var group in registrations.GroupBy(e => e.Slug, StringComparer.Ordinal))

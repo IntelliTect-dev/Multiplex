@@ -1,7 +1,6 @@
-using Multiplex.Web.Sites;
 using PuppeteerSharp;
 
-namespace Multiplex.Web.SignIn;
+namespace Multiplex.Hosting;
 
 /// <summary>
 /// Everything the generic sign-in machinery needs to know about one site: where its sign-in
@@ -10,7 +9,7 @@ namespace Multiplex.Web.SignIn;
 /// </summary>
 public interface ISiteSignInDefinition
 {
-    /// <summary>The endpoint slug, e.g. <c>tripit</c>; matches <see cref="PendingAuthorization.Site"/>.</summary>
+    /// <summary>The endpoint slug, e.g. <c>tripit</c>; the slug of the service it signs in to.</summary>
     string Slug { get; }
 
     /// <summary>The site's name as people know it, e.g. "TripIt".</summary>

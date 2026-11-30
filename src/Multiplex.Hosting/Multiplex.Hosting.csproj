@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What a provider's host piece needs from Multiplex (#186). A provider built in another repository
+    references this package; Multiplex loads the provider at startup and serves its tools.
+    Version rule: a provider loads only into a Multiplex whose Multiplex.Hosting, ModelContextProtocol
+    and PuppeteerSharp have the same major version as the provider's and are at least as new.
+    Raise the major version for any change that would break a built provider.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <Version>1.0.0</Version>
+    <PackageId>Multiplex.Hosting</PackageId>
+    <Authors>IntelliTect</Authors>
+    <Description>Contracts for a Multiplex provider: the services it adds, its MCP tools, its site sign-in and confirm tokens.</Description>
+    <RepositoryUrl>https://github.com/IntelliTect-dev/Multiplex</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/IntelliTect-dev/Multiplex</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,356 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Multiplex.Web.Auth;
+using Multiplex.Web.SignIn;
+
+namespace Multiplex.Web.Providers;
+
+/// <summary>One provider Multiplex serves, built in or installed.</summary>
+/// <param name="Provider">The provider itself.</param>
+/// <param name="Assembly">The assembly that names it, whose tool classes it serves.</param>
+/// <param name="Folder">Where an installed provider was loaded from; null for a built-in one.</param>
+public sealed record LoadedProvider(IMultiplexProvider Provider, Assembly Assembly, string? Folder)
+{
+    public bool IsBuiltIn => Folder is null;
+
+    /// <summary>An installed provider's folder name; a built-in provider's slugs.</summary>
+    public string Name => Folder is null ? string.Join(", ", Provider.Services.Select(s => s.Slug)) : Path.GetFileName(Folder);
+
+    /// <summary>How a message names it.</summary>
+    public string Description => IsBuiltIn ? $"built-in provider {Provider.GetType().Name}" : $"provider '{Name}' ({Folder})";
+}
+
+/// <summary>
+/// Every provider Multiplex serves (#186). Each service comes from a provider: the built-in ones, named by
+/// <c>[assembly: MultiplexProvider]</c> on Multiplex itself, and the installed ones, one per subfolder of
+/// <c>Multiplex:Providers:Path</c>. Both kinds pass the same checks and are registered the same way.
+/// </summary>
+/// <remarks>
+/// A built-in provider can be removed: its slug listed in <c>Multiplex:Providers:Disabled</c>, or in the
+/// <c>Disabled</c> list of <c>providers.json</c> in the providers folder, where Remove-MultiplexProvider.ps1 records it
+/// so that a deploy keeps it off. A provider that does not fit stops startup with a <see cref="ProviderException"/>
+/// naming every problem.
+/// </remarks>
+public sealed class ProviderCatalog
+{
+    public const string Section = "Multiplex:Providers";
+
+    /// <summary>The file in the providers folder that lists the built-in providers removed there.</summary>
+    public const string SettingsFile = "providers.json";
+
+    private readonly Dictionary<string, string> _iconFiles;
+
+    private ProviderCatalog(IReadOnlyList<LoadedProvider> providers, IReadOnlyList<string> removed, string path)
+    {
+        Providers = providers;
+        Removed = removed;
+        Path = path;
+        _iconFiles = providers.Where(p => !p.IsBuiltIn)
+            .SelectMany(p => p.Provider.Services.Select(s => (s.Slug, File: IconPath(p.Folder!, s.IconFile!))))
+            .ToDictionary(x => x.Slug, x => x.File, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The providers served, built-in ones first.</summary>
+    public IReadOnlyList<LoadedProvider> Providers { get; }
+
+    /// <summary>The slugs of the built-in providers that were removed.</summary>
+    public IReadOnlyList<string> Removed { get; }
+
+    /// <summary>The folder installed providers are loaded from.</summary>
+    public string Path { get; }
+
+    /// <summary>Every service served, in order.</summary>
+    public IEnumerable<MultiplexService> Services => Providers.SelectMany(p => p.Provider.Services);
+
+    /// <summary>The MCP address of every service: <c>/{slug}/mcp</c>.</summary>
+    public IReadOnlyList<string> EndpointPaths => [.. Services.Select(s => $"/{s.Slug}/mcp")];
+
+    /// <summary>The full path of an installed service's icon; null for a built-in service, whose icon is in wwwroot.</summary>
+    public string? IconFileOf(string slug) => _iconFiles.GetValueOrDefault(slug);
+
+    /// <summary>The installed services' icons, by slug.</summary>
+    public IReadOnlyDictionary<string, string> InstalledIcons => _iconFiles;
+
+    /// <summary>Finds, loads and checks every provider. Throws <see cref="ProviderException"/> when any does not fit.</summary>
+    public static ProviderCatalog Load(IConfiguration configuration, Assembly builtIn)
+    {
+        var path = configuration[$"{Section}:Path"] is { Length: > 0 } configured
+            ? System.IO.Path.GetFullPath(configured)
+            : System.IO.Path.Combine(AppContext.BaseDirectory, "providers");
+        var problems = new List<string>();
+
+        var disabled = new HashSet<string>(configuration.GetSection($"{Section}:Disabled").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
+        disabled.UnionWith(ReadDisabled(path, problems));
+
+        var builtIns = CreateProviders(builtIn, folder: null, problems, out _);
+        var builtInSlugs = builtIns.SelectMany(p => p.Provider.Services.Select(s => s.Slug)).ToHashSet(StringComparer.Ordinal);
+        problems.AddRange(CheckEndpoints(builtIn, builtInSlugs, "Multiplex itself"));
+        var removed = builtIns.Where(p => p.Provider.Services.Any(s => disabled.Contains(s.Slug))).ToList();
+
+        var providers = builtIns.Except(removed).ToList();
+        if (Directory.Exists(path))
+        {
+            foreach (var folder in Directory.GetDirectories(path).Where(f => !System.IO.Path.GetFileName(f).StartsWith('.')).Order(StringComparer.Ordinal))
+            {
+                providers.AddRange(LoadFolder(folder, problems));
+            }
+        }
+
+        foreach (var provider in providers) problems.AddRange(Check(provider).Select(p => $"{provider.Description}: {p}"));
+        problems.AddRange(Duplicates(providers));
+
+        if (problems.Count > 0)
+        {
+            throw new ProviderException(
+                $"Multiplex cannot start: a provider does not fit.{Environment.NewLine}" +
+                string.Join(Environment.NewLine, problems.Select(p => $"- {p}")));
+        }
+        return new ProviderCatalog(providers, [.. removed.SelectMany(p => p.Provider.Services.Select(s => s.Slug))], path);
+    }
+
+    /// <summary>
+    /// Registers every service's sign-in, its sign-in definition, what the provider registers itself, and its tools:
+    /// one registration per provider, of the tool classes in its assembly that serve its slugs.
+    /// </summary>
+    public void Register(IServiceCollection services, IConfiguration configuration, MultiplexAuthBuilder auth, SiteSignInBuilder signIn,
+        IMcpServerBuilder mcp)
+    {
+        foreach (var provider in Providers)
+        {
+            var slugs = provider.Provider.Services.Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
+            foreach (var service in provider.Provider.Services)
+            {
+                auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning);
+                if (service.SignIn is { } definition) signIn.AddSite(definition);
+            }
+            provider.Provider.Register(services, configuration);
+            mcp.WithTools(ProviderRules.ToolTypes(TypesOf(provider.Assembly, [])).Where(t => t.Slug is not null && slugs.Contains(t.Slug)).Select(t => t.Type));
+        }
+    }
+
+    /// <summary>What <c>--check-providers</c> prints: every provider served, and every built-in one removed.</summary>
+    public string Report()
+    {
+        var report = new StringBuilder($"Providers (installed ones from {Path}):").AppendLine();
+        foreach (var provider in Providers)
+        {
+            var services = string.Join(", ", provider.Provider.Services.Select(s => s.Stage == ServiceStage.Beta ? $"{s.Slug} (Beta)" : s.Slug));
+            report.AppendLine(provider.IsBuiltIn ? $"  built in: {services}" : $"  installed '{provider.Name}': {services}");
+        }
+        foreach (var slug in Removed) report.AppendLine($"  removed: {slug}");
+        return report.ToString().TrimEnd();
+    }
+
+    private static IEnumerable<string> ReadDisabled(string path, List<string> problems)
+    {
+        var file = System.IO.Path.Combine(path, SettingsFile);
+        if (!File.Exists(file)) return [];
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(file));
+            return document.RootElement.TryGetProperty("Disabled", out var list) && list.ValueKind == JsonValueKind.Array
+                ? [.. list.EnumerateArray().Select(e => e.GetString()).OfType<string>()]
+                : [];
+        }
+        catch (JsonException e)
+        {
+            problems.Add($"{file} is not valid JSON: {e.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>One installed provider folder: exactly one built provider, its dotnet publish output.</summary>
+    private static IEnumerable<LoadedProvider> LoadFolder(string folder, List<string> problems)
+    {
+        var name = $"provider folder '{System.IO.Path.GetFileName(folder)}' ({folder})";
+        var deps = Directory.GetFiles(folder, "*.deps.json");
+        if (deps.Length != 1)
+        {
+            problems.Add(deps.Length == 0
+                ? $"{name}: it has no *.deps.json; a provider folder holds one built provider (its dotnet publish output)"
+                : $"{name}: it has {deps.Length} *.deps.json files ({string.Join(", ", deps.Select(System.IO.Path.GetFileName).Order(StringComparer.Ordinal))}); " +
+                  "a provider folder holds one built provider");
+            return [];
+        }
+        var main = deps[0][..^".deps.json".Length] + ".dll";
+        if (!File.Exists(main))
+        {
+            problems.Add($"{name}: {System.IO.Path.GetFileName(deps[0])} has no {System.IO.Path.GetFileName(main)} beside it");
+            return [];
+        }
+
+        var versionProblems = new List<string>();
+        try
+        {
+            var references = ProviderAssemblies.ReferencesOf(main);
+            if (!references.Any(r => string.Equals(r.Name, "Multiplex.Hosting", StringComparison.OrdinalIgnoreCase)))
+            {
+                versionProblems.Add("it does not reference Multiplex.Hosting, so it names no provider");
+            }
+            foreach (var reference in references.Where(r => r.Name is not null && ProviderRules.IsShared(r.Name)))
+            {
+                var host = ProviderAssemblies.HostVersionOf(reference.Name!);
+                var problem = host is null
+                    ? $"it needs {reference.Name}, which this Multiplex does not have"
+                    : ProviderRules.VersionProblem(reference.Name!, host, reference.Version ?? new Version(0, 0));
+                if (problem is not null) versionProblems.Add(problem);
+            }
+        }
+        catch (BadImageFormatException)
+        {
+            versionProblems.Add($"{System.IO.Path.GetFileName(main)} is not a .NET assembly");
+        }
+        if (versionProblems.Count > 0)
+        {
+            problems.AddRange(versionProblems.Select(p => $"{name}: {p}"));
+            return [];
+        }
+
+        Assembly assembly;
+        try
+        {
+            assembly = ProviderAssemblies.Load(main);
+        }
+        catch (Exception e) when (e is ProviderException or FileLoadException or BadImageFormatException)
+        {
+            problems.Add($"{name}: {e.Message}");
+            return [];
+        }
+
+        var providers = CreateProviders(assembly, folder, problems, out var named);
+        if (!named)
+        {
+            problems.Add($"{name}: {assembly.GetName().Name} names no provider; add [assembly: MultiplexProvider(typeof(YourProvider))]");
+        }
+        return providers;
+    }
+
+    /// <summary>Creates each provider an assembly names with <see cref="MultiplexProviderAttribute"/>.</summary>
+    private static List<LoadedProvider> CreateProviders(Assembly assembly, string? folder, List<string> problems, out bool named)
+    {
+        var where = folder is null ? "Multiplex itself" : $"provider folder '{System.IO.Path.GetFileName(folder)}' ({folder})";
+        var attributes = assembly.GetCustomAttributes<MultiplexProviderAttribute>().ToList();
+        named = attributes.Count > 0;
+        var providers = new List<LoadedProvider>();
+        foreach (var type in attributes.Select(a => a.ProviderType))
+        {
+            if (!typeof(IMultiplexProvider).IsAssignableFrom(type))
+            {
+                problems.Add($"{where}: {type.FullName} does not implement IMultiplexProvider");
+                continue;
+            }
+            try
+            {
+                providers.Add(new LoadedProvider((IMultiplexProvider)Activator.CreateInstance(type)!, assembly, folder));
+            }
+            catch (Exception e) when (e is MissingMethodException or TargetInvocationException or MemberAccessException)
+            {
+                problems.Add($"{where}: {type.FullName} could not be created: {(e.InnerException ?? e).Message}");
+            }
+        }
+        return providers;
+    }
+
+    /// <summary>Everything one provider must satisfy on its own.</summary>
+    private static IEnumerable<string> Check(LoadedProvider provider)
+    {
+        var services = provider.Provider.Services ?? [];
+        if (services.Count == 0) yield return "it declares no service";
+        var slugs = services.Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var service in services)
+        {
+            // The same rules a registration enforces, checked here so every problem is reported at once.
+            string? registration = null;
+            try
+            {
+                new MultiplexAuthBuilder(new ServiceCollection()).RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount,
+                    service.WebsiteUrl, service.Stage, service.Warning);
+            }
+            catch (ArgumentException e)
+            {
+                registration = $"service '{service.Slug}': {e.Message.Split(" (Parameter")[0]}";
+            }
+            if (registration is not null) yield return registration;
+            if (string.IsNullOrWhiteSpace(service.WebsiteUrl)) yield return $"service '{service.Slug}' names no website";
+
+            if (service.NeedsSiteAccount && service.SignIn is null)
+                yield return $"service '{service.Slug}' acts on a site account but names no sign-in definition (SignIn)";
+            if (!service.NeedsSiteAccount && service.SignIn is not null)
+                yield return $"service '{service.Slug}' acts for no one, so it takes no sign-in definition";
+            if (service.SignIn is { } signIn && !(typeof(ISiteSignInDefinition).IsAssignableFrom(signIn) && signIn is { IsClass: true, IsAbstract: false }))
+                yield return $"service '{service.Slug}': {signIn.FullName} is not an ISiteSignInDefinition class";
+
+            if (!provider.IsBuiltIn && IconProblem(provider.Folder!, service) is { } icon) yield return icon;
+        }
+
+        if (provider.IsBuiltIn) yield break;
+        foreach (var problem in CheckEndpoints(provider.Assembly, slugs, "it")) yield return problem;
+        foreach (var (type, slug) in ProviderRules.ToolTypes(TypesOf(provider.Assembly, [])).Where(t => t.Slug is not null && slugs.Contains(t.Slug)))
+        {
+            foreach (var name in ProviderRules.ToolNames(type))
+            {
+                if (ProviderRules.ToolNameProblem(slug!, name) is { } problem) yield return problem;
+            }
+        }
+    }
+
+    /// <summary>Every tool class serves a slug, and only one the provider declares.</summary>
+    private static IEnumerable<string> CheckEndpoints(Assembly assembly, IReadOnlySet<string> slugs, string who)
+    {
+        var loadProblems = new List<string>();
+        var types = TypesOf(assembly, loadProblems);
+        foreach (var problem in loadProblems) yield return $"{(who == "it" ? "" : who + ": ")}{problem}".TrimStart();
+        foreach (var (type, slug) in ProviderRules.ToolTypes(types))
+        {
+            if (slug is null) yield return $"{(who == "it" ? "its" : who + "'s")} tool class {type.FullName} names no [McpEndpoint]";
+            else if (!slugs.Contains(slug)) yield return $"{who} serves '{slug}', which it does not declare ({type.FullName})";
+        }
+    }
+
+    /// <summary>An installed service's icon: a PNG inside its provider's folder.</summary>
+    private static string? IconProblem(string folder, MultiplexService service)
+    {
+        if (string.IsNullOrWhiteSpace(service.IconFile)) return $"service '{service.Slug}' names no icon (IconFile)";
+        var file = IconPath(folder, service.IconFile);
+        var root = System.IO.Path.GetFullPath(folder) + System.IO.Path.DirectorySeparatorChar;
+        if (!file.StartsWith(root, StringComparison.Ordinal) || !File.Exists(file))
+            return $"service '{service.Slug}': its icon '{service.IconFile}' is not in its folder";
+        Span<byte> header = stackalloc byte[8];
+        using var stream = File.OpenRead(file);
+        return stream.ReadAtLeast(header, 8, throwOnEndOfStream: false) == 8 && header.SequenceEqual(PngSignature)
+            ? null
+            : $"service '{service.Slug}': its icon '{service.IconFile}' is not a PNG";
+    }
+
+    private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    private static string IconPath(string folder, string iconFile) => System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, iconFile));
+
+    /// <summary>No slug, and no tool name, may come from two providers.</summary>
+    private static IEnumerable<string> Duplicates(IReadOnlyList<LoadedProvider> providers)
+    {
+        foreach (var group in providers.SelectMany(p => p.Provider.Services.Select(s => (s.Slug, p)))
+                     .GroupBy(x => x.Slug, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            yield return $"'{group.Key}' is served by more than one provider: {string.Join(" and ", group.Select(x => x.p.Description))}";
+        }
+    }
+
+    /// <summary>An assembly's types; a type that cannot load is reported, not thrown.</summary>
+    private static IReadOnlyList<Type> TypesOf(Assembly assembly, List<string> problems)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            problems.AddRange(e.LoaderExceptions.OfType<Exception>().Select(x => x.Message).Distinct().Take(3)
+                .Select(m => $"some of its types cannot load: {m}"));
+            return [.. e.Types.OfType<Type>()];
+        }
+    }
+}
