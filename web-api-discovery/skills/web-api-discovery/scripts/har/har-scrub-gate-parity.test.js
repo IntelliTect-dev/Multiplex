@@ -72,8 +72,13 @@ const scrubShapeKinds = new Set(sanitize.PATTERNS.map((p) => p.kind));
 const scrubPiiKinds = new Set(Array.from(pii.PII_TYPES));
 const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds]);
 
-// What the gate can report by SHAPE.
-const gated = new Set(shapes.LEAK_PATTERNS.map((p) => p.name));
+// What the gate can report: by SHAPE, and by FIELD NAME plus a value check for
+// the kinds whose evidence is the name (#195). Both are read from the gate's
+// own tables, so a kind added to either side alone still surfaces as a gap.
+const gated = new Set([
+    ...shapes.LEAK_PATTERNS.map((p) => p.name),
+    ...shapes.FIELD_LEAK_RULES.map((r) => r.name),
+]);
 
 // --- The THIRD engine, and why it cannot be compared by kind ---
 //

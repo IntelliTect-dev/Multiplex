@@ -22,6 +22,8 @@
 
 const crypto = require('crypto');
 const harPolicy = require('./har-policy.js');
+// Which kind a field name denotes -- the scrub's own matcher, not a copy (#195).
+const { fieldTypeFor } = require('./pii-fields.js');
 
 // The fake values emitted by sanitize-har.js (jwt) start with `eyJ` followed
 // by 18 hex chars + `.` + 40 hex + `.` + 43 hex. Real JWTs contain base64url
@@ -202,6 +204,54 @@ const LEAK_PATTERNS = [
 ];
 
 /**
+ * Kinds the gate reports on FIELD NAME plus a value check, never on shape
+ * alone (issue #195).
+ *
+ * A booking reference -- an airline record locator, a PNR -- identifies one
+ * reservation, and with a surname it lets anyone view or change the booking.
+ * Its shape is six or so uppercase letters and digits, which is also a seat
+ * code, a fare basis, a promo code and half the short tokens in any API, so
+ * shape alone is no evidence and a `LEAK_PATTERNS` entry for it would report
+ * every one of them. The FIELD NAME is the evidence: `recordLocatorId`,
+ * `pnrNbr`, `confirmationCode`, from the policy's `piiFields` -- read through
+ * `pii-fields.js`, the same matcher the scrub uses.
+ *
+ * `valueOk` is the value check, and the scrub CONSUMES it from here rather
+ * than keeping a copy (see `fieldRule` in pii.js). It is deliberately narrow:
+ * 5-8 uppercase letters and digits, at least one letter. The scrub replaces
+ * what this accepts at every echo in the capture, so on that path a value it
+ * refuses is a MISS, never a corruption -- an all-digit `confirmationNumber`
+ * is an order number or a count far more often than a locator, and a bare
+ * JSON number never reaches it at all.
+ *
+ * There is no `isFake`. The scrubber's fake (`PNR-` and six lowercase hex
+ * digits) FAILS `valueOk` -- it holds a hyphen and lowercase letters -- so it
+ * is never reported and never enrolled again, with no exemption that a real
+ * value could fall into.
+ */
+const BOOKING_REFERENCE_VALUE = /^(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}$/;
+const FIELD_LEAK_RULES = [
+    {
+        name: 'booking-reference',
+        class: 'identity',
+        valueOk: (v) => typeof v === 'string' && BOOKING_REFERENCE_VALUE.test(v),
+    },
+];
+
+/**
+ * The field-named finding for `value` held DIRECTLY by `field`, or null.
+ * Classified exactly as `findLeaks` classifies a shape finding.
+ */
+function findFieldLeak(field, value, policy) {
+    if (typeof field !== 'string' || field === '') return null;
+    const type = fieldTypeFor(field, policy);
+    if (!type) return null;
+    const rule = FIELD_LEAK_RULES.find((r) => r.name === type);
+    if (!rule || !rule.valueOk(value)) return null;
+    return classifiedLeak(rule.name, rule.class, value, policy);
+}
+
+/**
  * Issuer identification numbers, as DATA.
  *
  * `Luhn-valid 13-19 digit run` is not the predicate "credit card number" --
@@ -352,21 +402,26 @@ function findLeaks(text, policy) {
         for (const m of matches) {
             if (p.precheck && !p.precheck(m, policy)) continue;
             if (p.isFake(m)) continue;
-            const print = fingerprint(m);
-            const setting = settingFor(policy, p.class, p.name);
-            const waived = policy ? harPolicy.isWaived(policy, p.name, print) : false;
-            leaks.push({
-                kind: p.name,
-                class: p.class,
-                setting,
-                waived,
-                gating: !waived && setting === 'gate',
-                fingerprint: print,
-                length: m.length,
-            });
+            leaks.push(classifiedLeak(p.name, p.class, m, policy));
         }
     }
     return leaks;
+}
+
+/** One finding for value `m` of `kind`: setting, waiver and fingerprint, never the value. */
+function classifiedLeak(kind, cls, m, policy) {
+    const print = fingerprint(m);
+    const setting = settingFor(policy, cls, kind);
+    const waived = policy ? harPolicy.isWaived(policy, kind, print) : false;
+    return {
+        kind,
+        class: cls,
+        setting,
+        waived,
+        gating: !waived && setting === 'gate',
+        fingerprint: print,
+        length: m.length,
+    };
 }
 
 
@@ -758,6 +813,16 @@ function scanString(text, keyPath, policy, push) {
     //    thousand times must not cost a thousand strings.
     const pathFor = new Map();
     walkJsonBody(text, keyPath, (p, s) => {
+        // A FIELD-NAMED finding (#195) exists only here: its evidence is the
+        // key the structural walk resolved, which the raw-text pass never
+        // sees, so it is pushed as found, once per occurrence. Asked before the
+        // length floor, which is a floor for SHAPE patterns -- a five-character
+        // locator is still a locator. Its field is passed as null, so the
+        // identifier-field rule cannot downgrade it: `recordLocatorId` matches
+        // `*id`, and the name that says "booking reference" is the evidence,
+        // not a reason to doubt it.
+        const named = findFieldLeak(capturedFieldName(p, keyPath), s, policy);
+        if (named) push(named, p, null, null);
         if (s.length < STRUCTURAL_LIMITS.minScalarChars) return;
         for (const l of findLeaks(s, policy)) {
             const key = `${l.kind}:${l.fingerprint}`;
@@ -1014,6 +1079,8 @@ function createLeakCollector(policy) {
 
 module.exports = {
     LEAK_PATTERNS,
+    FIELD_LEAK_RULES,
+    findFieldLeak,
     STRUCTURAL_LIMITS,
     ibanChecksumOk,
     findLeaksInHar,

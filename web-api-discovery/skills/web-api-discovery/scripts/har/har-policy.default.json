@@ -64,7 +64,13 @@
     "public payment-network standard, so the shipped table lives in har-shapes.js;",
     "this list only ADDS to it, for a market whose cards the standard table does",
     "not name. Additions append and never subtract -- to loosen card detection,",
-    "lower classes.identity.credit-card, which is visible as a setting."
+    "lower classes.identity.credit-card, which is visible as a setting.",
+    "",
+    "`booking-reference` (issue #195) is the one identity class that GATES by",
+    "default, because its evidence is not shape alone: the FIELD NAME",
+    "(piiFields.booking-reference) AND a 5-8 character uppercase code. A record",
+    "locator plus a surname lets anyone view or change a booking, so a survivor",
+    "is a credential-grade leak, not a maybe."
   ],
   "schemaVersion": 1,
   "classes": {
@@ -92,7 +98,8 @@
       "geo-coordinates": "advise",
       "iban": "advise",
       "mac-address": "advise",
-      "device-id": "advise"
+      "device-id": "advise",
+      "booking-reference": "gate"
     }
   },
   "identifierFields": [
@@ -629,6 +636,58 @@
         "customer",
         "mobile",
         "app"
+      ]
+    },
+    "booking-reference": {
+      "exact": [
+        "recordlocator",
+        "recordlocatorid",
+        "recordlocatorcode",
+        "recordlocatornumber",
+        "pnr",
+        "pnrcode",
+        "pnrid",
+        "pnrnbr",
+        "pnrnumber",
+        "confirmationcode",
+        "confirmationnumber",
+        "confirmationnbr",
+        "confirmationno",
+        "bookingreference",
+        "bookingref",
+        "bookingrefnumber",
+        "bookingcode",
+        "reservationcode",
+        "reservationreference"
+      ],
+      "tail": [
+        "recordlocator",
+        "recordlocatorid",
+        "recordlocatorcode",
+        "pnr",
+        "pnrcode",
+        "pnrnbr",
+        "pnrnumber",
+        "bookingreference",
+        "bookingref"
+      ],
+      "qualifiers": [
+        "trip",
+        "flight",
+        "booking",
+        "reservation",
+        "airline",
+        "carrier",
+        "operating",
+        "marketing",
+        "original",
+        "primary",
+        "parent",
+        "partner",
+        "external",
+        "gds",
+        "host",
+        "current"
       ]
     }
   },

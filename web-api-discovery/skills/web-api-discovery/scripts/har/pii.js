@@ -50,7 +50,7 @@ const PII_TYPES = [
     'email', 'phone', 'person-name', 'street-address',
     'city', 'region', 'postal-code', 'country',
     'dob', 'ssn', 'credit-card', 'ip-address', 'geo-coordinates',
-    'iban', 'mac-address', 'device-id'
+    'iban', 'mac-address', 'device-id', 'booking-reference'
 ];
 
 // --- minimal embedded word lists (no external dependencies) ---
@@ -100,7 +100,7 @@ const harPolicy = require('./har-policy.js');
 // CORRUPTED, rewriting provider object ids into generated fake card numbers in
 // committed references. A second copy of the predicate here would only drift
 // again, so the predicate is imported and the issuer table is not duplicated.
-const { hasAssignedIin, LEAK_PATTERNS, settingFor, isIdentifierShaped } = require('./har-shapes.js');
+const { hasAssignedIin, LEAK_PATTERNS, FIELD_LEAK_RULES, settingFor, isIdentifierShaped } = require('./har-shapes.js');
 // ONE traversal of the encoding layers, consumed rather than copied (issue #24).
 //
 // This module is the THIRD engine. `har-nested.js` gave the gate and the secret
@@ -163,6 +163,18 @@ function gateSlot(name) {
 // has always ignored `4242...` for exactly this reason, and taking the test
 // from it keeps the two from disagreeing about what a fake is either.
 const GATE_CARD = gateSlot('credit-card');
+
+// The booking-reference value check (#195), CONSUMED from the gate that owns
+// it: the gate reports what it accepts at a booking field, and this pass
+// replaces what it accepts there. One predicate, so the two cannot disagree
+// about which value is a locator. Throws at load for the reason `gateSlot`
+// does.
+function fieldRule(name) {
+    const found = FIELD_LEAK_RULES.find((r) => r.name === name);
+    if (!found) throw new Error(`pii.js: har-shapes.js no longer defines a "${name}" field rule`);
+    return found;
+}
+const BOOKING_REFERENCE = fieldRule('booking-reference');
 
 const DEFAULT_PII_POLICY = harPolicy.loadDefaultPolicy();
 
@@ -267,126 +279,14 @@ function disabledIdentityClasses(policy) {
         .sort();
 }
 
-function compileDictionaries(policy) {
-    const source = (policy && policy.piiFields) || DEFAULT_PII_POLICY.piiFields;
-    return Object.keys(source).map((type) => {
-        const d = source[type];
-        return [type, {
-            exact: new Set((d.exact || []).map((n) => n.toLowerCase())),
-            tail: new Set((d.tail || []).map((n) => n.toLowerCase())),
-            qualifiers: d.qualifiers === 'any' ? 'any'
-                : new Set((d.qualifiers || []).map((n) => n.toLowerCase())),
-        }];
-    });
-}
-
-const DEFAULT_DICTIONARIES = compileDictionaries(null);
-function piiDictionaries(policy) {
-    return policy && policy.piiFields ? compileDictionaries(policy) : DEFAULT_DICTIONARIES;
-}
+// The field-name matcher lives in pii-fields.js so the gate consumes the same
+// one (issue #195); re-exported below unchanged.
+const { DEFAULT_DICTIONARIES, keyWords, fieldTypeFor } = require('./pii-fields.js');
 
 // Retained for the callers that still read it directly; derived from the
 // policy so there is one source rather than two that can disagree.
 const FIELD = Object.fromEntries(
     DEFAULT_DICTIONARIES.map(([type, d]) => [type, new Set([...d.exact])]));
-
-/**
- * Split a JSON key into its words.
- *
- * `first_name`, `first-name`, `firstName`, `FirstName` and `billing.city` are
- * the same field wearing five conventions, and snake_case is dominant in the
- * APIs this targets -- which is why an exact-match lookup missed almost all of
- * them. A trailing ordinal is dropped: `address_line_1` and `phone_2` are how
- * an API spells repetition, not part of the field's name.
- */
-function keyWords(key) {
-    if (typeof key !== 'string') return [];
-    const words = key
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-        .split(/[^A-Za-z0-9]+/)
-        .filter(Boolean)
-        .map((w) => w.toLowerCase());
-    while (words.length > 1 && /^\d+$/.test(words[words.length - 1])) words.pop();
-    // ...and an ordinal fused onto the last word, which is the same repetition
-    // spelled without a separator: `addr1`, `addr2`, `address2`, `phone2`.
-    // Only the trailing digits go, and only when letters remain, so `sha256`
-    // becomes `sha` -- a word no dictionary lists -- rather than anything.
-    if (words.length > 0) {
-        const fused = /^([a-z]+)\d+$/.exec(words[words.length - 1]);
-        if (fused) words[words.length - 1] = fused[1];
-    }
-    return words;
-}
-
-/**
- * Which PII type a JSON key denotes, or null.
- *
- * Three rules, in order of confidence:
- *
- *   1. The whole key, words joined, is a name the policy lists exactly.
- *   2. A trailing run of words joins to a listed `tail` token, and the type
- *      accepts any qualifier before it.
- *   3. Same, but the type qualifies its tail, and the immediately preceding
- *      word is on that type's allowlist.
- *
- * Why rule 3 exists, and why the allowlist runs that way round: this function
- * does not report a value, it REPLACES it. A key ending in the word `name` is
- * overwhelmingly not a person -- `file_name`, `event_name`, `column_name`,
- * `bucket_name` -- and scrubbing those writes `Avery Brooks` over a filename,
- * corrupting the payload the reference exists to document, undetectably, after
- * the fact. `address` is sharper still: `ip_address` and `email_address` are
- * not streets.
- *
- * A DENYLIST of non-person qualifiers would fail open -- every convention
- * nobody anticipated becomes a corrupted field, silently, in the artifact
- * itself. The allowlist fails toward a MISS instead.
- *
- * BE HONEST ABOUT WHAT A MISS COSTS. It is tempting to say the literal pass
- * catches it, and for the operator's own identifiers it does -- but
- * `.har-profile.json` holds *the operator's* account id, display name and
- * email, by design and by enforcement. It knows nothing about the third
- * parties who make up most of the PII in a real capture: a friend list, a
- * search result, an order recipient. `email`, `phone`, `ssn` and `credit-card`
- * have shape detectors that catch those regardless of field name; `person-name`,
- * `street-address`, `city` and `region` DO NOT, because no shape distinguishes
- * a person's name from any other short string.
- *
- * So a missed name field is a real residual risk, not a covered one. The
- * allowlist is still the right trade -- a corrupted reference is undetectable
- * after the fact and destroys the artifact's whole purpose, while a miss is
- * visible to anyone who reads the capture and fixable by adding a qualifier --
- * but it is a trade, not a free lunch, and the qualifier list is meant to grow
- * as real field names turn up.
- */
-function fieldTypeFor(key, policy) {
-    const words = keyWords(key);
-    if (words.length === 0) return null;
-    const dictionaries = piiDictionaries(policy);
-    const joined = words.join('');
-
-    for (const [type, dict] of dictionaries) {
-        if (dict.exact.has(joined)) return type;
-    }
-
-    // Longest tail first, so `dateofbirth` wins over a bare `birth` and
-    // `postalcode` over `code`.
-    for (let start = 0; start < words.length; start++) {
-        const tail = words.slice(start).join('');
-        for (const [type, dict] of dictionaries) {
-            if (!dict.tail.has(tail)) continue;
-            if (dict.qualifiers === 'any') return type;
-            // No bare-word shortcut here. Returning a match merely because the
-            // tail began at word zero skipped the allowlist entirely -- which
-            // stayed invisible only because every tail token also happened to
-            // be an `exact` name, a coincidence nothing enforces and the merge
-            // explicitly allows a project to break. A legitimate bare-word
-            // match is rule 1's job.
-            if (start > 0 && dict.qualifiers.has(words[start - 1])) return type;
-        }
-    }
-    return null;
-}
 
 function fieldType(key) {
     return fieldTypeFor(key, null);
@@ -518,6 +418,14 @@ function fakeFor(type, original) {
             for (let i = 0; i < 3; i++) octets.push(h.slice(i * 2, i * 2 + 2).toUpperCase());
             return `06:F0:0D:${octets.join(':')}`;
         }
+        case 'booking-reference':
+            // Recognisably a fake, and built to FAIL the value check that
+            // enrols one: a hyphen and lowercase hex. So the gate never reports
+            // it and no later scrub re-enrols it, with no marker exemption a
+            // real locator could fall into -- and no run of uppercase letters
+            // and digits in it is long enough to be some other locator's
+            // needle. URL- and JSON-safe as it stands.
+            return `PNR-${h.slice(0, 6)}`;
         case 'device-id':
             return `DEADBEEF-${h.slice(0, 4)}-4${h.slice(4, 7)}-8${h.slice(7, 10)}-${h.slice(10, 22)}`.toUpperCase();
         case 'credit-card': {
@@ -716,6 +624,17 @@ function detectInValue(value, key, entryIndex, loc, out, policy) {
             // pattern for this deliberately does not exist in har-shapes.js.
             if (RE.uuid.test(value) && !isFakeDeviceId(value)) {
                 pushDetection(out, 'device-id', value, { entryIndex, ...loc });
+                return true;
+            }
+            return false;
+        }
+        if (fType === 'booking-reference') {
+            // Field AND value (#195). The name is the evidence; the value
+            // check keeps a count, a word or an all-digit order number at a
+            // booking-ish field from being enrolled -- and enrolment here is
+            // a replace at EVERY echo in the capture, so it fails toward a miss.
+            if (BOOKING_REFERENCE.valueOk(value)) {
+                pushDetection(out, 'booking-reference', value, { entryIndex, ...loc });
                 return true;
             }
             return false;
@@ -2309,7 +2228,14 @@ function indexFor(replacements) {
         // Context-typed values (person-name etc.) may have very short literals
         // (e.g. "Alice") that risk false-positive matches inside unrelated
         // text, so a purely alphabetic value only matches on word boundaries.
-        const boundary = /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
+        //
+        // Not a booking reference (#195). Its value check already demands a
+        // 5-8 character uppercase code, so an all-letter one is not a short
+        // word, and the word boundary cost real echoes: `_` is a word
+        // character, and a receipt's file name carries the code as
+        // `..._<CODE>_-shot.png` -- or `_5F<CODE>_5F` once escaped, glued to a
+        // hex digit. A code with a digit in it was never bounded either.
+        const boundary = r.type !== 'booking-reference' && /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
         const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
         addNeedle(root, v, r.replacement, boundary, priority++, fieldOnly);
 
@@ -2372,7 +2298,9 @@ function indexFor(replacements) {
 // fake keeps that shape, so a URL holding one stays well-formed. `phone`,
 // `dob` and `device-id` are matched by field AND shape (a digit run, an ISO
 // date, a UUID) -- shaped enough that the same literal elsewhere is the same
-// datum and no fake of theirs breaks a URL. `geo-coordinates` is a number and
+// datum and no fake of theirs breaks a URL. `booking-reference` (#195) is the same:
+// a booking field AND a 5-8 character uppercase code, and it MUST reach a
+// path segment -- the code travels inside an S3 object key's file name. `geo-coordinates` is a number and
 // never enters the text pass at all (#529).
 //
 // THE PATH SEGMENT DECISION, and its cost. A bare segment has no name, so a

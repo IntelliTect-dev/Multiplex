@@ -1779,6 +1779,26 @@ incidental:
   `Host: Zorblat.test` all survive, and `verify-scrub` exits 0. Only an
   operator literal in `.har-profile.json` catches such a value there. That is a
   deliberate trade, not a gap the gate covers.
+- **A booking reference is matched by field AND value, and it gates (#195).**
+  An airline record locator or PNR plus a surname lets anyone view or change
+  the booking, so `booking-reference` is the one identity class whose default
+  is `gate`. Its evidence is the field name (`piiFields.booking-reference`:
+  `recordLocatorId`, `pnrNbr`, `confirmationCode`, `bookingReference`, ...)
+  and its value check is 5-8 uppercase letters and digits with at least one
+  letter -- one predicate, owned by `har-shapes.js` (`FIELD_LEAK_RULES`) and
+  consumed by the scrub, with the field-name matcher shared through
+  `pii-fields.js`. A value that fails the check is never enrolled; a code under
+  an unrelated name with no booking field anywhere is never touched. An enrolled
+  code is NOT field-only: it is replaced at every echo in the capture, URL path
+  segments and file names included (`<code>-receipt.pdf`, `..._<code>_...`),
+  because that is where receipts carry it. Its fake, `PNR-` plus six lowercase
+  hex digits, fails the value check, so the gate never reports it and no later
+  scrub re-enrols it. The gate reports a survivor only where the structural walk
+  resolves its key -- a JSON body, or a JSON document nested in a string.
+  `recordLocatorId` also matches `*id`; the identifier-field rule does not
+  downgrade this finding, because the name is the evidence. Known gap: a code
+  that appears ONLY in a file name, under no booking field anywhere in the
+  capture, has no evidence and survives.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —
