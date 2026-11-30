@@ -1,0 +1,43 @@
+# Multiplex.Hosting
+
+The contracts a **Multiplex provider** builds on. A provider adds one or more services to
+[Multiplex](https://github.com/IntelliTect-dev/Multiplex), each an MCP server for one website at `/{slug}/mcp`.
+
+```csharp
+[assembly: MultiplexProvider(typeof(ExampleProvider))]
+
+public sealed class ExampleProvider : IMultiplexProvider
+{
+    public IReadOnlyList<MultiplexService> Services { get; } =
+    [
+        new("example", "Example", "https://www.example.com/")
+        {
+            SignIn = typeof(ExampleSignInDefinition),
+            Stage = ServiceStage.Beta,
+            Warning = "Example may lock an account it thinks is automated.",
+            IconFile = "icons/example.png",
+        },
+    ];
+
+    public void Register(IServiceCollection services, IConfiguration configuration) =>
+        services.AddSingleton<ExampleClient>();
+}
+
+[McpServerToolType, McpEndpoint("example")]
+public static class ExampleTools
+{
+    [McpServerTool(Name = "example_list_things")]
+    public static Task<string> ListThings(ExampleClient client, CancellationToken ct) => client.ListAsync(ct);
+}
+```
+
+Build it with `dotnet publish`, then install the output folder with Multiplex's `scripts/Add-MultiplexProvider.ps1`.
+Multiplex refuses to start with a provider that breaks a rule, and says which and why:
+
+- it references the same major version of `Multiplex.Hosting`, `ModelContextProtocol` and `PuppeteerSharp` as
+  Multiplex, and no newer one;
+- its tools serve only slugs it declares, and every tool name starts with its slug and an underscore;
+- no slug is served by two providers;
+- a service that acts on a site account names its sign-in definition; every service names its website and icon.
+
+The package is published to GitHub Packages (`https://nuget.pkg.github.com/IntelliTect-dev/index.json`).

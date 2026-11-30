@@ -1,27 +1,24 @@
 using System.Reflection;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol.Server;
+using Multiplex.Web.Providers;
 
 namespace Multiplex.Web.Mcp;
 
 public static class McpEndpointRouting
 {
-    /// <summary>The MCP address of every service: one <c>/{slug}/mcp</c> per slug used by an <see cref="McpEndpointAttribute"/>.</summary>
-    public static IReadOnlyList<string> EndpointPaths { get; } = Assembly.GetExecutingAssembly().GetTypes()
-        .Select(t => t.GetCustomAttribute<McpEndpointAttribute>()?.Slug)
-        .OfType<string>()
-        .Distinct()
-        .Select(slug => $"/{slug}/mcp")
-        .ToList();
-
     /// <summary>
-    /// Fails startup when an MCP endpoint is not registered as requiring sign-in. The access gate
-    /// already refuses such an endpoint (404); this makes the mistake loud instead of a silent 404.
+    /// Fails startup when a served MCP endpoint is not registered as requiring sign-in. The access gate already
+    /// refuses such an endpoint (404); this makes the mistake loud instead of a silent 404. Every provider's
+    /// services are registered by <see cref="ProviderCatalog.Register"/>, so this guards that wiring.
     /// </summary>
-    public static void EnsureEveryEndpointRequiresSignIn(Auth.AuthenticatedEndpoints endpoints)
+    public static void EnsureEveryEndpointRequiresSignIn(ProviderCatalog catalog, IOptions<Auth.AuthenticatedEndpointOptions> registrations)
     {
-        var missing = EndpointPaths.Select(p => p.Trim('/')[..^"/mcp".Length])
-            .Where(slug => endpoints.FindBySlug(slug) is null)
-            .ToList();
+        // Two different registrations of one slug stop startup here too, without needing the public address
+        // (--check-providers runs where none is configured).
+        var registered = Auth.AuthenticatedEndpoints.Distinct(registrations.Value.Endpoints).Select(e => e.Slug)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = catalog.Services.Select(s => s.Slug).Where(slug => !registered.Contains(slug)).ToList();
         if (missing.Count > 0)
         {
             throw new InvalidOperationException(
@@ -29,12 +26,24 @@ public static class McpEndpointRouting
         }
     }
 
-    /// <summary>Maps an MCP endpoint at each of <see cref="EndpointPaths"/>.</summary>
+    /// <summary>Maps an MCP endpoint at each of the catalog's <see cref="ProviderCatalog.EndpointPaths"/>.</summary>
     public static void MapMcpEndpoints(this IEndpointRouteBuilder app)
     {
-        foreach (var path in EndpointPaths)
+        foreach (var path in app.ServiceProvider.GetRequiredService<ProviderCatalog>().EndpointPaths)
         {
             app.MapMcp(path);
+        }
+    }
+
+    /// <summary>
+    /// Serves each installed provider's icon at <c>/icons/{slug}.png</c>, from its own folder. A built-in service's
+    /// icon is a static file in <c>wwwroot/icons</c>. <c>/icons</c> is open to anyone (<see cref="Identity.AccessGate"/>).
+    /// </summary>
+    public static void MapProviderIcons(this IEndpointRouteBuilder app)
+    {
+        foreach (var (slug, file) in app.ServiceProvider.GetRequiredService<ProviderCatalog>().InstalledIcons)
+        {
+            app.MapGet($"{ServiceIdentity.IconsPath}/{slug}.png", () => Results.File(file, "image/png"));
         }
     }
 

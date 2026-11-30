@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
   </ItemGroup>
 
   <ItemGroup>
@@ -19,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
     <ProjectReference Include="../../tripit/src/TripIt/TripIt.csproj" />
     <ProjectReference Include="../../services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
   </ItemGroup>

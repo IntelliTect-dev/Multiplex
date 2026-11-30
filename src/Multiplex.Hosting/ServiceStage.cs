@@ -1,4 +1,4 @@
-namespace Multiplex.Web.Auth;
+namespace Multiplex.Hosting;
 
 /// <summary>
 /// How far along a service is (#172). A service that uses a site's private API can break without notice, and the
@@ -13,7 +13,7 @@ public enum ServiceStage
 
     /// <summary>
     /// Not yet proven. It says "(Beta)" after its name in its <c>serverInfo</c>, and its warning
-    /// (<see cref="AuthenticatedEndpoint.StageNotice"/>) wherever a person or their assistant meets it: the connect
+    /// (its own one-line warning after "This service is in Beta and may have problems.") wherever a person or their assistant meets it: the connect
     /// page before anything starts, the home page, its <c>initialize</c> instructions and its resource metadata.
     /// </summary>
     Beta,

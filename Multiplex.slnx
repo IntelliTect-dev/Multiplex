@@ -6,6 +6,7 @@
     <Project Path="services/GoogleFlights/tests/GoogleFlights.Tests/GoogleFlights.Tests.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />
   </Folder>
   <Folder Name="/tripit/">

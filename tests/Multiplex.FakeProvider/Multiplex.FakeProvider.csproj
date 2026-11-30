@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A stand-in for a provider built in another repository (#186). It references only Multiplex.Hosting, as a real
+    one does through the package. Multiplex.Tests copies its build output into a provider folder and starts
+    Multiplex with it; it is not part of Multiplex.slnx on its own.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- Like a published provider: its folder carries its dependencies, which the host's own copies override. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Multiplex.Hosting\Multiplex.Hosting.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="icons\fake.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

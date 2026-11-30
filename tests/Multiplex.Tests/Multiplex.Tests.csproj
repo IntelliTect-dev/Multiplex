@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="Multiplex.Hosting" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +31,28 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Multiplex.Web\Multiplex.Web.csproj" />
+    <!-- Installed providers under test (#186): built first, never referenced; their output is copied below. -->
+    <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <!--
+    Each provider's build output becomes one provider folder, as Add-MultiplexProvider.ps1 would install it:
+    test-providers/good/fake and test-providers/bad/bad. A test points Multiplex:Providers:Path at one of them.
+  -->
+  <Target Name="CopyTestProviders" AfterTargets="Build">
+    <MSBuild Projects="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" PropertyName="_FakeProviderDll" />
+    </MSBuild>
+    <MSBuild Projects="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" PropertyName="_BadProviderDll" />
+    </MSBuild>
+    <ItemGroup>
+      <_FakeProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_FakeProviderDll)))/**/*" />
+      <_BadProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_BadProviderDll)))/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_FakeProviderFile)" DestinationFiles="@(_FakeProviderFile->'$(OutDir)test-providers/good/fake/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_BadProviderFile)" DestinationFiles="@(_BadProviderFile->'$(OutDir)test-providers/bad/bad/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

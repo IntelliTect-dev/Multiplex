@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using ModelContextProtocol.Protocol;
 using Multiplex.Web.Auth;
+using Multiplex.Web.Providers;
 
 namespace Multiplex.Web.Mcp;
 
@@ -18,7 +19,7 @@ namespace Multiplex.Web.Mcp;
 /// (<see cref="Identity.AccessGate"/>). It is a square PNG, the one format every client that shows icons must
 /// accept, and its size is read from the file.
 /// </remarks>
-public sealed class ServiceIdentity(AuthenticatedEndpoints endpoints, AuthIssuer issuer, IWebHostEnvironment environment)
+public sealed class ServiceIdentity(AuthenticatedEndpoints endpoints, AuthIssuer issuer, IWebHostEnvironment environment, ProviderCatalog catalog)
 {
     /// <summary>The folder service icons are served from, open to anyone.</summary>
     public const string IconsPath = "/icons";
@@ -51,7 +52,10 @@ public sealed class ServiceIdentity(AuthenticatedEndpoints endpoints, AuthIssuer
     /// <summary>The service's icon, or null when it has none (or the file is not a PNG).</summary>
     private Icon? IconOf(string slug)
     {
-        var file = environment.WebRootFileProvider.GetFileInfo($"{IconsPath.TrimStart('/')}/{slug}.png");
+        // An installed provider's icon is in its own folder; a built-in service's is in wwwroot/icons.
+        var file = catalog.IconFileOf(slug) is { } installed
+            ? new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(installed))
+            : environment.WebRootFileProvider.GetFileInfo($"{IconsPath.TrimStart('/')}/{slug}.png");
         if (!file.Exists) return null;
 
         // A PNG starts with its signature and then the IHDR chunk, whose data begins with width and height.

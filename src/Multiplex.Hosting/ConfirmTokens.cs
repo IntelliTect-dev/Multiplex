@@ -5,7 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using ModelContextProtocol;
 
-namespace Multiplex.Web.Services.TripIt;
+namespace Multiplex.Hosting;
 
 /// <summary>
 /// Single-use confirmation for risky tools. A call without a token changes nothing and gets a
