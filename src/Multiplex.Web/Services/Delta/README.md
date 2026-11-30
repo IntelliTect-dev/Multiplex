@@ -11,9 +11,11 @@ there is no Delta sign-in. It is **Beta** until the first real reimbursement req
 | `delta_reimbursement_form_options` | read |
 | `delta_request_reimbursement` | change, confirm step: files a real claim with Delta |
 
-Confirm tokens are bound to the calling Multiplex person (`multiplex:user`). A call from this
-machine without a token, which the host allows for services that act for no one, shares one
-local key.
+Confirm tokens are bound to the calling Multiplex person (`multiplex:user`), to every
+argument, and to each receipt's SHA-256. A call from this machine without a token, which the
+host allows for services that act for no one, shares one local key. Used tokens are
+remembered in memory only, so a restart within a token's five minutes would accept it once
+more. Delta has no protection against a duplicate claim (see the service README).
 
 Receipts arrive as `content_base64` in each `expenses` entry. A page for uploading receipt
 files from a browser would suit clients that can't produce a file's bytes; it isn't built yet.

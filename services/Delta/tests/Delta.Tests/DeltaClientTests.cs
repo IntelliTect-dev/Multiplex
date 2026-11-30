@@ -155,6 +155,97 @@ public sealed class DeltaClientTests
         Assert.Contains("may have filed it", ex.Message);
     }
 
+    [Theory]
+    [InlineData(502)]
+    [InlineData(504)]
+    public async Task A_server_error_at_the_submit_may_have_filed_the_claim(int status)
+    {
+        _delta.SubmitStatus = (HttpStatusCode)status;
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.Equal(DeltaStep.Submit, ex.Step);
+        Assert.True(ex.MayHaveBeenFiled);
+    }
+
+    [Fact]
+    public async Task A_client_error_at_the_submit_filed_nothing()
+    {
+        _delta.SubmitStatus = HttpStatusCode.BadRequest;
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.False(ex.MayHaveBeenFiled);
+    }
+
+    [Theory]
+    [InlineData("<html>not json</html>")]
+    [InlineData("""{"status":"SUCCESS","caseId":"500AB00000abcdeFAA"}""")]
+    public async Task An_unreadable_or_incomplete_success_at_the_submit_may_have_filed_the_claim(string answer)
+    {
+        _delta.SubmitAnswer = answer;
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.Equal(DeltaStep.Submit, ex.Step);
+        Assert.True(ex.MayHaveBeenFiled);
+    }
+
+    [Fact]
+    public async Task Cancelling_during_the_submit_says_the_claim_may_have_been_filed()
+    {
+        _delta.SubmitHangs = true;
+        using var cts = new CancellationTokenSource();
+        _delta.OnSubmitStarted = cts.Cancel;
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid(), ct: cts.Token));
+
+        Assert.True(ex.MayHaveBeenFiled);
+    }
+
+    [Fact]
+    public async Task A_connection_that_never_opened_at_the_submit_filed_nothing()
+    {
+        _delta.SubmitConnectFails = true;
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.Equal(DeltaStep.Submit, ex.Step);
+        Assert.False(ex.MayHaveBeenFiled);
+    }
+
+    [Fact]
+    public async Task A_plain_http_upload_address_is_refused()
+    {
+        _delta.UploadUrlFor = _ => $"http://{FakeDelta.S3Host}/receipt?X-Amz-Expires=300";
+
+        await Assert.ThrowsAsync<DeltaFormatException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.DoesNotContain(_delta.Requests, r => r.Method == HttpMethod.Put);
+    }
+
+    [Fact]
+    public async Task A_redirect_from_the_receipt_storage_is_not_followed()
+    {
+        _delta.UploadRedirectsTo = "https://attacker.example.com/steal";
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => Client().SubmitReimbursementAsync(Requests.Valid()));
+
+        Assert.Equal(DeltaStep.Upload, ex.Step);
+        Assert.Equal(307, ex.StatusCode);
+        Assert.DoesNotContain(_delta.Requests, r => r.Uri.Host == "attacker.example.com");
+        Assert.Empty(_delta.To("/reimbursementform"));
+    }
+
+    [Fact]
+    public void The_clients_own_connection_never_follows_redirects()
+    {
+        using var handler = DeltaClient.CreateHandler();
+
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+    }
+
     [Fact]
     public async Task Find_trip_sends_the_anonymous_lookup_and_reads_the_flights()
     {

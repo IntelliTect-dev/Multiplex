@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Sites.Delta;
 using Multiplex.Sites.Delta.Tests;
 using Multiplex.Tests.Services.TripIt;
+using Multiplex.Web.Services.Delta;
 
 namespace Multiplex.Tests.Services.Delta;
 
@@ -155,6 +156,61 @@ public sealed class DeltaMcpTests : IDisposable
         Assert.Contains("US and Canadian", text);
         Assert.Contains("receipt.heic", text);
         Assert.Contains("Nothing was sent to Delta", text);
+        Assert.Empty(_delta.Requests);
+    }
+
+    [Fact]
+    public async Task A_token_for_the_same_request_with_a_different_receipt_files_nothing()
+    {
+        var (_, first) = await _mcp.CallAsync("delta_request_reimbursement", Arguments());
+        var token = JsonDocument.Parse(first).RootElement.GetProperty("confirm_token").GetString();
+        var swapped = JsonSerializer.SerializeToNode(Arguments(token))!.AsObject();
+        swapped["expenses"]![0]!["content_base64"] = Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF-1.4 another receipt"));
+
+        var (isError, _) = await _mcp.CallAsync("delta_request_reimbursement", swapped);
+
+        Assert.True(isError);
+        Assert.Empty(_delta.Requests);
+    }
+
+    [Fact]
+    public async Task A_submit_that_may_have_been_filed_tells_the_AI_not_to_call_again()
+    {
+        _delta.SubmitStatus = System.Net.HttpStatusCode.GatewayTimeout;
+        var (_, first) = await _mcp.CallAsync("delta_request_reimbursement", Arguments());
+        var token = JsonDocument.Parse(first).RootElement.GetProperty("confirm_token").GetString();
+
+        var (isError, text) = await _mcp.CallAsync("delta_request_reimbursement", Arguments(token));
+
+        Assert.True(isError);
+        Assert.Contains("Do not call again", text);
+        Assert.Contains("case number", text);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("Lodging")]
+    public async Task An_expense_type_must_be_one_of_the_three_names(string type)
+    {
+        var bad = JsonSerializer.SerializeToNode(Arguments())!.AsObject();
+        bad["expenses"]![0]!["type"] = type;
+
+        var (isError, text) = await _mcp.CallAsync("delta_request_reimbursement", bad);
+
+        Assert.True(isError);
+        Assert.Contains("must be Hotel, Transportation or Meal", text);
+    }
+
+    [Fact]
+    public async Task A_receipt_too_large_to_be_accepted_is_refused_before_it_is_decoded()
+    {
+        var bad = JsonSerializer.SerializeToNode(Arguments())!.AsObject();
+        bad["expenses"]![0]!["content_base64"] = new string('A', ExpenseInput.MaxBase64Length + 4);
+
+        var (isError, text) = await _mcp.CallAsync("delta_request_reimbursement", bad);
+
+        Assert.True(isError);
+        Assert.Contains("larger than Delta's 20 MB", text);
         Assert.Empty(_delta.Requests);
     }
 

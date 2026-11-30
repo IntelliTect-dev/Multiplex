@@ -28,6 +28,17 @@ public sealed class FakeDelta : HttpMessageHandler
     /// <summary>Makes the submit hang until cancelled, as a call that times out after it was sent.</summary>
     public bool SubmitHangs { get; set; }
 
+    /// <summary>Called once the submit has arrived, before it is answered.</summary>
+    public Action? OnSubmitStarted { get; set; }
+
+    public HttpStatusCode SubmitStatus { get; set; } = HttpStatusCode.OK;
+
+    /// <summary>Makes the submit fail as a connection that never opened (nothing reached Delta).</summary>
+    public bool SubmitConnectFails { get; set; }
+
+    /// <summary>Makes the receipt storage answer 307 to this address instead of storing the file.</summary>
+    public string? UploadRedirectsTo { get; set; }
+
     public sealed record Recorded(HttpMethod Method, Uri Uri, Dictionary<string, string> Headers, byte[] Body, string? ContentType);
 
     public IEnumerable<Recorded> To(string pathEnd) => Requests.Where(r => r.Uri.AbsolutePath.EndsWith(pathEnd, StringComparison.Ordinal));
@@ -42,7 +53,15 @@ public sealed class FakeDelta : HttpMessageHandler
         var path = request.RequestUri!.AbsolutePath;
 
         if (request.RequestUri.Host == S3Host)
+        {
+            if (UploadRedirectsTo is { } target)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { Content = new StringContent("") };
+                redirect.Headers.Location = new Uri(target);
+                return redirect;
+            }
             return new HttpResponseMessage(UploadStatus) { Content = new StringContent("") };
+        }
 
         switch (path)
         {
@@ -55,8 +74,13 @@ public sealed class FakeDelta : HttpMessageHandler
             case "/generatepresignedurl/decryption":
                 return Json(new JsonObject { ["decryption_value"] = UploadUrlFor(headers["decrypt"]) }.ToJsonString());
             case "/contact-aws/reimbursementform":
+                if (SubmitConnectFails)
+                    throw new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused");
+                OnSubmitStarted?.Invoke();
                 if (SubmitHangs) await Task.Delay(Timeout.Infinite, ct);
-                return Json(SubmitAnswer);
+                if (SubmitStatus != HttpStatusCode.OK)
+                    return new HttpResponseMessage(SubmitStatus) { Content = new StringContent("upstream error") };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(SubmitAnswer, Encoding.UTF8, "application/json") };
             case "/contact-aws/tripSearch":
                 return Json(TripAnswer);
             case "/profilebff/utility/getOptionList":

@@ -22,13 +22,20 @@ public sealed class DeltaClient : IDisposable
 
     /// <summary>A client with its own <see cref="HttpClient"/>.</summary>
     public DeltaClient(DeltaClientOptions? options = null)
-        : this(new HttpClient(new SocketsHttpHandler { UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.All }), options, ownsHttp: true)
+        : this(new HttpClient(CreateHandler()), options, ownsHttp: true)
     {
     }
 
     /// <summary>
-    /// A client over <paramref name="http"/>. Its handler must not keep cookies: the client sends none, and S3
-    /// upload URLs are absolute, so <see cref="HttpClient.BaseAddress"/> is ignored.
+    /// The connection the client owns: no cookies, and no redirects, so a receipt never follows a redirect off Delta's
+    /// bucket and the form's POST is never silently turned into a GET. A redirect is an error instead.
+    /// </summary>
+    internal static SocketsHttpHandler CreateHandler() =>
+        new() { UseCookies = false, AllowAutoRedirect = false, AutomaticDecompression = System.Net.DecompressionMethods.All };
+
+    /// <summary>
+    /// A client over <paramref name="http"/>. Its handler must not keep cookies or follow redirects (see
+    /// <see cref="CreateHandler"/>). S3 upload URLs are absolute, so <see cref="HttpClient.BaseAddress"/> is ignored.
     /// </summary>
     public DeltaClient(HttpClient http, DeltaClientOptions? options = null) : this(http, options, ownsHttp: false)
     {
@@ -167,12 +174,28 @@ public sealed class DeltaClient : IDisposable
         var body = BuildSubmitBody(request, slots.Select(s => s.Channel).ToArray(), _options.Clock.GetUtcNow(), FormUrl);
         using var submit = JsonPost("contact-aws/reimbursementform", body, ("appid", "con"), ("channelid", "ecom"),
             ("transactionid", Guid.NewGuid().ToString()));
-        using var doc = await SendForJsonAsync(submit, DeltaStep.Submit, ct).ConfigureAwait(false);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || Str(root, "status") != "SUCCESS")
-            throw new DeltaServiceException($"Delta did not accept the reimbursement request: {Describe(root)}", DeltaStep.Submit, 200);
-        var caseNumber = Str(root, "caseNumber") ?? throw new DeltaFormatException("Delta accepted the request but named no case number.");
-        return new ReimbursementCase(caseNumber, Str(root, "caseId") ?? "", Str(root, "emailId"));
+        JsonDocument doc;
+        try
+        {
+            doc = await SendForJsonAsync(submit, DeltaStep.Submit, ct).ConfigureAwait(false);
+        }
+        catch (DeltaFormatException ex)
+        {
+            throw new DeltaServiceException(
+                "Delta answered the reimbursement request with something other than its usual answer, so it may have filed it: " +
+                "check for Delta's email with a case number before sending it again.", DeltaStep.Submit, 200, ex, mayHaveBeenFiled: true);
+        }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && Str(root, "status") is { } status && status != "SUCCESS")
+                throw new DeltaServiceException($"Delta did not accept the reimbursement request: {Describe(root)}", DeltaStep.Submit, 200);
+            if (root.ValueKind != JsonValueKind.Object || Str(root, "caseNumber") is not { Length: > 0 } caseNumber)
+                throw new DeltaServiceException(
+                    $"Delta's answer to the reimbursement request named no case number, so it may have filed it: check for Delta's email " +
+                    $"before sending it again. Delta answered: {Describe(root)}", DeltaStep.Submit, 200, mayHaveBeenFiled: true);
+            return new ReimbursementCase(caseNumber, Str(root, "caseId") ?? "", Str(root, "emailId"));
+        }
     }
 
     private async Task<IReadOnlyList<(string EncryptedUrl, string Channel)>> PrepareUploadsAsync(int count, CancellationToken ct)
@@ -428,8 +451,16 @@ public sealed class DeltaClient : IDisposable
         using var response = await SendAsync(request, step, ct).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
+        {
+            var code = (int)response.StatusCode;
+            // A 5xx at the submit may come from a gateway in front of a server that did take the claim.
+            var mayHaveFiled = step == DeltaStep.Submit && code >= 500;
+            var advice = step != DeltaStep.Submit ? " Nothing was filed with Delta."
+                : mayHaveFiled ? " Delta may have filed it anyway: check for its email with a case number before sending it again."
+                : " Delta refused it, so nothing was filed.";
             throw new DeltaServiceException(
-                $"Delta answered HTTP {(int)response.StatusCode} to {request.RequestUri?.AbsolutePath}: {Trim(text)}", step, (int)response.StatusCode);
+                $"Delta answered HTTP {code} to {request.RequestUri?.AbsolutePath}: {Trim(text)}{advice}", step, code, mayHaveBeenFiled: mayHaveFiled);
+        }
         try
         {
             return JsonDocument.Parse(text);
@@ -448,13 +479,20 @@ public sealed class DeltaClient : IDisposable
         {
             return await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException)
         {
-            var what = ex is OperationCanceledException ? "timed out" : "failed";
-            var filed = step == DeltaStep.Submit
+            var cancelled = ex is OperationCanceledException && ct.IsCancellationRequested;
+            // A caller who cancels before the submit gets a plain cancellation: nothing was filed.
+            if (cancelled && step != DeltaStep.Submit) throw;
+            // A connection that never opened sent nothing; anything else at the submit may have reached Delta.
+            var neverSent = ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError };
+            var mayHaveFiled = step == DeltaStep.Submit && !neverSent;
+            var what = cancelled ? "was cancelled" : ex is OperationCanceledException ? "timed out" : "failed";
+            var filed = mayHaveFiled
                 ? " The request was sent, so Delta may have filed it: check for its email before sending it again."
                 : " Nothing was filed with Delta.";
-            throw new DeltaServiceException($"The call to {request.RequestUri?.Host}{request.RequestUri?.AbsolutePath} {what}.{filed}", step, null, ex);
+            throw new DeltaServiceException($"The call to {request.RequestUri?.Host}{request.RequestUri?.AbsolutePath} {what}.{filed}",
+                step, null, ex, mayHaveFiled);
         }
     }
 

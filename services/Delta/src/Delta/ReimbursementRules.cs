@@ -70,6 +70,10 @@ public static partial class ReimbursementRules
             problems.Add("The phone number must have 4 to 23 digits.");
         if (c.SkyMilesNumber is { } sky && sky.Trim().Length > 0 && !SkyMilesPattern().IsMatch(sky.Trim()))
             problems.Add("The SkyMiles number must be digits only.");
+        if (c.PhoneCountryCode is { } phoneCountry && phoneCountry.Trim().Length > 0 && !CountryPattern().IsMatch(phoneCountry.Trim()))
+            problems.Add("The phone's country must be a two-letter code, such as US.");
+        if (!CarrierPattern().IsMatch((c.LoyaltyProgramCode ?? "DL").Trim()))
+            problems.Add("The frequent flyer program must be its two-character airline code, such as DL.");
         var a = c.Address;
         if (a is null)
         {
@@ -180,4 +184,7 @@ public static partial class ReimbursementRules
 
     [GeneratedRegex("^[A-Za-z]{3}$")]
     private static partial Regex CurrencyPattern();
+
+    [GeneratedRegex("^[A-Za-z]{2}$")]
+    private static partial Regex CountryPattern();
 }
