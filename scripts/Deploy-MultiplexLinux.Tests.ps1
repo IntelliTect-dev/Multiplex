@@ -22,7 +22,9 @@ BeforeAll {
             [bool] $Healthy = $true,
             # A redeploy: the Tailscale device already runs (and the server with it).
             [bool] $TailscaleRunning = $false,
-            [bool] $BrowserWorks = $true)
+            [bool] $BrowserWorks = $true,
+            # What the new image's --check-providers says about the providers installed on the server (#186).
+            [int] $ProvidersExit = 0)
         $server = [pscustomobject]@{
             Steps = [System.Collections.Generic.List[string]]::new()
             Scripts = [System.Collections.Generic.List[string]]::new()
@@ -48,6 +50,10 @@ BeforeAll {
                 }
                 'health' { return [pscustomobject]@{ ExitCode = ($Healthy ? 0 : 1); Output = ($Healthy ? 'Healthy' : 'wget: can''t connect to remote host') } }
                 'logs' { return [pscustomobject]@{ ExitCode = 0; Output = 'multiplex-1  | Unhandled exception. System.InvalidOperationException: boom' } }
+                'check-providers' {
+                    if ($ProvidersExit -eq 0) { return [pscustomobject]@{ ExitCode = 0; Output = "Providers (installed ones from /providers):`n  built in: tripit" } }
+                    return [pscustomobject]@{ ExitCode = $ProvidersExit; Output = "Multiplex cannot start: a provider does not fit.`n- provider 'polarsteps': it needs Multiplex.Hosting 2.0.0.0, newer than this Multiplex's 1.0.0.0" }
+                }
                 'tailscale-running' { return [pscustomobject]@{ ExitCode = 0; Output = ($TailscaleRunning ? '4f2a9c1e7b3d' : '') } }
                 'browser-check' {
                     if ($BrowserWorks) { return [pscustomobject]@{ ExitCode = 0; Output = 'Chrome started with a window on :99, sandboxed.' } }
@@ -197,6 +203,31 @@ Describe 'deploying' {
         $server.Steps | Should -Not -Contain 'start'
         $server.Files.Keys | Should -Not -Contain 'multiplex/multiplex.env'
         $server.Files.Keys | Should -Not -Contain 'multiplex/.env'
+    }
+
+    It 'checks the installed providers with the new image, mounted read-only, before starting it (#186)' {
+        $server = New-FakeServer
+        Invoke-Deploy $server | Out-Null
+        $check = $server.Scripts[$server.Steps.IndexOf('check-providers')]
+        $server.Steps.IndexOf('build') | Should -BeLessThan $server.Steps.IndexOf('check-providers')
+        $server.Steps.IndexOf('check-providers') | Should -BeLessThan $server.Steps.IndexOf('start')
+        $check | Should -Match "mkdir -p 'multiplex/providers'"
+        $check | Should -Match 'multiplex/providers:/providers:ro'
+        $check | Should -Match "'multiplex-server:20261120-1200-abc1234' /app/Multiplex.Web.dll --check-providers"
+    }
+
+    It 'a provider the new image refuses leaves the running server as it was, and says which and why (#186)' {
+        $server = New-FakeServer -ProvidersExit 1
+        { Invoke-Deploy $server } | Should -Throw "*provider 'polarsteps': it needs Multiplex.Hosting 2.0.0.0*running server was left as it was*"
+        $server.Steps | Should -Contain 'cleanup'
+        $server.Steps | Should -Not -Contain 'start-tailscale'
+        $server.Steps | Should -Not -Contain 'start'
+        $server.Files.Keys | Should -Not -Contain 'multiplex/.env'
+    }
+
+    It 'mounts the providers folder into the server read-only, and tells the server where it is (#186)' {
+        Get-Content -Raw (Join-Path $script:DeployFolder 'compose.yaml') | Should -Match '- \./providers:/providers:ro'
+        Get-Content -Raw (Join-Path $script:DeployFolder 'Dockerfile') | Should -Match 'Multiplex__Providers__Path=/providers'
     }
 
     It 'builds the image on the server under the tag it was given, then starts it with that tag' {

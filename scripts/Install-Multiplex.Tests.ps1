@@ -44,6 +44,11 @@ Describe 'configuration' {
         $env['Multiplex__DataPath'] | Should -Be (Join-Path 'C:\M' 'data')
     }
 
+    It 'serves installed providers from beside the app, so reinstalling keeps them (#186)' {
+        $env = Get-MultiplexServerEnvironment -Config (Read-MultiplexConfig -Path (Join-Path $TestDrive 'providers.json')) -Root 'C:\M'
+        $env['Multiplex__Providers__Path'] | Should -Be (Join-Path 'C:\M' 'providers')
+    }
+
     It 'falls back to the local address when there is no public one' {
         $c = Read-MultiplexConfig -Path (Join-Path $TestDrive 'none2.json')
         (Get-MultiplexServerEnvironment -Config $c -Root 'C:\M')['Multiplex__PublicBaseUrl'] | Should -Be 'http://localhost:5190'

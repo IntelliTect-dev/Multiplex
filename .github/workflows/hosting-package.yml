@@ -1,0 +1,51 @@
+name: hosting-package
+
+# Publishes Multiplex.Hosting, the contracts a provider built in another repository references (#186), to
+# GitHub Packages under IntelliTect-dev on every push to main that changes it. The package version is the
+# project's <major>.<minor> plus this workflow's run number, so each publish is new; the assembly version stays
+# <major>.<minor>.0.0, which is what Multiplex's version rule compares when it loads a provider.
+#
+# Reading the package from another repository needs a token even though this repository is public: GitHub's
+# NuGet registry always asks for one. A workflow elsewhere uses a classic personal access token with
+# read:packages, stored as a secret (see src/Multiplex.Hosting/README.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/Multiplex.Hosting/**
+      - .github/workflows/hosting-package.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: hosting-package
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: hosting-package / pack and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Pack
+        run: |
+          prefix=$(sed -n 's:.*<VersionPrefix>\([0-9]*\.[0-9]*\)\.[0-9]*</VersionPrefix>.*:\1:p' src/Multiplex.Hosting/Multiplex.Hosting.csproj)
+          dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Release -o out -p:Version="$prefix.${{ github.run_number }}"
+
+      - name: Publish to GitHub Packages
+        run: >
+          dotnet nuget push "out/*.nupkg"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --api-key "${{ secrets.GITHUB_TOKEN }}"
+          --skip-duplicate

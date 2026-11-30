@@ -110,6 +110,8 @@ function Get-MultiplexServerEnvironment {
         # every client that resolves localhost to ::1 first a ~2 s connection retry.
         ASPNETCORE_URLS          = "http://localhost:$($Config.Port)"
         Multiplex__DataPath      = Join-Path $Root 'data'
+        # Installed providers (#186) live beside the app, not in it, so reinstalling keeps them.
+        Multiplex__Providers__Path = Join-Path $Root 'providers'
         Multiplex__PublicBaseUrl = ($Config.PublicBaseUrl ?? "http://localhost:$($Config.Port)").TrimEnd('/')
     }
 }

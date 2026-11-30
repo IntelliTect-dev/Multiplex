@@ -5,7 +5,9 @@
     references this package; Multiplex loads the provider at startup and serves its tools.
     Version rule: a provider loads only into a Multiplex whose Multiplex.Hosting, ModelContextProtocol
     and PuppeteerSharp have the same major version as the provider's and are at least as new.
-    Raise the major version for any change that would break a built provider.
+    The assembly version is what that rule compares, so it changes only on purpose: raise the minor version when
+    the contracts gain something a provider may use, the major one for any change that would break a built
+    provider. Each package published from main is <major>.<minor>.<run number> (hosting-package.yml).
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -14,7 +16,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
-    <Version>1.0.0</Version>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
     <PackageId>Multiplex.Hosting</PackageId>
     <Authors>IntelliTect</Authors>
     <Description>Contracts for a Multiplex provider: the services it adds, its MCP tools, its site sign-in and confirm tokens.</Description>

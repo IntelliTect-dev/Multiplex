@@ -16,11 +16,13 @@ RUN echo "packages as of ${REFRESH}" \
 
 # Loopback only: the Tailscale device shares this container's network and proxies to it. The data
 # folder is absolute (an unset one would land under the working directory) and is a volume in
-# compose.yaml, readable by the app user only.
+# compose.yaml, readable by the app user only. Installed providers (#186) are ~/multiplex/providers on
+# the server, mounted read-only at /providers, so a new image keeps them.
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://localhost:5190 \
     ASPNETCORE_HTTP_PORTS= \
     Multiplex__DataPath=/data \
+    Multiplex__Providers__Path=/providers \
     Browser__ExecutablePath=/usr/bin/google-chrome-stable \
     DISPLAY=:99 \
     HOME=/home/app

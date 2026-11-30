@@ -556,3 +556,9 @@ testResults.xml
 # Whole recorded pages from a website: test input a developer keeps locally, never committed
 # (they carry the site's prose and per-visitor ids). Trimmed copies live in Fixtures/.
 tests/Multiplex.Tests/Services/*/Recorded/
+
+# Installed providers (#186) are built in their own repositories and never committed here: a providers folder
+# at the root or beside the web app is for trying one locally. Anchored, so tests/Multiplex.Tests/Providers/
+# (the tests) is never caught where file names ignore case.
+/providers/
+/src/Multiplex.Web/providers/
