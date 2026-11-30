@@ -135,7 +135,15 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
                 ["ticket_number"] = ticket_number, ["flight_date"] = flight_date, ["origin"] = origin,
                 ["destination"] = destination, ["flight_number"] = flight_number, ["airline"] = airline,
                 ["passengers_affected"] = passengers_affected.ToString(CultureInfo.InvariantCulture),
-                ["expenses"] = JsonSerializer.Serialize(expenses, Json),
+                // The token binds each receipt by its SHA-256, not its bytes: the same request, the same files.
+                ["expenses"] = JsonSerializer.Serialize(request.Expenses.Select(e => new
+                {
+                    type = e.Type.ToString(),
+                    amount = e.Amount.ToString(CultureInfo.InvariantCulture),
+                    currency = e.Currency,
+                    file_name = e.Receipt.FileName,
+                    sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(e.Receipt.Content.Span)),
+                })),
             };
             var caller = CallerKey();
 
@@ -255,10 +263,16 @@ public sealed class ExpenseInput
     [JsonPropertyName("content_base64")]
     public string ContentBase64 { get; set; } = "";
 
+    /// <summary>The longest base64 a receipt Delta could accept can be (its 20 MB per file); longer is refused before decoding.</summary>
+    public const int MaxBase64Length = (int)((ReimbursementRules.MaxFileBytes + 2) / 3 * 4);
+
     internal Expense ToExpense(int number)
     {
-        if (!Enum.TryParse<ExpenseType>((Type ?? "").Trim(), ignoreCase: true, out var type) || !Enum.IsDefined(type))
-            throw new ArgumentException($"Expense {number}: type \"{Type}\" must be Hotel, Transportation or Meal.");
+        var name = Enum.GetNames<ExpenseType>().FirstOrDefault(n => n.Equals((Type ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException($"Expense {number}: type \"{Type}\" must be Hotel, Transportation or Meal.");
+        var type = Enum.Parse<ExpenseType>(name);
+        if ((ContentBase64 ?? "").Length > MaxBase64Length + 8)
+            throw new ArgumentException($"Expense {number}: the receipt is larger than Delta's 20 MB. Nothing was sent to Delta.");
         byte[] bytes;
         try
         {

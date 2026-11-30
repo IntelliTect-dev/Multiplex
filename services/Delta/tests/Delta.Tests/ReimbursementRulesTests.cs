@@ -95,6 +95,18 @@ public sealed class ReimbursementRulesTests
         Assert.Contains(problems, p => p.Contains("passengers"));
     }
 
+    [Fact]
+    public void The_phone_country_and_loyalty_program_are_short_codes()
+    {
+        var r = Requests.Valid();
+        r = r with { Claimant = r.Claimant with { PhoneCountryCode = "+1 (US)", LoyaltyProgramCode = "SkyMiles" } };
+
+        var problems = Problems(r);
+
+        Assert.Contains(problems, p => p.Contains("phone's country"));
+        Assert.Contains(problems, p => p.Contains("frequent flyer program"));
+    }
+
     [Theory]
     [InlineData("scan.PDF", "application/pdf")]
     [InlineData("photo.jpg", "image/jpeg")]

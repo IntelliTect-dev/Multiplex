@@ -48,8 +48,19 @@ The PowerShell command asks before filing (`ConfirmImpact` High). A
 non-interactive session must pass `-Confirm:$false`, and `-WhatIf` shows what
 would be filed.
 
-When a submit times out after it was sent, the error says Delta may have filed
-it. Don't send it again: wait for Delta's email with the case number.
+When a submit may have reached Delta but its outcome is unknown, the error says
+Delta may have filed it. That covers a timeout or cancellation after sending, a
+5xx from Delta, and an answer without a case number. Don't send it again: wait
+for Delta's email with the case number. A refusal from Delta (a 4xx, or an
+answer whose status isn't `SUCCESS`) and a connection that never opened say
+nothing was filed. The client follows no redirects, so a receipt can't be
+redirected off Delta's bucket.
+
+**Known limit:** the host remembers which confirm tokens have been used in
+memory only (`ConfirmTokens`). A server restart within a token's five minutes
+would accept that token once more. Delta has no protection against a duplicate,
+so a duplicate claim is possible in that narrow case. It's the same for every
+Multiplex confirm step.
 
 **Not verified live:** the submit, because testing it would file a real claim.
 Everything before it was probed live on 2026-11-30: the option lists, the

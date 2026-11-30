@@ -22,7 +22,8 @@ public sealed class DeltaValidationException(IReadOnlyList<string> problems)
 /// Delta (or the storage it uploads receipts to) refused or failed a call. <see cref="Step"/> says how far a
 /// reimbursement request got, so a caller can tell "nothing was filed" from "the claim may have been filed".
 /// </summary>
-public sealed class DeltaServiceException(string message, DeltaStep step, int? statusCode = null, Exception? inner = null)
+public sealed class DeltaServiceException(
+    string message, DeltaStep step, int? statusCode = null, Exception? inner = null, bool mayHaveBeenFiled = false)
     : DeltaException(message, inner)
 {
     /// <summary>The call that failed.</summary>
@@ -32,10 +33,12 @@ public sealed class DeltaServiceException(string message, DeltaStep step, int? s
     public int? StatusCode { get; } = statusCode;
 
     /// <summary>
-    /// True only when the final submit was sent and its outcome is unknown (a timeout or a dropped connection after
-    /// sending). Every earlier step files nothing with Delta.
+    /// True when the final submit reached Delta and its outcome is unknown or was a success the client could not read:
+    /// a timeout, a cancellation or a dropped connection after sending, a server error (5xx), or an answer that was not
+    /// the expected success. Sending it again could file the claim twice. False for every earlier step, and for a
+    /// submit Delta clearly refused (4xx, or an answer whose status is not SUCCESS) or that never left this machine.
     /// </summary>
-    public bool MayHaveBeenFiled => Step == DeltaStep.Submit && StatusCode is null;
+    public bool MayHaveBeenFiled { get; } = mayHaveBeenFiled && step == DeltaStep.Submit;
 }
 
 /// <summary>The calls a reimbursement request makes, in order.</summary>
