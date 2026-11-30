@@ -26,6 +26,8 @@
     <Content Include="Services\*\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Google Flights' fixtures are its committed, scrubbed references, not copies. -->
     <None Include="..\..\services\GoogleFlights\references\google-flights\*.har" Link="Services\GoogleFlights\References\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Delta's stand-in, shared with its client tests: invented values only (#196). -->
+    <Compile Include="..\..\services\Delta\tests\Delta.Tests\FakeDelta.cs" Link="Services\Delta\FakeDelta.cs" />
     <None Include="..\..\services\GoogleFlights\references\pages\*.html" Link="Services\GoogleFlights\References\Pages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

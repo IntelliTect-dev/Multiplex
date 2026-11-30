@@ -25,6 +25,7 @@ public sealed class ServiceIdentityTests(AuthTestApp app) : IClassFixture<AuthTe
     [InlineData("linkedin", "LinkedIn", "https://www.linkedin.com/")]
     [InlineData("amazon", "Amazon", "https://www.amazon.com/")]
     [InlineData("google-flights", "Google Flights", "https://www.google.com/travel/flights")]
+    [InlineData("delta", "Delta (Beta)", "https://www.delta.com/")]
     public async Task A_service_names_itself_and_the_website_it_wraps(string slug, string title, string website)
     {
         var serverInfo = await ServerInfoAsync(slug);

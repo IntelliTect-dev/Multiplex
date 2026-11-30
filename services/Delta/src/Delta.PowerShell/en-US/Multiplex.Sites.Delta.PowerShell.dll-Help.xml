@@ -1,0 +1,768 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Find-DeltaTrip</command:name>
+      <command:verb>Find</command:verb>
+      <command:noun>DeltaTrip</command:noun>
+      <maml:description>
+        <maml:para>Finds a Delta booking by its confirmation number and a passenger's name, as Delta's reimbursement form does, and lists its flights (date, airports, flight number, ticket numbers).</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Finds a Delta booking by its confirmation number and a passenger's name, as Delta's reimbursement form does, and lists its flights (date, airports, flight number, ticket numbers). Use it to fill in the flight for delta_request_reimbursement. Needs no Delta sign-in. An empty list means Delta found no such booking.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Find-DeltaTrip</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>ConfirmationNumber</maml:name>
+          <maml:description>
+            <maml:para>The six-character booking reference (confirmation number), such as ABC123.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>FirstName</maml:name>
+          <maml:description>
+            <maml:para>The passenger's first name, as on the booking.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="2">
+          <maml:name>LastName</maml:name>
+          <maml:description>
+            <maml:para>The passenger's last name, as on the booking.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>TicketNumber</maml:name>
+          <maml:description>
+            <maml:para>The 13-digit ticket number, starting 006 for Delta tickets. Optional; drop a 14th digit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>ConfirmationNumber</maml:name>
+        <maml:description>
+          <maml:para>The six-character booking reference (confirmation number), such as ABC123.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+        <maml:name>FirstName</maml:name>
+        <maml:description>
+          <maml:para>The passenger's first name, as on the booking.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="2">
+        <maml:name>LastName</maml:name>
+        <maml:description>
+          <maml:para>The passenger's last name, as on the booking.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>TicketNumber</maml:name>
+        <maml:description>
+          <maml:para>The 13-digit ticket number, starting 006 for Delta tickets. Optional; drop a 14th digit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Delta.Trip</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Find-DeltaTrip ABC123 Pat Doe</dev:code>
+        <dev:remarks>
+          <maml:para>The flights of booking ABC123, for passenger Pat Doe.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-DeltaReimbursementOption</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>DeltaReimbursementOption</command:noun>
+      <maml:description>
+        <maml:para>What Delta's reimbursement form accepts: expense types, currencies, the most expenses per request, file types and sizes, and the state or province codes for a country.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>What Delta's reimbursement form accepts: expense types, currencies, the most expenses per request, file types and sizes, and the state or province codes for a country. Read-only.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-DeltaReimbursementOption</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Country</maml:name>
+          <maml:description>
+            <maml:para>The country whose states or provinces to list: US or CA. US by default.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Country</maml:name>
+        <maml:description>
+          <maml:para>The country whose states or provinces to list: US or CA. US by default.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>System.Management.Automation.PSObject</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-DeltaReimbursementOption -Country CA</dev:code>
+        <dev:remarks>
+          <maml:para>The form's limits, currencies and Canada's provinces.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>New-DeltaExpense</command:name>
+      <command:verb>New</command:verb>
+      <command:noun>DeltaExpense</command:noun>
+      <maml:description>
+        <maml:para>Makes one expense, with its receipt file, for Request-DeltaReimbursement -Expense.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Makes one expense, with its receipt file, for Request-DeltaReimbursement -Expense. Reads the file; sends nothing.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>New-DeltaExpense</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>Hotel, Transportation or Meal.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">ExpenseType</command:parameterValue>
+          <dev:type>
+            <maml:name>Multiplex.Sites.Delta.ExpenseType</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Amount</maml:name>
+          <maml:description>
+            <maml:para>The amount, positive, with at most two decimal places.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Decimal</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Decimal</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="2">
+          <maml:name>Path</maml:name>
+          <maml:description>
+            <maml:para>The receipt file: jpeg, jpg, png, pdf, ppt, pptx, csv, docx, doc, xlsx or xls, at most 20 MB.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Currency</maml:name>
+          <maml:description>
+            <maml:para>Three-letter currency code. USD by default.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>Hotel, Transportation or Meal.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">ExpenseType</command:parameterValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Delta.ExpenseType</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+        <maml:name>Amount</maml:name>
+        <maml:description>
+          <maml:para>The amount, positive, with at most two decimal places.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Decimal</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Decimal</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="2">
+        <maml:name>Path</maml:name>
+        <maml:description>
+          <maml:para>The receipt file: jpeg, jpg, png, pdf, ppt, pptx, csv, docx, doc, xlsx or xls, at most 20 MB.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Currency</maml:name>
+        <maml:description>
+          <maml:para>Three-letter currency code. USD by default.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Delta.Expense</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>New-DeltaExpense Hotel 189 -Path .\hotel.pdf</dev:code>
+        <dev:remarks>
+          <maml:para>A hotel expense of 189 USD with its receipt.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Request-DeltaReimbursement</command:name>
+      <command:verb>Request</command:verb>
+      <command:noun>DeltaReimbursement</command:noun>
+      <maml:description>
+        <maml:para>Asks Delta to reimburse expenses caused by a disrupted Delta flight, with one receipt per expense (make them with New-DeltaExpense), through Delta's own reimbursement form.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Asks Delta to reimburse expenses caused by a disrupted Delta flight, with one receipt per expense (make them with New-DeltaExpense), through Delta's own reimbursement form. This files a REAL claim with Delta, which opens a case and writes to the email address. -WhatIf shows what would be filed and sends nothing; the command asks before filing unless -Confirm:$false is given, which a non-interactive session needs. Needs no Delta sign-in; Delta's form is for US and Canadian residents only.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Request-DeltaReimbursement</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>FirstName</maml:name>
+          <maml:description>
+            <maml:para>The passenger's first name, as on the booking.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>LastName</maml:name>
+          <maml:description>
+            <maml:para>The passenger's last name, as on the booking.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Email</maml:name>
+          <maml:description>
+            <maml:para>Where Delta should write about the case.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>PhoneNumber</maml:name>
+          <maml:description>
+            <maml:para>A phone number, digits only (4 to 23).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>AddressLine1</maml:name>
+          <maml:description>
+            <maml:para>Street address, at most 40 characters.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>City</maml:name>
+          <maml:description>
+            <maml:para>City, at most 40 characters.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>State</maml:name>
+          <maml:description>
+            <maml:para>The two-letter state or province code, such as WA or BC (see delta_reimbursement_form_options).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>PostalCode</maml:name>
+          <maml:description>
+            <maml:para>ZIP or postal code.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>ConfirmationNumber</maml:name>
+          <maml:description>
+            <maml:para>The six-character booking reference (confirmation number), such as ABC123.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>FlightDate</maml:name>
+          <maml:description>
+            <maml:para>The disrupted flight's departure date, yyyy-MM-dd.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <dev:type>
+            <maml:name>System.DateTime</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Origin</maml:name>
+          <maml:description>
+            <maml:para>The disrupted flight's departure airport, a three-letter code such as LAX.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Destination</maml:name>
+          <maml:description>
+            <maml:para>The disrupted flight's arrival airport, a three-letter code such as SEA.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>FlightNumber</maml:name>
+          <maml:description>
+            <maml:para>The flight number without the airline code, such as 123.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Expense</maml:name>
+          <maml:description>
+            <maml:para>The expenses, 1 to 10, each made with New-DeltaExpense.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Expense[]</command:parameterValue>
+          <dev:type>
+            <maml:name>Multiplex.Sites.Delta.Expense[]</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Country</maml:name>
+          <maml:description>
+            <maml:para>US or CA: Delta's form is for US and Canadian residents only.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>AddressLine2</maml:name>
+          <maml:description>
+            <maml:para>Apartment, suite and so on, at most 40 characters.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MiddleName</maml:name>
+          <maml:description>
+            <maml:para>The passenger's middle name, when they have one.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>PhoneCountry</maml:name>
+          <maml:description>
+            <maml:para>The phone's country as a two-letter code. Defaults to the address's country.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>SkyMilesNumber</maml:name>
+          <maml:description>
+            <maml:para>The SkyMiles (or partner frequent flyer) number, when the person has one.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>TicketNumber</maml:name>
+          <maml:description>
+            <maml:para>The 13-digit ticket number, starting 006 for Delta tickets. Optional; drop a 14th digit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Airline</maml:name>
+          <maml:description>
+            <maml:para>The airline code that sold the flight. DL by default.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>PassengersAffected</maml:name>
+          <maml:description>
+            <maml:para>How many passengers were affected, 1 to 9. 1 by default.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>FirstName</maml:name>
+        <maml:description>
+          <maml:para>The passenger's first name, as on the booking.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>LastName</maml:name>
+        <maml:description>
+          <maml:para>The passenger's last name, as on the booking.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Email</maml:name>
+        <maml:description>
+          <maml:para>Where Delta should write about the case.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>PhoneNumber</maml:name>
+        <maml:description>
+          <maml:para>A phone number, digits only (4 to 23).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>AddressLine1</maml:name>
+        <maml:description>
+          <maml:para>Street address, at most 40 characters.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>City</maml:name>
+        <maml:description>
+          <maml:para>City, at most 40 characters.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>State</maml:name>
+        <maml:description>
+          <maml:para>The two-letter state or province code, such as WA or BC (see delta_reimbursement_form_options).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>PostalCode</maml:name>
+        <maml:description>
+          <maml:para>ZIP or postal code.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ConfirmationNumber</maml:name>
+        <maml:description>
+          <maml:para>The six-character booking reference (confirmation number), such as ABC123.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>FlightDate</maml:name>
+        <maml:description>
+          <maml:para>The disrupted flight's departure date, yyyy-MM-dd.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <dev:type>
+          <maml:name>System.DateTime</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Origin</maml:name>
+        <maml:description>
+          <maml:para>The disrupted flight's departure airport, a three-letter code such as LAX.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Destination</maml:name>
+        <maml:description>
+          <maml:para>The disrupted flight's arrival airport, a three-letter code such as SEA.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>FlightNumber</maml:name>
+        <maml:description>
+          <maml:para>The flight number without the airline code, such as 123.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Expense</maml:name>
+        <maml:description>
+          <maml:para>The expenses, 1 to 10, each made with New-DeltaExpense.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Expense[]</command:parameterValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Delta.Expense[]</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Country</maml:name>
+        <maml:description>
+          <maml:para>US or CA: Delta's form is for US and Canadian residents only.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>AddressLine2</maml:name>
+        <maml:description>
+          <maml:para>Apartment, suite and so on, at most 40 characters.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MiddleName</maml:name>
+        <maml:description>
+          <maml:para>The passenger's middle name, when they have one.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>PhoneCountry</maml:name>
+        <maml:description>
+          <maml:para>The phone's country as a two-letter code. Defaults to the address's country.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>SkyMilesNumber</maml:name>
+        <maml:description>
+          <maml:para>The SkyMiles (or partner frequent flyer) number, when the person has one.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>TicketNumber</maml:name>
+        <maml:description>
+          <maml:para>The 13-digit ticket number, starting 006 for Delta tickets. Optional; drop a 14th digit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Airline</maml:name>
+        <maml:description>
+          <maml:para>The airline code that sold the flight. DL by default.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>PassengersAffected</maml:name>
+        <maml:description>
+          <maml:para>How many passengers were affected, 1 to 9. 1 by default.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Delta.ReimbursementCase</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>$expenses = (New-DeltaExpense Hotel 189 -Path .\hotel.pdf), (New-DeltaExpense Meal 23.50 -Path .\dinner.jpg)
+Request-DeltaReimbursement -FirstName Pat -LastName Doe -Email pat@example.com -PhoneNumber 2065550100 -AddressLine1 '1 Main St' -City Seattle -State WA -PostalCode 98101 -ConfirmationNumber ABC123 -FlightDate 2026-05-01 -Origin LAX -Destination SEA -FlightNumber 123 -Expense $expenses -WhatIf</dev:code>
+        <dev:remarks>
+          <maml:para>Shows what would be filed, and sends nothing. Without -WhatIf it asks before filing; -Confirm:$false files without asking.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>

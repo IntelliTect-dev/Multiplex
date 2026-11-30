@@ -1,0 +1,178 @@
+# Delta: how the reimbursement form talks to delta.com
+
+Source: the web-api-discovery capture `www.delta.com/2026-11-29-123218` (sign in, open
+`https://www.delta.com/reimbursement/`, add two receipts, submit), the form's own script
+(`/reimbursement/26.11.3/browser/main.js`), and live probes on 2026-11-30 over plain HTTP.
+The probes sent an honest user agent and no cookies, and uploaded and submitted nothing.
+
+No values from the capture appear here or in the tests. It still holds real booking data
+(#195), so the fixtures are invented and keep only the field names and shapes.
+
+## Common headers
+
+The page sends `accept: application/json, text/plain, */*`, plus
+`origin: https://www.delta.com` and `referer: https://www.delta.com/reimbursement/`. Each
+call family adds its own:
+
+| Family | Headers |
+|---|---|
+| `/profilebff/utility/*` | `appid: cus`, `channelid: ecom`, `app-type: profile-aws` |
+| `/contact-aws/tripSearch` | `appid: DC`, `channelid: TRIPSEARCH`, `transactionid: <uuid>` |
+| `/contact-aws/reimbursementform` | `appid: con`, `channelid: ecom`, `transactionid: <uuid>` |
+| `/generatepresignedurl/*` | the headers in the steps below; no `appid` |
+
+**User-Agent.** Akamai answers HTTP 444 "Access Denied" when the User-Agent holds a URL:
+`Multiplex-Delta/0.1.0 (+https://github.com/…)` is refused, while
+`Multiplex-Delta/0.1.0 (personal reimbursement assistant)` and a bare `Multiplex-Delta/0.1.0`
+both get 200 (probed 2026-11-30). The client sends the name without a link.
+
+The page also sends Dynatrace tracing headers (`traceparent`, `tracestate`, `x-dtpc`) and
+Akamai cookies (`_abck`, `bm_sz`, `AKA_A2`). The client sends none of them, and the probes
+answered without them.
+
+## No sign-in needed
+
+The calls below carry no `Authorization` header and need no session cookie. In the capture
+the owner happened to be signed in, so the session cookies rode along, but the live probes
+show the calls answer without them. The submit is the one call that was not probed: it would
+file a real claim.
+
+## Option lists
+
+`POST /profilebff/utility/getOptionList`, body `{"optionTypes":[...]}`, any of
+`ADDRESSCOUNTRY`, `CABINTYPE`, `CARRIER`, `LOYALTYFFPROGRAM` or `PHONECOUNTRYCODE`. The answer:
+
+```json
+{"status":"SUCCESS","optionList":[{"optionType":"CARRIER","optionInfoList":[{"code":"DL","description":"Delta Air Lines"}]}]}
+```
+
+`POST /profilebff/utility/getAddressFields`, body `{"inputData":"US"}` (a country code),
+returns each address field's `label`, `regex`, `isRequired` and `isVisible`, plus
+`countrySubdivisionCode.stateProvinceList[0].optionInfoList[]` (`code`, `description`).
+
+`GET /content/www/en_US/reimbursement/content-fragments/reimbursement.portaldata.json` is the
+form's content. Under `reimbursement.expenseInformation` it holds:
+
+- `currencyList`: ISO currency codes;
+- `maxExpenseItem`: 10;
+- `fileSection.maxSize` and `fileSection.cumulativeFileSize`: 20 (MB);
+- `fileSection.allowedFileType`: `jpeg,jpg,png,pdf,ppt,pptx,csv,docx,doc,xlsx,xls`.
+
+Under `reimbursement.personalInformation.countryHelpModal`, it says the form is for US and
+Canada residents only.
+
+## Trip lookup (anonymous)
+
+`POST /contact-aws/tripSearch`. The request body comes from the form's script:
+
+```json
+{"searchType":"REC_LOC","firstName":"…","lastName":"…","ticketNum":"…","recordLocatorId":"…","passengersReturned":"SINGLE"}
+```
+
+A signed-in page sends `{"passengersReturned":"SINGLE","searchType":"FF_NUM"}` instead, which
+needs the session. The answer is an array of trips:
+
+```json
+[{"recordLocatorId":"ABC123","flightSegments":[{"segmentId":"01","legId":"01","originAirportCode":"LAX","destinationAirportCode":"SEA","flightDepartureDate":"2026-05-01","marketingCarrierCode":"DL","marketingFlightNum":"0123","passengers":[{"ticketNum":"0061234567890"}]}]}]
+```
+
+No match is still HTTP 200, but the body is an error list (probed live):
+`[{"errorList":[{"code":"CON40000","message":"No past and future trip found"}]}]`.
+
+## Receipts
+
+Expenses are 1 to 10, with one receipt file each. Upload happens before the submit.
+
+1. `GET /generatepresignedurl/getpresignedURL`, one call for all files, with these headers:
+   - `bucketname: commentsandcomplaints-capability-cs-aws-prod`;
+   - `foldername:` (empty);
+   - `object_keys`: the files' names, joined with `;`;
+   - `presignedurlcount`: the number of files.
+
+   The answer has one entry per file:
+   `[{"url":"<encrypted>","channels":"<opaque 64-char token>","status":"SUCCESS"}]`.
+2. `GET /generatepresignedurl/decryption`, header `decrypt: <url from step 1>`, once per file.
+   The answer is `{"decryption_value":"https://commentsandcomplaints-capability-cs-aws-prod.s3.amazonaws.com/<key>?X-Amz-…&X-Amz-Expires=300…"}`,
+   an S3 presigned `PUT` URL that lasts five minutes. A missing header gets HTTP 400 with
+   the plain-text body `Decrypted variable should not be null or empty`.
+3. `PUT <decryption_value>`, with the file's bytes and `content-type` set to the file's type.
+   S3 answers 200 with an ETag.
+4. The submit names each file by the `channels` token from step 1. The file attachment's
+   `name` and the expense's `attachmentName` both carry that token.
+
+The page sends the files in the order of the expenses.
+
+## Submit
+
+`POST /contact-aws/reimbursementform`. This is the body the page builds; the values are
+invented:
+
+```json
+{
+  "customer": {
+    "name": {"firstName":"Pat","lastName":"Doe","middleName":"","prefix":"","suffix":""},
+    "emailAddress": "pat@example.com",
+    "frequentFlyer": {"is360":false,"tierLevel":"","availableMiles":"","programCode":"DL","accountNum":"1234567890"},
+    "phone": {"countryCode":"US","phoneNum":"2065550100"},
+    "mailingAddress": {"addressLine1":"1 Main St","addressLine2":"","cityLocalityName":"Seattle","areaTerritoryPrefecture":"","countryCode":"US","countrySubdivisionCode":"WA","districtTownName":"","postalCode":"98101"}
+  },
+  "commentOrComplaint": {
+    "isReplyNeeded": true, "additionalDetailsText": "",
+    "originatingPageUrl": "https://www.delta.com/reimbursement/",
+    "submitDate": "Sun Nov 29 2026", "submitTime": "13:00:41 GMT-0800 (Pacific Standard Time)",
+    "formLanguage": "EN",
+    "fileAttachments": [{"name":"<channels token>","contentType":null,"content":null,"size":null}],
+    "levels": [{"level1Category":"CP","level2Categories":["CKI"]}]
+  },
+  "flights": [{"flightDepartureDate":"05/01/2026","originAirportCode":"LAX","destinationAirportCode":"SEA","marketingCarrier":{"code":"DL","flightNum":"123"},"operatingCarrier":{"code":"DL","flightNum":"123"},"recordLocatorId":"ABC123","bookingCabinClass":""}],
+  "passengers": [{"name":{"firstName":"Pat","lastName":"Doe"},"frequentFlyerStatus":{"tierLevel":"","availableMiles":"","programCode":"DL","accountNum":"1234567890","lifetimeMiles":""},"ticketNum":""}],
+  "passengerSeats": [],
+  "reimbursementExpenses": [{"attachmentName":"<channels token>","expenseType":"Hotel","expenseAmount":"189","expenseCurrency":"USD"}],
+  "numberOfPassengersImpacted": "1",
+  "caseType": "Care Expense",
+  "recipient": "PHOENIX"
+}
+```
+
+- `expenseType` is one of `Hotel`, `Transportation` or `Meal`.
+- `expenseAmount` is digits with up to two decimal places, and not zero.
+- `numberOfPassengersImpacted` is 1 to 9.
+- `submitDate` is JavaScript's `Date.toDateString()`, and `submitTime` is `Date.toTimeString()`.
+- `flightDepartureDate` is `MM/DD/YYYY`.
+- `levels`, `caseType` and `recipient` are constants in the page's script.
+- The page sends `fileAttachments[].contentType`, `content` and `size` as `null`, because the
+  bytes went to S3.
+
+The answer:
+`{"caseId":"<18 chars>","caseNumber":"<8 digits>","emailId":"…","firstName":"…","lastName":"…","status":"SUCCESS"}`.
+
+## Sign-in (documented, not used)
+
+`signin.delta.com` runs PingFederate. The steps, as captured:
+
+1. `GET /as/authorization.oauth2` with `client_id=deltacom`, `response_type=code`,
+   `scope=openid`, `response_mode=pi.flow` and PKCE S256. The answer is a flow in state
+   `IDENTIFIER_REQUIRED` with `showCaptcha: true` and `captchaProviderType: "PingOne Protect"`.
+2. `POST /pf-ws/authn/flows/{id}`, content type `application/vnd.pingidentity.submitIdentifier+json`,
+   body `{identifier, captchaResponse}`. The flow moves to `USERNAME_PASSWORD_REQUIRED`.
+3. `POST` the same flow, content type `…checkUsernamePassword+json`, body
+   `{username, password, rememberMyUsername, thisIsMyDevice}`. The flow reaches `COMPLETED`
+   with `authorizeResponse.code`.
+4. `POST /as/token.oauth2`: `grant_type=authorization_code`, `code`, `code_verifier` and
+   `client_id`. The answer has an `access_token` (`expires_in` 1799), an `id_token` and no
+   refresh token.
+5. `POST www.delta.com/login/login/loginAndGetDashBrdData` with `Authorization: Bearer …`.
+   It sets the `www.delta.com` session cookies `xssid`, `xssidsec`, `isin`, `clflg` and `pref`.
+
+**Refresh:** the page runs step 1 again on its own. While the PingFederate cookie `EAM` is
+alive, the flow comes back as `DEVICE_PROFILE_REQUIRED` (PingOne Protect). The page posts
+`submitDeviceProfile` (`{signalsSdkDeviceProfile}`), gets a code, and trades it at step 4 for
+a new 30-minute token. Both the captcha response and the device profile come from PingOne
+Protect's script in the page, so signing in and refreshing need that script running in a
+browser. Signed in, the page also uses:
+
+- `GET /profilebff/customer`: the profile;
+- `POST /contact-aws/tripSearch` with `FF_NUM`: the account's trips;
+- `POST /profilebff/customer/validateAccount` with `{ffProgramCode, ffNumber, firstName, lastName}`.
+
+None of these is needed to request a reimbursement.
