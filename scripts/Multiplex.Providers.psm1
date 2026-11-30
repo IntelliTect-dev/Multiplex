@@ -144,10 +144,16 @@ function Invoke-MultiplexProviderChange {
 
     & $StopServer
     $hadPrevious = Test-Path -LiteralPath $ProvidersDir
-    if ($hadPrevious) { Move-Item -LiteralPath $ProvidersDir -Destination $previous }
-    try { Move-Item -LiteralPath $staging -Destination $ProvidersDir }
+    try {
+        if ($hadPrevious) { Move-Item -LiteralPath $ProvidersDir -Destination $previous }
+        Move-Item -LiteralPath $staging -Destination $ProvidersDir
+    }
     catch {
-        if ($hadPrevious) { Move-Item -LiteralPath $previous -Destination $ProvidersDir }
+        # Whichever move failed (a file held open, say), the folder in use goes back as it was and the server starts.
+        if ($hadPrevious -and -not (Test-Path -LiteralPath $ProvidersDir) -and (Test-Path -LiteralPath $previous)) {
+            Move-Item -LiteralPath $previous -Destination $ProvidersDir
+        }
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
         & $StartServer
         throw
     }
@@ -157,10 +163,15 @@ function Invoke-MultiplexProviderChange {
         return "$($result.Output)"
     }
 
-    # The check passed, yet the server did not come up: put the previous set back so it runs as before.
+    # The check passed, yet the server did not come up: put the previous set back so it runs as before. The new set is
+    # renamed aside first, never deleted before the previous one is back in place.
     & $StopServer
-    Remove-Item -LiteralPath $ProvidersDir -Recurse -Force
+    $failed = "$ProvidersDir.failed"
+    if (Test-Path -LiteralPath $failed) { Remove-Item -LiteralPath $failed -Recurse -Force }
+    Move-Item -LiteralPath $ProvidersDir -Destination $failed
     if ($hadPrevious) { Move-Item -LiteralPath $previous -Destination $ProvidersDir }
+    else { New-Item -ItemType Directory -Path $ProvidersDir | Out-Null }
+    Remove-Item -LiteralPath $failed -Recurse -Force -ErrorAction SilentlyContinue
     & $StartServer
     throw "The server did not come up with the new providers, so the previous providers were put back and the server restarted with them. See its log (logs\server.log in the install folder)."
 }
@@ -206,7 +217,7 @@ cat '$root/providers/$script:SettingsFile' 2>/dev/null || true
     $installed = $stateLines[$marker] -eq 'installed=yes'
     $settings = ($stateLines | Select-Object -Skip ($marker + 1)) -join "`n"
     $image = @($stateLines | Where-Object { $_ -match '^MULTIPLEX_IMAGE=(\S+)$' } | ForEach-Object { $_.Substring('MULTIPLEX_IMAGE='.Length) })
-    if (-not $image -or $image[0] -notmatch '^[A-Za-z0-9_.:/-]+$') {
+    if (-not $image -or $image[0] -notmatch '^[A-Za-z0-9_.:/@-]+$') {
         throw 'The server runs no Multiplex image that can be named (MULTIPLEX_IMAGE in ~/multiplex/.env): run Deploy-MultiplexLinux.ps1 first.'
     }
     $image = $image[0]
@@ -267,10 +278,13 @@ cd '$root' && docker compose up -d --force-recreate multiplex 2>&1
         $health = & $step 'health' "cd '$root' && docker compose exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz 2>&1" -AllowFailure
         if ($health.ExitCode -eq 0) { break }
         if ([DateTime]::UtcNow -ge $deadline) {
-            & $step 'providers-rollback' -AllowFailure @"
-rm -rf '$root/providers' && mv '$root/providers.old' '$root/providers'
+            $rollback = & $step 'providers-rollback' -AllowFailure @"
+rm -rf '$root/providers.failed' && mv '$root/providers' '$root/providers.failed' && mv '$root/providers.old' '$root/providers' && rm -rf '$root/providers.failed'
 cd '$root' && docker compose up -d --force-recreate multiplex 2>&1
-"@ | Out-Null
+"@
+            if ($rollback.ExitCode -ne 0) {
+                throw "The server did not answer /healthz within $([int]$HealthTimeout.TotalSeconds) s with the new providers, and it could not put the previous providers back ($($rollback.ExitCode)): $($rollback.Output). On the server, in ~/multiplex: if providers.old exists, run 'rm -rf providers && mv providers.old providers && docker compose up -d --force-recreate multiplex'."
+            }
             throw "The server did not answer /healthz within $([int]$HealthTimeout.TotalSeconds) s with the new providers, so the previous providers were put back and the server restarted with them. See 'docker compose logs multiplex' in ~/multiplex."
         }
         if ($PollInterval -gt [TimeSpan]::Zero) { Start-Sleep -Milliseconds ([int]$PollInterval.TotalMilliseconds) }
@@ -352,7 +366,7 @@ function Invoke-MultiplexProviderCommand {
     if (-not $task) { Write-Warning 'There is no Multiplex scheduled task: restart the server yourself to load the change.' }
     $stopServer = {
         if (-not $task) { return }
-        Stop-ScheduledTask -TaskName 'Multiplex'
+        if ((Get-ScheduledTask -TaskName 'Multiplex').State -eq 'Running') { Stop-ScheduledTask -TaskName 'Multiplex' }
         Get-Process -Name 'Multiplex.Web' -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -and (Test-MultiplexPathUnder -Path $_.Path -Folder $app) } |
             Stop-Process -Force -PassThru | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue

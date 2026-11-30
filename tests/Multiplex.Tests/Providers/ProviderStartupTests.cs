@@ -90,6 +90,31 @@ public sealed class ProviderStartupTests : IDisposable
         Assert.NotNull(app.Services.GetRequiredService<AuthenticatedEndpoints>().FindBySlug("tripit"));
     }
 
+    /// <summary>
+    /// Once the server is built, each sign-in definition is created before it serves, so one that cannot be stops the
+    /// start with a named problem, not later when a person first connects.
+    /// </summary>
+    [Fact]
+    public void A_sign_in_definition_that_cannot_be_created_stops_startup()
+    {
+        using var app = new BrokenSignInApp(Path.Combine(_scratch, "absent"));
+
+        var message = Messages(Assert.ThrowsAny<Exception>(() => app.Services));
+
+        Assert.Contains("a sign-in definition cannot be created, so the server cannot start", message);
+        Assert.Contains("no TripIt site configured", message);
+    }
+
+    private sealed class BrokenSignInApp(string providersPath) : ProviderTestApp(providersPath)
+    {
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureServices(services => services.AddSingleton<ISiteSignInDefinition>(
+                _ => throw new InvalidOperationException("no TripIt site configured")));
+        }
+    }
+
     /// <summary>Confirm tokens are the host's, not TripIt's or LinkedIn's: a provider's write tools keep them with both removed.</summary>
     [Fact]
     public void Confirm_tokens_come_from_the_host_whichever_built_in_providers_are_removed()
