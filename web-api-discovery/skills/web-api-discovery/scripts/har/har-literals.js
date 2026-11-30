@@ -60,9 +60,41 @@ function encodedForms(literal) {
         once.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()),
         once.replace(/%20/g, '+'),
         encodeURIComponent(once),
+        ...base64Forms(literal),
     ];
     return Array.from(new Set(candidates.filter((c) => c.length > 0)))
         .sort((a, b) => b.length - a.length);
+}
+
+// A base64 spelling shorter than this is not looked for. It is a run that
+// random base64 -- a token, an image body -- carries by chance, and this pass
+// REPLACES what it finds: at 8 characters a chance match is about one in 2^48
+// per position. A literal of 6 bytes or more always clears it.
+const BASE64_MIN_LENGTH = 8;
+
+/**
+ * The literal's base64 spellings (issue #190): standard, URL-safe, and the
+ * standard one percent-encoded, as a URL or form field carries it. An
+ * analytics beacon sent the operator's own identifier as the base64 of its
+ * UTF-8 bytes, and neither this pass nor the gate -- which reads this same
+ * list -- had a spelling for it.
+ *
+ * UNPADDED, so no needle is a prefix of another: a padded value is matched by
+ * its unpadded prefix and keeps only its `=` (or `%3D`), which says the
+ * length modulo 3 and nothing else. A padded needle beside the bare one would
+ * count one value twice -- the inflated hit count `applyLiteralPass`'s
+ * placeholders exist to prevent.
+ *
+ * WHOLE VALUES ONLY. The spellings are of the literal's bytes from a 3-byte
+ * boundary, so they match the literal encoded on its own, or at that boundary
+ * inside a longer value. One at another offset of a longer encoded blob is
+ * spelled differently and is not looked for -- a short needle cut from it
+ * would be the chance match the floor above exists to refuse.
+ */
+function base64Forms(literal) {
+    const bare = Buffer.from(literal, 'utf8').toString('base64').replace(/=+$/, '');
+    return [bare, bare.replace(/\+/g, '-').replace(/\//g, '_'), encodeURIComponent(bare)]
+        .filter((s) => s.length >= BASE64_MIN_LENGTH);
 }
 
 /**
@@ -280,6 +312,7 @@ function isPlausibleSecretValue(value) {
 
 module.exports = {
     MIN_SECRET_LENGTH,
+    BASE64_MIN_LENGTH,
     encodedForms,
     byDescendingLength,
     applyLiteralPass,
