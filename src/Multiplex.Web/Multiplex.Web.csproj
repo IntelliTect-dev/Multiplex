@@ -23,6 +23,7 @@
     <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
     <ProjectReference Include="../../tripit/src/TripIt/TripIt.csproj" />
     <ProjectReference Include="../../services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
+    <ProjectReference Include="../../services/Delta/src/Delta/Delta.csproj" />
   </ItemGroup>
 
 </Project>

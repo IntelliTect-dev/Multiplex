@@ -179,6 +179,10 @@ Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
   no credentials, direct HTTPS) for `/google-flights/mcp`. Google can refuse a
   whole network for hours: keep the client's pacing and refusal cool-down, and run
   its live tests sparingly (`services/GoogleFlights/NOTES.md`).
+- delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
+  (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
+  `delta_request_reimbursement` changes anything: it files a real claim, so its
+  live use is the owner's own request, never a test (`services/Delta/README.md`).
 - Chromium: a system install via `Browser:ExecutablePath`, else Puppeteer
   downloads one on first use (needs network).
 - No secrets are configured today.

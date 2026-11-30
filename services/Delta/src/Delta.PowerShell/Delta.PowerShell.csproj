@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Delta.PowerShell</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Delta.PowerShell</AssemblyName>
+    <Description>PowerShell commands for Delta reimbursement requests, over the Multiplex Delta client.</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Delta\Delta.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Delta.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Delta.Format.ps1xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generated from DeltaDocs by MamlHelp.Generate(): edit the descriptions there, not here. -->
+    <None Include="en-US\Multiplex.Sites.Delta.PowerShell.dll-Help.xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('en-US\Multiplex.Sites.Delta.PowerShell.dll-Help.xml')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Delta.Tests" />
+  </ItemGroup>
+
+</Project>

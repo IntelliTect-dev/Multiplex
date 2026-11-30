@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Delta</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Delta</AssemblyName>
+    <Description>Delta Air Lines reimbursement requests over delta.com's own web endpoints (direct HTTP, no browser, no sign-in).</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Document what needs explaining; a self-describing member or parameter needs no tag. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Delta.Tests" />
+  </ItemGroup>
+
+</Project>

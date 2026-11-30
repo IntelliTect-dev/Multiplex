@@ -1,5 +1,6 @@
 using Multiplex.Web.Services;
 using Multiplex.Web.Services.Amazon;
+using Multiplex.Web.Services.Delta;
 using Multiplex.Web.Services.GoogleFlights;
 using Multiplex.Web.Services.LinkedIn;
 using Multiplex.Web.Services.LinkedIn.SignIn;
@@ -13,6 +14,7 @@ using Multiplex.Web.Services.TripIt.SignIn;
 [assembly: MultiplexProvider(typeof(LinkedInProvider))]
 [assembly: MultiplexProvider(typeof(AmazonProvider))]
 [assembly: MultiplexProvider(typeof(GoogleFlightsProvider))]
+[assembly: MultiplexProvider(typeof(DeltaProvider))]
 
 namespace Multiplex.Web.Services;
 
@@ -50,4 +52,23 @@ public sealed class GoogleFlightsProvider : IMultiplexProvider
         [new("google-flights", "Google Flights", "https://www.google.com/travel/flights") { NeedsSiteAccount = false }];
 
     public void Register(IServiceCollection services, IConfiguration configuration) => services.AddGoogleFlightsService(configuration);
+}
+
+/// <summary>
+/// Delta acts for no one: its reimbursement form needs no Delta sign-in, so connecting it is a consent page. Signing in
+/// to Delta needs Delta's own page script (PingOne Protect), which waits for the owner's approval of a browser (#196).
+/// </summary>
+public sealed class DeltaProvider : IMultiplexProvider
+{
+    public IReadOnlyList<MultiplexService> Services { get; } =
+        [
+            new(DeltaServiceRegistration.Slug, "Delta", "https://www.delta.com/")
+            {
+                NeedsSiteAccount = false,
+                Stage = ServiceStage.Beta,
+                Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test.",
+            },
+        ];
+
+    public void Register(IServiceCollection services, IConfiguration configuration) => services.AddDeltaService();
 }

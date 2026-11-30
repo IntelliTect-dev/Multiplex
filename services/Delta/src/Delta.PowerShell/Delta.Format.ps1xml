@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>Multiplex.Sites.Delta.Expense</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.Delta.Expense</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Type</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Amount</Label><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Currency</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Receipt</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Bytes</Label><Alignment>Right</Alignment></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Type</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Amount</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Currency</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>$_.Receipt.FileName</ScriptBlock></TableColumnItem>
+              <TableColumnItem><ScriptBlock>$_.Receipt.Content.Length</ScriptBlock></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>Multiplex.Sites.Delta.Trip</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.Delta.Trip</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Confirmation</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Flights</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>ConfirmationNumber</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>($_.Segments | ForEach-Object { '{0} {1} {2}-{3} {4:yyyy-MM-dd}' -f $_.CarrierCode, $_.FlightNumber, $_.OriginAirportCode, $_.DestinationAirportCode, $_.DepartureDate.ToDateTime([TimeOnly]::MinValue) }) -join '; '</ScriptBlock></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

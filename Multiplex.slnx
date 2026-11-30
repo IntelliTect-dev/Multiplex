@@ -1,5 +1,10 @@
 <Solution>
   <Folder Name="/services/" />
+  <Folder Name="/services/Delta/">
+    <Project Path="services/Delta/src/Delta.PowerShell/Delta.PowerShell.csproj" />
+    <Project Path="services/Delta/src/Delta/Delta.csproj" />
+    <Project Path="services/Delta/tests/Delta.Tests/Delta.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/GoogleFlights/">
     <Project Path="services/GoogleFlights/src/GoogleFlights.PowerShell/GoogleFlights.PowerShell.csproj" />
     <Project Path="services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
