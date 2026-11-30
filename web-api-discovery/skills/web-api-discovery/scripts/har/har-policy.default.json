@@ -75,7 +75,26 @@
     "all-letter value that also stands whole under a non-booking field is not",
     "rewritten (it may be a word), but the gate still blocks it until waived.",
     "confirmationCode/Number can also hold e-mail or SMS verification codes;",
-    "replacing those is accepted."
+    "replacing those is accepted.",
+    "",
+    "`harvestFields` (issue #197) names fields whose WHOLE SUBTREE is personal",
+    "data that looks like nothing: a birth date split into day/month/year, a",
+    "passport or known-traveler number, a ticket number, a card's last four",
+    "digits or expiry, a voucher or redemption code, a loyalty number, a phone",
+    "area code, a social handle. The field name is the only evidence. A matching",
+    "key harvests its whole subtree -- a scalar, or every scalar leaf of an object",
+    "or array beneath it -- and a header whose name matches is harvested too.",
+    "Each leaf is replaced where it stands, whatever its length, by a fake that",
+    "keeps its JSON type (`hv-` plus 12 letters for a string; for a number, the",
+    "same digit count starting `99`, or `0` for a single digit). Only a",
+    "DISTINCTIVE value -- 6+ characters holding a digit, or 12+ characters -- is",
+    "also swept from the rest of the capture in every spelling; a short or",
+    "word-like value is replaced at its own key only, because sweeping it would",
+    "rewrite unrelated text. The gate (class `harvest-field`) BLOCKS any leaf",
+    "under a harvest key that is not such a fake. Same segment-pattern language",
+    "as identifierFields. Only generic names here; a provider's own field names",
+    "belong in .har-policy.project.json, which appends. A key that merely",
+    "CONTAINS a word is not matched: `*dob` covers passengerDob, not dobby."
   ],
   "schemaVersion": 1,
   "classes": {
@@ -104,7 +123,8 @@
       "iban": "advise",
       "mac-address": "advise",
       "device-id": "advise",
-      "booking-reference": "gate"
+      "booking-reference": "gate",
+      "harvest-field": "gate"
     }
   },
   "identifierFields": [
@@ -112,6 +132,24 @@
     "*pk", "*pks",
     "*uuid", "*uuids",
     "*guid", "*guids"
+  ],
+  "harvestFields": [
+    "*birth_date", "*birthdate", "*date_of_birth", "*dateofbirth", "*dob", "*birthday",
+    "passport", "*passport_number", "*passportnumber", "*passport_no",
+    "*known_traveler_number", "*knowntravelernumber",
+    "*known_traveller_number", "*knowntravellernumber",
+    "*redress_number", "*redressnumber",
+    "*ticket_number", "*ticketnumber", "*ticket_num", "*ticketnum",
+    "*last4", "*last_4", "*last4_digits", "*last4digits", "*last_four", "*lastfour",
+    "*last_four_digits", "*lastfourdigits",
+    "*card_expiry", "*cardexpiry", "*card_expiration", "*cardexpiration",
+    "*card_expiry_date", "*card_expiration_date",
+    "*redemption_code", "*redemptioncode", "*redemption_bar_code", "*redemption_barcode",
+    "*redemptionbarcode", "*voucher_code", "*vouchercode",
+    "*loyalty_number", "*loyaltynumber", "*frequent_flyer_number", "*frequentflyernumber",
+    "*frequent_flier_number", "*frequentfliernumber", "*ff_number", "*ffnumber",
+    "*area_code", "*areacode", "*phone_number", "*phonenumber",
+    "*twitter_handle", "*twitterhandle"
   ],
   "secretFields": [
     "fb_dtsg",

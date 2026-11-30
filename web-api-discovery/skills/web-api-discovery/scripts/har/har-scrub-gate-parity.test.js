@@ -61,6 +61,7 @@ const shapes = require(path.join(__dirname, 'har-shapes.js'));
 const secrets = require(path.join(__dirname, 'har-secrets.js'));
 const policyModule = require(path.join(__dirname, 'har-policy.js'));
 const exceptions = require(path.join(__dirname, 'har-parity-exceptions.js'));
+const harvest = require(path.join(__dirname, 'har-harvest.js'));
 
 // --- The three live sources. Nothing below hard-codes a kind list. ---
 
@@ -70,7 +71,8 @@ const exceptions = require(path.join(__dirname, 'har-parity-exceptions.js'));
 // pii.js. A parity check that reads one path reports the other as a hole.
 const scrubShapeKinds = new Set(sanitize.PATTERNS.map((p) => p.kind));
 const scrubPiiKinds = new Set(Array.from(pii.PII_TYPES));
-const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds]);
+// The harvest control (#197) rewrites by KEY PATH, in its own module.
+const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds, harvest.KIND]);
 
 // What the gate can report: by SHAPE, and by FIELD NAME plus a value check for
 // the kinds whose evidence is the name (#195). Both are read from the gate's
@@ -78,6 +80,9 @@ const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds]);
 const gated = new Set([
     ...shapes.LEAK_PATTERNS.map((p) => p.name),
     ...shapes.FIELD_LEAK_RULES.map((r) => r.name),
+    // ...and by KEY PATH alone for the harvest control (#197): a leaf under a
+    // harvest field that is not one of the scrub's fakes.
+    shapes.HARVEST_KIND,
 ]);
 
 // --- The THIRD engine, and why it cannot be compared by kind ---
@@ -120,7 +125,7 @@ const CANARY_VALUE = 'parity-canary-live-value';
 // object also carries derived keys, and the loader refuses a project file that
 // names one, so the merged policy cannot simply be written back out whole.
 const DECLARABLE_POLICY_KEYS = [
-    'schemaVersion', 'classes', 'identifierFields', 'secretFields', 'secretHeaders',
+    'schemaVersion', 'classes', 'identifierFields', 'harvestFields', 'secretFields', 'secretHeaders',
     'notSecretFields', 'piiFields', 'cardIssuers', 'waivers',
 ];
 
@@ -305,6 +310,29 @@ if (nameEngine.scrub && nameEngine.gate) implemented.add(NAME_BASED_CLASS);
             `name-based scrub happened, so a scrub that silently stops yields a capture carrying a ` +
             `live credential that passes as verified. This is #378, exactly`,
     );
+}
+
+// --- 0c. The harvest engine (#197): both halves act on a policy-declared key. ---
+// Its kind is in both tables above, which proves only that each side NAMES it.
+// So it is probed behaviorally too, with a key built from the merged policy's
+// own first plain harvest pattern: the scrub must rewrite the leaf, and the
+// gate must block the raw leaf and pass the rewritten one.
+{
+    const pattern = (policy.harvestFields || []).find((p) => /^\*?[a-z0-9_]+$/i.test(p));
+    assert.ok(pattern, '0c.a: the policy declares no plain harvest pattern to probe with');
+    const key = pattern.replace(/^\*/, '');
+    const probeEntry = () => ({ request: { url: 'https://example.invalid/', headers: [] },
+        response: { headers: [], content: { text: JSON.stringify({ [key]: PROBE_VALUE }) } } });
+    const gateKinds = (e) => shapes.findLeaksInHar({ log: { entries: [e] } }, policy).map((l) => l.kind);
+    assert.ok(gateKinds(probeEntry()).includes(shapes.HARVEST_KIND),
+        `0c.b: the gate does not report a live value under '${key}', a harvest field the merged policy ` +
+            'declares -- nothing verifies that the harvest happened');
+    const scrubbedEntry = probeEntry();
+    harvest.createHarvest(policy, 'parity-probe-salt').harvestEntry(scrubbedEntry);
+    assert.ok(!scrubbedEntry.response.content.text.includes(PROBE_VALUE),
+        `0c.c: the harvest did not rewrite the value under '${key}'`);
+    assert.ok(!gateKinds(scrubbedEntry).includes(shapes.HARVEST_KIND),
+        '0c.d: the gate blocks the output of the harvest -- the scrub and the gate disagree about a fake');
 }
 
 // The ONE spelling of every gap predicate. Both the real DIRECTIONS below and

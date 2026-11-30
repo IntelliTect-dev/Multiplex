@@ -88,6 +88,9 @@ const harShapes = require(path.join(__dirname, 'har-shapes.js'));
 // A JSON body that parsed before the scrub must parse after it (#165) -- the
 // same question pipeline-check.js's check 3 asks, from the same module.
 const jsonParity = require(path.join(__dirname, 'json-parity.js'));
+// Personal data found by KEY alone -- a birth date, a passport or ticket number
+// -- replaced at its key path and swept from the rest of the capture (#197).
+const harvest = require(path.join(__dirname, 'har-harvest.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -974,12 +977,17 @@ function main() {
     const subs = {};
     const ctx = createContext(policy, subs, salt);
     const detections = [];
+    // The harvest runs FIRST on each entry (#197): a leaf under a harvest key
+    // is replaced before any other pass reads it, so the typed-PII faker and
+    // the shape patterns never write a second, different fake for it.
+    const harvestRun = harvest.createHarvest(policy, salt);
     try {
         const envelope = JSON.parse(rawEnvelope);
         const keys = envelopeKeys(envelope);
         for (const [node, k] of keys.before) walkKey(node, k, ctx);
         let index = 0;
         for (const entry of capture.entries()) {
+            harvestRun.harvestEntry(entry);
             walk(entry, ctx);
             pii.detectPiiInEntry(entry, index, policy, detections);
             index++;
@@ -996,7 +1004,13 @@ function main() {
     // The MERGED policy goes in, so the scrub honours exactly the document the
     // gate honours (issue #334). The returned substitutions carry only hash
     // prefixes of originals, so that table is safe to commit.
-    const piiResult = pii.planPiiReplacements(detections, policy);
+    //
+    // A value the harvest replaced keeps the HARVEST fake wherever typed PII
+    // also found it, and a harvest fake is never re-detected as PII (#197).
+    const piiResult = pii.planPiiReplacements(detections, policy, {
+        skip: (value) => harvestRun.produced.has(value),
+        replacementFor: (value) => harvestRun.values.get(value),
+    });
     detections.length = 0;
 
     // The substitution sweep (issue #475). A key in the table is this run's own
@@ -1042,7 +1056,24 @@ function main() {
     for (const e of runEntries) runFakes.add(e.replacement);
     for (const r of piiResult.replacements) runFakes.add(String(r.replacement));
     for (const l of profile.literals) runFakes.add(l.sentinel);
+    for (const f of harvestRun.produced) runFakes.add(f);
     const parityOptions = { isReplacement: (t) => runFakes.has(t) };
+
+    // The harvest SWEEP (#197): every distinctive harvested value, in every
+    // spelling the literal pass knows, wherever else it travels -- and the
+    // survivor guard below holds it to that, so a survivor refuses the run
+    // (exit 5) like any other value this run said to replace. A fake this run
+    // wrote is never swept. Where a swept value whose fake is a STRING stands
+    // inside a bare JSON number, the number becomes a quoted fake first (#68).
+    const harvestSweeper = harvest.compileSweeper(harvestRun.values, runFakes);
+    const harvestNumbers = jsonNumbers.numericNeedles([...harvestRun.values]
+        .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
+        .map(([needle, replacement]) => ({ needle, replacement })));
+    const harvestStats = { leaves: harvestRun.leaves, distinct: harvestRun.values.size };
+    // Walk 2 harvests again, from the raw: a pure function of the entry, so it
+    // writes walk 1's fakes, and it needs no record of walk 1's values.
+    const harvestRun2 = harvest.createHarvest(policy, salt);
+    harvestRun.values.clear();
     runEntries.length = 0;
     ctx.originals.clear();
     ctx.produced.clear();
@@ -1100,6 +1131,13 @@ function main() {
         for (const entry of capture.entries()) {
             const snap = jsonParity.snapshot(entry);
             if (snap) parity.parsedBefore += snap.pieces.size;
+            // The harvest first, as in walk 1: structurally, then the sweep of
+            // the distinctive values, before any other pass can respell them.
+            harvestRun2.harvestEntry(entry);
+            if (harvestSweeper) {
+                jsonNumbers.rewriteEntryNumbers(entry, harvestNumbers);
+                harvestSweeper.sweepEntry(entry, index);
+            }
             walk(entry, ctx2);
             pii.applyReplacementsToEntry(entry, piiResult.replacements, policy);
             // Where a swept original sits as a bare JSON number, it becomes a
@@ -1115,6 +1153,8 @@ function main() {
                 // completeness a checked property rather than a claim.
                 sweeper.survivorsInEntry(entry, index, survivors);
             }
+            // The same post-condition for the harvest sweep (#197).
+            if (harvestSweeper) harvestSweeper.survivorsInEntry(entry, index, survivors);
             // The FLOOR (issue #511). Whatever the leak gate would still block
             // after every pass above is blunted to a typed sentinel here,
             // rather than the whole artifact being refused over it. The gate is
@@ -1168,6 +1208,10 @@ function main() {
             sweeper.sweepEnvelope(env);
             sweeper.survivorsInEnvelope(env, survivors);
         }
+        if (harvestSweeper) {
+            harvestSweeper.sweepEnvelope(env);
+            harvestSweeper.survivorsInEnvelope(env, survivors);
+        }
         const record = harBlunt.bluntRecord(bluntFindings, { policy, salt });
         harBlunt.placeBluntRecord(env, record);
         blunting = { values: record.values, bytes: record.bytes, findings: bluntFindings,
@@ -1182,6 +1226,7 @@ function main() {
         // first; the sweep only replaces, so the second sweep at the end finds
         // nothing left there.
         if (sweeper) sweeper.sweepEnvelope(envelope);
+        if (harvestSweeper) harvestSweeper.sweepEnvelope(envelope);
         harStream.writeHarDocument(partial, envelope, rewritten(), { mapText: literalText, finalizeEnvelope });
     } catch (e) {
         try { fs.rmSync(partial, { force: true }); } catch { /* best effort */ }
@@ -1415,6 +1460,15 @@ function main() {
             `identity class(es): ${disabledClasses.join(', ')}. Values of those classes are ` +
             `detected and reported but NOT replaced, so real personal data remains in ` +
             `${outPath} -- retained: ${found}.`);
+    }
+
+    // What the harvest did (#197), when it did anything: counts only, never a
+    // value. A stable prefix, like `subs-table:` and `blunted:`.
+    if (harvestStats.leaves) {
+        const swept = harvestSweeper ? harvestSweeper.counts : { values: 0, occurrences: 0, leaves: 0 };
+        console.log(`sanitize-har: harvested: ${harvestStats.leaves} leaf/leaves under harvest ` +
+            `fields, ${harvestStats.distinct} distinct value(s); swept ${swept.values} distinctive ` +
+            `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`);
     }
 
     // Hit counts name the sentinel only. Echoing the literal would relocate

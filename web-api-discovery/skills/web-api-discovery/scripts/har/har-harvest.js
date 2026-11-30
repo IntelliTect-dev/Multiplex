@@ -1,0 +1,345 @@
+'use strict';
+
+/**
+ * har-harvest.js -- the scrub half of the HARVEST control (issue #197).
+ *
+ * WHAT IT IS FOR. Some personal data looks like nothing: a birth date split
+ * into `{day, month, year}`, a passport or known-traveler number, a ticket
+ * number, a card's last four digits, a voucher code, a loyalty number, a phone
+ * area code. No shape finds them and the typed-PII dictionaries do not name
+ * them, so a capture carried them through the scrub and the gate alike. Their
+ * only evidence is the KEY they sit under -- and that is enough: a value under
+ * `birthDate` is a birth date whatever it looks like.
+ *
+ * So the policy lists those keys (`harvestFields`, segment patterns, see
+ * har-policy.js) and this module, per entry:
+ *
+ *   1. replaces every scalar leaf under a matching key STRUCTURALLY, at its own
+ *      key path, whatever its length -- a matching key harvests its whole
+ *      subtree -- and every header whose NAME matches;
+ *   2. records each value it replaced, so the run can
+ *   3. SWEEP the distinctive ones from the rest of the capture in every
+ *      spelling the literal pass knows (`har-literals.js` `encodedForms`: raw,
+ *      JSON-escaped, percent-encoded, base64 at three byte offsets), in any
+ *      letter case, and refuse the run (exit 5) when one survives.
+ *
+ * ONE WALK, NOT TWO. The structural rewrite is `har-shapes.js`
+ * `rewriteJsonBody` -- the gate's own scanner, with the gate's own grammar,
+ * nesting rule and budgets -- and headers are chosen by the gate's own
+ * `forEachHarvestHeader`. The gate then BLOCKS any leaf there that is not a
+ * fake. Both read `harPolicy.harvestKeyTest`, so they cannot disagree about
+ * which keys are covered, and the scrub reaches exactly the leaves the gate
+ * checks.
+ *
+ * THE FAKES (shapes owned by har-shapes.js, which recognises them):
+ *
+ *   a value that reads as a number (`-?digits(.digits)?`, under 32 digits)
+ *       the same digit count, starting `99` (`0` for one digit), sign and
+ *       decimal point where they stood -- so a JSON number stays a number of
+ *       the same width, a digit string stays a digit string, and an echo inside
+ *       a longer number token still parses;
+ *   anything else
+ *       `hv-` and twelve letters from a..p.
+ *
+ * Deterministic per VALUE under the profile salt, keyed on the value's text,
+ * so one value maps to one fake everywhere -- the JSON number `1234567` and
+ * the string `"1234567"` included. A number in exponent form, or one of 32
+ * digits or more (a hex32 shape the shape pass would rewrite again), becomes
+ * the quoted string fake: its type changes, its value does not survive.
+ *
+ * WHY ONLY DISTINCTIVE VALUES ARE SWEPT. A value of 6+ characters holding a
+ * digit, or of 12+ characters, is distinctive enough that an echo of it
+ * elsewhere is the same datum. A shorter or word-like value -- a day `15`, a
+ * gender `M`, a last-four `1234` -- is replaced at its own key only: sweeping
+ * it rewrote unrelated text when this was prototyped (a cookie value that was
+ * a word also named an endpoint). Fail toward a miss on a replace path.
+ */
+
+const crypto = require('crypto');
+const path = require('path');
+
+const harPolicy = require(path.join(__dirname, 'har-policy.js'));
+const harShapes = require(path.join(__dirname, 'har-shapes.js'));
+const harLiterals = require(path.join(__dirname, 'har-literals.js'));
+const subsSurvivors = require(path.join(__dirname, 'subs-survivors.js'));
+
+const KIND = harShapes.HARVEST_KIND;
+
+// A value that reads as a number keeps a numeric fake. Under 32 digits only:
+// a run of 32 is hex32-shaped, and the shape pass would rewrite the fake again.
+const NUMERIC_RE = /^-?\d+(?:\.\d+)?$/;
+const MAX_NUMERIC_FAKE_DIGITS = 31;
+
+// A sweep needle shorter than either bound is not distinctive (see header).
+const SWEEP_MIN_WITH_DIGIT = 6;
+const SWEEP_MIN_ANY = 12;
+
+// The entry walk's depth bound -- the gate's `walkJsonStrings` stops at 40.
+const MAX_WALK_DEPTH = 40;
+
+// Alternatives per compiled matcher, as in subs-survivors.js.
+const MATCHER_CHUNK_SIZE = 2000;
+
+function requireSalt(salt) {
+    if (typeof salt !== 'string' || salt === '') {
+        throw new Error('har-harvest: a salt is required -- a fake without one would be a reversible digest');
+    }
+}
+
+function digest(value, salt, counter) {
+    return crypto.createHmac('sha256', salt).update(`${KIND}\0${counter}\0${value}`).digest();
+}
+
+function digitsFor(value, salt, n) {
+    let out = '';
+    for (let counter = 0; out.length < n; counter++) {
+        for (const byte of digest(value, salt, counter)) {
+            if (out.length >= n) break;
+            out += String(byte % 10);
+        }
+    }
+    return out;
+}
+
+/** Is `text` a value that keeps a numeric fake? */
+function readsAsNumber(text) {
+    if (!NUMERIC_RE.test(text)) return false;
+    return text.replace(/[-.]/g, '').length <= MAX_NUMERIC_FAKE_DIGITS;
+}
+
+/**
+ * The fake for one harvested value, by its TEXT -- a string's content or a
+ * number's token as written.
+ */
+function fakeFor(text, salt) {
+    requireSalt(salt);
+    const value = String(text);
+    if (readsAsNumber(value)) {
+        const n = value.replace(/[-.]/g, '').length;
+        const digits = n === 1 ? '0' : `99${digitsFor(value, salt, n - 2)}`;
+        let k = 0;
+        let out = '';
+        for (const c of value) out += c >= '0' && c <= '9' ? digits[k++] : c;
+        return out;
+    }
+    const bytes = digest(value, salt, 'string');
+    let tag = '';
+    for (let i = 0; i < 6; i++) {
+        tag += String.fromCharCode(97 + (bytes[i] >> 4)) + String.fromCharCode(97 + (bytes[i] & 15));
+    }
+    return `${harShapes.HARVEST_STRING_FAKE_PREFIX}${tag}`;
+}
+
+/** Is a harvested value distinctive enough to sweep from the rest of the capture? */
+function isDistinctive(text) {
+    const value = String(text);
+    return (value.length >= SWEEP_MIN_WITH_DIGIT && /\d/.test(value)) || value.length >= SWEEP_MIN_ANY;
+}
+
+/**
+ * One run's harvest: the policy's key test, the salt, and every value replaced
+ * so far (original -> fake), plus the fakes themselves for the identity tests
+ * the other passes make.
+ *
+ * `harvestEntry` rewrites one entry in place. It is a pure function of the
+ * entry, the policy and the salt, so the scrub's two walks reach the same
+ * answer for the same entry.
+ */
+function createHarvest(policy, salt) {
+    const harvestKey = harPolicy.harvestKeyTest(policy);
+    const off = !policy || harShapes.settingFor(policy, 'identity', KIND) === 'off';
+    if (harvestKey) requireSalt(salt);
+    const run = {
+        active: Boolean(harvestKey) && !off,
+        values: new Map(),
+        produced: new Set(),
+        leaves: 0,
+        harvestEntry,
+    };
+
+    const record = (value) => {
+        let fake = run.values.get(value);
+        if (fake === undefined) {
+            fake = fakeFor(value, salt);
+            run.values.set(value, fake);
+            run.produced.add(fake);
+        }
+        run.leaves++;
+        return fake;
+    };
+
+    // The replacement TOKEN for one leaf the scanner found under a harvest key.
+    const rewrite = (value, isString) => {
+        if (value === '') return null;
+        if (!isString && (value === 'true' || value === 'false' || value === 'null')) return null;
+        const fake = record(value);
+        if (isString) return JSON.stringify(fake);
+        return readsAsNumber(fake) ? fake : JSON.stringify(fake);
+    };
+
+    const walk = (node, depth, set) => {
+        if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return;
+        if (typeof node === 'string') {
+            const next = harShapes.rewriteJsonBody(node, harvestKey, rewrite);
+            if (next !== node) set(next);
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; });
+            return;
+        }
+        if (typeof node === 'object') {
+            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; });
+        }
+    };
+
+    function harvestEntry(entry) {
+        if (!run.active || !entry || typeof entry !== 'object') return;
+        // Headers named by a harvest field go whole, first -- the walk below
+        // then sees a fake and leaves it.
+        harShapes.forEachHarvestHeader(entry, harvestKey, (h) => {
+            if (h.value !== '') h.value = record(h.value);
+        });
+        // Every string of the entry but the few WE wrote, as the gate walks it.
+        for (const k of Object.keys(entry)) {
+            if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
+            walk(entry[k], 0, (v) => { entry[k] = v; });
+        }
+    }
+
+    return run;
+}
+
+function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function chunked(needles, flags) {
+    const regexes = [];
+    for (let i = 0; i < needles.length; i += MATCHER_CHUNK_SIZE) {
+        regexes.push(new RegExp(needles.slice(i, i + MATCHER_CHUNK_SIZE).map(escapeRegExp).join('|'), flags));
+    }
+    return regexes;
+}
+
+/**
+ * The sweep and its survivor guard for one run's distinctive harvested values,
+ * compiled once and applied entry by entry -- the shape `subs-survivors.js`
+ * gives the substitution sweep, over the same string leaves.
+ *
+ * Needles are the literal pass's spellings of each value. The TEXT spellings
+ * (raw, JSON-escaped, percent-encoded) match in any letter case; the base64
+ * spellings match exactly, for the value and its upper- and lower-case forms,
+ * because a case-folded base64 run is a different byte string.
+ *
+ * `exclude` is an identity set: a value this run wrote as a fake is never
+ * swept. Returns null when there is nothing to sweep.
+ */
+function compileSweeper(values, exclude) {
+    const originals = [...values.keys()]
+        .filter((v) => isDistinctive(v) && !(exclude && exclude.has(v)))
+        .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+    if (originals.length === 0) return null;
+
+    const folded = new Map();   // lower-cased text spelling -> { original, fake }
+    const exact = new Map();    // base64 spelling -> { original, fake }
+    for (const original of originals) {
+        const target = { original, fake: values.get(original) };
+        const base64 = new Set();
+        for (const variant of new Set([original, original.toUpperCase(), original.toLowerCase()])) {
+            for (const form of harLiterals.base64Forms(variant)) base64.add(form);
+        }
+        const own = new Set(harLiterals.base64Forms(original));
+        for (const form of harLiterals.encodedForms(original)) {
+            if (own.has(form)) continue;
+            const key = form.toLowerCase();
+            if (!folded.has(key)) folded.set(key, target);
+        }
+        for (const form of base64) if (!exact.has(form)) exact.set(form, target);
+    }
+    const byLength = (m) => [...m.keys()].sort((a, b) => b.length - a.length);
+    const scanners = [
+        ...chunked(byLength(folded), 'gi').map((re) => ({ re, lookup: (m) => folded.get(m.toLowerCase()) })),
+        ...chunked(byLength(exact), 'g').map((re) => ({ re, lookup: (m) => exact.get(m) })),
+    ];
+
+    // Earliest wins, and at one index the longest -- as subs-survivors.js
+    // merges its scanners, for the same reason: a later scanner must never
+    // match inside a replacement an earlier one inserted.
+    const findMatches = (text) => {
+        const hits = [];
+        for (const { re, lookup } of scanners) {
+            re.lastIndex = 0;
+            let m;
+            while ((m = re.exec(text)) !== null) {
+                hits.push({ index: m.index, length: m[0].length, target: lookup(m[0]) });
+                if (m[0].length === 0) re.lastIndex++;
+            }
+        }
+        if (hits.length < 2) return hits;
+        hits.sort((a, b) => a.index - b.index || b.length - a.length);
+        const merged = [];
+        let end = -1;
+        for (const h of hits) {
+            if (h.index < end) continue;
+            merged.push(h);
+            end = h.index + h.length;
+        }
+        return merged;
+    };
+
+    const counts = { values: originals.length, occurrences: 0, leaves: 0 };
+    const sweepVisit = (text) => {
+        if (typeof text !== 'string' || text === '') return undefined;
+        const hits = findMatches(text);
+        if (hits.length === 0) return undefined;
+        counts.occurrences += hits.length;
+        counts.leaves++;
+        let out = '';
+        let pos = 0;
+        for (const h of hits) {
+            out += text.slice(pos, h.index) + h.target.fake;
+            pos = h.index + h.length;
+        }
+        return out + text.slice(pos);
+    };
+    // Places and counts, never a value -- `subsSurvivors.describeSurvivor`
+    // renders these.
+    const survivorVisit = (findings) => (text, keyPath, entryIndex) => {
+        if (typeof text !== 'string' || text === '') return undefined;
+        const perOriginal = new Map();
+        for (const h of findMatches(text)) {
+            perOriginal.set(h.target.original, (perOriginal.get(h.target.original) || 0) + 1);
+        }
+        for (const [original, count] of perOriginal) {
+            findings.push({
+                kind: 'substitution-survivor',
+                substitutionKind: KIND,
+                namespace: KIND,
+                entryIndex,
+                keyPath,
+                length: original.length,
+                count,
+            });
+        }
+        return undefined;
+    };
+
+    return {
+        counts,
+        sweepEntry: (entry, i) => subsSurvivors.walkEntryStrings(entry, i, sweepVisit),
+        sweepEnvelope: (har) => subsSurvivors.walkEnvelopeStrings(har, sweepVisit),
+        survivorsInEntry: (entry, i, findings) => subsSurvivors.walkEntryStrings(entry, i, survivorVisit(findings)),
+        survivorsInEnvelope: (har, findings) => subsSurvivors.walkEnvelopeStrings(har, survivorVisit(findings)),
+    };
+}
+
+module.exports = {
+    KIND,
+    SWEEP_MIN_WITH_DIGIT,
+    SWEEP_MIN_ANY,
+    fakeFor,
+    isDistinctive,
+    createHarvest,
+    compileSweeper,
+};
