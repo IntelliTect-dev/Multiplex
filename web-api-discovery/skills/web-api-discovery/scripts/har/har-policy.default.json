@@ -70,7 +70,11 @@
     "default, because its evidence is not shape alone: the FIELD NAME",
     "(piiFields.booking-reference) AND a 5-8 character uppercase code. A record",
     "locator plus a surname lets anyone view or change a booking, so a survivor",
-    "is a credential-grade leak, not a maybe."
+    "is a credential-grade leak, not a maybe. Enrolment is from JSON field",
+    "names only; echoes elsewhere are replaced once a value is enrolled. An",
+    "all-letter value that also stands whole under a non-booking field is a",
+    "word, not a locator, and is left alone. confirmationCode/Number can also",
+    "hold e-mail or SMS verification codes; replacing those is accepted."
   ],
   "schemaVersion": 1,
   "classes": {

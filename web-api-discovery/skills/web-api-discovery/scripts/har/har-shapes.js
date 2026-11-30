@@ -222,33 +222,63 @@ const LEAK_PATTERNS = [
  * what this accepts at every echo in the capture, so on that path a value it
  * refuses is a MISS, never a corruption -- an all-digit `confirmationNumber`
  * is an order number or a count far more often than a locator, and a bare
- * JSON number never reaches it at all.
+ * JSON number never reaches it at all. A value shaped like a number in
+ * exponent form (`6E1234`) is refused for the same reason: written into a
+ * script body its fake would change what the text means.
+ *
+ * `contradictable` names the values whose evidence can be OUTWEIGHED (review
+ * of #195). An all-letter code at a booking field may be a word -- a status,
+ * a cabin: `{"confirmationNumber": "PENDING"}` -- and enrolling one rewrote
+ * every `PENDING` in the capture. So an all-letter value that ALSO stands as a
+ * whole JSON string under a non-booking field anywhere in the capture is
+ * evidence against, and evidence against wins: the scrub declines it run-wide
+ * (`planPiiReplacements`) and the gate reports it `contradicted` rather than
+ * blocking. A code with a digit in it is not a word, and is never contradicted.
  *
  * There is no `isFake`. The scrubber's fake (`PNR-` and six lowercase hex
  * digits) FAILS `valueOk` -- it holds a hyphen and lowercase letters -- so it
  * is never reported and never enrolled again, with no exemption that a real
  * value could fall into.
  */
-const BOOKING_REFERENCE_VALUE = /^(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,8}$/;
+const BOOKING_REFERENCE_VALUE = /^(?=[A-Z0-9]*[A-Z])(?!\d+E\d+$)[A-Z0-9]{5,8}$/;
 const FIELD_LEAK_RULES = [
     {
         name: 'booking-reference',
         class: 'identity',
         valueOk: (v) => typeof v === 'string' && BOOKING_REFERENCE_VALUE.test(v),
+        contradictable: (v) => /^[A-Z]+$/.test(v),
     },
 ];
+
+/**
+ * What one scalar leaf says to the field rules: a finding, evidence against
+ * one, or nothing.
+ *
+ * The VALUE check runs first and the field name is resolved only for a leaf
+ * that passes it (review of #195): resolving a name for every scalar made the
+ * gate ~17x slower on a large body, and the name work grows with the key.
+ * `field` is a thunk for that reason. Returns `{ leak }`, `{ against }` (a
+ * `kind:fingerprint` key), or null.
+ */
+function fieldRuleVerdict(field, value, policy) {
+    if (typeof value !== 'string') return null;
+    for (const rule of FIELD_LEAK_RULES) {
+        if (!rule.valueOk(value)) continue;
+        const name = field();
+        const type = typeof name === 'string' && name !== '' ? fieldTypeFor(name, policy) : null;
+        if (type === rule.name) return { leak: classifiedLeak(rule.name, rule.class, value, policy) };
+        if (rule.contradictable(value)) return { against: `${rule.name}:${fingerprint(value)}` };
+    }
+    return null;
+}
 
 /**
  * The field-named finding for `value` held DIRECTLY by `field`, or null.
  * Classified exactly as `findLeaks` classifies a shape finding.
  */
 function findFieldLeak(field, value, policy) {
-    if (typeof field !== 'string' || field === '') return null;
-    const type = fieldTypeFor(field, policy);
-    if (!type) return null;
-    const rule = FIELD_LEAK_RULES.find((r) => r.name === type);
-    if (!rule || !rule.valueOk(value)) return null;
-    return classifiedLeak(rule.name, rule.class, value, policy);
+    const verdict = fieldRuleVerdict(() => field, value, policy);
+    return verdict && verdict.leak ? verdict.leak : null;
 }
 
 /**
@@ -488,6 +518,7 @@ function describeLeak(leak) {
         let why = '';
         if (leak.waived) why = ' waived';
         else if (leak.identifierField) why = ' identifier-shaped';
+        else if (leak.contradicted) why = ' contradicted';
         else if (leak.setting === 'off') why = ' class disabled';
         else if (leak.gating === false) why = ' advisory';
         parts.push(`[${leak.class}${why}]`);
@@ -786,7 +817,7 @@ function walkJsonBody(text, base, emit) {
  * constants and skipping them by content type is the "scrub by size, not
  * sensitivity" mistake the issue calls out.
  */
-function scanString(text, keyPath, policy, push) {
+function scanString(text, keyPath, policy, push, against) {
     if (typeof text !== 'string' || text === '') return;
 
     // Three passes over one string, each seeing something the others cannot.
@@ -821,8 +852,13 @@ function scanString(text, keyPath, policy, push) {
         // identifier-field rule cannot downgrade it: `recordLocatorId` matches
         // `*id`, and the name that says "booking reference" is the evidence,
         // not a reason to doubt it.
-        const named = findFieldLeak(capturedFieldName(p, keyPath), s, policy);
-        if (named) push(named, p, null, null);
+        //
+        // The value check runs FIRST; the key is resolved only for a leaf that
+        // passes it (see `fieldRuleVerdict`). A leaf that passes under a
+        // NON-booking key is evidence AGAINST, handed to `against`.
+        const verdict = fieldRuleVerdict(() => capturedFieldName(p, keyPath), s, policy);
+        if (verdict && verdict.leak) push(verdict.leak, p, null, null);
+        else if (verdict && verdict.against && against) against(verdict.against);
         if (s.length < STRUCTURAL_LIMITS.minScalarChars) return;
         for (const l of findLeaks(s, policy)) {
             const key = `${l.kind}:${l.fingerprint}`;
@@ -1014,6 +1050,8 @@ function isIdentifierShaped(leak, field, policy) {
  */
 function blocksLeak(leak) {
     if (leak.waived) return false;
+    // A field-named finding the capture itself argues against (#195).
+    if (leak.contradicted) return false;
     if (leak.setting === 'off') return false;
     if (leak.identifierField) return false;
     return true;
@@ -1042,6 +1080,11 @@ function findLeaksInHar(har, policy) {
  */
 function createLeakCollector(policy) {
     const grouped = new Map();
+    // `kind:fingerprint` of every contradictable value seen whole under a
+    // non-booking key (#195). Applied at the END, because the evidence against
+    // may arrive in an entry after the finding -- order must not decide.
+    const contradicted = new Set();
+    const noteAgainst = (key) => contradicted.add(key);
     function addEntry(entry, entryIndex) {
         if (!entry || typeof entry !== 'object') return;
         const push = (leak, keyPath, enclosing, field) => {
@@ -1072,9 +1115,14 @@ function createLeakCollector(policy) {
                 count: 1,
             }));
         };
-        collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push));
+        collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push, noteAgainst));
     }
-    return { addEntry, results: () => [...grouped.values()] };
+    function results() {
+        return [...grouped.values()].map((leak) => (contradicted.has(`${leak.kind}:${leak.fingerprint}`)
+            ? Object.assign(leak, { contradicted: true, gating: false })
+            : leak));
+    }
+    return { addEntry, results };
 }
 
 module.exports = {
