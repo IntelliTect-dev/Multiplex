@@ -1571,7 +1571,22 @@ function scrubPii(har, policy) {
  * one that has to see everything at once. `replacements` carries the raw
  * values and stays in memory; `substitutions` is the value-free record.
  */
-function planPiiReplacements(detections, policy) {
+function planPiiReplacements(detections, policy, options) {
+    // The HARVEST control (#197) rides on two hooks, both keyed on the value:
+    //   `skip(value)`            a fake the harvest wrote is not personal data
+    //                            to replace again -- it is dropped, not retained;
+    //   `replacementFor(value)`  a value the harvest replaced at its own key
+    //                            gets the HARVEST fake here too, so one value
+    //                            never reads as two different fakes.
+    const skip = options && typeof options.skip === 'function' ? options.skip : null;
+    const replacementFor = options && typeof options.replacementFor === 'function' ? options.replacementFor : null;
+    if (skip) {
+        const kept = detections.filter((d) => !skip(String(d.value)));
+        if (kept.length !== detections.length) {
+            for (const k of ['deepDetections', 'depthLimited', 'bookingCounterEvidence']) kept[k] = detections[k];
+            detections = kept;
+        }
+    }
     // The two walk counters travel on the detections array (see `countDeep`),
     // so they are read here and carried into the result whatever else this
     // function decides. Read BEFORE the empty-detections return: a capture
@@ -1686,7 +1701,7 @@ function planPiiReplacements(detections, policy) {
             byKey.set(key, {
                 type: d.type,
                 value: d.value,
-                replacement: fakeFor(d.type, d.value),
+                replacement: (replacementFor && replacementFor(String(d.value))) || fakeFor(d.type, d.value),
                 originalHash: hashPrefix(d.value),
                 locations: []
             });

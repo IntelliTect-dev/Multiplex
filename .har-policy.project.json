@@ -1,5 +1,28 @@
 {
+  "_comment": [
+    "harvestFields (issue #197): this project's provider-specific field names whose",
+    "whole subtree is personal data. Names only, never values; they APPEND to the",
+    "generic list in har-policy.default.json.",
+    "",
+    "tlMaskInfo* -- an airline's masked-field prefix (tlMaskInfo_number, _day,",
+    "_gender, _phoneNumber, ...): every field it prefixes carries a traveler's own",
+    "data. crprtAgrmntId / crprtName -- the corporate travel agreement and company.",
+    "smNumber -- the loyalty number under its abbreviated name.",
+    "voucherRedemptionKeyText -- a voucher's redemption key.",
+    "accountNumber -- in this project's captures an account number is always a",
+    "person's or a company's (the corporate sales affiliation carries one). It is",
+    "NOT in the generic default because elsewhere it can name a merchant or a",
+    "ledger; a project that captures only personal accounts opts it in here."
+  ],
   "schemaVersion": 1,
   "secretHeaders": ["x-goog-batchexecute-bgr", "x-client-data"],
-  "secretFields": ["f.sid"]
+  "secretFields": ["f.sid"],
+  "harvestFields": [
+    "tlMaskInfo*",
+    "crprtAgrmntId",
+    "crprtName",
+    "smNumber",
+    "voucherRedemptionKeyText",
+    "accountNumber"
+  ]
 }

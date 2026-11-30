@@ -570,6 +570,8 @@ module.exports = {
     findMatches,
     replaceAll,
     walkStringValues,
+    walkEntryStrings,
+    walkEnvelopeStrings,
     compileSweeper,
     applySweep,
     findSurvivors,

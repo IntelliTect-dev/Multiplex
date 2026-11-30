@@ -328,6 +328,7 @@ module.exports = {
     MIN_SECRET_LENGTH,
     BASE64_MIN_LENGTH,
     encodedForms,
+    base64Forms,
     byDescendingLength,
     applyLiteralPass,
     findLiteralHits,

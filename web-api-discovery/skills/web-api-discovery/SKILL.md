@@ -1747,6 +1747,7 @@ What a project **can** steer on the scrub side today:
 | `cardIssuers` | `pii.js`, through the shared card predicate |
 | `secretFields` / `notSecretFields` | `sanitize-har.js` — which names are credentials |
 | `identifierFields` | `pii.js`, through the gate's own `isIdentifierShaped` |
+| `harvestFields` | `har-harvest.js`, through the gate's own structural walk (`har-shapes.js`) |
 
 `identifierFields` reaches **both** engines. On the gate it stops the verifier
 reporting a project's own long identifiers as card-shaped; on the scrub it stops
@@ -1816,6 +1817,30 @@ incidental:
   downgrade this finding, because the name is the evidence. Known gap: a code
   that appears ONLY in a file name, under no booking field anywhere in the
   capture, has no evidence and survives.
+- **Personal data found by key alone is harvested, and it gates (#197).** A
+  birth date split into `{day, month, year}`, a passport or known-traveler
+  number, a ticket number, a card's last four or expiry, a voucher code, a
+  loyalty number, a phone area code: none has a shape. `harvestFields` names
+  the keys, in the same segment-pattern language as `identifierFields`, and a
+  matching key harvests its WHOLE SUBTREE; a header whose name matches is
+  harvested too. Each leaf is replaced at its own key path, whatever its
+  length, by a fake that keeps its JSON type: `hv-` and twelve letters a-p for
+  a string; for a number, the same digit count starting `99` (`0` for one
+  digit). Fakes are salted per value, so one value is one fake everywhere --
+  and where typed PII also found the value, the harvest fake wins. Only a
+  DISTINCTIVE value (6+ characters with a digit, or 12+) is also swept from
+  the rest of the capture, in every spelling the literal pass knows and any
+  letter case, and a survivor refuses the run (exit 5); a short value is
+  replaced at its key only, because sweeping it rewrites unrelated text. The
+  default list is generic; provider names (a masked-field prefix such as
+  `tlMaskInfo*`) go in `.har-policy.project.json`. The gate (`harvest-field`,
+  identity class, default `gate`) blocks any leaf under such a key that is not
+  a fake; scrub and gate walk the same body with the same scanner and the same
+  compiled list. Known limits: the gate accepts a real number that starts
+  `99`, or a real `0`, as a fake (it has no originals); query and form
+  parameters are not harvested by name, only swept when distinctive; a `{name,
+  value}` pair is not read as a key; a body past the structural walk's budget
+  (32 MB, 500k leaves) is not harvested and not checked.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —

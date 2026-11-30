@@ -69,7 +69,11 @@ const SETTINGS = ['gate', 'advise', 'off'];
 // Lists of names that a project file APPENDS to rather than replaces.
 // Replacement would mean a project adding one field name silently discarded
 // every default -- the loosening nobody intended and nobody sees.
-const APPEND_LISTS = ['identifierFields', 'secretFields', 'secretHeaders', 'notSecretFields'];
+const APPEND_LISTS = ['identifierFields', 'harvestFields', 'secretFields', 'secretHeaders', 'notSecretFields'];
+
+// The lists whose entries are SEGMENT PATTERNS (see `IDENTIFIER_SYNTAX`),
+// compiled at load time so a pattern that does not parse fails the load.
+const SEGMENT_PATTERN_LISTS = ['identifierFields', 'harvestFields'];
 
 // har-shapes.js emits a 12-hex non-reversible fingerprint; a waiver keys on it.
 const FINGERPRINT_RE = /^[0-9a-f]{12}$/i;
@@ -157,7 +161,9 @@ function validateDocument(doc, file, vocabulary) {
     for (const list of APPEND_LISTS) {
         if (doc[list] !== undefined) requireStringArray(doc[list], file, list);
     }
-    if (doc.identifierFields !== undefined) validateIdentifierFields(doc.identifierFields, file);
+    for (const list of SEGMENT_PATTERN_LISTS) {
+        if (doc[list] !== undefined) validateSegmentPatterns(doc[list], file, list);
+    }
     if (doc.piiFields !== undefined) validatePiiFields(doc.piiFields, file, vocabulary);
     if (doc.cardIssuers !== undefined) validateCardIssuers(doc.cardIssuers, file);
     if (doc.waivers !== undefined) validateWaivers(doc.waivers, file, vocabulary);
@@ -528,8 +534,8 @@ function containsSegments(segments, run) {
  * match time: a policy that loads without meaning what its author wrote is the
  * silent failure this loader exists to refuse.
  */
-function compileIdentifierField(entry, file, index) {
-    const at = `${file}: identifierFields[${index}]`;
+function compileIdentifierField(entry, file, index, list) {
+    const at = `${file}: ${list || 'identifierFields'}[${index}]`;
     const refuse = (why) => {
         throw new PolicyError(`${at}: ${JSON.stringify(entry)} ${why}. Expected ${IDENTIFIER_SYNTAX}`);
     };
@@ -565,22 +571,31 @@ function compileIdentifierField(entry, file, index) {
 /**
  * Compile at LOAD time, not at match time.
  */
-function validateIdentifierFields(entries, file) {
-    entries.forEach((entry, index) => compileIdentifierField(entry, file, index));
+function validateSegmentPatterns(entries, file, list) {
+    entries.forEach((entry, index) => compileIdentifierField(entry, file, index, list));
 }
 
-// Compiled matchers for a merged policy. The policy is frozen, so the cache
-// hangs beside it rather than on it.
-const IDENTIFIER_MATCHERS = new WeakMap();
+// Compiled matchers for a merged policy, per list. The policy is frozen, so
+// the cache hangs beside it rather than on it.
+const SEGMENT_MATCHERS = new WeakMap();
 
-function identifierMatchers(policy) {
-    let matchers = IDENTIFIER_MATCHERS.get(policy);
+function segmentMatchers(policy, list) {
+    let byList = SEGMENT_MATCHERS.get(policy);
+    if (!byList) {
+        byList = new Map();
+        SEGMENT_MATCHERS.set(policy, byList);
+    }
+    let matchers = byList.get(list);
     if (!matchers) {
-        matchers = (policy.identifierFields || [])
-            .map((entry, index) => compileIdentifierField(entry, policy.path || policy.defaultPath || 'policy', index));
-        IDENTIFIER_MATCHERS.set(policy, matchers);
+        matchers = (policy[list] || [])
+            .map((entry, index) => compileIdentifierField(entry, policy.path || policy.defaultPath || 'policy', index, list));
+        byList.set(list, matchers);
     }
     return matchers;
+}
+
+function identifierMatchers(policy) {
+    return segmentMatchers(policy, 'identifierFields');
 }
 
 function matchesIdentifierPattern(matcher, segments) {
@@ -621,6 +636,69 @@ function isIdentifierField(policy, key) {
         if (matchesIdentifierPattern(matcher, segments)) return true;
     }
     return false;
+}
+
+/**
+ * `harvestFields` -- names of fields whose WHOLE SUBTREE is personal data
+ * (issue #197).
+ *
+ * Shape and the typed-PII dictionaries cover data that LOOKS like something.
+ * A birth date split into `{day, month, year}`, a passport number, a ticket
+ * number, a card's last four digits, a voucher code or a loyalty number looks
+ * like nothing at all -- a short digit run, a short code -- so neither engine
+ * could tell it from any other short value. The field name is the only
+ * evidence, and here the name is enough: a value under `birthDate` is a birth
+ * date whatever it looks like.
+ *
+ * A matching key covers its whole subtree: a scalar is harvested, and an
+ * object or array has every scalar leaf beneath it harvested. The scrub
+ * replaces each leaf at its own key path (`har-harvest.js`) and the gate
+ * blocks any leaf under such a key that is not one of the scrub's fakes
+ * (`har-shapes.js`). Both read THIS matcher, so they cannot disagree about
+ * which keys are covered.
+ *
+ * The same segment language as `identifierFields`, for the same reason: the
+ * pattern runs against key names taken from captured bodies. The default list
+ * is generic; a provider's own field names belong in
+ * `.har-policy.project.json`, which appends.
+ *
+ * `key` is ONE key name, never a path; whether an ANCESTOR matched is the
+ * walker's business. Memoised per policy, because one body repeats the same
+ * handful of keys thousands of times and the gate asks for every key it reads.
+ */
+const HARVEST_MEMO = new WeakMap();
+const HARVEST_MEMO_CAP = 50000;
+
+function isHarvestField(policy, key) {
+    if (!policy || typeof key !== 'string' || key === '') return false;
+    if (key.length > IDENTIFIER_LIMITS.maxFieldNameChars) return false;
+    const matchers = segmentMatchers(policy, 'harvestFields');
+    if (matchers.length === 0) return false;
+    let memo = HARVEST_MEMO.get(policy);
+    if (!memo) {
+        memo = new Map();
+        HARVEST_MEMO.set(policy, memo);
+    }
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    const segments = identifierSegments(key);
+    let hit = false;
+    if (segments.length) {
+        for (const matcher of matchers) {
+            if (matchesIdentifierPattern(matcher, segments)) { hit = true; break; }
+        }
+    }
+    if (memo.size < HARVEST_MEMO_CAP) memo.set(key, hit);
+    return hit;
+}
+
+/**
+ * The harvest predicate for `policy`, or null when the policy declares no
+ * harvest fields -- so a walker can skip the per-key test outright.
+ */
+function harvestKeyTest(policy) {
+    if (!policy || segmentMatchers(policy, 'harvestFields').length === 0) return null;
+    return (key) => isHarvestField(policy, key);
 }
 
 /** Append `additions` to `base`, preserving order and dropping repeats. */
@@ -763,7 +841,7 @@ function buildVocabulary(baseDoc, defaultPath) {
     requireObject(baseDoc.classes, defaultPath, 'classes');
     requireObject(baseDoc.piiFields, defaultPath, 'piiFields');
     return {
-        topLevel: ['schemaVersion', 'classes', 'identifierFields', 'secretFields',
+        topLevel: ['schemaVersion', 'classes', 'identifierFields', 'harvestFields', 'secretFields',
             'secretHeaders', 'notSecretFields', 'piiFields', 'cardIssuers', 'waivers'],
         classes: Object.fromEntries(
             Object.keys(baseDoc.classes).map((c) => [c, Object.keys(baseDoc.classes[c])])),
@@ -795,7 +873,7 @@ function resolveProjectPath(opts) {
  * @param {string} [opts.stopAt]      highest directory discovery may reach
  * @param {string} [opts.defaultPath] explicit default policy (tests only)
  * @returns {object} frozen merged policy: { path, defaultPath, version, schemaVersion,
- *                   classes, identifierFields, secretFields, secretHeaders,
+ *                   classes, identifierFields, harvestFields, secretFields, secretHeaders,
  *                   notSecretFields, loosenedSecretNames, piiFields, cardIssuers,
  *                   waivers }
  * @throws {PolicyError} on an unreadable, unknown-keyed, or floor-violating policy
@@ -873,5 +951,7 @@ module.exports = {
     loadPolicy,
     isWaived,
     isIdentifierField,
+    isHarvestField,
+    harvestKeyTest,
     IDENTIFIER_LIMITS,
 };
