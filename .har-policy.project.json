@@ -15,7 +15,9 @@
     "ledger; a project that captures only personal accounts opts it in here.",
     "caseId / caseNumber -- a reimbursement case id identifies one person's claim here.",
     "cityLocalityName -- the provider's city field; its tail word `name` keeps it out",
-    "of the typed-PII city kind, so only its key can catch it."
+    "of the typed-PII city kind, so only its key can catch it.",
+    "storedFOPList -- the provider's stored forms of payment: every leaf of a saved",
+    "card (its nickname, last four, expiry, holder) is the cardholder's own data."
   ],
   "schemaVersion": 1,
   "secretHeaders": ["x-goog-batchexecute-bgr", "x-client-data"],
@@ -29,6 +31,7 @@
     "accountNumber",
     "caseId",
     "caseNumber",
-    "cityLocalityName"
+    "cityLocalityName",
+    "storedFOPList"
   ]
 }
