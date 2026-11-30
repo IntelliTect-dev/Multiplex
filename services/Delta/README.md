@@ -50,8 +50,8 @@ would be filed.
 
 When a submit may have reached Delta but its outcome is unknown, the error says
 Delta may have filed it. That covers a timeout or cancellation after sending, a
-5xx from Delta, and an answer without a case number. Don't send it again: wait
-for Delta's email with the case number. A refusal from Delta (a 4xx, or an
+5xx, 408 or redirect from Delta, and an answer without a case number. Don't send it again: wait
+for Delta's email with the case number. A refusal from Delta (another 4xx, or an
 answer whose status isn't `SUCCESS`) and a connection that never opened say
 nothing was filed. The client follows no redirects, so a receipt can't be
 redirected off Delta's bucket.

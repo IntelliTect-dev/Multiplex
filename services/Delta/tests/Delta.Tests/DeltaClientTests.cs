@@ -158,7 +158,10 @@ public sealed class DeltaClientTests
     [Theory]
     [InlineData(502)]
     [InlineData(504)]
-    public async Task A_server_error_at_the_submit_may_have_filed_the_claim(int status)
+    [InlineData(302)]
+    [InlineData(303)]
+    [InlineData(408)]
+    public async Task A_server_error_timeout_or_redirect_at_the_submit_may_have_filed_the_claim(int status)
     {
         _delta.SubmitStatus = (HttpStatusCode)status;
 
