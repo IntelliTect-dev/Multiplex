@@ -449,12 +449,15 @@ public sealed class DeltaClient : IDisposable
     private async Task<JsonDocument> SendForJsonAsync(HttpRequestMessage request, DeltaStep step, CancellationToken ct)
     {
         using var response = await SendAsync(request, step, ct).ConfigureAwait(false);
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        // The body is already buffered (ResponseContentRead); read it whatever the caller does now, so an answer that
+        // arrived is never lost to a late cancellation.
+        var text = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             var code = (int)response.StatusCode;
-            // A 5xx at the submit may come from a gateway in front of a server that did take the claim.
-            var mayHaveFiled = step == DeltaStep.Submit && code >= 500;
+            // At the submit only a clear refusal (4xx other than 408) means nothing was filed: a 5xx or 408 may come from a
+            // gateway in front of a server that did take the claim, and a 3xx may be the redirect that follows a filing.
+            var mayHaveFiled = step == DeltaStep.Submit && (code >= 500 || code is >= 300 and < 400 || code == 408);
             var advice = step != DeltaStep.Submit ? " Nothing was filed with Delta."
                 : mayHaveFiled ? " Delta may have filed it anyway: check for its email with a case number before sending it again."
                 : " Delta refused it, so nothing was filed.";
