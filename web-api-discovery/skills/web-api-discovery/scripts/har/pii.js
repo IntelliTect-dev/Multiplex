@@ -2296,10 +2296,19 @@ function indexFor(replacements) {
         // a preceding `_5F` / `%5F` escape counts as one, because the same
         // name travels escaped, glued to a hex digit. A code with a digit in
         // it is not a word and stays unbounded, as before.
+        //
+        // A FIELD-ONLY value holding a digit (#203) takes the same code edge.
+        // Its field name is its only evidence, so unbounded it matched inside
+        // every longer digit run: a country field holding `9` wrote its fake
+        // over every `9` in every string. And a ONE-character field-only value
+        // gets no needle at all -- no edge makes a lone character evidence. It
+        // is still replaced at its own field, through `byTypeValue` above.
+        const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
+        if (fieldOnly && v.length < 2) continue;
         const boundary = r.type === 'booking-reference'
             ? (/^[A-Z]+$/.test(v) ? CODE_EDGE : false)
-            : /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
-        const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
+            : fieldOnly && /\d/.test(v) ? CODE_EDGE
+                : /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
         addNeedle(root, v, r.replacement, boundary, priority++, fieldOnly);
 
         // The same value can appear percent-encoded in the very same entry:
@@ -2309,7 +2318,9 @@ function indexFor(replacements) {
         // failure literal-value scrubbing exists to close (see har-literals.js).
         const encoded = encodeURIComponent(v);
         if (encoded !== v) {
-            addNeedle(root, encoded, encodeURIComponent(r.replacement), false, priority++, fieldOnly);
+            // A digit-holding field-only value keeps its edge encoded too (#203).
+            addNeedle(root, encoded, encodeURIComponent(r.replacement),
+                boundary === CODE_EDGE && fieldOnly ? CODE_EDGE : false, priority++, fieldOnly);
         }
     }
 

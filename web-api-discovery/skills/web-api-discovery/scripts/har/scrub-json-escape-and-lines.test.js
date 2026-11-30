@@ -199,18 +199,21 @@ test('A. the escape guard stays linear over a long run of backslashes (review I1
 });
 
 // --- B. A typed-PII replacement never lands on a bare JSON number -------------
-// `"1"` under a `countryCode` field enrols the digit as a `country`, which is
-// field-only and replaced by text wherever it occurs. Elsewhere in the capture
-// the same digit is a JSON NUMBER on a line of a body that does not parse
-// whole -- the shape the capture carried in JSON-LD, plus the adjacent ones.
-const ENROL = entry('https://a.test/profile', { resText: '{"countryCode":"1","n":"x"}' });
-const LINE = '{"@type":"BreadcrumbList","itemListElement":[{"position":1,"name":"Home"},'
-    + '{"position":21,"name":"Trips"},{"position":1.5e1,"country":"1"}]}';
+// `"44"` under a `countryCode` field enrols the digits as a `country`, which is
+// field-only and replaced by text wherever it stands at a clean edge. Elsewhere
+// in the capture the same digits are a JSON NUMBER on a line of a body that
+// does not parse whole -- the shape the capture carried in JSON-LD, plus the
+// adjacent ones. (The capture's value was ONE digit; since #203 a one-character
+// field-only value is replaced at its own field only, so it no longer reaches
+// these lines at all. Two digits keep the number guard exercised.)
+const ENROL = entry('https://a.test/profile', { resText: '{"countryCode":"44","n":"x"}' });
+const LINE = '{"@type":"BreadcrumbList","itemListElement":[{"position":44,"name":"Home"},'
+    + '{"position":21,"name":"Trips"},{"position":1.5e1,"country":"44"}]}';
 const SHAPES = {
-    html: `<html><head>\n<script type="application/ld+json">\n${LINE}\n</script>\n</head><body>page 1</body></html>`,
-    ndjson: `${LINE}\n{"position":1}\n{"cut":[1,`,
+    html: `<html><head>\n<script type="application/ld+json">\n${LINE}\n</script>\n</head><body>page 44</body></html>`,
+    ndjson: `${LINE}\n{"position":44}\n{"cut":[44,`,
     prefixed: `for (;;);${LINE}`,
-    prefixedLines: `for (;;);${LINE}\n{"position":1}`,
+    prefixedLines: `for (;;);${LINE}\n{"position":44}`,
 };
 const lineRun = scrub([ENROL, ...Object.values(SHAPES).map((t, i) => entry(`https://a.test/lines/${i}`,
     { resText: t, mimeType: i === 0 ? 'text/html' : 'application/json' }))]);
@@ -240,7 +243,7 @@ test('B. every JSON line and prefixed body that parsed before still parses after
 test('B. a bare number carrying the value keeps its number, whatever its spelling', () => {
     for (const name of Object.keys(SHAPES)) {
         const items = jsonOf(name).itemListElement;
-        assert.deepStrictEqual(items.map((x) => x.position), [1, 21, 15], `${name}: a number was rewritten`);
+        assert.deepStrictEqual(items.map((x) => x.position), [44, 21, 15], `${name}: a number was rewritten`);
     }
 });
 
@@ -260,12 +263,12 @@ test('B. a match dropped over a number leaves its neighbours in the same line re
     // number, the number, and the string after it, on one JSON line in HTML.
     const pii = require(path.join(__dirname, 'pii.js'));
     const policy = require(path.join(__dirname, 'har-policy.js')).loadDefaultPolicy();
-    const replacements = [{ type: 'country', value: '1', replacement: 'ZZ' }];
-    const text = '<p>\n{"a":"1","position":1,"b":"x1y"}\n</p> 1';
+    const replacements = [{ type: 'country', value: '44', replacement: 'ZZ' }];
+    const text = '<p>\n{"a":"44","position":44,"b":"x 44 y"}\n</p> 44';
     const e = { request: { url: 'https://a.test/', headers: [], queryString: [], cookies: [] },
         response: { headers: [], cookies: [], content: { mimeType: 'text/html', text } } };
     pii.applyReplacementsToEntry(e, replacements, policy);
-    assert.strictEqual(e.response.content.text, '<p>\n{"a":"ZZ","position":1,"b":"xZZy"}\n</p> ZZ');
+    assert.strictEqual(e.response.content.text, '<p>\n{"a":"ZZ","position":44,"b":"x ZZ y"}\n</p> ZZ');
 });
 
 if (process.exitCode) process.exit(process.exitCode);
