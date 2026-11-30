@@ -21,9 +21,27 @@ with the catalog of services, is `spec/product.md`.
 - `src/Multiplex.Web/Program.cs` -- composition root. Razor Pages, health check
   at `/healthz`, and the MCP server over **stateless** Streamable HTTP (no
   `Mcp-Session-Id`, so it runs behind a load balancer without sticky sessions).
-- `Mcp/McpEndpointAttribute.cs`, `Mcp/McpEndpointRouting.cs` -- every distinct
-  `[McpEndpoint("<slug>")]` slug is mapped to `/<slug>/mcp`, and each request's
-  tool list is scoped to the tools of the endpoint it arrived on.
+- **Providers (#186).** Every service comes from a provider: an
+  `IMultiplexProvider` named by `[assembly: MultiplexProvider(typeof(...))]`.
+  The built-in ones are in `Services/BuiltInProviders.cs`; installed ones are
+  the subfolders of `Multiplex:Providers:Path` (each one `dotnet publish`
+  output), built in other repositories. `Providers/ProviderCatalog.cs` loads
+  both kinds, checks them (`Providers/ProviderRules.cs`) and registers each
+  service's sign-in, its sign-in definition, the provider's own services and its
+  tools. `Providers/ProviderAssemblies.cs` loads an installed provider into the
+  default load context with one resolver per folder, so the host's copy of a
+  shared library always wins. `--check-providers` loads and checks them all and
+  exits; the scripts and deploys run it before changing the running server.
+- `src/Multiplex.Hosting/` -- the contracts a provider builds on, published as
+  the `Multiplex.Hosting` package (`.github/workflows/hosting-package.yml`):
+  `IMultiplexProvider`, `MultiplexService`, `McpEndpointAttribute`,
+  `ISiteSignInDefinition`, `SiteAccount`, `ISiteSessionStore`,
+  `ISiteSessionRefresher`, `SiteClaims`, `ConfirmTokens`, `ServiceStage`. Its
+  assembly version is what the version rule compares: raise the minor version
+  when the contracts gain something, the major one for a breaking change.
+- `Mcp/McpEndpointRouting.cs` -- every service in the catalog is mapped to
+  `/<slug>/mcp`, and each request's tool list is scoped to the tools whose
+  `[McpEndpoint("<slug>")]` is the endpoint it arrived on.
   `Mcp/ServiceIdentity.cs` gives each endpoint its own `serverInfo`: title,
   website and icon (`wwwroot/icons/<slug>.png`, served at `/icons/<slug>.png`
   and open without sign-in).
@@ -34,11 +52,14 @@ with the catalog of services, is `spec/product.md`.
 - `services/<Name>/` -- one folder per provider (the owner's decision in #83):
   its client library, PowerShell module, scrubbed references, protocol docs and
   tests. Google Flights (`services/GoogleFlights/`) is the first; its MCP tool
-  class stays in `src/Multiplex.Web/Services/GoogleFlights/` until #83's
-  host-contracts library lets the host find tools in provider assemblies.
+  class is still in `src/Multiplex.Web/Services/GoogleFlights/`. Now that
+  `Multiplex.Hosting` exists (#186), it can move into its own folder as its own
+  provider assembly (#83).
 - `tests/Multiplex.Tests/` -- xUnit: `WebApplicationFactory<Program>`
   integration tests, HTML-fixture parsing tests, and opt-in browser and live
-  tests.
+  tests. `tests/Multiplex.FakeProvider/` and `tests/Multiplex.BadProvider/`
+  stand in for providers from other repositories (CI cannot build codi); the
+  test build copies them to `test-providers/good/fake` and `test-providers/bad/bad`.
 - `web-api-discovery/` -- PowerShell + Node skill with its own Pester suites and
   its own CI workflow (`.github/workflows/web-api-discovery.yml`), which runs
   from that folder.
@@ -88,20 +109,27 @@ Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
   do (such as signing in).
 - **No browser without the owner's approval.** No service uses a browser by default. Any
   browser use needs the owner's approval for that provider and that use case. The rule and
-  the approvals given so far are on issue #96.
+  the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
+  mirrored live browser sign-in on 2026-11-28, the same as TripIt's: the person signs in on
+  Polarsteps' own page shown live, and the password never reaches Multiplex. **Facebook and
+  Instagram are not approved yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
   shared pieces are in `src/Multiplex.Web/HtmlSites/`; `Services/Amazon/` is the example.
-- **New service = new folder.** A static class with `[McpServerToolType]` and
-  `[McpEndpoint("<slug>")]` in `src/Multiplex.Web/Services/<Name>/`, with a
-  README there. A tool class without `[McpEndpoint]` is not served. Register
-  the slug in `Program.cs` with
-  `RequireAuthFor("<slug>", "<Display name>", websiteUrl: "https://<site>/")`;
-  startup fails for an endpoint that is not registered. Add one row for it to
-  the catalog in `spec/product.md`.
-- **A service that is not yet proven is Beta** (#172): register it with
-  `stage: ServiceStage.Beta` and a one-line `warning` (for example, that the
-  site may lock the account). It is not limited to certain people; everyone who
+- **New service = new folder, from a provider.** A static class with
+  `[McpServerToolType]` and `[McpEndpoint("<slug>")]` in
+  `src/Multiplex.Web/Services/<Name>/`, with a README there, and its provider in
+  `Services/BuiltInProviders.cs` (`new MultiplexService("<slug>", "<Display name>",
+  "https://<site>/")`). A tool class without `[McpEndpoint]`, or serving a slug no
+  provider declares, stops startup. Add one row for it to the catalog in
+  `spec/product.md`.
+- **A provider from another repository** references the `Multiplex.Hosting`
+  package, gives every tool a name starting with `<slug>_`, ships its icon in
+  its folder (`IconFile`), and is installed with `scripts/Add-MultiplexProvider.ps1`
+  (removed with `Remove-MultiplexProvider.ps1`). Its code is never committed here.
+- **A service that is not yet proven is Beta** (#172): its `MultiplexService`
+  sets `Stage = ServiceStage.Beta` and a one-line `Warning` (for example, that
+  the site may lock the account). Polarsteps, Facebook and Instagram are Beta. It is not limited to certain people; everyone who
   connects it is warned first, on the connect page and the home page, in its
   `initialize` instructions and title, and in its resource metadata. Production
   is the default and shows no warning.
@@ -132,6 +160,9 @@ Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
 
 ## Domain Glossary
 
+- **Provider** -- what adds services to Multiplex: built in (ships with it,
+  served by default unless removed) or installed (built in another repository,
+  added with `Add-MultiplexProvider.ps1`). Say "provider", not "add-on".
 - **Service** -- one MCP server that Multiplex hosts for one website, in its own
   `Services/<Name>/` folder: a server to the AI agent, a client of the website.
   Say "service", not "server", for these; keep "MCP server" for the protocol

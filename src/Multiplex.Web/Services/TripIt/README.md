@@ -90,7 +90,7 @@ it, is retried.
 
 ## Registration
 
-`builder.Services.AddTripItService(builder.Configuration)` in `Program.cs`. It registers Data
+`builder.Services.AddTripItService(builder.Configuration)`, called by `TripItProvider` in `Services/BuiltInProviders.cs`. It registers Data
 Protection with the shared Multiplex settings (application name `Multiplex`, keys under
 `Multiplex:DataPath`, default `%LOCALAPPDATA%\Multiplex\data\keys`), the pacing state, the
 "TripIt" `HttpClient` and the per-request context. `ISiteSessionStore` and

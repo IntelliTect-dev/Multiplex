@@ -27,8 +27,8 @@ public static class TripItServiceRegistration
     public const string HttpClientName = "TripIt";
 
     /// <summary>
-    /// Registers what the TripIt service needs. The tools themselves are discovered by
-    /// <c>WithToolsFromAssembly</c> and served at <c>/tripit/mcp</c> by
+    /// Registers what the TripIt service needs; its provider (<c>Services/BuiltInProviders.cs</c>) calls it. The tools
+    /// themselves are served at <c>/tripit/mcp</c> by
     /// <c>[McpEndpoint("tripit")]</c>. Session storage and refresh
     /// (<see cref="Sites.ISiteSessionStore"/>, <see cref="Sites.ISiteSessionRefresher"/>) are
     /// registered by the sign-in part and resolved lazily, so this works without them.
