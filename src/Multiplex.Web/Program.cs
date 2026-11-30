@@ -26,7 +26,7 @@ catch (ProviderException e) when (checkOnly)
 {
     Console.Error.WriteLine(e.Message);
     Environment.Exit(1);
-    return;
+    throw;   // not reached: Exit ends the process
 }
 builder.Services.AddSingleton(catalog);
 
@@ -52,6 +52,19 @@ var app = builder.Build();
 // A service served without sign-in would be open to the internet once a tunnel publishes the server.
 McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(catalog,
     app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticatedEndpointOptions>>());
+
+// What only the built server can show: each sign-in definition and tool can be created, and each definition signs in
+// to its own service. The check also creates the background services, as starting would, so a provider it passes
+// does not stop the real start.
+try
+{
+    catalog.Verify(app.Services, hostedServices: checkOnly);
+}
+catch (ProviderException e) when (checkOnly)
+{
+    Console.Error.WriteLine(e.Message);
+    Environment.Exit(1);
+}
 
 if (checkOnly)
 {

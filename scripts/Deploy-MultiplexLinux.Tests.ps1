@@ -212,6 +212,8 @@ Describe 'deploying' {
         $server.Steps.IndexOf('build') | Should -BeLessThan $server.Steps.IndexOf('check-providers')
         $server.Steps.IndexOf('check-providers') | Should -BeLessThan $server.Steps.IndexOf('start')
         $check | Should -Match "mkdir -p 'multiplex/providers'"
+        $check | Should -Match "chmod 755 'multiplex/providers'"
+        $check | Should -Match "\[ -d 'multiplex/providers.old' \] && mv 'multiplex/providers.old' 'multiplex/providers'"
         $check | Should -Match 'multiplex/providers:/providers:ro'
         $check | Should -Match "'multiplex-server:20261120-1200-abc1234' /app/Multiplex.Web.dll --check-providers"
     }

@@ -255,7 +255,8 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
     # deploy has none: the folder is created empty, as compose.yaml mounts it.
     Write-Host 'Checking the installed providers with the new image...'
     $providers = Invoke-MultiplexLinuxStep $Remote 'check-providers' -AllowFailure -Body @"
-mkdir -p '$root/providers'
+[ ! -d '$root/providers' ] && [ -d '$root/providers.old' ] && mv '$root/providers.old' '$root/providers'
+mkdir -p '$root/providers' && chmod 755 '$root/providers'
 docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check -e Multiplex__Providers__Path=/providers -v "`$HOME/$root/providers:/providers:ro" '$image' /app/Multiplex.Web.dll --check-providers 2>&1
 "@
     if ($providers.ExitCode -ne 0) {

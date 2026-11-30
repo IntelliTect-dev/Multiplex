@@ -40,6 +40,11 @@
     Each provider's build output becomes one provider folder, as Add-MultiplexProvider.ps1 would install it:
     test-providers/good/fake and test-providers/bad/bad. A test points Multiplex:Providers:Path at one of them.
   -->
+  <ItemGroup>
+    <!-- A real assembly built against ModelContextProtocol.Core 1.x, for the version rule's end-to-end test. -->
+    <PackageDownload Include="ModelContextProtocol" Version="[1.2.0]" />
+  </ItemGroup>
+
   <Target Name="CopyTestProviders" AfterTargets="Build">
     <MSBuild Projects="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" PropertyName="_FakeProviderDll" />
@@ -53,6 +58,8 @@
     </ItemGroup>
     <Copy SourceFiles="@(_FakeProviderFile)" DestinationFiles="@(_FakeProviderFile->'$(OutDir)test-providers/good/fake/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_BadProviderFile)" DestinationFiles="@(_BadProviderFile->'$(OutDir)test-providers/bad/bad/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(NuGetPackageRoot)modelcontextprotocol/1.2.0/lib/net10.0/ModelContextProtocol.dll" DestinationFolder="$(OutDir)test-providers/old/old-mcp" SkipUnchangedFiles="true" />
+    <WriteLinesToFile File="$(OutDir)test-providers/old/old-mcp/ModelContextProtocol.deps.json" Lines="{}" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
 </Project>

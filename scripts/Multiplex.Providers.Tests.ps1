@@ -43,6 +43,10 @@ Describe 'Get-MultiplexProviderFolderProblem' {
         Get-MultiplexProviderFolderProblem -Path $folder | Should -Match 'Multiplex\.Polarsteps\.dll'
     }
 
+    It 'refuses the name of the file that records removed built-in providers' {
+        Get-MultiplexProviderFolderProblem -Path (New-ProviderFolder $TestDrive 'providers.json') | Should -Match 'providers\.json'
+    }
+
     It 'refuses a folder name a provider folder cannot have' {
         Get-MultiplexProviderFolderProblem -Path (New-ProviderFolder $TestDrive '.hidden') | Should -Match 'name'
     }
@@ -79,8 +83,9 @@ Describe 'Invoke-MultiplexProviderChange (this PC)' {
     BeforeEach {
         $script:Providers = Join-Path $TestDrive "providers-$([guid]::NewGuid().ToString('N'))"
         New-ProviderFolder $Providers 'existing' 'Multiplex.Existing' | Out-Null
-        $script:Restarted = 0
-        $script:Restart = { $script:Restarted++ }
+        $script:Events = [System.Collections.Generic.List[string]]::new()
+        $script:Stop = { $script:Events.Add("stop:$(@(Get-ChildItem -LiteralPath $Providers -Directory -ErrorAction SilentlyContinue).Name -join ',')") }
+        $script:Start = { $script:Events.Add("start:$(@(Get-ChildItem -LiteralPath $Providers -Directory).Name -join ',')") }
         $script:Checked = $null
     }
 
@@ -88,7 +93,7 @@ Describe 'Invoke-MultiplexProviderChange (this PC)' {
         $source = New-ProviderFolder $TestDrive 'polarsteps'
         $check = { param($Staging) $script:Checked = @(Get-ChildItem -LiteralPath $Staging -Directory | ForEach-Object Name); [pscustomobject]@{ ExitCode = 0; Output = (New-Report @("installed 'existing': existing", "installed 'polarsteps': polarsteps (Beta)")) } }
 
-        $report = Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -Restart $Restart -Change {
+        $report = Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -StopServer $Stop -StartServer $Start -Change {
             param($Staging) Copy-Item -LiteralPath $source -Destination (Join-Path $Staging 'polarsteps') -Recurse
         }
 
@@ -97,38 +102,51 @@ Describe 'Invoke-MultiplexProviderChange (this PC)' {
         Test-Path (Join-Path $Providers 'existing') | Should -BeTrue
         Test-Path "$Providers.next" | Should -BeFalse
         Test-Path "$Providers.old" | Should -BeFalse
-        $Restarted | Should -Be 1
+        # The server is stopped before its folder is swapped (it may hold a provider's files open), and started after.
+        $Events | Should -Be @('stop:existing', 'start:existing,polarsteps')
         $report | Should -Match "installed 'polarsteps'"
     }
 
     It 'changes nothing and restarts nothing when the server refuses the new set, and says why' {
         $check = { param($Staging) [pscustomobject]@{ ExitCode = 1; Output = "Multiplex cannot start: a provider does not fit.`n- provider 'polarsteps': tool 'list' does not start with 'polarsteps_'" } }
 
-        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -Restart $Restart -Change {
+        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -StopServer $Stop -StartServer $Start -Change {
                 param($Staging) New-ProviderFolder $Staging 'polarsteps' | Out-Null
             } } | Should -Throw "*does not start with 'polarsteps_'*nothing was changed*"
 
         Test-Path (Join-Path $Providers 'polarsteps') | Should -BeFalse
         Test-Path "$Providers.next" | Should -BeFalse
-        $Restarted | Should -Be 0
+        $Events | Should -BeNullOrEmpty
     }
 
     It 'changes nothing when the server does not report the change it was asked for' {
         $check = { param($Staging) [pscustomobject]@{ ExitCode = 0; Output = (New-Report @('built in: tripit')) } }
 
-        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'nosuch' -Expect Removed -Check $check -Restart $Restart -Change {
+        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'nosuch' -Expect Removed -Check $check -StopServer $Stop -StartServer $Start -Change {
                 param($Staging) Set-Content -LiteralPath (Join-Path $Staging 'providers.json') -Value '{ "Disabled": [ "nosuch" ] }'
             } } | Should -Throw "*no built-in provider named 'nosuch'*"
 
         Test-Path (Join-Path $Providers 'providers.json') | Should -BeFalse
-        $Restarted | Should -Be 0
+        $Events | Should -BeNullOrEmpty
+    }
+
+    It 'puts the previous set back when the server does not come up with the new one' {
+        $check = { param($Staging) [pscustomobject]@{ ExitCode = 0; Output = (New-Report @("installed 'existing': existing", "installed 'polarsteps': polarsteps")) } }
+
+        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -StopServer $Stop -StartServer $Start `
+                -Healthy { $false } -Change { param($Staging) New-ProviderFolder $Staging 'polarsteps' | Out-Null } } |
+            Should -Throw '*did not come up*previous providers were put back*'
+
+        @(Get-ChildItem -LiteralPath $Providers -Directory).Name | Should -Be @('existing')
+        Test-Path "$Providers.old" | Should -BeFalse
+        $Events | Should -Be @('stop:existing', 'start:existing,polarsteps', 'stop:existing,polarsteps', 'start:existing')
     }
 
     It 'starts from an empty set when no provider was ever installed' {
         $fresh = Join-Path $TestDrive "fresh-$([guid]::NewGuid().ToString('N'))"
         $check = { param($Staging) [pscustomobject]@{ ExitCode = 0; Output = (New-Report @('removed: amazon')) } }
 
-        Invoke-MultiplexProviderChange -ProvidersDir $fresh -Name 'amazon' -Expect Removed -Check $check -Restart $Restart -Change {
+        Invoke-MultiplexProviderChange -ProvidersDir $fresh -Name 'amazon' -Expect Removed -Check $check -StopServer $Stop -StartServer $Start -Change {
             param($Staging) Set-Content -LiteralPath (Join-Path $Staging 'providers.json') -Value '{ "Disabled": [ "amazon" ] }'
         } | Out-Null
 
@@ -140,7 +158,8 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
     BeforeAll {
         # A fake server, answering by step like Deploy-MultiplexLinux.Tests.ps1's.
         function New-FakeProviderServer {
-            param([string] $State = 'installed=no', [int] $CheckExit = 0, [string] $CheckOutput, [bool] $Healthy = $true)
+            param([string] $State = 'installed=no', [int] $CheckExit = 0, [string] $CheckOutput, [bool] $Healthy = $true,
+                [string] $Image = "MULTIPLEX_IMAGE=multiplex-server:20261130-0900-abc1234")
             $server = [pscustomobject]@{
                 Steps = [System.Collections.Generic.List[string]]::new()
                 Scripts = [System.Collections.Generic.List[string]]::new()
@@ -152,7 +171,7 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
                 $server.Steps.Add($step)
                 $server.Scripts.Add($Script)
                 switch ($step) {
-                    'providers-state' { return [pscustomobject]@{ ExitCode = 0; Output = $State } }
+                    'providers-state' { return [pscustomobject]@{ ExitCode = 0; Output = "$Image`n$State" } }
                     'providers-check' { return [pscustomobject]@{ ExitCode = $CheckExit; Output = $CheckOutput } }
                     'health' { return [pscustomobject]@{ ExitCode = ($Healthy ? 0 : 1); Output = '' } }
                     default { return [pscustomobject]@{ ExitCode = 0; Output = '' } }
@@ -172,7 +191,8 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
             -Folder (New-ProviderFolder $TestDrive 'polarsteps') -HealthTimeout ([TimeSpan]::FromSeconds(5)) -PollInterval ([TimeSpan]::Zero) | Out-Null
 
         $server.Uploads | Should -Be @('multiplex/incoming-provider.tgz')
-        $server.Steps | Should -Be @('providers-state', 'providers-stage', 'providers-check', 'providers-swap', 'health')
+        $server.Steps | Should -Be @('providers-state', 'providers-stage', 'providers-check', 'providers-swap', 'health', 'providers-cleanup')
+        $server.Scripts[5] | Should -Match "rm -rf 'multiplex/providers.old'"
         $server.Scripts[2] | Should -Match '--check-providers'
         $server.Scripts[2] | Should -Match 'providers\.next:/providers:ro'
         $server.Scripts[3] | Should -Match 'docker compose up -d --force-recreate multiplex'
@@ -186,6 +206,48 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
 
         $server.Steps | Should -Not -Contain 'providers-swap'
         $server.Steps[-1] | Should -Be 'providers-cleanup'
+    }
+
+    It 'puts the previous set back and restarts the server with it when the server does not come up' {
+        $server = New-FakeProviderServer -Healthy $false -CheckOutput (New-Report @("installed 'polarsteps': polarsteps (Beta)"))
+
+        { Invoke-MultiplexLinuxProviderChange -Remote $server.Remote -Upload $server.Upload -Action Add -Name 'polarsteps' `
+                -Folder (New-ProviderFolder $TestDrive 'polarsteps3') -HealthTimeout ([TimeSpan]::Zero) -PollInterval ([TimeSpan]::Zero) } |
+            Should -Throw '*did not answer /healthz*previous providers were put back*'
+
+        $server.Steps[-1] | Should -Be 'providers-rollback'
+        $server.Scripts[-1] | Should -Match "mv 'multiplex/providers.old' 'multiplex/providers'"
+        $server.Scripts[-1] | Should -Match 'docker compose up -d --force-recreate multiplex'
+        # The previous set is kept until the server answers, never deleted at the swap.
+        $server.Scripts[$server.Steps.IndexOf('providers-swap')] | Should -Not -Match "mv 'multiplex/providers.next' 'multiplex/providers'\s*\r?\n\s*rm -rf 'multiplex/providers.old'"
+        $server.Steps | Should -Not -Contain 'providers-cleanup'
+    }
+
+    It 'reads the server''s state even when ssh prints a warning first, and checks with the image the server runs' {
+        $server = New-FakeProviderServer -State "Warning: Permanently added 'box' to the list of known hosts.`ninstalled=yes" `
+            -CheckOutput (New-Report @('built in: tripit'))
+
+        Invoke-MultiplexLinuxProviderChange -Remote $server.Remote -Upload $server.Upload -Action Remove -Name 'polarsteps' -PollInterval ([TimeSpan]::Zero) | Out-Null
+
+        $server.Scripts[1] | Should -Match "rm -rf 'multiplex/providers.next/polarsteps'"
+        $server.Scripts[2] | Should -Match "'multiplex-server:20261130-0900-abc1234' /app/Multiplex.Web.dll --check-providers"
+    }
+
+    It 'stops before changing anything when the server runs no Multiplex image' {
+        $server = New-FakeProviderServer -Image 'MULTIPLEX_IMAGE=' -CheckOutput ''
+
+        { Invoke-MultiplexLinuxProviderChange -Remote $server.Remote -Upload $server.Upload -Action Remove -Name 'amazon' } |
+            Should -Throw '*Deploy-MultiplexLinux.ps1*'
+        $server.Steps | Should -Be @('providers-state')
+    }
+
+    It 'recovers the providers folder from an interrupted swap, and lets the server''s user read it' {
+        $server = New-FakeProviderServer -CheckOutput (New-Report @('removed: amazon'))
+
+        Invoke-MultiplexLinuxProviderChange -Remote $server.Remote -Upload $server.Upload -Action Remove -Name 'amazon' -PollInterval ([TimeSpan]::Zero) | Out-Null
+
+        $server.Scripts[0] | Should -Match "\[ ! -d 'multiplex/providers' \] && \[ -d 'multiplex/providers.old' \] && mv 'multiplex/providers.old' 'multiplex/providers'"
+        $server.Scripts[1] | Should -Match "chmod 755 'multiplex/providers.next'"
     }
 
     It 'removes an installed provider by its folder' {
