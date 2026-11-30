@@ -44,6 +44,9 @@ services:
         required: false
     volumes:
       - multiplex-data:/data
+      # Installed providers (#186): Add-MultiplexProvider.ps1 and Remove-MultiplexProvider.ps1 change this folder
+      # on the server, and every deploy checks the new image against it before starting it.
+      - ./providers:/providers:ro
     # Docker's default system-call filter plus the namespace calls Chrome's sandbox needs; without them
     # Chrome cannot start sandboxed. Compose reads the file from ~/multiplex, where the deploy puts it.
     security_opt:

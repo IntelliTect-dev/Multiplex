@@ -7,7 +7,9 @@
     Unattended and idempotent; safe to re-run. It:
       1. publishes the server to %USERPROFILE%\.multiplex\app (not AppData: the Claude desktop
          app keeps a private copy of AppData for everything started from it, which the logon
-         task could not see);
+         task could not see), after the new build has checked every provider installed in
+         %USERPROFILE%\.multiplex\providers (Add-MultiplexProvider.ps1); one it refuses stops the
+         install and leaves the running server as it was;
       2. writes %USERPROFILE%\.multiplex\multiplex.config.json: port and tunnel;
       3. registers a per-user "Multiplex" scheduled task that starts the server (and tunnel) at
          logon, and starts it now;
@@ -47,6 +49,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Multiplex.Install.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Multiplex.Providers.psm1') -Force
 
 $Root = Get-MultiplexRoot -Root $Root
 if ($problem = Get-MultiplexRootProblem -Root $Root) { throw $problem }
@@ -68,6 +71,11 @@ if ($PSCmdlet.ShouldProcess($appDir, 'Publish Multiplex.Web')) {
         param($destination)
         dotnet publish $project -c Release -o $destination --nologo -v quiet
         if ($LASTEXITCODE) { throw "dotnet publish failed ($LASTEXITCODE); the installed Multiplex was left as it was." }
+        # The new build must accept every installed provider (#186) before it replaces the running one.
+        $check = Invoke-MultiplexProviderCheck -App $destination -ProvidersDir (Join-Path $Root 'providers')
+        if ($check.ExitCode) {
+            throw "$($check.Output)`nThe new build does not accept the installed providers, so the installed Multiplex was left as it was. Update the provider, or remove it with ./scripts/Remove-MultiplexProvider.ps1 -Name <name>, and run this again."
+        }
     } -StopServer {
         $task = Get-ScheduledTask -TaskName 'Multiplex' -ErrorAction SilentlyContinue
         if ($task -and $task.State -eq 'Running') { Stop-ScheduledTask -TaskName 'Multiplex' }

@@ -182,6 +182,8 @@ function Invoke-MultiplexLinuxDeploy {
       1. checks the server can run it (x64, Docker, Compose 2.24+) -- nothing changes before this passes;
       2. -Publish builds the server on this PC; the build and deploy/linux are uploaded with -Upload;
       3. the server builds the image under -Tag -- a failed build stops here, and the upload is removed;
+         the new image then checks every provider installed in ~/multiplex/providers (--check-providers),
+         and one it refuses stops the deploy here too;
       4. on a first deploy, the Tailscale device starts (a redeploy leaves the running one alone); a new
          device shows the link that adds it to the tailnet, and the deploy waits (up to -LoginTimeout);
          it stops here unless the tailnet gives the device HTTPS certificates and lets it use Funnel;
@@ -248,6 +250,19 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
         $tail = (@("$($build.Output)" -split "`r?`n") | Select-Object -Last 20) -join "`n"
         throw "The image did not build, so the running server was left as it was.`n$tail"
     }
+
+    # The new image must accept every installed provider (#186) before it replaces the running server. A first
+    # deploy has none: the folder is created empty, as compose.yaml mounts it.
+    Write-Host 'Checking the installed providers with the new image...'
+    $providers = Invoke-MultiplexLinuxStep $Remote 'check-providers' -AllowFailure -Body @"
+mkdir -p '$root/providers'
+docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check -e Multiplex__Providers__Path=/providers -v "`$HOME/$root/providers:/providers:ro" '$image' /app/Multiplex.Web.dll --check-providers 2>&1
+"@
+    if ($providers.ExitCode -ne 0) {
+        Invoke-MultiplexLinuxStep $Remote 'cleanup' $cleanup 'Could not remove the upload.' -AllowFailure | Out-Null
+        throw "$($providers.Output)`nThe new image does not accept the providers installed on the server, so the running server was left as it was. Update the provider (Add-MultiplexProvider.ps1 -Target ...) or remove it (Remove-MultiplexProvider.ps1 -Target ... -Name <name>), then deploy again."
+    }
+    Write-Host "$($providers.Output)"
 
     # Compose reads both files to load the project, even to start only the Tailscale device. A first
     # deploy has neither yet: give it placeholders, which the start step below replaces. A redeploy
