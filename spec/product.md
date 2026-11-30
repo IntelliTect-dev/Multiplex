@@ -26,6 +26,8 @@ The requirement that matters most: a person connects a service from Claude or Ch
 
 ## Services
 
+Every service comes from a provider (#186). The built-in providers ship with Multiplex and are served by default; the owner can remove one, and it stays off until added back. Other providers are built in their own repository and installed with a command, so a service can live in a private repository and still be served here. Multiplex Polarsteps, built in the codi repository, is the first, with Facebook and Instagram to follow. Both kinds go through the same checks, and one that does not fit stops the server from starting, or stops the install or deploy before it replaces the running server.
+
 Each service lives in its own folder, with its code, its tests and a README. The README holds everything specific to that service: its tools, their inputs and outputs, how it reaches the site (its API, or the browser and why), its quirks, its risks and its tests. This document lists each service in one row and nothing more. A service that grows large may move to a repository of its own, and its row then links there.
 
 | Service | Address | What it does | Status | Details |
@@ -34,6 +36,7 @@ Each service lives in its own folder, with its code, its tests and a README. The
 | LinkedIn | `/linkedin/mcp` | Handles the signed-in person's LinkedIn invitations and messages, one person at a time, every change confirmed first. Uses LinkedIn's internal API, which LinkedIn's rules forbid | In progress | [README](../src/Multiplex.Web/Services/LinkedIn/README.md), [issue #86](https://github.com/IntelliTect-dev/Multiplex/issues/86) |
 | Amazon | `/amazon/mcp` | Searches amazon.com and reads product pages: price, stars, number of ratings, Amazon's "Customers say" summary, details and the main image. Signed out, over plain HTTPS with no browser. Amazon's terms forbid automated access | Working | [README](../src/Multiplex.Web/Services/Amazon/README.md), [issue #121](https://github.com/IntelliTect-dev/Multiplex/issues/121) |
 | Google Flights | `/google-flights/mcp` | Searches one-way and round-trip flights with filters and sort (Basic Economy left out by default), a round trip's return flights, airports and airlines, from Google Flights' search pages over plain HTTPS with no browser. Booking options, price calendars and multi-city trips are not available (Google loads them only through its page's script); those answer with the Google Flights link | Working | [README](../services/GoogleFlights/README.md), [issue #89](https://github.com/IntelliTect-dev/Multiplex/issues/89) |
+| Polarsteps | `/polarsteps/mcp` | The signed-in person's Polarsteps trips and steps, every change confirmed first. An installed provider, built in the codi repository; its sign-in is the live mirrored browser, approved 2026-11-28 | In progress (Beta when installed) | codi#1837 (private repository), [#186](https://github.com/IntelliTect-dev/Multiplex/issues/186) |
 
 The Status column says how far along a service is: In progress (not yet working), Beta (working, but not yet proven, so it warns everyone who connects it; see below) or Working.
 

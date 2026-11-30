@@ -7,8 +7,8 @@ namespace Multiplex.Web.Services.Amazon;
 public static class AmazonServiceRegistration
 {
     /// <summary>
-    /// Registers what the Amazon service needs. Its tools are discovered by
-    /// <c>WithToolsFromAssembly</c> and served at <c>/amazon/mcp</c> by <c>[McpEndpoint("amazon")]</c>.
+    /// Registers what the Amazon service needs; its provider (<c>Services/BuiltInProviders.cs</c>) calls it. Its tools
+    /// are served at <c>/amazon/mcp</c> by <c>[McpEndpoint("amazon")]</c>.
     /// It reads Amazon over plain HTTPS and uses no browser.
     /// </summary>
     public static IServiceCollection AddAmazonService(this IServiceCollection services)

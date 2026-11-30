@@ -146,6 +146,13 @@ Tailscale Funnel, to the internet.
 
 ## Adding a service
 
+Every service comes from a **provider** (#186). The built-in providers ship
+with Multiplex and are served by default. Other providers are built in their
+own repository and installed with a command, such as Multiplex Polarsteps,
+built in the codi repository.
+
+### A built-in provider
+
 1. Find the website's API first, with the
    [web-api-discovery](web-api-discovery/README.md) skill. A service calls that
    API; the [product overview](spec/product.md) says where a browser fits.
@@ -153,19 +160,67 @@ Tailscale Funnel, to the internet.
    its tests in `tests/Multiplex.Tests/Services/<Name>/`.
 3. Mark its tool class with `[McpServerToolType]` and `[McpEndpoint("<name>")]`.
    The host then serves that class's tools, and only those, at `/<name>/mcp`.
-   A tool class without `[McpEndpoint]` is not served at all. Register the
-   address for sign-in in `Program.cs` with `RequireAuthFor("<name>", ...)`
-   (pass `needsSiteAccount: false` when its tools act for no one); the server
-   refuses to start while an address is not registered.
+   A tool class without `[McpEndpoint]` stops the server from starting.
+4. Add its provider to `src/Multiplex.Web/Services/BuiltInProviders.cs`: an
+   `IMultiplexProvider` whose `MultiplexService` names the slug, display name,
+   website and, for a service that acts on a site account, its sign-in
+   definition (`NeedsSiteAccount = false` for one that acts for no one), and
+   whose `Register` adds what its tools need. Its icon is
+   `wwwroot/icons/<name>.png`.
    A service that is not yet proven, such as one whose site may lock the
-   account that uses it, is registered with `stage: ServiceStage.Beta` and a
-   one-line `warning`. Everyone who connects it is warned first: on the connect
-   page, on the home page, in its title ("(Beta)") and in what it tells the
-   assistant. Moving it to Production is removing those two arguments.
-4. Write a README in its folder covering its tools, their inputs and outputs,
+   account that uses it, sets `Stage = ServiceStage.Beta` and a one-line
+   `Warning`. Everyone who connects it is warned first: on the connect page, on
+   the home page, in its title ("(Beta)") and in what it tells the assistant.
+   Moving it to Production is removing those two.
+5. Write a README in its folder covering its tools, their inputs and outputs,
    how it reaches the site (its API, or the browser and why), its quirks, its
    risks and its tests.
-5. Add one row for it to the catalog in the [product overview](spec/product.md#services).
+6. Add one row for it to the catalog in the [product overview](spec/product.md#services).
+
+### A provider from another repository
+
+The provider references the `Multiplex.Hosting` package (its
+[README](src/Multiplex.Hosting/README.md) has an example), names itself with
+`[assembly: MultiplexProvider(typeof(...))]`, and gives every tool a name that
+starts with its slug and an underscore. The package is published to GitHub
+Packages by `.github/workflows/hosting-package.yml`. Reading it needs a token
+even though this repository is public: a workflow elsewhere uses a classic
+personal access token with `read:packages`. To work on both repositories at
+once, `dotnet pack src/Multiplex.Hosting -o <folder>` and add that folder as a
+package source.
+
+Build it with `dotnet publish`, then install the output folder:
+
+```powershell
+./scripts/Add-MultiplexProvider.ps1 -Path <publish folder>                      # this PC
+./scripts/Add-MultiplexProvider.ps1 -Path <publish folder> -Target me@server    # the Linux server
+./scripts/Remove-MultiplexProvider.ps1 -Name <folder name> [-Target me@server]
+```
+
+The folder is copied to the providers folder beside the app (`~\.multiplex\providers`,
+or `~/multiplex/providers` on the Linux server), so a deploy keeps it. Its name
+is the provider's name. `Remove-MultiplexProvider.ps1 -Name amazon` removes a
+built-in provider instead; it stays off across deploys until
+`Add-MultiplexProvider.ps1 -Name amazon` adds it back.
+
+Nothing changes until the server has checked the result. The new set of
+providers is staged, the server loads and checks all of them with
+`--check-providers`, and only then does it replace the folder in use and
+restart. `Install-Multiplex.ps1` and `Deploy-MultiplexLinux.ps1` run the same
+check on the new build before replacing the running server. A provider that
+does not fit is refused with the reason, for example:
+
+- it was built against a different major version, or a newer version, of
+  `Multiplex.Hosting`, `ModelContextProtocol` or `PuppeteerSharp` than this
+  Multiplex has;
+- a tool's name does not start with its slug, or a tool serves a slug the
+  provider did not declare;
+- a slug is already served by another provider;
+- it names no website or icon, or a service that acts on a site account names
+  no sign-in definition.
+
+`dotnet Multiplex.Web.dll --check-providers` prints what is loaded: each
+built-in provider, each installed one and each one removed.
 
 ## Development and Testing
 

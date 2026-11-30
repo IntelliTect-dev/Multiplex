@@ -13,9 +13,9 @@ public static class LinkedInServiceRegistration
     public const string HttpClientName = "LinkedIn";
 
     /// <summary>
-    /// Registers what the LinkedIn service needs. Its tools are discovered by
-    /// <c>WithToolsFromAssembly</c> and served at <c>/linkedin/mcp</c> by <c>[McpEndpoint("linkedin")]</c>;
-    /// <c>RequireAuthFor("linkedin")</c> in <c>Program.cs</c> is what keeps that address closed to
+    /// Registers what the LinkedIn service needs; its provider (<c>Services/BuiltInProviders.cs</c>) calls it. Its tools
+    /// are served at <c>/linkedin/mcp</c> by <c>[McpEndpoint("linkedin")]</c>; the provider's sign-in registration
+    /// (<c>RequireAuthFor("linkedin")</c>, made by the provider catalog) is what keeps that address closed to
     /// anyone without a LinkedIn connection. Session storage and refresh come from the sign-in part
     /// and are resolved per request, so this works without them.
     /// </summary>
