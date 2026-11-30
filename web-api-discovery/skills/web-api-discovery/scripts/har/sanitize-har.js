@@ -980,7 +980,7 @@ function main() {
     // The harvest runs FIRST on each entry (#197): a leaf under a harvest key
     // is replaced before any other pass reads it, so the typed-PII faker and
     // the shape patterns never write a second, different fake for it.
-    const harvestRun = harvest.createHarvest(policy, salt);
+    const harvestRun = harvest.createHarvest(policy, salt, { produced: ctx.produced });
     try {
         const envelope = JSON.parse(rawEnvelope);
         const keys = envelopeKeys(envelope);
@@ -1065,15 +1065,15 @@ function main() {
     // (exit 5) like any other value this run said to replace. A fake this run
     // wrote is never swept. Where a swept value whose fake is a STRING stands
     // inside a bare JSON number, the number becomes a quoted fake first (#68).
-    const harvestSweeper = harvest.compileSweeper(harvestRun.values, runFakes);
+    // A value that is also a key or pair NAME somewhere in the capture is not
+    // swept: it would rename that key everywhere (#197 review I3).
+    const harvestSweeper = harvest.compileSweeper(harvestRun.values, runFakes, harvestRun.keyNames);
     const harvestNumbers = jsonNumbers.numericNeedles([...harvestRun.values]
         .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
         .map(([needle, replacement]) => ({ needle, replacement })));
     const harvestStats = { leaves: harvestRun.leaves, distinct: harvestRun.values.size };
-    // Walk 2 harvests again, from the raw: a pure function of the entry, so it
-    // writes walk 1's fakes, and it needs no record of walk 1's values.
-    const harvestRun2 = harvest.createHarvest(policy, salt);
     harvestRun.values.clear();
+    harvestRun.keyNames.clear();
     runEntries.length = 0;
     ctx.originals.clear();
     ctx.produced.clear();
@@ -1095,6 +1095,9 @@ function main() {
     // walk 2 would have built -- and holding two copies of it is what made the
     // largest capture run out of memory. Nor does it need to record originals.
     const ctx2 = createContext(policy, subs, salt);
+    // Walk 2 harvests again, from the raw: a pure function of the entry, so it
+    // writes walk 1's fakes, and it needs no record of walk 1's values.
+    const harvestRun2 = harvest.createHarvest(policy, salt, { produced: ctx2.produced });
     ctx2.originals = null;
     const envelope = JSON.parse(rawEnvelope);
     const keys = envelopeKeys(envelope);
@@ -1469,6 +1472,14 @@ function main() {
         console.log(`sanitize-har: harvested: ${harvestStats.leaves} leaf/leaves under harvest ` +
             `fields, ${harvestStats.distinct} distinct value(s); swept ${swept.values} distinctive ` +
             `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`);
+    }
+
+    // A body the structural walk could not finish (past its size, leaf or depth
+    // budget) that names a harvest key: its leaves were NOT replaced. A miss,
+    // but never a silent one -- the gate reports the same bodies as advisory.
+    if (harvestRun2.unwalked) {
+        console.error(`sanitize-har: NOTE -- ${harvestRun2.unwalked} body/bodies not structurally ` +
+            'walked that contain a harvest key; the values under it were not harvested.');
     }
 
     // Hit counts name the sentinel only. Echoing the literal would relocate

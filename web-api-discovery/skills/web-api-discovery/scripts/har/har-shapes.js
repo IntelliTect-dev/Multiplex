@@ -295,6 +295,16 @@ function isHarvestFake(value) {
     return digits === '0' || (digits.length >= 2 && digits.startsWith('99'));
 }
 
+/**
+ * The advisory finding for a body too large to walk that names a harvest key.
+ * Its fingerprint is of the KEY NAME, never of a value: none was read.
+ */
+function unwalkedHarvestLeak(key, policy) {
+    const leak = classifiedLeak(HARVEST_KIND, 'identity', `unwalked:${key}`, policy);
+    const setting = leak.setting === 'off' ? 'off' : 'advise';
+    return Object.assign(leak, { setting, gating: false, unwalked: true });
+}
+
 /** True when a leaf under a harvest key still carries data that is not a fake. */
 function harvestLeafLeaks(value, isString) {
     if (typeof value !== 'string' || value === '') return false;
@@ -573,6 +583,7 @@ function describeLeak(leak) {
         if (leak.waived) why = ' waived';
         else if (leak.identifierField) why = ' identifier-shaped';
         else if (leak.contradicted) why = ' contradicted';
+        else if (leak.unwalked) why = ' body not walked';
         else if (leak.setting === 'off') why = ' class disabled';
         else if (leak.gating === false) why = ' advisory';
         parts.push(`[${leak.class}${why}]`);
@@ -743,7 +754,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     // a leaf under such a key gets the replacement token `budget.rewrite`
     // returns, recorded as an edit over the source offsets [from, to).
     function emitScalar(keyPath, value, under, isString, from, to) {
-        if (++budget.nodes > STRUCTURAL_LIMITS.maxNodes) throw new ScanBudgetError('nodes');
+        if (++budget.nodes > STRUCTURAL_LIMITS.maxNodes) { budget.exceeded = true; throw new ScanBudgetError('nodes'); }
         emit(keyPath, value, under, isString);
         if (edits && under) {
             const token = budget.rewrite(value, isString);
@@ -777,7 +788,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     }
 
     function value(keyPath, depth, under) {
-        if (depth > STRUCTURAL_LIMITS.maxDepth) throw new ScanBudgetError('depth');
+        if (depth > STRUCTURAL_LIMITS.maxDepth) { budget.exceeded = true; throw new ScanBudgetError('depth'); }
         ws();
         if (i >= n) fail();
         const c = text[i];
@@ -809,6 +820,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
             ws();
             if (text[i] !== ':') fail();
             i++;
+            if (budget.onKey) budget.onKey(key);
             // A harvest key covers its WHOLE subtree (#197): once true, `under`
             // stays true below. One memoised test per key, never per leaf.
             value(`${keyPath}.${key}`, depth + 1,
@@ -836,8 +848,13 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     try {
         value(base, 0, inherited === true);
         ws();
+        // Where this document ENDED, so a caller can walk the next one of a
+        // concatenated or line-delimited body (#197). Nested scans write it
+        // too, but the outer document writes last.
+        budget.lastEnd = i;
         return i >= n;
     } catch {
+        budget.lastEnd = -1;
         // Malformed, truncated, or over budget. Whatever was emitted before
         // this point came from well-formed input, so the caller keeps it: HAR
         // bodies are truncated in the field, and the paths resolved before the
@@ -855,21 +872,37 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
  */
 function walkJsonBody(text, base, emit, options) {
     if (typeof text !== 'string' || text.length === 0) return false;
-    if (text.length > STRUCTURAL_LIMITS.maxChars) return false;
+    const opts = options || {};
 
     let start = 0;
     while (start < text.length && ' \t\n\r'.includes(text[start])) start++;
     if (start >= text.length) return false;
+    if (text.length > STRUCTURAL_LIMITS.maxChars) {
+        // Not walked at all. A caller that needs to know -- the harvest, which
+        // must not fail open silently (#197) -- is told when it looked like JSON.
+        if (opts.status && (text[start] === '{' || text[start] === '[')) opts.status.unwalked = true;
+        return false;
+    }
 
     // `harvestKey` marks the leaves under a harvest field (#197); `edits`, with
-    // `rewrite`, collects the scrub's replacements for them. Both optional: a
-    // caller passing neither gets exactly the walk it always had.
-    const opts = options || {};
-    const budget = { nodes: 0, harvestKey: opts.harvestKey || null, rewrite: opts.rewrite || null };
+    // `rewrite`, collects the scrub's replacements for them; `onKey` sees every
+    // object key. All optional: a caller passing none gets the walk it always had.
+    const budget = { nodes: 0, harvestKey: opts.harvestKey || null, rewrite: opts.rewrite || null,
+        onKey: opts.onKey || null, exceeded: false, lastEnd: -1 };
     const edits = opts.edits && budget.rewrite ? opts.edits : null;
     if (text[start] === '{' || text[start] === '[') {
         // Anchored: what was emitted before a cut is kept, and so are its edits.
-        scanJsonSource(text, start, base, emit, budget, 0, false, edits);
+        // A body of SEVERAL documents -- NDJSON, or JSON values written back to
+        // back -- is walked document by document (#197): the walk used to stop
+        // after the first and leave the rest unread by both engines.
+        let pos = start;
+        for (;;) {
+            scanJsonSource(text, pos, base, emit, budget, 0, false, edits);
+            const end = budget.lastEnd;
+            if (end < 0 || end >= text.length || (text[end] !== '{' && text[end] !== '[')) break;
+            pos = end;
+        }
+        if (opts.status && budget.exceeded) opts.status.unwalked = true;
         return true;
     }
 
@@ -889,6 +922,7 @@ function walkJsonBody(text, base, emit, options) {
     const buffered = [];
     const guessed = edits ? [] : null;
     if (!scanJsonSource(text, guess, base, (p, v, u, s) => buffered.push([p, v, u, s]), budget, 0, false, guessed)) {
+        if (opts.status && budget.exceeded) opts.status.unwalked = true;
         return false;
     }
     for (const [p, v, u, s] of buffered) emit(p, v, u, s);
@@ -917,11 +951,33 @@ function applyEdits(text, edits) {
  * exactly the leaves the gate then checks. Bytes outside the rewritten tokens
  * are untouched, and an unchanged text comes back as the same string.
  */
-function rewriteJsonBody(text, harvestKey, rewrite) {
+function rewriteJsonBody(text, harvestKey, rewrite, extra) {
     if (!harvestKey || typeof text !== 'string') return text;
     const edits = [];
-    walkJsonBody(text, '', () => {}, { harvestKey, rewrite, edits });
+    walkJsonBody(text, '', () => {}, Object.assign({ harvestKey, rewrite, edits }, extra || {}));
     return edits.length ? applyEdits(text, edits) : text;
+}
+
+// A JSON key in raw text, quoted or escape-quoted (`"k":` or `\"k\":`).
+// Bounded, so the scan stays linear over a body of any size.
+const RAW_KEY_RE = /\\?"([A-Za-z0-9_$.-]{1,128})\\?"\s*:/g;
+
+/**
+ * The first harvest key named anywhere in `text`, read as RAW TEXT, or null.
+ *
+ * For a body the structural walk could not finish (past its size, leaf or
+ * depth budget): neither engine knows which leaves sit under the key, so the
+ * scrub cannot replace them and the gate cannot check them. Saying so is the
+ * difference between a known miss and a silent one (#197).
+ */
+function harvestKeyInRawText(text, harvestKey) {
+    if (!harvestKey || typeof text !== 'string') return null;
+    RAW_KEY_RE.lastIndex = 0;
+    let m;
+    while ((m = RAW_KEY_RE.exec(text)) !== null) {
+        if (harvestKey(m[1])) return m[1];
+    }
+    return null;
 }
 
 /**
@@ -959,6 +1015,7 @@ function scanString(text, keyPath, policy, push, against, harvestKey) {
     //    to write earlier. The list is capped, because a value echoed a
     //    thousand times must not cost a thousand strings.
     const pathFor = new Map();
+    const walkStatus = { unwalked: false };
     walkJsonBody(text, keyPath, (p, s, under, isString) => {
         // A HARVEST leaf (#197) that is not one of the scrub's fakes. Like a
         // booking reference, its evidence is the key, so it is pushed with no
@@ -988,7 +1045,15 @@ function scanString(text, keyPath, policy, push, against, harvestKey) {
             if (!found) { pathFor.set(key, { paths: [p], leak: l }); continue; }
             if (found.paths.length < STRUCTURAL_LIMITS.maxPathsPerValue) found.paths.push(p);
         }
-    }, harvestKey ? { harvestKey } : undefined);
+    }, harvestKey ? { harvestKey, status: walkStatus } : undefined);
+
+    // A body the walk could not finish, that names a harvest key: the leaves
+    // under it went unchecked. ADVISORY -- reported and exit 4, never blocking,
+    // because which leaves those are is exactly what is unknown (#197).
+    if (walkStatus.unwalked) {
+        const key = harvestKeyInRawText(text, harvestKey);
+        if (key) push(unwalkedHarvestLeak(key, policy), keyPath, null, null);
+    }
 
     // 2. The RAW TEXT, always -- never gated on whether the structural pass
     //    ran. Reading a body only through `JSON.parse` trusts the parser to be
@@ -1112,20 +1177,121 @@ function capturedFieldName(keyPath, base) {
 }
 
 /**
- * Visit each request and response header whose NAME is a harvest field, with
- * its key path. One definition, so the scrub harvests exactly the headers the
- * gate checks.
+ * Every NAME/VALUE pair of an entry whose name is a harvest field (#197), in
+ * every place HAR or the wire keeps one outside a JSON body:
+ *
+ *   request/response headers        the whole value
+ *   the Cookie header               each `name=value` pair
+ *   the Set-Cookie header           its one pair
+ *   request/response cookies[]      by name
+ *   request.queryString[]           by name, value read form-decoded
+ *   request.url's own query         each pair, form-decoded
+ *   request.postData.params[]       by name, form-decoded
+ *   a form-encoded postData.text    each pair, form-decoded
+ *
+ * ONE definition, used by the scrub to rewrite and by the gate to check, so
+ * the two reach the same pairs. `visit(value, keyPath, name)` gets the value
+ * as read (decoded where the wire encodes it) and returns its replacement, or
+ * null to leave it; a replacement is written back in the place's own spelling
+ * (percent-encoded in a URL or form body, re-quoted in a quoted cookie). The
+ * URL and its `queryString[]` twin are read the same way, so a scrub that
+ * replaces one by value replaces the other with the same fake.
+ *
+ * `onName(name)`, when given, sees EVERY pair name, matching or not.
  */
-function forEachHarvestHeader(entry, harvestKey, visit) {
-    if (!harvestKey || !entry) return;
-    for (const side of ['request', 'response']) {
-        const headers = entry[side] && entry[side].headers;
-        if (!Array.isArray(headers)) continue;
-        headers.forEach((h, i) => {
-            if (h && typeof h.name === 'string' && typeof h.value === 'string' && harvestKey(h.name)) {
-                visit(h, `${side}.headers[${i}].value`);
-            }
+function formDecode(raw) {
+    try { return decodeURIComponent(String(raw).replace(/\+/g, ' ')); } catch { return String(raw); }
+}
+
+function isFormBody(post) {
+    if (!post || typeof post.text !== 'string' || post.text === '') return false;
+    if (/application\/x-www-form-urlencoded/i.test(String(post.mimeType || ''))) return true;
+    return /^[^=&\s{["]+=\S*$/.test(post.text);
+}
+
+// `a=b&c=d` (or `; `-separated cookie pairs), each matching pair rewritten.
+function rewritePairText(text, sep, decode, encode, firstOnly, keyPath, harvestKey, visit, onName) {
+    const parts = text.split(sep);
+    let changed = false;
+    const last = firstOnly ? Math.min(1, parts.length) : parts.length;
+    for (let i = 0; i < last; i++) {
+        const part = parts[i];
+        const eq = part.indexOf('=');
+        if (eq <= 0) continue;
+        const rawName = part.slice(0, eq);
+        const name = decode(rawName.trim());
+        if (onName) onName(name);
+        if (!harvestKey(name)) continue;
+        let rawValue = part.slice(eq + 1);
+        const lead = /^\s*/.exec(rawValue)[0];
+        const trail = /\s*$/.exec(rawValue.slice(lead.length))[0];
+        rawValue = rawValue.slice(lead.length, rawValue.length - trail.length);
+        const quoted = rawValue.length >= 2 && rawValue.startsWith('"') && rawValue.endsWith('"');
+        const inner = quoted ? rawValue.slice(1, -1) : rawValue;
+        const next = visit(decode(inner), keyPath, name);
+        if (typeof next !== 'string') continue;
+        const written = quoted ? `"${encode(next)}"` : encode(next);
+        parts[i] = `${rawName}=${lead}${written}${trail}`;
+        changed = true;
+    }
+    return changed ? parts.join(sep) : text;
+}
+
+function harvestPairs(entry, harvestKey, visit, onName) {
+    if (!harvestKey || !entry || typeof entry !== 'object') return;
+    const identity = (v) => v;
+    const pairList = (list, at, decode) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((pair, i) => {
+            if (!pair || typeof pair.name !== 'string' || typeof pair.value !== 'string') return;
+            if (onName) onName(pair.name);
+            if (!harvestKey(pair.name) || pair.value === '') return;
+            const next = visit(decode(pair.value), `${at}[${i}].value`, pair.name);
+            if (typeof next === 'string') pair.value = next;
         });
+    };
+    for (const side of ['request', 'response']) {
+        const node = entry[side];
+        if (!node || typeof node !== 'object') continue;
+        if (Array.isArray(node.headers)) {
+            node.headers.forEach((h, i) => {
+                if (!h || typeof h.name !== 'string' || typeof h.value !== 'string') return;
+                const at = `${side}.headers[${i}].value`;
+                const lname = h.name.toLowerCase();
+                if (onName) onName(h.name);
+                if (harvestKey(h.name)) {
+                    if (h.value === '') return;
+                    const next = visit(h.value, at, h.name);
+                    if (typeof next === 'string') h.value = next;
+                } else if (lname === 'cookie' || lname === 'set-cookie') {
+                    h.value = rewritePairText(h.value, ';', identity, identity, lname === 'set-cookie',
+                        at, harvestKey, visit, onName);
+                }
+            });
+        }
+        pairList(node.cookies, `${side}.cookies`, identity);
+    }
+    const req = entry.request;
+    if (!req || typeof req !== 'object') return;
+    pairList(req.queryString, 'request.queryString', formDecode);
+    if (typeof req.url === 'string') {
+        const q = req.url.indexOf('?');
+        if (q >= 0) {
+            const hash = req.url.indexOf('#', q);
+            const end = hash === -1 ? req.url.length : hash;
+            const query = req.url.slice(q + 1, end);
+            const next = rewritePairText(query, '&', formDecode, encodeURIComponent, false,
+                'request.url', harvestKey, visit, onName);
+            if (next !== query) req.url = req.url.slice(0, q + 1) + next + req.url.slice(end);
+        }
+    }
+    const post = req.postData;
+    if (post && typeof post === 'object') {
+        pairList(post.params, 'request.postData.params', formDecode);
+        if (isFormBody(post)) {
+            post.text = rewritePairText(post.text, '&', formDecode, encodeURIComponent, false,
+                'request.postData.text', harvestKey, visit, onName);
+        }
     }
 }
 
@@ -1258,11 +1424,14 @@ function createLeakCollector(policy) {
         collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push, noteAgainst, harvestKey));
         // A HEADER named by a harvest field (#197) is harvested whole by the
         // scrub; a value there that is not a fake is a leak.
+        // So is a name/value pair outside JSON -- a query or form parameter, a
+        // cookie -- whose name is a harvest field. Read-only: `visit` returns null.
         if (harvestKey) {
-            forEachHarvestHeader(entry, harvestKey, (h, keyPath) => {
-                if (harvestLeafLeaks(h.value, true)) {
-                    push(classifiedLeak(HARVEST_KIND, 'identity', h.value, policy), keyPath, null, null);
+            harvestPairs(entry, harvestKey, (value, keyPath) => {
+                if (harvestLeafLeaks(value, true)) {
+                    push(classifiedLeak(HARVEST_KIND, 'identity', value, policy), keyPath, null, null);
                 }
+                return null;
             });
         }
     }
@@ -1285,11 +1454,12 @@ module.exports = {
     blocksLeak,
     walkJsonBody,
     rewriteJsonBody,
+    harvestKeyInRawText,
     HARVEST_KIND,
     HARVEST_STRING_FAKE_PREFIX,
     isHarvestFake,
     harvestLeafLeaks,
-    forEachHarvestHeader,
+    harvestPairs,
     enclosingFieldName,
     capturedFieldName,
     isIdentifierShaped,
