@@ -148,7 +148,7 @@
     "*redemptionbarcode", "*voucher_code", "*vouchercode",
     "*loyalty_number", "*loyaltynumber", "*frequent_flyer_number", "*frequentflyernumber",
     "*frequent_flier_number", "*frequentfliernumber", "*ff_number", "*ffnumber",
-    "*area_code", "*areacode", "*phone_number", "*phonenumber",
+    "*area_code", "*areacode", "*phone_number", "*phonenumber", "*phone_num", "*phonenum",
     "*twitter_handle", "*twitterhandle"
   ],
   "secretFields": [
