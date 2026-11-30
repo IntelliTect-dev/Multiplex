@@ -142,6 +142,19 @@ Describe 'Invoke-MultiplexProviderChange (this PC)' {
         $Events | Should -Be @('stop:existing', 'start:existing,polarsteps', 'stop:existing,polarsteps', 'start:existing')
     }
 
+    It 'starts the server again, with its folder as it was, when the folder cannot be moved aside' {
+        # On Windows a terminal or an Explorer window open in the folder makes the move fail.
+        Mock Move-Item -ModuleName Multiplex.Providers -ParameterFilter { $Destination -like '*.old' } { throw 'The process cannot access the file because it is being used by another process.' }
+        $check = { param($Staging) [pscustomobject]@{ ExitCode = 0; Output = (New-Report @("installed 'existing': existing", "installed 'polarsteps': polarsteps")) } }
+
+        { Invoke-MultiplexProviderChange -ProvidersDir $Providers -Name 'polarsteps' -Expect Installed -Check $check -StopServer $Stop -StartServer $Start `
+                -Change { param($Staging) New-ProviderFolder $Staging 'polarsteps' | Out-Null } } | Should -Throw '*being used by another process*'
+
+        @(Get-ChildItem -LiteralPath $Providers -Directory).Name | Should -Be @('existing')
+        Test-Path "$Providers.next" | Should -BeFalse
+        $Events | Should -Be @('stop:existing', 'start:existing')
+    }
+
     It 'starts from an empty set when no provider was ever installed' {
         $fresh = Join-Path $TestDrive "fresh-$([guid]::NewGuid().ToString('N'))"
         $check = { param($Staging) [pscustomobject]@{ ExitCode = 0; Output = (New-Report @('removed: amazon')) } }
@@ -221,6 +234,23 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
         # The previous set is kept until the server answers, never deleted at the swap.
         $server.Scripts[$server.Steps.IndexOf('providers-swap')] | Should -Not -Match "mv 'multiplex/providers.next' 'multiplex/providers'\s*\r?\n\s*rm -rf 'multiplex/providers.old'"
         $server.Steps | Should -Not -Contain 'providers-cleanup'
+    }
+
+    It 'says so when putting the previous set back fails too' {
+        $server = New-FakeProviderServer -Healthy $false -CheckOutput (New-Report @("installed 'polarsteps': polarsteps (Beta)"))
+        $failingRollback = { param([string] $Script) if ($Script -match '# step: providers-rollback') { return [pscustomobject]@{ ExitCode = 255; Output = 'Connection closed' } }; & $server.Remote $Script }.GetNewClosure()
+
+        { Invoke-MultiplexLinuxProviderChange -Remote $failingRollback -Upload $server.Upload -Action Add -Name 'polarsteps' `
+                -Folder (New-ProviderFolder $TestDrive 'polarsteps4') -HealthTimeout ([TimeSpan]::Zero) -PollInterval ([TimeSpan]::Zero) } |
+            Should -Throw '*could not put the previous providers back*providers.old*'
+    }
+
+    It 'accepts an image pinned by digest' {
+        $server = New-FakeProviderServer -Image 'MULTIPLEX_IMAGE=multiplex-server@sha256:0123abcd' -CheckOutput (New-Report @('removed: amazon'))
+
+        Invoke-MultiplexLinuxProviderChange -Remote $server.Remote -Upload $server.Upload -Action Remove -Name 'amazon' -PollInterval ([TimeSpan]::Zero) | Out-Null
+
+        $server.Scripts[2] | Should -Match "'multiplex-server@sha256:0123abcd' /app/Multiplex.Web.dll"
     }
 
     It 'reads the server''s state even when ssh prints a warning first, and checks with the image the server runs' {
