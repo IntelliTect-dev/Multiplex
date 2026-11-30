@@ -90,6 +90,44 @@ public sealed class ProviderStartupTests : IDisposable
         Assert.NotNull(app.Services.GetRequiredService<AuthenticatedEndpoints>().FindBySlug("tripit"));
     }
 
+    /// <summary>Confirm tokens are the host's, not TripIt's or LinkedIn's: a provider's write tools keep them with both removed.</summary>
+    [Fact]
+    public void Confirm_tokens_come_from_the_host_whichever_built_in_providers_are_removed()
+    {
+        using var app = new ProviderTestApp(Path.Combine(_scratch, "absent"), "tripit", "linkedin");
+
+        Assert.NotNull(app.Services.GetRequiredService<ConfirmTokens>());
+    }
+
+    /// <summary>
+    /// The version rule end to end: ModelContextProtocol 1.2.0, a real assembly built against ModelContextProtocol.Core 1.x,
+    /// is refused before it is loaded (the test build puts it in test-providers/old/old-mcp).
+    /// </summary>
+    [Fact]
+    public void A_provider_built_against_another_major_version_of_a_shared_library_stops_startup()
+    {
+        var message = Messages(StartupFailure(Path.Combine(AppContext.BaseDirectory, "test-providers", "old")));
+
+        Assert.Contains("'old-mcp'", message);
+        Assert.Contains("it was built for ModelContextProtocol.Core 1.x, and this Multiplex has 2.4.0.0", message);
+        Assert.Contains("it does not reference Multiplex.Hosting", message);
+    }
+
+    [Theory]
+    [InlineData("""[ "amazon" ]""")]
+    [InlineData("""{ "Disabled": [ 1 ] }""")]
+    [InlineData("""{ "Disabled": """)]
+    public void A_providers_json_that_cannot_be_read_stops_startup_and_says_so(string json)
+    {
+        Directory.CreateDirectory(_scratch);
+        File.WriteAllText(Path.Combine(_scratch, "providers.json"), json);
+
+        var message = Messages(StartupFailure(_scratch));
+
+        Assert.Contains("providers.json", message);
+        Assert.Contains("Multiplex cannot start", message);
+    }
+
     /// <summary>Remove-MultiplexProvider.ps1 records a removed built-in in the providers folder, so a deploy keeps it off.</summary>
     [Fact]
     public async Task A_built_in_provider_removed_in_the_providers_folder_stays_off()

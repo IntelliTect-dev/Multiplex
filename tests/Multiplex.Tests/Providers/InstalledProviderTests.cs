@@ -55,6 +55,22 @@ public sealed class InstalledProviderTests(GoodProviderApp app) : IClassFixture<
             await response.Content.ReadAsByteArrayAsync());
     }
 
+    /// <summary>A client fetches the icon from the internet, without credentials (MCP 2025-11-25), as it does a built-in one.</summary>
+    [Fact]
+    public async Task Its_icon_is_open_to_a_caller_from_the_internet()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/icons/fake.png");
+        request.Headers.TryAddWithoutValidation("X-Forwarded-For", "203.0.113.7");
+
+        var response = await app.CreateClient(new() { AllowAutoRedirect = false }).SendAsync(request);
+        using var page = new HttpRequestMessage(HttpMethod.Get, "/");
+        page.Headers.TryAddWithoutValidation("X-Forwarded-For", "203.0.113.7");
+        var home = await app.CreateClient(new() { AllowAutoRedirect = false }).SendAsync(page);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, home.StatusCode);
+    }
+
     [Fact]
     public void It_is_registered_next_to_the_built_in_services()
     {

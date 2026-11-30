@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Multiplex.Web.Sites;
 using Multiplex.Web.Auth;
 using Multiplex.Web.SignIn;
 
@@ -16,7 +18,7 @@ public sealed record LoadedProvider(IMultiplexProvider Provider, Assembly Assemb
     public bool IsBuiltIn => Folder is null;
 
     /// <summary>An installed provider's folder name; a built-in provider's slugs.</summary>
-    public string Name => Folder is null ? string.Join(", ", Provider.Services.Select(s => s.Slug)) : Path.GetFileName(Folder);
+    public string Name => Folder is null ? string.Join(", ", (Provider.Services ?? []).Select(s => s.Slug)) : Path.GetFileName(Folder);
 
     /// <summary>How a message names it.</summary>
     public string Description => IsBuiltIn ? $"built-in provider {Provider.GetType().Name}" : $"provider '{Name}' ({Folder})";
@@ -101,13 +103,87 @@ public sealed class ProviderCatalog
         foreach (var provider in providers) problems.AddRange(Check(provider).Select(p => $"{provider.Description}: {p}"));
         problems.AddRange(Duplicates(providers));
 
-        if (problems.Count > 0)
-        {
-            throw new ProviderException(
-                $"Multiplex cannot start: a provider does not fit.{Environment.NewLine}" +
-                string.Join(Environment.NewLine, problems.Select(p => $"- {p}")));
-        }
+        if (problems.Count > 0) throw Failure(problems);
         return new ProviderCatalog(providers, [.. removed.SelectMany(p => p.Provider.Services.Select(s => s.Slug))], path);
+    }
+
+    /// <summary>A catalog of exactly these providers, for tests of what only a built server can check.</summary>
+    internal static ProviderCatalog For(IReadOnlyList<LoadedProvider> providers) => new(providers, [], "");
+
+    /// <summary>Every problem <see cref="Load"/> finds in one provider on its own.</summary>
+    internal static IEnumerable<string> ProblemsOf(LoadedProvider provider) => Check(provider);
+
+    /// <summary>Every slug and tool name that more than one of <paramref name="providers"/> serves.</summary>
+    internal static IEnumerable<string> DuplicatesOf(IReadOnlyList<LoadedProvider> providers) => Duplicates(providers);
+
+    /// <summary>
+    /// What only the built server can show: each service's sign-in definition is created (from DI, so it may need
+    /// what its provider registered) and signs in to that service's slug, and every tool can be created. With
+    /// <paramref name="hostedServices"/>, the background services are created too, as starting the server would.
+    /// </summary>
+    public IEnumerable<string> ServiceProblems(IServiceProvider services, bool hostedServices = false)
+    {
+        var problems = new List<string>();
+        IReadOnlyList<ISiteSignInDefinition>? definitions = null;
+        try
+        {
+            definitions = [.. services.GetServices<ISiteSignInDefinition>()];
+        }
+        catch (Exception e)
+        {
+            problems.Add($"a sign-in definition cannot be created, so the server cannot start: {Innermost(e).Message}");
+        }
+        foreach (var provider in definitions is null ? [] : Providers)
+        {
+            foreach (var service in provider.Provider.Services.Where(s => s.SignIn is not null))
+            {
+                var definition = definitions!.FirstOrDefault(d => d.GetType() == service.SignIn);
+                if (definition is null)
+                {
+                    problems.Add($"{provider.Description}: service '{service.Slug}': its sign-in definition {service.SignIn!.Name} was not registered");
+                }
+                else if (!string.Equals(definition.Slug, service.Slug, StringComparison.Ordinal))
+                {
+                    problems.Add($"{provider.Description}: service '{service.Slug}': its sign-in definition signs in to '{definition.Slug}', not '{service.Slug}'");
+                }
+            }
+        }
+        try
+        {
+            _ = services.GetServices<ModelContextProtocol.Server.McpServerTool>().ToList();
+        }
+        catch (Exception e)
+        {
+            problems.Add($"a tool cannot be created, so the server cannot start: {Innermost(e).Message}");
+        }
+        if (hostedServices)
+        {
+            try
+            {
+                _ = services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().ToList();
+            }
+            catch (Exception e)
+            {
+                problems.Add($"a background service cannot be created, so the server cannot start: {Innermost(e).Message}");
+            }
+        }
+        return problems;
+    }
+
+    /// <summary>Throws <see cref="ProviderException"/> naming every <see cref="ServiceProblems"/>.</summary>
+    public void Verify(IServiceProvider services, bool hostedServices = false)
+    {
+        var problems = ServiceProblems(services, hostedServices).ToList();
+        if (problems.Count > 0) throw Failure(problems);
+    }
+
+    private static ProviderException Failure(IEnumerable<string> problems) => new(
+        $"Multiplex cannot start: a provider does not fit.{Environment.NewLine}" + string.Join(Environment.NewLine, problems.Select(p => $"- {p}")));
+
+    private static Exception Innermost(Exception e)
+    {
+        while (e.InnerException is not null) e = e.InnerException;
+        return e;
     }
 
     /// <summary>
@@ -117,6 +193,10 @@ public sealed class ProviderCatalog
     public void Register(IServiceCollection services, IConfiguration configuration, MultiplexAuthBuilder auth, SiteSignInBuilder signIn,
         IMcpServerBuilder mcp)
     {
+        // What every provider may take from the host, whichever providers are served (IMultiplexProvider.Register).
+        services.AddMultiplexDataProtection();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<ConfirmTokens>();
         foreach (var provider in Providers)
         {
             var slugs = provider.Provider.Services.Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
@@ -150,13 +230,14 @@ public sealed class ProviderCatalog
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(file));
+            if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("Its top level is not an object.");
             return document.RootElement.TryGetProperty("Disabled", out var list) && list.ValueKind == JsonValueKind.Array
                 ? [.. list.EnumerateArray().Select(e => e.GetString()).OfType<string>()]
                 : [];
         }
-        catch (JsonException e)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            problems.Add($"{file} is not valid JSON: {e.Message}");
+            problems.Add($"{file} cannot be read: {e.Message} It is {{ \"Disabled\": [ \"<slug>\", ... ] }}.");
             return [];
         }
     }
@@ -198,9 +279,13 @@ public sealed class ProviderCatalog
                 if (problem is not null) versionProblems.Add(problem);
             }
         }
-        catch (BadImageFormatException)
+        catch (Exception e) when (e is BadImageFormatException or InvalidOperationException)
         {
             versionProblems.Add($"{System.IO.Path.GetFileName(main)} is not a .NET assembly");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            versionProblems.Add($"{System.IO.Path.GetFileName(main)} cannot be read: {e.Message}");
         }
         if (versionProblems.Count > 0)
         {
@@ -213,7 +298,7 @@ public sealed class ProviderCatalog
         {
             assembly = ProviderAssemblies.Load(main);
         }
-        catch (Exception e) when (e is ProviderException or FileLoadException or BadImageFormatException)
+        catch (Exception e) when (e is ProviderException or FileLoadException or BadImageFormatException or IOException or UnauthorizedAccessException)
         {
             problems.Add($"{name}: {e.Message}");
             return [];
@@ -320,10 +405,13 @@ public sealed class ProviderCatalog
             return $"service '{service.Slug}': its icon '{service.IconFile}' is not in its folder";
         Span<byte> header = stackalloc byte[8];
         using var stream = File.OpenRead(file);
-        return stream.ReadAtLeast(header, 8, throwOnEndOfStream: false) == 8 && header.SequenceEqual(PngSignature)
-            ? null
-            : $"service '{service.Slug}': its icon '{service.IconFile}' is not a PNG";
+        if (stream.ReadAtLeast(header, 8, throwOnEndOfStream: false) != 8 || !header.SequenceEqual(PngSignature))
+            return $"service '{service.Slug}': its icon '{service.IconFile}' is not a PNG";
+        // ChatGPT takes an uploaded icon of at most 10 KB (#138), and the same file is the one uploaded there.
+        return stream.Length > MaxIconBytes ? $"service '{service.Slug}': its icon '{service.IconFile}' is over 10 KB ({stream.Length} bytes)" : null;
     }
+
+    private const int MaxIconBytes = 10 * 1024;
 
     private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -332,11 +420,28 @@ public sealed class ProviderCatalog
     /// <summary>No slug, and no tool name, may come from two providers.</summary>
     private static IEnumerable<string> Duplicates(IReadOnlyList<LoadedProvider> providers)
     {
-        foreach (var group in providers.SelectMany(p => p.Provider.Services.Select(s => (s.Slug, p)))
+        foreach (var group in providers.SelectMany(p => (p.Provider.Services ?? []).Select(s => (s.Slug, p)))
                      .GroupBy(x => x.Slug, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
         {
             yield return $"'{group.Key}' is served by more than one provider: {string.Join(" and ", group.Select(x => x.p.Description))}";
         }
+        // A tool name is global to the MCP server, whichever endpoint lists it: two would clash.
+        foreach (var group in providers.SelectMany(p => ToolsOf(p).Select(name => (Name: name, p)))
+                     .GroupBy(x => x.Name, StringComparer.Ordinal).Where(g => g.Select(x => x.p).Distinct().Count() > 1))
+        {
+            yield return $"tool '{group.Key}' is served by more than one provider: {string.Join(" and ", group.Select(x => x.p.Description).Distinct())}";
+        }
+    }
+
+    /// <summary>The names of the tools a provider serves: those of its assembly's tool classes for its own slugs.</summary>
+    private static IEnumerable<string> ToolsOf(LoadedProvider provider)
+    {
+        var slugs = (provider.Provider.Services ?? []).Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
+        return ProviderRules.ToolTypes(TypesOf(provider.Assembly, [])).Where(t => t.Slug is not null && slugs.Contains(t.Slug))
+            .SelectMany(t => t.Type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Select(m => (Method: m, Attribute: m.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>()))
+                .Where(x => x.Attribute is not null)
+                .Select(x => x.Attribute!.Name ?? x.Method.Name));
     }
 
     /// <summary>An assembly's types; a type that cannot load is reported, not thrown.</summary>
