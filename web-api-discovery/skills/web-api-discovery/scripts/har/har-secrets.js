@@ -196,6 +196,10 @@ function detectBoundary(text) {
  */
 function replaceMultipartSecretFields(text, replacer, policy, options) {
     const includeRedacted = !!(options && options.includeRedacted);
+    // `fieldTest(name)`, when given, chooses the parts instead of the secret
+    // list -- the harvest's key test (#197). Every non-empty value of a chosen
+    // part is offered: a harvest field is chosen by name, whatever its value.
+    const fieldTest = options && typeof options.fieldTest === 'function' ? options.fieldTest : null;
     if (typeof text !== 'string' || !text.includes('Content-Disposition')) return text;
 
     const boundary = detectBoundary(text);
@@ -213,7 +217,8 @@ function replaceMultipartSecretFields(text, replacer, policy, options) {
         const headers = segment.slice(0, headerEnd);
         if (!/Content-Disposition/i.test(headers)) continue;
         const nameMatch = NAME_ATTR_RE.exec(headers);
-        if (!nameMatch || !isKnownSecretField(nameMatch[1], policy)) continue;
+        if (!nameMatch) continue;
+        if (fieldTest ? !fieldTest(nameMatch[1]) : !isKnownSecretField(nameMatch[1], policy)) continue;
 
         const separator = /\r?\n\r?\n/.exec(segment.slice(headerEnd))[0];
         const valueStart = headerEnd + separator.length;
@@ -224,8 +229,8 @@ function replaceMultipartSecretFields(text, replacer, policy, options) {
         const trailing = /\r?\n$/.exec(rest);
         const value = trailing ? rest.slice(0, rest.length - trailing[0].length) : rest;
 
-        if (!isPlausibleSecretValue(value)) continue;
-        if (!includeRedacted && isRedacted(value)) continue;
+        if (fieldTest ? value === '' : !isPlausibleSecretValue(value)) continue;
+        if (!fieldTest && !includeRedacted && isRedacted(value)) continue;
         const replacement = replacer(nameMatch[1], value);
         if (replacement === null || replacement === undefined) continue;
 
