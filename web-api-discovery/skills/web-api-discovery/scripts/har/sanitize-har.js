@@ -1474,6 +1474,20 @@ function main() {
             `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`);
     }
 
+    // What the sweep declined, counts only (#197 review round 2): matches glued
+    // to a letter or digit of an all-digit or all-letter value (the token-edge
+    // rule), and values never swept because they equal a key or pair name.
+    if (harvestSweeper && harvestSweeper.counts.edgeRefused) {
+        console.error(`sanitize-har: NOTE -- the harvest sweep declined ${harvestSweeper.counts.edgeRefused} ` +
+            'match(es) not standing at a token edge (an all-digit or all-letter value inside a longer ' +
+            'token); those spellings were left in place.');
+    }
+    if (harvestSweeper && harvestSweeper.counts.excludedAsName) {
+        console.error(`sanitize-har: NOTE -- ${harvestSweeper.counts.excludedAsName} harvested value(s) ` +
+            'equal a key or parameter name in this capture and were replaced at their own key only; ' +
+            'their echoes elsewhere were NOT swept.');
+    }
+
     // A body the structural walk could not finish (past its size, leaf or depth
     // budget) that names a harvest key: its leaves were NOT replaced. A miss,
     // but never a silent one -- the gate reports the same bodies as advisory.

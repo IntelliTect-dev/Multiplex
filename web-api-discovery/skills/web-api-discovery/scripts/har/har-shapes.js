@@ -22,6 +22,8 @@
 
 const crypto = require('crypto');
 const harPolicy = require('./har-policy.js');
+// The multipart part splitter, reused for harvest fields (#197) rather than copied.
+const { replaceMultipartSecretFields } = require('./har-secrets.js');
 // Which kind a field name denotes -- the scrub's own matcher, not a copy (#195).
 const { fieldTypeFor } = require('./pii-fields.js');
 
@@ -1188,6 +1190,7 @@ function capturedFieldName(keyPath, base) {
  *   request.url's own query         each pair, form-decoded
  *   request.postData.params[]       by name, form-decoded
  *   a form-encoded postData.text    each pair, form-decoded
+ *   a multipart postData.text       each part named by a harvest field
  *
  * ONE definition, used by the scrub to rewrite and by the gate to check, so
  * the two reach the same pairs. `visit(value, keyPath, name)` gets the value
@@ -1291,6 +1294,12 @@ function harvestPairs(entry, harvestKey, visit, onName) {
         if (isFormBody(post)) {
             post.text = rewritePairText(post.text, '&', formDecode, encodeURIComponent, false,
                 'request.postData.text', harvestKey, visit, onName);
+        } else if (typeof post.text === 'string' && post.text.includes('Content-Disposition')) {
+            // A multipart body: the part's NAME is in its headers and its value
+            // on its own lines, so neither pair grammar above sees it.
+            post.text = replaceMultipartSecretFields(post.text,
+                (name, value) => visit(value, 'request.postData.text', name), null,
+                { fieldTest: (name) => { if (onName) onName(name); return harvestKey(name); } });
         }
     }
 }

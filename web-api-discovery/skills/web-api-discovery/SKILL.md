@@ -1826,7 +1826,8 @@ incidental:
   (NDJSON and back-to-back JSON values included). A NAME/VALUE pair outside
   JSON whose name matches is harvested too: a header, a `Cookie` /
   `Set-Cookie` pair, `cookies[]`, `queryString[]` and the URL's own query (the
-  same fake in both), `postData.params[]` and a form-encoded body. Each leaf is replaced at its own key path, whatever its
+  same fake in both), `postData.params[]`, a form-encoded body and a multipart part (named in its
+  part headers, read by the multipart splitter the secret control uses). Each leaf is replaced at its own key path, whatever its
   length, by a fake that keeps its JSON type: `hv-` and twelve letters a-p for
   a string; for a number, the same digit count starting `99` (`0` for one
   digit). Fakes are salted per value, so one value is one fake everywhere --
@@ -1834,13 +1835,16 @@ incidental:
   DISTINCTIVE value (6+ characters with a digit, or 12+) is also swept from
   the rest of the capture, in every spelling the literal pass knows (the form
   spelling, `O%27Brien+Co`, included) and any letter case, and a survivor
-  refuses the run (exit 5). The sweep matches a text spelling only at a TOKEN
-  EDGE -- no letter or digit beside it, a percent or JSON escape counting as an
-  edge -- so `123456` leaves `1712345678` and `a123456b` alone (a whole path
-  segment `/p/123456/` is an echo and is replaced). A value that equals any
-  JSON key or pair name in the capture is never swept, so no key is renamed. A
-  short value is replaced at its key only, because sweeping it rewrites
-  unrelated text. The
+  refuses the run (exit 5). A value of 8+ characters holding both a letter and
+  a digit is swept wherever it stands, glued to a token or not
+  (`ref=ABC123456x`). An all-digit or all-letter value is swept only at a
+  TOKEN EDGE -- no letter or digit beside it, a percent or JSON escape counting
+  as an edge -- so `123456` leaves `1712345678` and `a123456b` alone (a whole
+  path segment `/p/123456/` is an echo and is replaced); the scrub prints how
+  many matches the edge rule declined. A value that equals any JSON key or pair
+  name in the capture is never swept, so no key is renamed, and the scrub
+  prints how many values that left unswept. A short value is replaced at its
+  key only, because sweeping it rewrites unrelated text. The
   default list is generic; provider names (a masked-field prefix such as
   `tlMaskInfo*`) go in `.har-policy.project.json`. The gate (`harvest-field`,
   identity class, default `gate`) blocks any leaf under such a key that is not
@@ -1852,7 +1856,10 @@ incidental:
   but never silently: the scrub prints how many such bodies name a harvest
   key, and the gate reports each as an ADVISORY `harvest-field` (`body not
   walked`, exit 4); a body behind an anti-hijacking prefix is walked as one
-  document only.
+  document only. Out of scope: a URL FRAGMENT's parameters and
+  `;`-separated matrix parameters in a query or path are not harvested by name
+  (a distinctive value there is still swept); an all-digit or all-letter
+  echo glued to another token is left in place -- counted, not swept.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —

@@ -274,14 +274,35 @@ function edgeAfter(text, end) {
     return end >= text.length || !ALNUM_RE.test(text[end]);
 }
 
+/**
+ * A value distinctive enough that a match glued to letters or digits is still
+ * the same datum (#197 review round 2, N1): 8+ characters holding BOTH a
+ * letter and a digit. `ref=ABC123456x` echoes `ABC123456`; a coincidental
+ * mid-token match of such a value is implausible. All-digit and all-letter
+ * values keep the token-edge rule, because that is where a sweep corrupted
+ * unrelated text (`123456` inside `1712345678`).
+ */
+const UNBOUNDED_MIN = 8;
+function sweepsWithoutEdges(value) {
+    return value.length >= UNBOUNDED_MIN && /[A-Za-z]/.test(value) && /\d/.test(value);
+}
+
 function compileSweeper(values, exclude, keyNames) {
+    let excludedAsName = 0;
     const originals = [...values.keys()]
-        .filter((v) => isDistinctive(v) && !(exclude && exclude.has(v))
+        .filter((v) => {
+            if (!isDistinctive(v) || (exclude && exclude.has(v))) return false;
             // A value that is also a KEY NAME stays structural only: sweeping
-            // it would rename that key everywhere (#197 review I3).
-            && !(keyNames && keyNames.has(v.toLowerCase())))
+            // it would rename that key everywhere (#197 review I3). Counted,
+            // so its echoes elsewhere are a reported miss, not a silent one.
+            if (keyNames && keyNames.has(v.toLowerCase())) { excludedAsName++; return false; }
+            return true;
+        })
         .sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
-    if (originals.length === 0) return null;
+    if (originals.length === 0) {
+        return excludedAsName ? { counts: { values: 0, occurrences: 0, leaves: 0, edgeRefused: 0, excludedAsName },
+            sweepEntry: () => {}, sweepEnvelope: () => {}, survivorsInEntry: () => {}, survivorsInEnvelope: () => {} } : null;
+    }
 
     // lower-cased text spelling -> [[exact spelling, target], ...]. Two values
     // that differ only in case each keep their own fake where their exact
@@ -289,7 +310,7 @@ function compileSweeper(values, exclude, keyNames) {
     const folded = new Map();
     const exact = new Map();    // base64 spelling -> target
     for (const original of originals) {
-        const target = { original, fake: values.get(original) };
+        const target = { original, fake: values.get(original), unbounded: sweepsWithoutEdges(original) };
         const base64 = new Set();
         for (const variant of new Set([original, original.toUpperCase(), original.toLowerCase()])) {
             for (const form of harLiterals.base64Forms(variant)) base64.add(form);
@@ -312,8 +333,9 @@ function compileSweeper(values, exclude, keyNames) {
     // A text spelling must stand at a token edge on each side where its own
     // first or last character is a letter or digit; a base64 core is mid-run
     // by nature (and at least 8 characters, offset-specific), so it is not.
-    const bounded = (m, index, text) => (!ALNUM_RE.test(m[0]) || edgeBefore(text, index))
-        && (!ALNUM_RE.test(m[m.length - 1]) || edgeAfter(text, index + m.length));
+    const bounded = (m, index, text, target) => target.unbounded
+        || ((!ALNUM_RE.test(m[0]) || edgeBefore(text, index))
+            && (!ALNUM_RE.test(m[m.length - 1]) || edgeAfter(text, index + m.length)));
     const scanners = [
         ...chunked(byLength(folded), 'gi').map((re) => ({ re, lookup: foldedLookup, accept: bounded })),
         ...chunked(byLength(exact), 'g').map((re) => ({ re, lookup: (m) => exact.get(m), accept: null })),
@@ -322,19 +344,22 @@ function compileSweeper(values, exclude, keyNames) {
     // Earliest wins, and at one index the longest -- as subs-survivors.js
     // merges its scanners, for the same reason: a later scanner must never
     // match inside a replacement an earlier one inserted.
-    const findMatches = (text) => {
+    const findMatches = (text, refused) => {
         const hits = [];
         for (const { re, lookup, accept } of scanners) {
             re.lastIndex = 0;
             let m;
             while ((m = re.exec(text)) !== null) {
-                if (accept && !accept(m[0], m.index, text)) {
+                const target = lookup(m[0]);
+                if (accept && !accept(m[0], m.index, text, target)) {
                     // Not at a token edge: try again one character on, so a
-                    // later edge-standing occurrence is still found.
+                    // later edge-standing occurrence is still found -- and
+                    // count the refusal, so the miss is never silent (N1).
+                    if (refused) refused.count++;
                     re.lastIndex = m.index + 1;
                     continue;
                 }
-                hits.push({ index: m.index, length: m[0].length, target: lookup(m[0]) });
+                hits.push({ index: m.index, length: m[0].length, target });
                 if (m[0].length === 0) re.lastIndex++;
             }
         }
@@ -350,10 +375,12 @@ function compileSweeper(values, exclude, keyNames) {
         return merged;
     };
 
-    const counts = { values: originals.length, occurrences: 0, leaves: 0 };
+    const counts = { values: originals.length, occurrences: 0, leaves: 0, edgeRefused: 0, excludedAsName };
+    const refused = { count: 0 };
     const sweepVisit = (text) => {
         if (typeof text !== 'string' || text === '') return undefined;
-        const hits = findMatches(text);
+        const hits = findMatches(text, refused);
+        counts.edgeRefused = refused.count;
         if (hits.length === 0) return undefined;
         counts.occurrences += hits.length;
         counts.leaves++;

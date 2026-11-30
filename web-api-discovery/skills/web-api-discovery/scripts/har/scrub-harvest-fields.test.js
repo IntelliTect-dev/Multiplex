@@ -727,4 +727,69 @@ test('I4. a value with a space and an apostrophe is found in its FORM spelling, 
         [{ sentinel: '<Co>', count: 1 }], 'and the gate finds it');
 });
 
+// =========================================================================
+// Review round 2 (Sonnet 5.5): N1-N3.
+// =========================================================================
+
+test('N1. a mixed letter-and-digit value of 8+ characters is swept even glued to a token', () => {
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ passportNumber: 'ABC123456', other: '123456' }) }),
+        entry('https://www.a.test/y?ref=ABC123456x', { resText: JSON.stringify({
+            a: 'xABC123456', b: '1ABC123456', c: 'see abc123456z', ts: 1712345678 }) }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!r.text.toLowerCase().includes('abc123456'), 'a glued echo of a mixed value survived');
+    const fake = body(r.entries[0], 'res').passportNumber;
+    const y = body(r.entries[1], 'res');
+    assert.strictEqual(y.a, `x${fake}`);
+    assert.strictEqual(y.b, `1${fake}`);
+    assert.ok(r.entries[1].request.url.endsWith(`ref=${fake}x`), r.entries[1].request.url);
+    assert.strictEqual(y.ts, 1712345678, 'an all-digit value keeps the edge rule');
+    assert.strictEqual(r.verify.status, 0, r.verify.stderr);
+});
+
+test('N1. a match the edge rule refuses is counted in a NOTE, never silently', () => {
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ passportNumber: '123456' }) }),
+        entry('https://www.a.test/y', { resText: JSON.stringify({ ts: 1712345678, id: 'a123456b' }) }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const m = /the harvest sweep declined (\d+) match\(es\) not standing at a token edge/.exec(r.stderr);
+    assert.ok(m && Number(m[1]) >= 2, r.stderr);
+    assert.ok(!/declined .*123456/.test(r.stderr), 'counts only, never the value');
+    const clean = scrub([entry('https://www.a.test/x', { resText: JSON.stringify({ passportNumber: '123456' }) })]);
+    assert.ok(!/declined/.test(clean.stderr), 'no NOTE when nothing was refused');
+});
+
+const MULTIPART_BOUNDARY = '----hvBoundary7MA4YWxk';
+function multipart(parts) {
+    return parts.map(([name, value]) => `--${MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`)
+        .join('') + `--${MULTIPART_BOUNDARY}--\r\n`;
+}
+
+test('N2. a multipart part named by a harvest field is harvested, and the gate checks it', () => {
+    const text = multipart([['ticketNumber', 'TK5544332211'], ['areaCode', '307'], ['note', 'hello 307']]);
+    const mime = `multipart/form-data; boundary=${MULTIPART_BOUNDARY}`;
+    const r = scrub([entry('https://www.a.test/upload', { method: 'POST', reqMime: mime, reqText: text })]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const out = r.entries[0].request.postData.text;
+    assert.ok(!out.includes('TK5544332211'), 'the part value survived');
+    assert.ok(/name="ticketNumber"\r\n\r\nhv-[a-p]{12}\r\n/.test(out), out);
+    assert.ok(/name="areaCode"\r\n\r\n99\d\r\n/.test(out), 'a short part value is replaced at its part');
+    assert.ok(out.includes('name="note"\r\n\r\nhello 307\r\n'), 'another part is untouched');
+    assert.strictEqual(r.verify.status, 0, r.verify.stderr);
+    const g = gate([entry('https://www.a.test/upload', { method: 'POST', reqMime: mime, reqText: text })]);
+    assert.strictEqual(g.status, 3, g.stderr);
+    assert.ok(/harvest-field \[identity\] at entry 0 request\.postData\.text/.test(g.stderr), g.stderr);
+});
+
+test('N3. a value excluded from the sweep because it is a key name is counted in a NOTE', () => {
+    const r = scrub([
+        entry('https://www.a.test/x', { resText: JSON.stringify({ voucherCode: 'departureCity' }) }),
+        entry('https://www.a.test/y', { resText: JSON.stringify({ departureCity: 'Zorbton' }) }),
+    ]);
+    assert.ok(/NOTE -- 1 harvested value\(s\) equal a key or parameter name/.test(r.stderr), r.stderr);
+    assert.ok(!/departureCity/.test(r.stderr), 'counts only');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', FAILURES above' : ''}`);
