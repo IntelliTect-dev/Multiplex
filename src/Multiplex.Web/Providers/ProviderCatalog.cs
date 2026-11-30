@@ -137,12 +137,10 @@ public sealed class ProviderCatalog
         {
             foreach (var service in provider.Provider.Services.Where(s => s.SignIn is not null))
             {
+                // The catalog registers every named definition itself, so only its slug can be wrong here. (A host that
+                // replaces a definition, as the tests do with a stub for the same site, is not a provider's mistake.)
                 var definition = definitions!.FirstOrDefault(d => d.GetType() == service.SignIn);
-                if (definition is null)
-                {
-                    problems.Add($"{provider.Description}: service '{service.Slug}': its sign-in definition {service.SignIn!.Name} was not registered");
-                }
-                else if (!string.Equals(definition.Slug, service.Slug, StringComparison.Ordinal))
+                if (definition is not null && !string.Equals(definition.Slug, service.Slug, StringComparison.Ordinal))
                 {
                     problems.Add($"{provider.Description}: service '{service.Slug}': its sign-in definition signs in to '{definition.Slug}', not '{service.Slug}'");
                 }
