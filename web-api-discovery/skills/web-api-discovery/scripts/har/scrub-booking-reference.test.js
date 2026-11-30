@@ -126,8 +126,13 @@ function verify(file, profile) {
     return { status: v.status, stdout: v.stdout, stderr: v.stderr };
 }
 
-function scrub(entries) {
+function writeProjectPolicy(tmp, projectPolicy) {
+    if (projectPolicy) fs.writeFileSync(path.join(tmp, '.har-policy.project.json'), JSON.stringify(projectPolicy));
+}
+
+function scrub(entries, projectPolicy) {
     const tmp = makeTempRepo('scrub-booking-ref-');
+    writeProjectPolicy(tmp, projectPolicy);
     const dir = path.join(tmp, '.har-captures', 'c');
     fs.mkdirSync(dir, { recursive: true });
     const profile = path.join(tmp, '.har-profile.json');
@@ -148,8 +153,9 @@ function scrub(entries) {
 }
 
 /** verify-scrub over an UNSCRUBBED capture. */
-function gate(entries) {
+function gate(entries, projectPolicy) {
     const tmp = makeTempRepo('gate-booking-ref-');
+    writeProjectPolicy(tmp, projectPolicy);
     const dir = path.join(tmp, '.har-captures', 'c');
     fs.mkdirSync(dir, { recursive: true });
     const profile = path.join(tmp, '.har-profile.json');
@@ -373,25 +379,60 @@ const wordEntries = WORDS.flatMap((w) => [
     entry(`https://www.a.test/l/${w}`, { resText: JSON.stringify([`STATUS_${w}`, `NOT${w}X`]) }),
 ]);
 
-test('6. an uppercase word at a booking field that is also a status elsewhere comes back byte for byte', () => {
-    const r = scrub(wordEntries);
-    assert.strictEqual(r.status, 0, r.stderr);
-    wordEntries.forEach((e, i) => {
+// The SCRUB declines such a value -- no echo is rewritten, so a word is never
+// corrupted -- and the GATE still BLOCKS it at its booking field: the same
+// spelling may be a real locator that the API also echoes whole as an id. The
+// operator settles it: a fingerprint waiver for a word, a fix for a locator.
+// Blunting skips it, so the capture is refused loudly rather than papered over.
+const shapesModule = require(path.join(__dirname, 'har-shapes.js'));
+const WAIVE_WORDS = { waivers: WORDS.map((w) => ({ kind: 'booking-reference',
+    fingerprint: shapesModule.fingerprint(w), reason: 'a status word at a booking field, not a locator' })) };
+const EXPLAINED = /also appears under a non-booking field.*waive it by fingerprint.*it is leaking/;
+
+function assertUntouched(r, entries) {
+    assert.ok(r.written, `no output written (exit ${r.status})\n${r.stderr}`);
+    entries.forEach((e, i) => {
         assert.strictEqual(r.entries[i].request.url, e.request.url, `entry ${i}: the URL changed`);
         assert.strictEqual(r.entries[i].response.content.text, e.response.content.text, `entry ${i}: the body changed`);
     });
-    assert.ok(!/PNR-[0-9a-f]{6}/.test(r.text), 'a booking-reference fake was written');
-    assert.strictEqual(r.verify.status, 0, `${r.verify.stdout}${r.verify.stderr}`);
+    assert.ok(!/PNR-[0-9a-f]{6}|BLUNTED:booking-reference/.test(r.text), 'a booking-reference fake or sentinel was written');
+}
+
+test('6. a word at a booking field that is also a status elsewhere: kept byte for byte, and the gate BLOCKS', () => {
+    const r = scrub(wordEntries);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assertUntouched(r, wordEntries);
+    assert.match(r.stderr, EXPLAINED, 'the scrub does not say why the value was kept');
+    assert.strictEqual(r.verify.status, 3, `${r.verify.stdout}${r.verify.stderr}`);
+    assert.match(r.verify.stderr, EXPLAINED, 'the gate does not say why it blocks');
 });
 
-test('6. the gate reports such a word, contradicted, and does not block on it', () => {
-    const r = gate(wordEntries);
-    assert.strictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /reported, not blocking: booking-reference \[identity contradicted\]/);
-    // Without the counter-evidence the same word still blocks: what decides
-    // is the evidence against, not the word.
-    const alone = gate([wordEntries[0]]);
-    assert.strictEqual(alone.status, 3, `${alone.stdout}${alone.stderr}`);
+test('6. a fingerprint waiver lets the word pass, still byte for byte', () => {
+    const r = scrub(wordEntries, WAIVE_WORDS);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assertUntouched(r, wordEntries);
+    assert.strictEqual(r.verify.status, 0, `${r.verify.stdout}${r.verify.stderr}`);
+    assert.strictEqual(gate(wordEntries, WAIVE_WORDS).status, 0, 'the unscrubbed capture with the waiver');
+    assert.strictEqual(gate(wordEntries).status, 3, 'the unscrubbed capture without the waiver');
+});
+
+test('6. a real all-letter locator echoed WHOLE as an id or a ref is refused by the gate, never silently shipped', () => {
+    for (const [name, echo] of [['id', (v) => ({ trip: { id: v } })], ['ref', (v) => ({ ref: v })]]) {
+        const v = code(6, 'letters');
+        const entries = [
+            entry('https://www.a.test/enrol', { resText: JSON.stringify({ recordLocatorId: v }) }),
+            entry('https://www.a.test/echo', { resText: JSON.stringify(echo(v)) }),
+        ];
+        const r = scrub(entries);
+        assert.strictEqual(r.status, 0, `${name}: ${r.stderr}`);
+        assertUntouched(r, entries);
+        assert.strictEqual(r.verify.status, 3, `${name}: ${r.verify.stdout}${r.verify.stderr}`);
+        const said = `${r.verify.stdout}${r.verify.stderr}${r.stdout}${r.stderr}`;
+        assert.match(r.verify.stderr, /- booking-reference .*fingerprint [0-9a-f]{12}/, `${name}: no kind and fingerprint`);
+        assert.ok(!said.includes(v), `${name}: the value was printed`);
+        const raw = gate(entries);
+        assert.strictEqual(raw.status, 3, `${name}: unscrubbed`);
+    }
 });
 
 test('6. an all-letter code is bounded by letters and digits, with the 5F escape allowed', () => {

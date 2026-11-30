@@ -1332,9 +1332,8 @@ function main() {
         console.error(
             'sanitize-har: NOTE -- ' +
             counterRetained.map((r) => `${r.kind} x${r.occurrences} (${r.distinct} distinct)`).join(', ') +
-            ' NOT replaced: each is an all-letter value that also stands whole under a non-booking ' +
-            'field in this capture, so it reads as a word (a status, a cabin) rather than a locator. ' +
-            'The gate reports it as contradicted and does not block.');
+            ' NOT replaced: ' + harShapes.CONTRADICTED_WHY + '. The leak gate BLOCKS on ' +
+            'each until it is waived or the capture is fixed.');
     }
     // The identifier-field rule declines a REPLACEMENT, so it has to be as
     // visible as the class rule that declines one. An invisible loosening is

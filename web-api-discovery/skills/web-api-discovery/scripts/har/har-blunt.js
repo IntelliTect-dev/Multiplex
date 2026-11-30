@@ -138,15 +138,14 @@ function gatingFindings(entry, policy, contradicted) {
     const doc = { log: { entries: [entry] } };
     const leaks = harGate.collectFindings(doc, policy);
     // ONE entry cannot see evidence that sits in another, so the run-wide
-    // `contradicted` keys come in from the scrub's plan (#195): a value the
-    // whole capture argues against is reported by the gate, not blocked, and
-    // must not be blunted here either.
-    if (contradicted && contradicted.size) {
-        for (const l of leaks) {
-            if (contradicted.has(`${l.kind}:${l.fingerprint}`)) Object.assign(l, { contradicted: true, gating: false });
-        }
-    }
-    return harGate.classifyFindings(leaks).gating;
+    // `contradicted` keys come in from the scrub's plan (#195). Such a value
+    // is NOT blunted: the scrub left it in place on purpose (it may be a word),
+    // the gate blocks on it, and only the operator can say which it is -- so
+    // the capture is refused loudly rather than having the question papered
+    // over with a sentinel.
+    const gating = harGate.classifyFindings(leaks).gating;
+    if (!contradicted || contradicted.size === 0) return gating;
+    return gating.filter((l) => !contradicted.has(`${l.kind}:${l.fingerprint}`));
 }
 
 /**
