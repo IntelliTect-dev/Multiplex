@@ -2200,6 +2200,21 @@ function codeEdgeOk(text, i, length) {
     return (f === 70 || f === 102) && text.charCodeAt(i - 2) === 53 && (lead === 95 || lead === 37);
 }
 
+function isHexCode(code) {
+    return (code >= 48 && code <= 57) || (code >= 97 && code <= 102) || (code >= 65 && code <= 70);
+}
+
+// The edge a field-only value holding a digit needs (#203): no letter or digit
+// on either side, except that ANY percent-escape may come right before it. A
+// postal code travels as `Seattle%2098101` in a Referer or a cookie, and the
+// `0` that ends `%20` is an escape's digit, not the value's neighbour.
+const FIELD_EDGE = 'field';
+function fieldEdgeOk(text, i, length) {
+    if (isAlnumCode(text.charCodeAt(i + length))) return false;
+    if (!isAlnumCode(text.charCodeAt(i - 1))) return true;
+    return text.charCodeAt(i - 3) === 37 && isHexCode(text.charCodeAt(i - 2)) && isHexCode(text.charCodeAt(i - 1));
+}
+
 function isWordCode(code) {
     // NaN (index past either end of the string) fails every comparison, which
     // is what `` wants at a boundary of the text.
@@ -2297,17 +2312,22 @@ function indexFor(replacements) {
         // name travels escaped, glued to a hex digit. A code with a digit in
         // it is not a word and stays unbounded, as before.
         //
-        // A FIELD-ONLY value holding a digit (#203) takes the same code edge.
-        // Its field name is its only evidence, so unbounded it matched inside
-        // every longer digit run: a country field holding `9` wrote its fake
-        // over every `9` in every string. And a ONE-character field-only value
-        // gets no needle at all -- no edge makes a lone character evidence. It
-        // is still replaced at its own field, through `byTypeValue` above.
+        // A FIELD-ONLY value holding a digit (#203) takes `FIELD_EDGE`. Its
+        // field name is its only evidence, so unbounded it matched inside every
+        // longer digit run: a country field holding `9` wrote its fake over
+        // every `9` in every string.
+        //
+        // A ONE-character field-only value, letter or digit, gets no needle at
+        // all: no edge makes a lone character evidence. It is replaced only at
+        // a direct JSON field, where `replaceInJson` consults `byTypeValue`.
+        // Inside a nested document held in a string, in a URL query value or
+        // in a form pair it is NOT replaced: the accepted miss, for a value of
+        // one character (pinned in pii-field-only-digit-edge.test.js).
         const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
         if (fieldOnly && v.length < 2) continue;
         const boundary = r.type === 'booking-reference'
             ? (/^[A-Z]+$/.test(v) ? CODE_EDGE : false)
-            : fieldOnly && /\d/.test(v) ? CODE_EDGE
+            : fieldOnly && /\d/.test(v) ? FIELD_EDGE
                 : /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
         addNeedle(root, v, r.replacement, boundary, priority++, fieldOnly);
 
@@ -2320,7 +2340,7 @@ function indexFor(replacements) {
         if (encoded !== v) {
             // A digit-holding field-only value keeps its edge encoded too (#203).
             addNeedle(root, encoded, encodeURIComponent(r.replacement),
-                boundary === CODE_EDGE && fieldOnly ? CODE_EDGE : false, priority++, fieldOnly);
+                boundary === FIELD_EDGE ? FIELD_EDGE : false, priority++, fieldOnly);
         }
     }
 
@@ -2511,6 +2531,8 @@ function collectMatches(text, idx, outStarts, outHits) {
                 && (!hit.boundary
                     || (hit.boundary === CODE_EDGE
                         ? codeEdgeOk(text, i, hit.length)
+                        : hit.boundary === FIELD_EDGE
+                        ? fieldEdgeOk(text, i, hit.length)
                         : (!isWordCode(text.charCodeAt(i - 1))
                             && !isWordCode(text.charCodeAt(i + hit.length)))))) {
                 outStarts[count] = i;

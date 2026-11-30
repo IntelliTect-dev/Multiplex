@@ -115,6 +115,44 @@ check('a street address starting with a digit is not replaced inside a longer nu
     assert.ok(!out.note.includes('12 Elm'), 'the echo at a clean edge is replaced');
 });
 
+check('the accepted miss: a one-character value nested in a string or in a URL query is left', () => {
+    // Pinned so the trade is visible: a lone character carries too little to
+    // be worth a text needle, and only a direct JSON field consults its field.
+    const [out] = scrubbed([{
+        country: '9',
+        blob: JSON.stringify({ country: '9' }),
+        link: 'https://b.test/p?country=9&n=1',
+    }]);
+    assert.notStrictEqual(out.country, '9', 'the direct field is replaced');
+    assert.strictEqual(JSON.parse(out.blob).country, '9', 'nested: the accepted miss');
+    assert.strictEqual(out.link, 'https://b.test/p?country=9&n=1', 'query value: the accepted miss');
+});
+
+// --- review I2: a percent-escape before the value is an edge -----------------
+check('a postal code after a percent-escape is replaced in headers and cookies', () => {
+    const e = entry({ shipping: { postalCode: '98101' } });
+    e.request.headers = [
+        { name: 'Referer', value: 'https://a.test/s?q=Seattle%2098101' },
+        { name: 'X-A', value: 'q=Seattle%2C98101' },
+        { name: 'X-B', value: 'Seattle%0A98101' },
+    ];
+    e.request.cookies = [{ name: 'loc', value: 'Seattle%2098101' }];
+    e.request.headers.push({ name: 'X-C', value: 'ref=AB98101' });
+    const har = { log: { entries: [e] } };
+    pii.scrubPii(har);
+    const [referer, xa, xb, xc] = e.request.headers.map((h) => h.value);
+    for (const [name, v] of [['Referer', referer], ['X-A', xa], ['X-B', xb], ['cookie', e.request.cookies[0].value]]) {
+        assert.ok(!v.includes('98101'), `${name}: the value after an escape survived`);
+    }
+    assert.strictEqual(xc, 'ref=AB98101', 'a letter before the value is still not an edge');
+});
+
+check('the booking-reference edge is unchanged: an escaped-underscore rule stays its own', () => {
+    // FIELD_EDGE accepts any `%XX`; the code edge keeps only `_5F` / `%5F`.
+    const [out] = scrubbed([{ shipping: { postalCode: '98101' }, a: 'Z_5F98101' }]);
+    assert.strictEqual(out.a, 'Z_5F98101', '`_5F` is no percent-escape: F is a letter neighbour');
+});
+
 // --- neighbours: the all-letter rule is unchanged ---------------------------
 check('an all-letter field-only value keeps its word boundary', () => {
     const [out] = scrubbed([{
