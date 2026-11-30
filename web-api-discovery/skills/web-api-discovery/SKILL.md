@@ -1800,8 +1800,12 @@ incidental:
   matches only with no letter or digit on either side (`_`, `-` and a preceding
   `_5F` / `%5F` escape count as edges), and is not enrolled at all when the same
   value also stands whole under a non-booking field anywhere in the capture
-  (`status: "PENDING"`): evidence against beats evidence for, and the gate
-  reports such a value `contradicted` rather than blocking. `confirmationCode`
+  (`status: "PENDING"`): on the replace path evidence against wins, so a word
+  is never rewritten. The gate still BLOCKS such a value, marked `contradicted`,
+  and blunting leaves it alone, so the capture is refused: the same spelling may
+  be a real locator the API also echoes whole as an `id`. A status word is
+  waived by fingerprint in `.har-policy.project.json`; a real locator is a leak
+  to fix. `confirmationCode`
   and `confirmationNumber` also carry e-mail and SMS verification codes in some
   APIs; those are replaced too, which is accepted -- they are short-lived
   credentials in their own right. Its fake, `PNR-` plus six lowercase

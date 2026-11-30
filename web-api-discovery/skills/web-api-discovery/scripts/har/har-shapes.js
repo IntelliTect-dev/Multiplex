@@ -231,9 +231,13 @@ const LEAK_PATTERNS = [
  * a cabin: `{"confirmationNumber": "PENDING"}` -- and enrolling one rewrote
  * every `PENDING` in the capture. So an all-letter value that ALSO stands as a
  * whole JSON string under a non-booking field anywhere in the capture is
- * evidence against, and evidence against wins: the scrub declines it run-wide
- * (`planPiiReplacements`) and the gate reports it `contradicted` rather than
- * blocking. A code with a digit in it is not a word, and is never contradicted.
+ * evidence against, and on the REPLACE path evidence against wins: the scrub
+ * declines it run-wide (`planPiiReplacements`), so a word is never rewritten.
+ * The GATE still BLOCKS it, marked `contradicted`: the same spelling may be a
+ * real locator the API also echoes whole as an `id` or a `ref`, and a value
+ * neither engine acted on must not ship silently. The operator settles it --
+ * a fingerprint waiver for a word, a fix for a locator. A code with a digit in
+ * it is not a word, and is never contradicted.
  *
  * There is no `isFake`. The scrubber's fake (`PNR-` and six lowercase hex
  * digits) FAILS `valueOk` -- it holds a hyphen and lowercase letters -- so it
@@ -507,6 +511,8 @@ function fingerprint(value) {
  * times, with the file already deleted, which is a report that tells its
  * reader nothing except that the tool is angry.
  */
+const CONTRADICTED_WHY = "value kept at its booking field because it also appears under a non-booking field; if it is a status word, waive it by fingerprint; if it is a real booking reference, it is leaking";
+
 function describeLeak(leak) {
     // Why it is not blocking matters as much as that it is not. A waived
     // secret is not "advisory" -- somebody signed for it, with a reason and an
@@ -529,6 +535,10 @@ function describeLeak(leak) {
     const counted = leak.count > 1 ? `, x${leak.count}` : '';
     const waived = leak.waived ? ', WAIVED' : '';
     parts.push(`(fingerprint ${leak.fingerprint}, ${leak.length} chars${counted}${waived})`);
+    // A contradicted finding that still blocks carries its reason on the line:
+    // the scrub left the value in place on purpose, and only the operator can
+    // say which it is (#195).
+    if (leak.contradicted && !leak.waived && leak.setting !== 'off') parts.push(`-- ${CONTRADICTED_WHY}`);
     return parts.join(' ');
 }
 
@@ -1050,8 +1060,6 @@ function isIdentifierShaped(leak, field, policy) {
  */
 function blocksLeak(leak) {
     if (leak.waived) return false;
-    // A field-named finding the capture itself argues against (#195).
-    if (leak.contradicted) return false;
     if (leak.setting === 'off') return false;
     if (leak.identifierField) return false;
     return true;
@@ -1119,7 +1127,7 @@ function createLeakCollector(policy) {
     }
     function results() {
         return [...grouped.values()].map((leak) => (contradicted.has(`${leak.kind}:${leak.fingerprint}`)
-            ? Object.assign(leak, { contradicted: true, gating: false })
+            ? Object.assign(leak, { contradicted: true })
             : leak));
     }
     return { addEntry, results };
@@ -1144,6 +1152,7 @@ module.exports = {
     decodedShadow,
     fingerprint,
     describeLeak,
+    CONTRADICTED_WHY,
     ENTRY_OWN_FIELDS,
     luhnValid,
     CARD_ISSUERS,
