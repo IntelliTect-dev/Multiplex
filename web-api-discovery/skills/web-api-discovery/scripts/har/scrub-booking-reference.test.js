@@ -165,12 +165,16 @@ const parses = (t) => { try { JSON.parse(t); return true; } catch { return false
 // Entry 0 enrols every case at its booking field, one level down in a list, the
 // way a trip response carries them. Every other entry is an ECHO: the code
 // under no booking name at all.
+// An ALL-LETTER code that is also a whole JSON string under another name is
+// counter-evidence (section 6), so for those the whole-value echo carries a
+// prefix; a code with a digit in it is echoed whole.
+const whole = (v) => (/\d/.test(v) ? v : `trip:${v}`);
 function echoEntries(c, i) {
     const v = c.value;
     return [
         // JSON string under another name, request and response.
-        entry(`https://www.a.test/echo/${i}/json`, { method: 'POST', reqText: JSON.stringify({ ref: v }),
-            resText: JSON.stringify({ note: v }) }),
+        entry(`https://www.a.test/echo/${i}/json`, { method: 'POST', reqText: JSON.stringify({ ref: whole(v) }),
+            resText: JSON.stringify({ note: whole(v) }) }),
         // Inside a longer string value.
         entry(`https://www.a.test/echo/${i}/prose`, { resText: JSON.stringify({ msg: `Your trip ${v} is confirmed.` }) }),
         // A URL inside a JSON string, in its path and in its query.
@@ -242,8 +246,9 @@ test('1. every echo carries the SAME fake, in place, and every body still parses
         const f = fakeOf(i);
         assert.match(f, FAKE, `${c.field}: the enrolled value is not a fake`);
         const json = echoAt(i, 0);
-        assert.deepStrictEqual(JSON.parse(json.request.postData.text), { ref: f }, `${c.field}: request JSON echo`);
-        assert.deepStrictEqual(JSON.parse(json.response.content.text), { note: f }, `${c.field}: response JSON echo`);
+        const echoed = /\d/.test(c.value) ? f : `trip:${f}`;
+        assert.deepStrictEqual(JSON.parse(json.request.postData.text), { ref: echoed }, `${c.field}: request JSON echo`);
+        assert.deepStrictEqual(JSON.parse(json.response.content.text), { note: echoed }, `${c.field}: response JSON echo`);
         assert.strictEqual(JSON.parse(echoAt(i, 1).response.content.text).msg, `Your trip ${f} is confirmed.`,
             `${c.field}: inside a longer string`);
         const links = JSON.parse(echoAt(i, 2).response.content.text);
@@ -307,6 +312,8 @@ const ADJ = [
     { body: { pnrNbr: 'ABCDEFGHI' }, echo: '/files/ABCDEFGHI-receipt.pdf' },
     { body: { bookingRef: 'AB-123' }, echo: '/files/AB-123-receipt.pdf' },
     { body: { pnr: '' }, echo: '/files/-receipt.pdf' },
+    // Shaped like a number (review S1): `6E1234` is 6x10^1234 in a JS body.
+    { body: { pnr: '6E1234' }, echo: '/files/6E1234-receipt.pdf' },
 ];
 
 test('4. adjacent shapes are not enrolled: the body and its echo come back byte for byte', () => {
@@ -353,6 +360,101 @@ test('5. a bare JSON number under a booking field is never enrolled, and every b
     assert.ok(parses(r.entries[4].response.content.text.split('\n')[1]), 'JSON line in HTML');
 });
 
+// --- 6. Evidence AGAINST beats evidence for (review I1) -------------------------
+// An uppercase WORD at a booking field -- a status, a cabin -- that is also a
+// whole JSON string under a non-booking field anywhere in the capture is not a
+// locator. Enrolling it rewrote every `PENDING` in the capture, inside
+// `PENDING_REVIEW` and `NOTPENDINGX` too, and both engines exited 0.
+const WORDS = ['PENDING', 'SUCCESS', 'ECONOMY'];
+const wordEntries = WORDS.flatMap((w) => [
+    entry(`https://www.a.test/w/${w}`, { resText: JSON.stringify({ confirmationNumber: w }) }),
+    entry(`https://www.a.test/s/${w}`, { resText: JSON.stringify({ status: w, kind: `${w}_REVIEW` }) }),
+    entry(`https://www.a.test/q?status=${w}`, { queryString: [{ name: 'status', value: w }] }),
+    entry(`https://www.a.test/l/${w}`, { resText: JSON.stringify([`STATUS_${w}`, `NOT${w}X`]) }),
+]);
+
+test('6. an uppercase word at a booking field that is also a status elsewhere comes back byte for byte', () => {
+    const r = scrub(wordEntries);
+    assert.strictEqual(r.status, 0, r.stderr);
+    wordEntries.forEach((e, i) => {
+        assert.strictEqual(r.entries[i].request.url, e.request.url, `entry ${i}: the URL changed`);
+        assert.strictEqual(r.entries[i].response.content.text, e.response.content.text, `entry ${i}: the body changed`);
+    });
+    assert.ok(!/PNR-[0-9a-f]{6}/.test(r.text), 'a booking-reference fake was written');
+    assert.strictEqual(r.verify.status, 0, `${r.verify.stdout}${r.verify.stderr}`);
+});
+
+test('6. the gate reports such a word, contradicted, and does not block on it', () => {
+    const r = gate(wordEntries);
+    assert.strictEqual(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /reported, not blocking: booking-reference \[identity contradicted\]/);
+    // Without the counter-evidence the same word still blocks: what decides
+    // is the evidence against, not the word.
+    const alone = gate([wordEntries[0]]);
+    assert.strictEqual(alone.status, 3, `${alone.stdout}${alone.stderr}`);
+});
+
+test('6. an all-letter code is bounded by letters and digits, with the 5F escape allowed', () => {
+    const g = code(6, 'letters');
+    const m = code(6, 'mixed');
+    const echo = { a: `x_${g}_y`, b: `Pat_5F${g}_5F-shot.png`, c: `Pat%5F${g}%5F-shot.png`,
+        h: `${g}-receipt.pdf`, d: `NOT${g}X`, e: `${g}1`, f: `9${g}`, k: `Z${m}Z` };
+    const r = scrub([
+        entry('https://www.a.test/enrol', { resText: JSON.stringify({ pnr: g, pnrNbr: m }) }),
+        entry('https://www.a.test/echo', { resText: JSON.stringify(echo) }),
+        entry(`https://bucket.s3.a.test/uploads/${g}-receipt.pdf`, { method: 'PUT' }),
+    ]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const enrolled = JSON.parse(r.entries[0].response.content.text);
+    const fg = enrolled.pnr;
+    const fm = enrolled.pnrNbr;
+    assert.match(fg, FAKE);
+    assert.match(fm, FAKE);
+    const got = JSON.parse(r.entries[1].response.content.text);
+    assert.strictEqual(got.a, `x_${fg}_y`, 'between underscores');
+    assert.strictEqual(got.b, `Pat_5F${fg}_5F-shot.png`, 'between _5F escapes');
+    assert.strictEqual(got.c, `Pat%5F${fg}%5F-shot.png`, 'between %5F escapes');
+    assert.strictEqual(got.h, `${fg}-receipt.pdf`, 'before a hyphen');
+    assert.strictEqual(got.d, echo.d, 'glued to letters on both sides');
+    assert.strictEqual(got.e, echo.e, 'glued to a digit after');
+    assert.strictEqual(got.f, echo.f, 'glued to a digit before');
+    assert.strictEqual(got.k, `Z${fm}Z`, 'a code with a digit still matches anywhere');
+    assert.strictEqual(r.entries[2].request.url, `https://bucket.s3.a.test/uploads/${fg}-receipt.pdf`);
+});
+
+// --- 7. The gate stays linear (review I2) ----------------------------------------
+// The field rule resolved a field name for EVERY scalar leaf, before any cheap
+// check, and resolving a name is quadratic in its word count. Measured by
+// scaling, as scrub-json-escape-and-lines.test.js measures: ten times the
+// input must cost far less than a hundred times.
+test('7. the gate scales linearly in key length, for leaves that fail the value check and ones that pass', () => {
+    const shapes = require(path.join(__dirname, 'har-shapes.js'));
+    const policy = require(path.join(__dirname, 'har-policy.js')).loadDefaultPolicy();
+    const har = (text) => ({ log: { entries: [{ request: { url: 'https://a.test/' },
+        response: { content: { mimeType: 'application/json', text } } }] } });
+    const time = (text) => {
+        const doc = har(text);
+        const t0 = process.hrtime.bigint();
+        shapes.findLeaksInHar(doc, policy);
+        return Number(process.hrtime.bigint() - t0) / 1e6;
+    };
+    // Many leaves, each under a key of w words, values that FAIL the check.
+    const many = (w) => '{' + Array.from({ length: 200 }, (_, k) =>
+        `"${'wordPart'.repeat(w)}${k}":"lower case value"`).join(',') + '}';
+    // One leaf under a key of w words, whose value PASSES the check.
+    const one = (w) => `{"${'wordPart'.repeat(w)}Pnr":"ABC123"}`;
+    // Many leaves under long keys whose values PASS: every one resolves its name.
+    const manyPass = (w) => '{' + Array.from({ length: 200 }, (_, k) =>
+        `"${'wordPart'.repeat(w)}${k}":"ABC123"`).join(',') + '}';
+    for (const [name, body] of [['many leaves', many], ['many passing leaves', manyPass], ['one long key', one]]) {
+        time(body(20)); // warm
+        const small = Math.max(time(body(200)), 1);
+        const large = time(body(2000));
+        assert.ok(large < 2000, `${name}: 2000-word keys took ${large.toFixed(0)} ms`);
+        assert.ok(large / small < 40, `${name}: 10x the key cost ${(large / small).toFixed(0)}x the time: not linear`);
+    }
+});
+
 // --- Unit: the predicate, as a property over adjacent shapes ---------------------
 test('unit: the field names and the value check, over generated adjacent shapes', () => {
     const pii = require(path.join(__dirname, 'pii.js'));
@@ -366,13 +468,13 @@ test('unit: the field names and the value check, over generated adjacent shapes'
         assert.notStrictEqual(pii.fieldTypeFor(f), 'booking-reference', `${f}: matched with no evidence`);
     }
     const r = mulberry32(1950);
-    const ALPHABETS = [UPPER, DIGITS, UPPER + DIGITS, 'abcdefghij', UPPER + '-_ .', UPPER + 'abc'];
+    const ALPHABETS = [UPPER, DIGITS, UPPER + DIGITS, 'abcdefghij', UPPER + '-_ .', UPPER + 'abc', DIGITS + 'E', DIGITS + 'EEEE'];
     for (let n = 0; n < 2000; n++) {
         const alphabet = ALPHABETS[Math.floor(r() * ALPHABETS.length)];
         const length = Math.floor(r() * 11);
         let s = '';
         for (let k = 0; k < length; k++) s += alphabet[Math.floor(r() * alphabet.length)];
-        const expected = /^[A-Z0-9]{5,8}$/.test(s) && /[A-Z]/.test(s);
+        const expected = /^[A-Z0-9]{5,8}$/.test(s) && /[A-Z]/.test(s) && !/^\d+E\d+$/.test(s);
         assert.strictEqual(rule.valueOk(s), expected, `"${s}"`);
         if (expected) {
             const fake = pii.fakeFor('booking-reference', s);

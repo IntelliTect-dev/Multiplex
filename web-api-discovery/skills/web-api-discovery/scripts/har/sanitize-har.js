@@ -1121,7 +1121,7 @@ function main() {
             // asked its own question -- har-blunt.js calls verify-scrub.js's
             // classification, not a copy -- and it still runs over the written
             // file afterwards. Advisory findings are untouched.
-            const blunted = harBlunt.bluntEntry(entry, index, { policy, salt });
+            const blunted = harBlunt.bluntEntry(entry, index, { policy, salt, contradicted: piiResult.contradicted });
             bluntFindings.push(...blunted.findings);
             bluntBlocked.push(...blunted.blocked);
             bluntUnblunted.push(...blunted.unblunted);
@@ -1323,7 +1323,19 @@ function main() {
     // appended when it did. Counts and class names only; echoing a value would
     // relocate the data into the log that reports it.
     const identifierRetained = piiResult.retained.filter((r) => r.identifierField);
-    const disabledRetained = piiResult.retained.filter((r) => !r.identifierField);
+    const disabledRetained = piiResult.retained.filter((r) => !r.identifierField && !r.counterEvidence);
+    // Booking references the capture argued against (#195): an all-letter
+    // value at a booking field that also stands whole under another field, so
+    // it reads as a word and was left alone. Counts only.
+    const counterRetained = piiResult.retained.filter((r) => r.counterEvidence);
+    if (counterRetained.length) {
+        console.error(
+            'sanitize-har: NOTE -- ' +
+            counterRetained.map((r) => `${r.kind} x${r.occurrences} (${r.distinct} distinct)`).join(', ') +
+            ' NOT replaced: each is an all-letter value that also stands whole under a non-booking ' +
+            'field in this capture, so it reads as a word (a status, a cabin) rather than a locator. ' +
+            'The gate reports it as contradicted and does not block.');
+    }
     // The identifier-field rule declines a REPLACEMENT, so it has to be as
     // visible as the class rule that declines one. An invisible loosening is
     // how this gate lost its authority (#297 root-cause, failure mode 4), and a

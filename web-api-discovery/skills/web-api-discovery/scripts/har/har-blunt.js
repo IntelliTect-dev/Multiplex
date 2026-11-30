@@ -134,9 +134,19 @@ function isSentinel(value) {
 
 const PATTERN_BY_KIND = new Map(harShapes.LEAK_PATTERNS.map((p) => [p.name, p]));
 
-function gatingFindings(entry, policy) {
+function gatingFindings(entry, policy, contradicted) {
     const doc = { log: { entries: [entry] } };
-    return harGate.classifyFindings(harGate.collectFindings(doc, policy)).gating;
+    const leaks = harGate.collectFindings(doc, policy);
+    // ONE entry cannot see evidence that sits in another, so the run-wide
+    // `contradicted` keys come in from the scrub's plan (#195): a value the
+    // whole capture argues against is reported by the gate, not blocked, and
+    // must not be blunted here either.
+    if (contradicted && contradicted.size) {
+        for (const l of leaks) {
+            if (contradicted.has(`${l.kind}:${l.fingerprint}`)) Object.assign(l, { contradicted: true, gating: false });
+        }
+    }
+    return harGate.classifyFindings(leaks).gating;
 }
 
 /**
@@ -203,7 +213,7 @@ function resolveLeaf(entry, keyPath) {
  *   passes. Rows carry no value.
  */
 function bluntEntry(entry, entryIndex, opts) {
-    const { policy, salt } = opts || {};
+    const { policy, salt, contradicted } = opts || {};
     const rows = new Map();
     const note = (kind, value, keyPath, mode, bytes, extra) => {
         const fingerprint = saltedFingerprint(value, salt);
@@ -226,7 +236,7 @@ function bluntEntry(entry, entryIndex, opts) {
         }, extra || {}));
     };
 
-    let gating = gatingFindings(entry, policy);
+    let gating = gatingFindings(entry, policy, contradicted);
     if (gating.length === 0) return { findings: [], unblunted: [], blocked: [] };
     // What the gate WOULD have blocked, in its own words, for the console
     // only. Never written into the record: it carries the gate's unsalted
@@ -355,7 +365,7 @@ function bluntEntry(entry, entryIndex, opts) {
     });
 
     // --- Pass 2: whole containing value, for what pass 1 could not reach. ---
-    gating = gatingFindings(entry, policy);
+    gating = gatingFindings(entry, policy, contradicted);
     for (const f of gating) {
         const leaf = resolveLeaf(entry, f.keyPath || f.enclosing);
         if (!leaf || leaf.value.startsWith('<BLUNTED:')) continue;
@@ -366,7 +376,7 @@ function bluntEntry(entry, entryIndex, opts) {
 
     // Location and kind only -- the same non-echoing shape as the findings
     // report, never a value.
-    const unblunted = gatingFindings(entry, policy).map((f) => ({
+    const unblunted = gatingFindings(entry, policy, contradicted).map((f) => ({
         kind: f.kind, entryIndex, keyPath: f.keyPath, enclosing: f.enclosing,
         fingerprint: f.fingerprint, field: f.kind === 'known-secret' ? f.sample : undefined,
     }));

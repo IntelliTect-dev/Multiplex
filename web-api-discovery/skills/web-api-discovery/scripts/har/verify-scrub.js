@@ -78,7 +78,7 @@ const FINDINGS_FILENAME = 'scrub-findings.json';
 // blacklisted. Every one of these is a NAME, a LOCATION or a non-reversible
 // tag. A blacklist would admit whatever key the detectors grow next, and the
 // key they grow next is exactly the one that would carry a value.
-const REPORT_KEYS = ['kind', 'class', 'setting', 'waived', 'identifierField',
+const REPORT_KEYS = ['kind', 'class', 'setting', 'waived', 'identifierField', 'contradicted',
     'keyPath', 'entryIndex', 'enclosing', 'count', 'fingerprint', 'length'];
 
 function reportableFinding(leak, disposition) {

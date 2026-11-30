@@ -1788,10 +1788,23 @@ incidental:
   letter -- one predicate, owned by `har-shapes.js` (`FIELD_LEAK_RULES`) and
   consumed by the scrub, with the field-name matcher shared through
   `pii-fields.js`. A value that fails the check is never enrolled; a code under
-  an unrelated name with no booking field anywhere is never touched. An enrolled
-  code is NOT field-only: it is replaced at every echo in the capture, URL path
-  segments and file names included (`<code>-receipt.pdf`, `..._<code>_...`),
-  because that is where receipts carry it. Its fake, `PNR-` plus six lowercase
+  an unrelated name with no booking field anywhere is never touched. ENROLMENT
+  is from a JSON field name only -- a key in a body, or in a JSON document nested
+  in a string -- never from a query parameter, form field, header or cookie
+  name, and not from a key whose value is an object or from a plural key
+  (`recordLocators`); an echo anywhere else is replaced only once the value
+  was enrolled at such a key. An enrolled code is NOT field-only: it is replaced
+  at every echo in the capture, URL path segments and file names included
+  (`<code>-receipt.pdf`, `..._<code>_...`), because that is where receipts
+  carry it. A code with a digit in it matches anywhere; an ALL-LETTER code
+  matches only with no letter or digit on either side (`_`, `-` and a preceding
+  `_5F` / `%5F` escape count as edges), and is not enrolled at all when the same
+  value also stands whole under a non-booking field anywhere in the capture
+  (`status: "PENDING"`): evidence against beats evidence for, and the gate
+  reports such a value `contradicted` rather than blocking. `confirmationCode`
+  and `confirmationNumber` also carry e-mail and SMS verification codes in some
+  APIs; those are replaced too, which is accepted -- they are short-lived
+  credentials in their own right. Its fake, `PNR-` plus six lowercase
   hex digits, fails the value check, so the gate never reports it and no later
   scrub re-enrols it. The gate reports a survivor only where the structural walk
   resolves its key -- a JSON body, or a JSON document nested in a string.

@@ -100,7 +100,7 @@ const harPolicy = require('./har-policy.js');
 // CORRUPTED, rewriting provider object ids into generated fake card numbers in
 // committed references. A second copy of the predicate here would only drift
 // again, so the predicate is imported and the issuer table is not duplicated.
-const { hasAssignedIin, LEAK_PATTERNS, FIELD_LEAK_RULES, settingFor, isIdentifierShaped } = require('./har-shapes.js');
+const { hasAssignedIin, LEAK_PATTERNS, FIELD_LEAK_RULES, settingFor, isIdentifierShaped, fingerprint: gateFingerprint } = require('./har-shapes.js');
 // ONE traversal of the encoding layers, consumed rather than copied (issue #24).
 //
 // This module is the THIRD engine. `har-nested.js` gave the gate and the secret
@@ -603,6 +603,16 @@ function detectInString(str, entryIndex, loc, out, policy, fieldKey) {
 
 function detectInValue(value, key, entryIndex, loc, out, policy) {
     const fType = fieldTypeFor(key, policy);
+    // EVIDENCE AGAINST a booking reference (#195 review). An all-letter value
+    // standing whole under a field that is NOT a booking field -- `status:
+    // "PENDING"` -- says that spelling is a word in this capture. Recorded on
+    // the run-wide detection array, the way the walk counters travel, and
+    // decided in `planPiiReplacements` once every entry has been seen.
+    if (fType !== 'booking-reference' && BOOKING_REFERENCE.valueOk(value)
+        && BOOKING_REFERENCE.contradictable(value)) {
+        if (!out.bookingCounterEvidence) out.bookingCounterEvidence = new Set();
+        out.bookingCounterEvidence.add(value);
+    }
     // Context-driven detections (run first; do not also report as raw email/etc.)
     if (fType && typeof value === 'string' && value.length > 0) {
         if (fType === 'person-name') {
@@ -1572,6 +1582,12 @@ function planPiiReplacements(detections, policy) {
     const walk = {
         deepDetections: detections.deepDetections || 0,
         depthLimited: detections.depthLimited || 0,
+        // The booking-reference values this run has evidence AGAINST, as the
+        // gate's own `kind:fingerprint` keys -- never values -- so the blunting
+        // floor, which asks the gate one entry at a time, can read the run-wide
+        // decision instead of blunting a word the scrub left alone (#195).
+        contradicted: new Set([...(detections.bookingCounterEvidence || [])]
+            .map((v) => `booking-reference:${gateFingerprint(v)}`)),
     };
     if (detections.length === 0) {
         return { replacements: [], substitutions: [], retained: [], ...walk };
@@ -1583,9 +1599,19 @@ function planPiiReplacements(detections, policy) {
     // `off` changes is only whether the value gets rewritten.
     const replaceable = [];
     const retainedDetections = [];
+    // EVIDENCE AGAINST BEATS EVIDENCE FOR (#195 review). An all-letter value
+    // at a booking field that also stands whole under a non-booking field
+    // anywhere in the run is a word -- a status, a cabin -- and enrolling it
+    // rewrote every occurrence of that word in the capture, inside longer
+    // words too, with both engines exiting 0. Decided per VALUE over the whole
+    // run, like the identifier rule below, because the replacement is keyed on
+    // the value. The gate reports the same value `contradicted`.
+    const against = detections.bookingCounterEvidence || new Set();
     for (const d of detections) {
         if (scrubSettingFor(policy, d.type) === 'off') {
             retainedDetections.push({ detection: d, reason: 'off' });
+        } else if (d.type === 'booking-reference' && against.has(d.value)) {
+            retainedDetections.push({ detection: d, reason: 'counter-evidence' });
         } else {
             replaceable.push(d);
         }
@@ -1733,6 +1759,7 @@ function summariseRetained(entries, replacedValues) {
                 distinct: bucket.values.size,
             };
             if (bucket.reason === 'identifier-field') row.identifierField = true;
+            if (bucket.reason === 'counter-evidence') row.counterEvidence = true;
             // The operator needs to tell the two apart. A PURE row is a value
             // the gate also passes; a MIXED row is one the gate will BLOCK on,
             // and that is the difference between "this run is finished" and
@@ -2140,6 +2167,24 @@ function pickContextType(fType) {
 // pairs consistent with the rest of the file. Codes rather than one-character
 // strings: `text[i]` allocates a string per character, and this walks every
 // character of every body.
+function isAlnumCode(code) {
+    return (code >= 48 && code <= 57)
+        || (code >= 97 && code <= 122)
+        || (code >= 65 && code <= 90);
+}
+
+// The edge an all-letter booking reference needs (see `indexFor`): no letter
+// or digit on either side, except that an escaped underscore -- `_5F` or
+// `%5F` -- may come right before it.
+const CODE_EDGE = 'code';
+function codeEdgeOk(text, i, length) {
+    if (isAlnumCode(text.charCodeAt(i + length))) return false;
+    if (!isAlnumCode(text.charCodeAt(i - 1))) return true;
+    const f = text.charCodeAt(i - 1);
+    const lead = text.charCodeAt(i - 3);
+    return (f === 70 || f === 102) && text.charCodeAt(i - 2) === 53 && (lead === 95 || lead === 37);
+}
+
 function isWordCode(code) {
     // NaN (index past either end of the string) fails every comparison, which
     // is what `` wants at a boundary of the text.
@@ -2229,13 +2274,16 @@ function indexFor(replacements) {
         // (e.g. "Alice") that risk false-positive matches inside unrelated
         // text, so a purely alphabetic value only matches on word boundaries.
         //
-        // Not a booking reference (#195). Its value check already demands a
-        // 5-8 character uppercase code, so an all-letter one is not a short
-        // word, and the word boundary cost real echoes: `_` is a word
-        // character, and a receipt's file name carries the code as
-        // `..._<CODE>_-shot.png` -- or `_5F<CODE>_5F` once escaped, glued to a
-        // hex digit. A code with a digit in it was never bounded either.
-        const boundary = r.type !== 'booking-reference' && /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
+        // A booking reference (#195) takes its own edge instead. An all-letter
+        // code must not have a letter or digit on either side -- so it never
+        // matches inside `NOTPENDINGX` -- but `_` and `-` ARE edges, because a
+        // receipt's file name carries the code as `..._<CODE>_-shot.png`; and
+        // a preceding `_5F` / `%5F` escape counts as one, because the same
+        // name travels escaped, glued to a hex digit. A code with a digit in
+        // it is not a word and stays unbounded, as before.
+        const boundary = r.type === 'booking-reference'
+            ? (/^[A-Z]+$/.test(v) ? CODE_EDGE : false)
+            : /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
         const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
         addNeedle(root, v, r.replacement, boundary, priority++, fieldOnly);
 
@@ -2435,8 +2483,10 @@ function collectMatches(text, idx, outStarts, outHits) {
             const hit = node.hit;
             if (hit !== null
                 && (!hit.boundary
-                    || (!isWordCode(text.charCodeAt(i - 1))
-                        && !isWordCode(text.charCodeAt(i + hit.length))))) {
+                    || (hit.boundary === CODE_EDGE
+                        ? codeEdgeOk(text, i, hit.length)
+                        : (!isWordCode(text.charCodeAt(i - 1))
+                            && !isWordCode(text.charCodeAt(i + hit.length)))))) {
                 outStarts[count] = i;
                 outHits[count] = hit;
                 count++;

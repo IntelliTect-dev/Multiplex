@@ -34,8 +34,18 @@ function compileDictionaries(policy) {
 }
 
 const DEFAULT_DICTIONARIES = compileDictionaries(null);
+// Compiled once per policy object, not once per call. The gate asks this for
+// leaves of a body by the thousand (#195), and recompiling every name list
+// into fresh Sets per question was most of what it cost.
+const COMPILED = new WeakMap();
 function piiDictionaries(policy) {
-    return policy && policy.piiFields ? compileDictionaries(policy) : DEFAULT_DICTIONARIES;
+    if (!policy || !policy.piiFields) return DEFAULT_DICTIONARIES;
+    let compiled = COMPILED.get(policy);
+    if (!compiled) {
+        compiled = compileDictionaries(policy);
+        COMPILED.set(policy, compiled);
+    }
+    return compiled;
 }
 
 /**
@@ -108,6 +118,11 @@ function keyWords(key) {
  * as real field names turn up.
  */
 function fieldTypeFor(key, policy) {
+    // A key longer than this is not a field name, so there is nothing to
+    // decide -- the same cap `isIdentifierField` applies, for the same reason:
+    // the names come from CAPTURED bodies, and the tail search below grows with
+    // the square of a key's word count (#195).
+    if (typeof key === 'string' && key.length > harPolicy.IDENTIFIER_LIMITS.maxFieldNameChars) return null;
     const words = keyWords(key);
     if (words.length === 0) return null;
     const dictionaries = piiDictionaries(policy);
