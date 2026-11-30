@@ -2085,7 +2085,14 @@ Implementation rules that mattered in practice:
   else each line that parses on its own. One definition (`json-pieces.js`)
   serves both, because when the number guard kept a narrower rule of its own
   the parity check refused captures over exactly the lines it had not been
-  allowed to protect. **Form-field pieces are not yet held to one definition**:
+  allowed to protect. **Typed PII leaves such a number alone instead** (#183):
+  it cannot quote what it writes, and its JSON branch never replaced a number,
+  so in the same regions of a body that does not parse whole -- a JSON-LD line
+  in HTML, NDJSON -- a match touching a bare number is dropped. **The email
+  shape never starts inside a JSON escape** (#183): `<name@host` matched
+  from the `u` and left an invalid `\user-...`, and the nested walk then
+  re-encoded the whole broken body as one percent-encoded payload -- a break
+  reported at offset 0. **Form-field pieces are not yet held to one definition**:
   the parity check and the number guard each decide which form fields are
   JSON, and they differ. A JSON-valued form field in a RESPONSE body, or a
   form field carved out of a request body that already parsed as JSON, can

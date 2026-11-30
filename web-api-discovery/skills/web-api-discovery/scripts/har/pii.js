@@ -116,6 +116,9 @@ const { hasAssignedIin, LEAK_PATTERNS, settingFor, isIdentifierShaped } = requir
 // the flat text pass finds a shaped value at any depth, because it does not
 // need the layer to be decoded to recognise it.
 const { transformNested, isNamedLayer, MAX_DEPTH: NESTED_MAX_DEPTH } = require('./har-nested.js');
+// Where the bare numbers of a body's JSON regions sit -- the regions the
+// parse-parity guard holds (#165), read from the module that defines them.
+const { numberSpans: jsonNumberSpans } = require('./json-number-tokens.js');
 
 /**
  * One slot of the gate's own leak table, taken from the gate rather than
@@ -2023,7 +2026,44 @@ function replaceJsonOrText(text, replacements, policy, depth, noForm, plusIsSpac
     // path segment and a refused query know which of their characters are
     // structure (#66). It is not threaded into the branches above, whose
     // leaves are values again.
-    return plainText ? plainText(text, spansOut) : replaceAll(text, replacements, spansOut);
+    return plainText ? plainText(text, spansOut) : replaceOutsideJsonNumbers(text, replacements, spansOut);
+}
+
+/**
+ * `replaceAll` over text that did not parse whole, minus every match that
+ * touches a bare number in one of its JSON regions (#183).
+ *
+ * A body that does not parse as one document can still CARRY JSON: a JSON-LD
+ * line in HTML, the lines of NDJSON, a body behind `for (;;);`. The parse-
+ * parity guard holds those regions to parsing, and a fake written over a bare
+ * number in them -- `"position":1` with `1` enrolled as a country -- is
+ * `"position":ZZ`, which does not. The JSON branch above already leaves every
+ * number as it is (`replaceInJson`), so the same number in a JSON region of a
+ * larger text is left as it is too: one rule for a number, whichever text it
+ * arrives in. Fail toward a miss -- a span the number refuses is not handed to
+ * a lower-priority match.
+ */
+function replaceOutsideJsonNumbers(text, replacements, spansOut) {
+    const spans = [];
+    const replaced = replaceAll(text, replacements, spans);
+    if (replaced === text) return text;
+    // Both lists ascend and neither overlaps itself, so one merge decides it:
+    // linear, because an NDJSON body carries thousands of each.
+    const numbers = jsonNumberSpans(text);
+    let n = 0;
+    const kept = spans.filter((s) => {
+        while (n < numbers.length && numbers[n].to <= s.from) n++;
+        return !(n < numbers.length && numbers[n].from < s.to);
+    });
+    if (spansOut) spansOut.push(...kept);
+    if (kept.length === spans.length) return replaced;
+    let out = '';
+    let copiedTo = 0;
+    for (const s of kept) {
+        out += text.slice(copiedTo, s.from) + s.replacement;
+        copiedTo = s.to;
+    }
+    return out + text.slice(copiedTo);
 }
 
 function replaceInJson(node, parentKey, replacements, policy, depth) {

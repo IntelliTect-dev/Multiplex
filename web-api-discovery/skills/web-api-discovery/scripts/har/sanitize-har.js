@@ -328,7 +328,22 @@ const PATTERNS = [
     { kind: 'jwt',    re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
     // Bounded local part / domain: an unbounded `[chars]+@` backtracks
     // quadratically over a long non-matching run (see pii.js RE.email).
-    { kind: 'email',  re: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g },
+    //
+    // NEVER STARTING INSIDE A JSON ESCAPE (#183). This runs over JSON text, and
+    // the local part's class admits the letters of `\n \t \r \b \f` and the
+    // `u` and hex digits of `\uXXXX`. So `<name@host` matched from the
+    // `u`, the fake replaced `u003cname@host`, and `\user-...` is an invalid
+    // escape: the body stopped parsing. So a match may not start on the letter
+    // of a VALID escape -- `b f n r t`, or a `u` with four hex digits after it
+    // -- that an ODD run of backslashes opens, nor inside those hex digits. An
+    // even run is an escaped backslash, after which the address starts at once
+    // and is taken whole. Only a valid escape refuses: the nested pass re-reads
+    // each string DECODED, where `\user-...` is a literal backslash before this
+    // run's own fake, and that must still match whole.
+    // The gate's and pii.js's copies are not changed: neither replaces by this
+    // match -- the gate only reads the fakes this writes, and pii.js detects
+    // after this pass has already replaced the address.
+    { kind: 'email',  re: /(?!(?<=(?:^|[^\\])(?:\\\\)*\\)(?:[bfnrt]|u[0-9A-Fa-f]{4}))(?<!(?:^|[^\\])(?:\\\\)*\\u[0-9A-Fa-f]{0,3})[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g },
     { kind: 'uuid',   re: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
     { kind: 'hex64',  re: /\b[0-9a-fA-F]{64}\b/g },
     { kind: 'hex32',  re: /\b[0-9a-fA-F]{32}\b/g },

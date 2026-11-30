@@ -55,6 +55,26 @@ const { jsonCandidate: looksLikeJson, parses, bodyRegions } = require(path.join(
 function rewriteNumbers(text, needles, counts) {
     let out = null;
     let last = 0;
+    forEachNumber(text, (start, token) => {
+        let replaced = token;
+        for (const { needle, replacement } of needles) {
+            if (!replaced.includes(needle)) continue;
+            const parts = replaced.split(needle);
+            if (counts) counts.set(needle, (counts.get(needle) || 0) + parts.length - 1);
+            replaced = parts.join(replacement);
+        }
+        if (replaced === token) return;
+        if (out === null) out = [];
+        out.push(text.slice(last, start), JSON.stringify(replaced));
+        last = start + token.length;
+    });
+    if (out === null) return text;
+    out.push(text.slice(last));
+    return out.join('');
+}
+
+/** Visit every number token of `text` -- valid JSON -- as `(start, token)`. */
+function forEachNumber(text, visit) {
     for (let i = 0; i < text.length;) {
         const c = text.charCodeAt(i);
         if (c === 0x22) { // a string: skip it whole, escapes included
@@ -71,27 +91,32 @@ function rewriteNumbers(text, needles, counts) {
             NUMBER.lastIndex = i;
             const m = NUMBER.exec(text);
             if (!m) { i++; continue; }
-            const token = m[0];
-            let replaced = token;
-            for (const { needle, replacement } of needles) {
-                if (!replaced.includes(needle)) continue;
-                const parts = replaced.split(needle);
-                if (counts) counts.set(needle, (counts.get(needle) || 0) + parts.length - 1);
-                replaced = parts.join(replacement);
-            }
-            if (replaced !== token) {
-                if (out === null) out = [];
-                out.push(text.slice(last, i), JSON.stringify(replaced));
-                last = i + token.length;
-            }
-            i += token.length;
+            visit(i, m[0]);
+            i += m[0].length;
             continue;
         }
         i++;
     }
-    if (out === null) return text;
-    out.push(text.slice(last));
-    return out.join('');
+}
+
+/**
+ * Where the bare numbers of a body's JSON regions sit, as `{ from, to }`
+ * offsets into `text`, ascending: the same regions `rewriteJsonText` rewrites.
+ *
+ * For a pass that cannot QUOTE what it writes and must instead leave a number
+ * alone (#183): typed PII replaces by text over a body that does not parse
+ * whole, and its JSON branch already leaves every number as it is.
+ */
+function numberSpans(text) {
+    const spans = [];
+    for (const r of bodyRegions(text)) {
+        if (r.parsed === false) continue;
+        if (r.parsed !== true && !(looksLikeJson(r.text) && parses(r.text))) continue;
+        forEachNumber(r.text, (start, token) => {
+            spans.push({ from: r.start + start, to: r.start + start + token.length });
+        });
+    }
+    return spans;
 }
 
 /**
@@ -212,4 +237,4 @@ function numericNeedles(pairs) {
         .sort((a, b) => b.needle.length - a.needle.length);
 }
 
-module.exports = { rewriteNumbers, rewriteJsonText, rewriteFormText, rewriteEntryNumbers, numericNeedles };
+module.exports = { rewriteNumbers, rewriteJsonText, rewriteFormText, rewriteEntryNumbers, numericNeedles, numberSpans };
