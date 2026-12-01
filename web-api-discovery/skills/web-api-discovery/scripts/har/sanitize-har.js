@@ -602,11 +602,13 @@ function scrubFlat(s, ctx, bareHost) {
     for (const { kind, re } of PATTERNS) {
         // A host's label is the host's name, not a value (#78): the gate reads
         // the same spans (`harShapes.hostSpans`) and does not report it either.
-        const hosts = harShapes.HOST_LABEL_KINDS.has(kind) ? harShapes.hostSpans(out, bareHost) : null;
+        // Computed on the first candidate only: most strings have none.
+        let hosts = harShapes.HOST_LABEL_KINDS.has(kind) ? undefined : null;
         const text = out;
         out = out.replace(re, (match, ...rest) => {
             // A fake the step above just wrote, quoted, is ours, not a shape.
             if (numbers.fakes.has(match)) return match;
+            if (hosts === undefined) hosts = harShapes.hostSpans(text, bareHost);
             if (hosts && hosts.length && harShapes.isHostLabel(hosts, text, rest[rest.length - 2], match.length)) {
                 return match;
             }

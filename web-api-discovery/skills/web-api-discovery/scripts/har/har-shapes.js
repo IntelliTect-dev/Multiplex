@@ -525,8 +525,10 @@ function findLeaks(text, policy, bareHost) {
 //     `label.label[:port]` with an alphabetic last label -- only there, by the
 //     header's NAME (`bareHost`): elsewhere `<hex32>.pdf` is a file, not a host.
 //
-// A host has at least one `.`: `myapp://<token>` is a custom-scheme deep link,
-// whose "host" is often a capability token, and is not exempt.
+// A URL's host is exempt only on the web schemes (`http`, `https`, `ws`, `wss`,
+// or a scheme-less `//host`) and only when it is a DNS name with an alphabetic
+// last label: `myapp://<token>` and `x-cb://<token>.json` are custom-scheme deep
+// links whose "host" is often a capability token (review of #78).
 //
 // Only a WHOLE label is exempt -- the match must run from one `.` (or the
 // host's edge) to the next -- so a host never hides a longer value.
@@ -537,6 +539,8 @@ function isHostHeader(name) { return typeof name === 'string' && HOST_HEADERS.ha
 const BARE_HOST = /^[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}\.?(?::\d{1,5})?$/;
 const URL_HOST = /(?:[A-Za-z][A-Za-z0-9+.-]{0,31}:)?(?:\/\/|\\\/\\\/)([^\s/\\?#"'<>()[\]{},;|^`]{1,512})/g;
 const HOST_TOKEN_START = /["'=(<,\s]/;
+const WEB_SCHEMES = new Set(['http', 'https', 'ws', 'wss']);
+const DNS_NAME = /^[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}\.?$/;
 
 /** The `[from, to)` spans of `text` that are a host name; `bareHost` for a Host header's value. */
 function hostSpans(text, bareHost) {
@@ -556,13 +560,14 @@ function hostSpans(text, bareHost) {
         // in a script, or a path's `a//b`, is not a host.
         const schemeLess = m[0].startsWith('//') || m[0].startsWith('\\/');
         if (schemeLess && at > 0 && !HOST_TOKEN_START.test(text[at - 1])) continue;
+        if (!schemeLess && !WEB_SCHEMES.has(m[0].slice(0, m[0].indexOf(':')).toLowerCase())) continue;
         let from = at + slashes;
         let to = from + m[1].length;
         const userinfo = m[1].lastIndexOf('@');
         if (userinfo >= 0) from += userinfo + 1;
         const port = /:\d{0,5}$/.exec(text.slice(from, to));
         if (port) to -= port[0].length;
-        if (to > from && text.slice(from, to).includes('.')) spans.push([from, to]);
+        if (to > from && DNS_NAME.test(text.slice(from, to))) spans.push([from, to]);
     }
     return spans;
 }

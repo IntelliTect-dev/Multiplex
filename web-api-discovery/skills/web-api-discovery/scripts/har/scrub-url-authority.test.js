@@ -116,9 +116,12 @@ for (let i = 0; i < 6; i++) {
     // ADJACENT, review round 1: a token standing where a host would be is
     // NOT a host. A custom-scheme deep link's single label, a protocol-relative
     // `//<token>` with no dot, and `<token>.pdf` outside a Host header.
-    const d1 = P(); const d2 = P(); const d3 = P(); const d4 = P();
+    // Round 2: a custom scheme with a dotted "host", and a host whose last
+    // label is not a name, are not hosts either.
+    const d1 = P(); const d2 = P(); const d3 = P(); const d4 = P(); const d5 = P(); const d6 = P();
     entries.push(entry('https://app.a.test/open', {
-        resText: JSON.stringify({ link: `myapp://${d1}?go=1`, rel: `//${d2}`, file: `${d3}.pdf`, cb: `x-cb://${d4}/done` }),
+        resText: JSON.stringify({ link: `myapp://${d1}?go=1`, rel: `//${d2}`, file: `${d3}.pdf`, cb: `x-cb://${d4}/done`,
+            cb2: `x-cb://${d5}.json`, odd: `https://${d6}.${hex(32)}/x` }),
     }));
     const h6 = H(); const h7 = H(); const p2 = P();
     entries.push(entry('https://www.a.test/page', {
