@@ -452,7 +452,9 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     // discarded on the success path. `failAndDiscard`'s own definition sits
     // inside it, so exclude the one bare `fail(` it legitimately contains.
     const source = fs.readFileSync(extract, 'utf8');
-    const from = source.indexOf('const work = fs.mkdtempSync');
+    // From the line after the directory exists: a failure to CREATE it (#205,
+    // a read-only input folder) fails bare, as nothing has been staged.
+    const from = source.indexOf('const discardWork = ');
     const to = source.indexOf('const serialized = JSON.stringify');
     // Without this, a rename on either side would leave indexOf returning -1,
     // the slice would degenerate, and the assertion below would pass while
@@ -802,6 +804,22 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     // gate still finds the project file by walking up from it.
     const g = runNode(verifyRef, ['--dir', path.dirname(out)], dir);
     assert.strictEqual(g.code, 0, '21.d: the gate refused the reference the extractor wrote: ' + g.stdout + g.stderr);
+}
+
+// --- 22. A stranded staging folder is never committable (#205 review). ---
+// Staging now sits beside the input. A run killed mid-scrub (a signal skips
+// every cleanup path) leaves the UNSCRUBBED selection there, so git must
+// ignore it wherever the input is -- not only under the capture store.
+{
+    const probe = path.join(scriptsDir, '.har-reference-AbC123', 'selected.har');
+    let ignored;
+    try {
+        execFileSync('git', ['check-ignore', '-q', '--no-index', probe], { cwd: scriptsDir, stdio: 'ignore' });
+        ignored = true;
+    } catch {
+        ignored = false;
+    }
+    assert.ok(ignored, '22.a: a staging folder left beside an input in the repository is not ignored by git');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
