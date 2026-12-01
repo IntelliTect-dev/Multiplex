@@ -586,7 +586,7 @@ function scrubKnownFields(s, ctx) {
  * depth. They used to run only at the layers the scrubber's private recursion
  * happened to reach.
  */
-function scrubFlat(s, ctx) {
+function scrubFlat(s, ctx, bareHost) {
     let out = scrubKnownFields(s, ctx);
 
     // Multipart bodies carry the field name in a header and the value on its
@@ -603,7 +603,7 @@ function scrubFlat(s, ctx) {
     for (const { kind, re } of PATTERNS) {
         // A host's label is the host's name, not a value (#78): the gate reads
         // the same spans (`harShapes.hostSpans`) and does not report it either.
-        const hosts = harShapes.HOST_LABEL_KINDS.has(kind) ? harShapes.hostSpans(out) : null;
+        const hosts = harShapes.HOST_LABEL_KINDS.has(kind) ? harShapes.hostSpans(out, bareHost) : null;
         const text = out;
         out = out.replace(re, (match, ...rest) => {
             // A fake the step above just wrote, quoted, is ours, not a shape.
@@ -690,9 +690,10 @@ function quoteNumericShapes(text, ctx) {
  * depth the name is a parsed key rather than text, so `scrubKnownFields`'s
  * `"name":"value"` regex never sees it -- that is the `datr` half of #454.
  */
-function scrubString(s, ctx) {
+function scrubString(s, ctx, bareHost) {
     if (typeof s !== 'string' || s.length === 0) return s;
-    const out = scrubFlat(s, ctx);
+    // `bareHost`: the whole string is a Host header's value (#78).
+    const out = scrubFlat(s, ctx, bareHost);
     return transformNested(out, ({ name, value }) => {
         // BOTH lists, because the gate consults both. `isUnredactedSecret`
         // asks the field list AND the header list, so checking only fields
@@ -870,7 +871,7 @@ function scrubHeaders(headers, ctx) {
         // list and not the other would be gated and never redacted.
         const replacement = fieldReplacement(lname, h.value, ctx);
         if (replacement !== null) h.value = replacement;
-        h.value = scrubString(h.value, ctx);
+        h.value = scrubString(h.value, ctx, harShapes.isHostHeader(lname));
     }
     return headers;
 }
