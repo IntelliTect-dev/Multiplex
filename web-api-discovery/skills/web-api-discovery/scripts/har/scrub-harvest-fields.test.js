@@ -607,6 +607,23 @@ test('I1. a harvest NAME outside JSON is harvested everywhere HAR keeps a pair, 
     assert.strictEqual(r.verify.status, 0, r.verify.stderr);
 });
 
+test('#178. a harvest cookie AFTER the first of a joined Set-Cookie is harvested, and gated', () => {
+    // A HAR joins several Set-Cookie headers into one value; the pair reader
+    // took every cookie after the first for an attribute of it.
+    for (const sep of ['\n', ', ']) {
+        const joined = (v) => `sid=abc; Path=/${sep}ticketNumber="${v}"; Path=/; Domain=a.test`;
+        const r = scrub([entry('https://www.a.test/x', { resHeaders: [{ name: 'Set-Cookie', value: joined(PAIR_TICKET) }] })]);
+        assert.strictEqual(r.status, 0, r.stderr);
+        const written = r.entries[0].response.headers[0].value;
+        const fake = /ticketNumber="([^"]*)"/.exec(written)[1];
+        assert.ok(STRING_FAKE.test(fake), `${JSON.stringify(sep)}: the second cookie was not harvested`);
+        assert.strictEqual(written, joined(fake), `${JSON.stringify(sep)}: the join or attributes changed`);
+        const g = gate([entry('https://www.a.test/x', { resHeaders: [{ name: 'Set-Cookie', value: joined(PAIR_TICKET) }] })]);
+        assert.strictEqual(g.status, 3, `${JSON.stringify(sep)}: the gate passed a live second cookie\n${g.stderr}`);
+        assert.ok(!g.stderr.includes(PAIR_TICKET), 'no value in the report');
+    }
+});
+
 test('I1. a SHORT pair value is replaced at its pair, never swept', () => {
     const e = entry('https://www.a.test/x?areaCode=307&n=307', { queryString: [{ name: 'areaCode', value: '307' }] });
     const r = scrub([e]);

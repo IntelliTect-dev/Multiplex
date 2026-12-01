@@ -23,7 +23,7 @@
 const crypto = require('crypto');
 const harPolicy = require('./har-policy.js');
 // The multipart part splitter, reused for harvest fields (#197) rather than copied.
-const { replaceMultipartSecretFields } = require('./har-secrets.js');
+const { replaceMultipartSecretFields, splitSetCookie } = require('./har-secrets.js');
 // Which kind a field name denotes -- the scrub's own matcher, not a copy (#195).
 const { fieldTypeFor } = require('./pii-fields.js');
 
@@ -1184,7 +1184,7 @@ function capturedFieldName(keyPath, base) {
  *
  *   request/response headers        the whole value
  *   the Cookie header               each `name=value` pair
- *   the Set-Cookie header           its one pair
+ *   the Set-Cookie header           each joined cookie's one pair
  *   request/response cookies[]      by name
  *   request.queryString[]           by name, value read form-decoded
  *   request.url's own query         each pair, form-decoded
@@ -1266,9 +1266,16 @@ function harvestPairs(entry, harvestKey, visit, onName) {
                     if (h.value === '') return;
                     const next = visit(h.value, at, h.name);
                     if (typeof next === 'string') h.value = next;
-                } else if (lname === 'cookie' || lname === 'set-cookie') {
-                    h.value = rewritePairText(h.value, ';', identity, identity, lname === 'set-cookie',
+                } else if (lname === 'cookie') {
+                    h.value = rewritePairText(h.value, ';', identity, identity, false,
                         at, harvestKey, visit, onName);
+                } else if (lname === 'set-cookie') {
+                    // One pair per JOINED cookie, as the secret scrub reads it (#178).
+                    h.value = splitSetCookie(h.value)
+                        .map((piece, k) => (k % 2 === 0
+                            ? rewritePairText(piece, ';', identity, identity, true, at, harvestKey, visit, onName)
+                            : piece))
+                        .join('');
                 }
             });
         }

@@ -377,6 +377,7 @@ const {
     isKnownSecretField,
     isKnownSecretHeader,
     replaceMultipartSecretFields,
+    splitSetCookie,
 } = require(path.join(__dirname, 'har-secrets.js'));
 
 /**
@@ -759,14 +760,25 @@ function cookieReplacement(name, value, ctx) {
  * such a value to the fragment before the comma, measured the fragment against
  * the 16-character threshold, and left the whole cookie in the clear.
  *
- * `Set-Cookie` carries exactly one pair, in the first segment; everything after
- * it is an attribute (`Path`, `Domain`, `Expires`, ...). Attributes are
- * protocol documentation, not credentials, so they are left alone -- the old
- * scrub replaced any attribute whose value ran to 16 characters, which
- * corrupted `Domain` and told the reader nothing.
+ * Each cookie of a `Set-Cookie` carries exactly one pair, in its first
+ * segment; everything after it is an attribute (`Path`, `Domain`, `Expires`,
+ * ...). Attributes are protocol documentation, not credentials, so they are
+ * left alone -- the old scrub replaced any attribute whose value ran to 16
+ * characters, which corrupted `Domain` and told the reader nothing.
+ *
+ * A HAR joins several Set-Cookie headers into one value, so each joined
+ * cookie is scrubbed on its own (#178): read as one cookie, every cookie after
+ * the first was taken for an attribute and kept its live value.
  */
-function scrubCookieHeader(value, ctx, singlePair) {
+function scrubCookieHeader(value, ctx, setCookie) {
     if (typeof value !== 'string') return value;
+    if (!setCookie) return scrubCookiePairs(value, ctx, false);
+    return splitSetCookie(value)
+        .map((piece, i) => (i % 2 === 0 ? scrubCookiePairs(piece, ctx, true) : piece))
+        .join('');
+}
+
+function scrubCookiePairs(value, ctx, singlePair) {
     const segments = value.split(';');
     const last = singlePair ? Math.min(1, segments.length) : segments.length;
     for (let i = 0; i < last; i++) {

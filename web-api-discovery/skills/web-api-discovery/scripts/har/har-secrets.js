@@ -77,6 +77,52 @@ function cookieValueParts(value) {
     return { inner: value, quoted: false };
 }
 
+/**
+ * The cookies of a `Set-Cookie` header value, with the joins between them
+ * (issue #178).
+ *
+ * A HAR keeps several Set-Cookie headers of one response as ONE header and
+ * joins their values: Chrome with `\n` (`\r\n` seen too), some producers with
+ * `, `. Reading the joined value as one cookie scrubbed the first pair and
+ * took every later cookie for an attribute of it.
+ *
+ * The comma join is told apart from the commas a cookie legitimately carries
+ * by its GRAMMAR, not by counting: a join is a comma, whitespace, then the
+ * next cookie's `name=`. `Expires=Wed, 21 Oct ...` has a date after its
+ * comma, never `token=`, and a cookie-octet is never whitespace (RFC 6265), so
+ * a compliant value cannot hold `, name=`.
+ *
+ * @returns {string[]} cookies at even indexes, the joins at odd ones, so
+ *   `.join('')` gives the value back byte for byte.
+ */
+const SET_COOKIE_JOIN_RE = /(\r?\n|,[ \t]+(?=[^\s;,=]+=))/;
+function splitSetCookie(value) {
+    return value.split(SET_COOKIE_JOIN_RE);
+}
+
+/**
+ * Each `name=value` cookie pair of a `Cookie` header (every `;` segment) or of
+ * a `Set-Cookie` header (the first segment of each joined cookie -- the rest
+ * are attributes). Shared by the gate, which must read the pairs the scrub
+ * rewrites.
+ *
+ * @returns {{name: string, value: string}[]} name and value trimmed
+ */
+function cookieHeaderPairs(value, setCookie) {
+    if (typeof value !== 'string') return [];
+    const cookies = setCookie ? splitSetCookie(value).filter((_, i) => i % 2 === 0) : [value];
+    const pairs = [];
+    for (const cookie of cookies) {
+        const segments = cookie.split(';');
+        for (const segment of setCookie ? segments.slice(0, 1) : segments) {
+            const eq = segment.indexOf('=');
+            if (eq < 0) continue;
+            pairs.push({ name: segment.slice(0, eq).trim(), value: segment.slice(eq + 1).trim() });
+        }
+    }
+    return pairs;
+}
+
 // The ONE quoted value the scrubber writes: a DQUOTE-wrapped cookie's fake,
 // `"redacted-<24 hex>"` (#165). The fake's spelling is `fakeFor('cookie', ...)`
 // in sanitize-har.js, which requires this module and so cannot be required by
@@ -360,6 +406,19 @@ function walkForUnredactedSecrets(root, report, options) {
             && isUnredactedSecret(node.name, node.value, policy)) {
             emit(node.name, keyPath, entryIndex);
         }
+        // A cookie header carries its pairs in one string, so the pair check
+        // above never saw them: a secret cookie that survived at the header
+        // and nowhere else passed the gate (#178).
+        if (typeof node.name === 'string' && typeof node.value === 'string') {
+            const lname = node.name.toLowerCase();
+            if (lname === 'cookie' || lname === 'set-cookie') {
+                for (const pair of cookieHeaderPairs(node.value, lname === 'set-cookie')) {
+                    if (isUnredactedSecret(pair.name, pair.value, policy)) {
+                        emit(pair.name, keyPath, entryIndex, ` (${lname} header)`);
+                    }
+                }
+            }
+        }
 
         for (const key of Object.keys(node)) {
             const value = node[key];
@@ -468,6 +527,7 @@ function walkForUnredactedSecrets(root, report, options) {
 module.exports = {
     KNOWN_SECRET_FIELD_NAMES,
     KNOWN_SECRET_HEADER_NAMES,
+    cookieHeaderPairs,
     cookieValueParts,
     isKnownSecretField,
     isKnownSecretHeader,
@@ -476,4 +536,5 @@ module.exports = {
     looksFormEncoded,
     walkForUnredactedSecrets,
     replaceMultipartSecretFields,
+    splitSetCookie,
 };
