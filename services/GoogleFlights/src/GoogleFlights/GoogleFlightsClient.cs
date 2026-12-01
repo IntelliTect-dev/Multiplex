@@ -100,9 +100,10 @@ public sealed class GoogleFlightsClient : IDisposable
 
     /// <summary>
     /// The lowest price per date over a range: <b>not available</b>. Google Flights prices dates only through its
-    /// page's own script, whose request carries a token the client cannot make. The request is checked as before (a
-    /// round trip, ranges no wider than the page's own), then nothing is sent; the task fails with a
-    /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link.
+    /// page's own script, whose request carries a token the client cannot make. The request is checked as before
+    /// (ranges no wider than the page's own), then nothing is sent; the task fails with a
+    /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link, for a one-way trip as for a
+    /// round trip (#140).
     /// </summary>
     public Task<PriceCalendar> GetCalendarAsync(CalendarRequest request, bool verify = false, CancellationToken ct = default)
     {
@@ -110,13 +111,6 @@ public sealed class GoogleFlightsClient : IDisposable
         var search = Normalize(request.Search ?? throw new ArgumentException("The calendar needs a search.", nameof(request)));
         if (search.TripType == TripType.MultiCity)
             throw new ArgumentException("Google Flights has no price calendar for multi-city trips.", nameof(request));
-        if (search.TripType == TripType.OneWay)
-        {
-            // The page was never recorded asking for a one-way calendar, and the one form tried was refused
-            // (protocol.md section 5). Until a capture shows the page's own request, the client does not guess.
-            throw new ArgumentException(
-                "The price calendar is available for round trips only: give a trip length or a return date range.", nameof(request));
-        }
         if (request.ReturnFrom is { } returnFrom && request.ReturnTo is { } returnTo)
         {
             if (search.TripType != TripType.RoundTrip)

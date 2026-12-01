@@ -492,15 +492,16 @@ public class GoogleFlightsClientTests
     }
 
     [Fact]
-    public async Task A_one_way_calendar_is_refused_before_any_request()
+    public async Task A_one_way_calendar_is_not_available_like_a_round_trip_and_nothing_is_sent()
     {
-        // The one form tried was refused by Google (bare gRPC 13, live 2026-11-20); the page's own is not recorded.
+        // #140: no calendar is fetched for any trip, so a one-way one gets the same answer and link as a round trip,
+        // not a validation error. Nothing is sent: the one form tried was refused by Google (live 2026-11-20).
         using var client = Client();
 
-        var e = await Assert.ThrowsAsync<ArgumentException>(() =>
+        var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
             client.GetCalendarAsync(new CalendarRequest(FlightSearchRequest.OneWay("SEA", "DEN", Dec15), Dec15, Dec22)));
 
-        Assert.Contains("round trips only", e.Message, StringComparison.Ordinal);
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", e.GoogleFlightsUrl!.AbsoluteUri, StringComparison.Ordinal);
         Assert.Empty(_google.Sent);
     }
 

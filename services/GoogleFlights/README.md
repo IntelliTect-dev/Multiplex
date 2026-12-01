@@ -11,7 +11,11 @@ with a token the page's own script computes for each request (#101). So what
 the page loads only through its script is **not available** here: booking
 options, price calendars and multi-city trips. Those calls send nothing and
 answer with the Google Flights link to open instead (`docs/protocol.md`
-section 2).
+section 2). The MCP tools `get_booking_options` and `get_price_calendar` give
+that as a normal answer, `available: false` with a reason, the link and the
+next step, never as a tool error or an empty list (#140); the client raises
+`GoogleFlightsUnavailableException` and the PowerShell commands write it as an
+error.
 
 - Issue: https://github.com/IntelliTect-dev/Multiplex/issues/89
 - Layout: one folder per provider, `services/<Name>/` (the owner's decision in
