@@ -92,6 +92,7 @@ public static class MultiplexAuthExtensions
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<AuthIssuer>();
+        services.AddSingleton<IMultiplexAddress>(sp => sp.GetRequiredService<AuthIssuer>());
         services.AddSingleton<AuthenticatedEndpoints>();
         services.TryAddSingleton<IAuthStore, FileAuthStore>();
         services.AddSingleton<ClientMetadataDocuments>();

@@ -116,7 +116,7 @@ public static class ConnectHtml
     /// A website's robot check, handed to a person: the one thing to do (press a button, or type
     /// the characters in the site's picture), and nothing that answers for them.
     /// </summary>
-    public static string RobotCheck(string nonce, string slug, string site, HtmlSites.HandOverView check, FormToken token, string? note)
+    public static string RobotCheck(string nonce, string slug, string site, HandOverView check, FormToken token, string? note)
     {
         var action = $"/check/{E(slug)}/{E(check.Id)}";
         var noteHtml = note is null ? "" : $"""<p class="warning">{E(note)}</p>""";

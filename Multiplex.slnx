@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/services/" />
+  <Folder Name="/services/Amazon/">
+    <Project Path="services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />
+  </Folder>
   <Folder Name="/services/Delta/">
     <Project Path="services/Delta/src/Delta.PowerShell/Delta.PowerShell.csproj" />
     <Project Path="services/Delta/src/Delta/Delta.csproj" />
@@ -10,13 +13,17 @@
     <Project Path="services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
     <Project Path="services/GoogleFlights/tests/GoogleFlights.Tests/GoogleFlights.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/LinkedIn/">
+    <Project Path="services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
+  </Folder>
+  <Folder Name="/services/TripIt/">
+    <Project Path="services/TripIt/src/TripIt.Multiplex/TripIt.Multiplex.csproj" />
+    <Project Path="services/TripIt/src/TripIt/TripIt.csproj" />
+    <Project Path="services/TripIt/tests/TripIt.UnitTests/TripIt.UnitTests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />
-  </Folder>
-  <Folder Name="/tripit/">
-    <Project Path="tripit/src/TripIt/TripIt.csproj" />
-    <Project Path="tripit/tests/TripIt.UnitTests/TripIt.UnitTests.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Multiplex.Tests/Multiplex.Tests.csproj" />

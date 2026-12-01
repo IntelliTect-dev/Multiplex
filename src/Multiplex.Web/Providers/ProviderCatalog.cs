@@ -326,7 +326,9 @@ public sealed class ProviderCatalog
             }
             try
             {
-                providers.Add(new LoadedProvider((IMultiplexProvider)Activator.CreateInstance(type)!, assembly, folder));
+                // The provider's OWN assembly holds its tools: a built-in provider's host piece may be a project of its
+                // own (services/<Name>/, #83) that Multiplex names but does not contain.
+                providers.Add(new LoadedProvider((IMultiplexProvider)Activator.CreateInstance(type)!, type.Assembly, folder));
             }
             catch (Exception e) when (e is MissingMethodException or TargetInvocationException or MemberAccessException)
             {

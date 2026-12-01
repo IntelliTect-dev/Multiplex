@@ -21,7 +21,10 @@
 
   <ItemGroup>
     <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
-    <ProjectReference Include="../../tripit/src/TripIt/TripIt.csproj" />
+    <!-- Built-in providers whose host piece lives with the service (#83); named in Services/BuiltInProviders.cs. -->
+    <ProjectReference Include="../../services/TripIt/src/TripIt.Multiplex/TripIt.Multiplex.csproj" />
+    <ProjectReference Include="../../services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
+    <ProjectReference Include="../../services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />
     <ProjectReference Include="../../services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
     <ProjectReference Include="../../services/Delta/src/Delta/Delta.csproj" />
   </ItemGroup>
