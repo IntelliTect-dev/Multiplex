@@ -294,7 +294,7 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
         {
             return Serialize(new { available = false, reason, google_flights_url = url, next_step = nextStep });
         }
-        throw new InvalidOperationException("The Google Flights client returned data for a call this tool answers as not available.");
+        throw new McpException("The Google Flights client returned data for a call this tool answers as not available; this service needs updating.");
     }
 
     private static string Local(DateTime t) => t.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);

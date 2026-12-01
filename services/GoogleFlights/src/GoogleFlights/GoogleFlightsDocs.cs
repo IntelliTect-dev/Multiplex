@@ -100,7 +100,7 @@ public static class GoogleFlightsDocs
 
     public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd.";
 
-    public const string TripLengthDays = "Days between departure and return. Give this or the return date range.";
+    public const string TripLengthDays = "Days between departure and return for a round trip. Give this or the return date range; neither for one way.";
 
     public const string ReturnDateFrom = "For a round trip's date grid: first return date, yyyy-MM-dd.";
 
