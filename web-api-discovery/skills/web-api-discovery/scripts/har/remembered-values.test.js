@@ -294,6 +294,15 @@ test('9. a cookie the policy names secret is remembered; one scrubbed on length 
     fs.rmSync(root, { recursive: true, force: true });
 });
 
+// --- 11. The capture an entry came from -------------------------------------------
+test('11. firstCapture names the capture, not the extractor\'s staging folder inside it', () => {
+    const at = (...p) => path.join(path.sep, 'repo', '.har-captures', ...p);
+    assert.strictEqual(remembered.captureLabel(at('www.a.test', 's1', 'raw.har'), '.har-captures'), 'www.a.test/s1');
+    assert.strictEqual(remembered.captureLabel(at('www.a.test', 's1', '.har-reference-Ab12Cd', 'selected.har'),
+        '.har-captures'), 'www.a.test/s1');
+    assert.strictEqual(remembered.captureLabel(path.join(path.sep, 'repo', 'samples', 'raw.har'), '.har-captures'), null);
+});
+
 // --- 10. The file literal scan stays bounded with a store's worth of literals ---
 test('10. the gate\'s file scan holds one chunk, not one chunk per needle', () => {
     // A store hands the gate hundreds of literals. Each needle used to keep

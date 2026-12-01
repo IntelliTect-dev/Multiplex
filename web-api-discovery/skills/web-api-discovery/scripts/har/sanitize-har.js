@@ -961,12 +961,6 @@ function rememberRun(profile, inPath, items) {
     const label = harRemembered.captureLabel(inPath, CAPTURES_DIR);
     if (!label || !profile.remembered) return;
     const storePath = profile.remembered.path;
-    const status = subsDestination.classifyDestination(storePath);
-    if (status !== subsDestination.IGNORED) {
-        console.error(`sanitize-har: NOTE -- values not remembered: ${storePath} is not ignored by git ` +
-            `(${status}). Add ${harRemembered.STORE_FILENAME} to .gitignore: it holds live values.`);
-        return;
-    }
     let entries;
     try {
         entries = harRemembered.loadStore(storePath);
@@ -976,7 +970,16 @@ function rememberRun(profile, inPath, items) {
     }
     const r = harRemembered.remember(entries, items, label);
     const added = r.added.identity + r.added.credential + r.added.literal;
-    if (added || r.spellings) harRemembered.writeStore(storePath, r.entries);
+    if (added || r.spellings) {
+        // Asked immediately before the write, as for the tables.
+        const status = subsDestination.classifyDestination(storePath);
+        if (status !== subsDestination.IGNORED) {
+            console.error(`sanitize-har: NOTE -- ${added} value(s) not remembered: ${storePath} is not ignored ` +
+                `by git (${status}). Add ${harRemembered.STORE_FILENAME} to .gitignore: it holds live values.`);
+            return;
+        }
+        harRemembered.writeStore(storePath, r.entries);
+    }
     console.log(`sanitize-har: remembered: ${added} new value(s) (identity ${r.added.identity}, ` +
         `credential ${r.added.credential}, literal ${r.added.literal}); store holds ${r.entries.length}`);
 }
