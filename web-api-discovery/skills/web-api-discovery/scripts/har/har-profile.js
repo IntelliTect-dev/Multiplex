@@ -41,6 +41,8 @@ const PROFILE_FILENAME = '.har-profile.json';
 // value occurs incidentally all over a HAR, and blanket-replacing it would
 // corrupt the file rather than scrub it. It is also the placeholder-exemption
 // floor -- counters like `client_mutation_id: "1"` are not credentials.
+const remembered = require(path.join(__dirname, 'har-remembered.js'));
+
 const MIN_LITERAL_LENGTH = 4;
 
 // Sentinels follow the angle-bracket placeholder convention already used by
@@ -164,10 +166,28 @@ function loadProfile(opts = {}) {
         throw new ProfileError(`${resolved}: no "salt". ${HOWTO}`);
     }
 
+    const literals = parseLiterals(parsed.literals, resolved);
+
+    // The remembered-values store beside the profile (#207), merged here so
+    // every scrub, extractor and gate gets it with no plumbing of its own. The
+    // profile's own literals win: a spelling the operator mapped is theirs.
+    const storePath = remembered.storePathFor(resolved);
+    let rememberedEntries;
+    try {
+        rememberedEntries = remembered.loadStore(storePath);
+    } catch (e) {
+        throw new ProfileError(e.message);
+    }
+    const own = new Set(literals.map((l) => l.literal));
+    for (const l of remembered.gateLiterals(rememberedEntries)) {
+        if (!own.has(l.literal)) literals.push(l);
+    }
+
     return {
         path: resolved,
         salt: parsed.salt,
-        literals: parseLiterals(parsed.literals, resolved),
+        literals,
+        remembered: { path: storePath, entries: rememberedEntries },
     };
 }
 

@@ -91,6 +91,7 @@ const jsonParity = require(path.join(__dirname, 'json-parity.js'));
 // Personal data found by KEY alone -- a birth date, a passport or ticket number
 // -- replaced at its key path and swept from the rest of the capture (#197).
 const harvest = require(path.join(__dirname, 'har-harvest.js'));
+const harRemembered = require(path.join(__dirname, 'har-remembered.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -424,7 +425,7 @@ function createContext(policy, subs, salt) {
 // subs-survivors.js `withoutEdgeQuotes` (#165).
 function substitute(kind, name, value, ctx, wireQuotes) {
     const key = `${kind}:${name.toLowerCase()}:${value}`;
-    if (!ctx.subs[key]) ctx.subs[key] = fakeFor(kind, value, ctx.salt);
+    if (!ctx.subs[key]) ctx.subs[key] = rememberedCredentialFake(value, ctx) || fakeFor(kind, value, ctx.salt);
     ctx.produced.add(ctx.subs[key]);
     recordOriginal(ctx, key, kind, name, value, ctx.subs[key]);
     recordDecodedSpelling(ctx, key, kind, name, value, ctx.subs[key]);
@@ -435,6 +436,15 @@ function substitute(kind, name, value, ctx, wireQuotes) {
         }
     }
     return ctx.subs[key];
+}
+
+// A credential an earlier capture remembered keeps the fake it got then (#207),
+// across a salt change too. Only a `redacted-<hex>` fake -- the family a field
+// and a cookie both take -- so the gate reads it exactly as a fresh one.
+const REDACTED_FAKE_RE = /^redacted-[0-9a-f]+$/;
+function rememberedCredentialFake(value, ctx) {
+    const r = ctx.remembered && ctx.remembered.get(value);
+    return r && REDACTED_FAKE_RE.test(r) ? r : null;
 }
 
 /**
@@ -898,23 +908,101 @@ function envelopeKeys(har) {
     return { before, after };
 }
 
+// What the key-name scrub replaced that is a CREDENTIAL (#207 D2): a field or
+// header the policy names secret, a bearer token, and a cookie the policy names
+// secret. Not a cookie taken on LENGTH alone: on a real capture those were
+// analytics visitor ids and page names, 466 of them, and remembering them swept
+// 55,000 echoes from the next capture at 2.5 times the run time while adding no
+// sign-in secret. The shape kinds (hex, uuid, jwt as a pattern) are identifiers
+// the shapes find again in any capture.
+function isRememberedCredential(e, policy) {
+    if (e.kind === 'field' || e.kind === 'bearer') return true;
+    return e.kind === 'cookie' && typeof e.name === 'string'
+        && (isKnownSecretField(e.name, policy) || isKnownSecretHeader(e.name, policy));
+}
+
+/**
+ * What one run remembers (#207): every value it harvested, under every field
+ * it was found under; every credential the key-name scrub replaced; every
+ * profile and sign-in literal. `{category, value, field, replacement}` each.
+ */
+function rememberItems(harvestRun, runEntries, literals, sessionLiterals, policy) {
+    const items = [];
+    for (const [value, fake] of harvestRun.values) {
+        const fields = harvestRun.fields && harvestRun.fields.get(value);
+        for (const field of fields && fields.size ? fields : [null]) {
+            items.push({ category: 'identity', value, field, replacement: fake });
+        }
+    }
+    for (const e of runEntries) {
+        if (!isRememberedCredential(e, policy) || typeof e.original !== 'string') continue;
+        items.push({ category: 'credential', value: e.original, field: e.name || null, replacement: e.replacement });
+    }
+    const session = new Set(sessionLiterals);
+    for (const l of literals) {
+        if (l.remembered) continue;
+        items.push({ category: session.has(l) ? 'credential' : 'literal', value: l.literal, field: null,
+            replacement: l.sentinel });
+    }
+    return items;
+}
+
+/**
+ * Fold this run's values into the store beside the profile, and say how many
+ * -- counts and categories only, never a value.
+ *
+ * Only for a capture under `.har-captures/`: a fixture or a sample scrubbed
+ * anywhere else never writes the store. And only where git confirms the store
+ * is ignored, the test the substitution tables pass: it holds live values.
+ * The store is read again here, not reused from the start of the run, so a
+ * second scrub that finished in between is not overwritten.
+ */
+function rememberRun(profile, inPath, items) {
+    const label = harRemembered.captureLabel(inPath, CAPTURES_DIR);
+    if (!label || !profile.remembered) return;
+    const storePath = profile.remembered.path;
+    const status = subsDestination.classifyDestination(storePath);
+    if (status !== subsDestination.IGNORED) {
+        console.error(`sanitize-har: NOTE -- values not remembered: ${storePath} is not ignored by git ` +
+            `(${status}). Add ${harRemembered.STORE_FILENAME} to .gitignore: it holds live values.`);
+        return;
+    }
+    let entries;
+    try {
+        entries = harRemembered.loadStore(storePath);
+    } catch (e) {
+        console.error(`sanitize-har: NOTE -- values not remembered: ${e.message}`);
+        return;
+    }
+    const r = harRemembered.remember(entries, items, label);
+    const added = r.added.identity + r.added.credential + r.added.literal;
+    if (added || r.spellings) harRemembered.writeStore(storePath, r.entries);
+    console.log(`sanitize-har: remembered: ${added} new value(s) (identity ${r.added.identity}, ` +
+        `credential ${r.added.credential}, literal ${r.added.literal}); store holds ${r.entries.length}`);
+}
+
 function main() {
     const args = parseArgs(process.argv.slice(2));
     if (!args.in) usage();
 
     let profile;
+    const sessionLiterals = [];
     try {
         profile = harProfile.loadProfile({ profilePath: args.profile });
         // The values the recording signed in with (#115), on stdin. Added to
         // the profile's own literals so the one literal pass removes both.
         if (args.literals === '-') {
-            profile.literals.push(...harProfile.parseSessionLiterals(fs.readFileSync(0, 'utf8')));
+            sessionLiterals.push(...harProfile.parseSessionLiterals(fs.readFileSync(0, 'utf8')));
+            profile.literals.push(...sessionLiterals);
         }
     } catch (e) {
         console.error(`sanitize-har: ${e.message}`);
         process.exit(1);
     }
     const salt = profile.salt;
+    // What earlier captures replaced (#207): spelling -> the replacement used.
+    const rememberedReplacement = harRemembered.replacementMap(
+        profile.remembered ? profile.remembered.entries : []);
 
     // The merged policy is discovered from the file being scrubbed, exactly as
     // verify-scrub.js discovers it from the file being verified, so a consuming
@@ -976,11 +1064,13 @@ function main() {
 
     const subs = {};
     const ctx = createContext(policy, subs, salt);
+    ctx.remembered = rememberedReplacement;
     const detections = [];
     // The harvest runs FIRST on each entry (#197): a leaf under a harvest key
     // is replaced before any other pass reads it, so the typed-PII faker and
     // the shape patterns never write a second, different fake for it.
-    const harvestRun = harvest.createHarvest(policy, salt, { produced: ctx.produced });
+    const harvestRun = harvest.createHarvest(policy, salt,
+        { produced: ctx.produced, remembered: rememberedReplacement });
     try {
         const envelope = JSON.parse(rawEnvelope);
         const keys = envelopeKeys(envelope);
@@ -1057,7 +1147,12 @@ function main() {
     for (const r of piiResult.replacements) runFakes.add(String(r.replacement));
     for (const l of profile.literals) runFakes.add(l.sentinel);
     for (const f of harvestRun.produced) runFakes.add(f);
+    for (const r of rememberedReplacement.values()) runFakes.add(r);
     const parityOptions = { isReplacement: (t) => runFakes.has(t) };
+
+    // What this run will remember once its output is written (#207), taken
+    // while walk 1's records are still in hand. Plaintext, in memory only.
+    const toRemember = rememberItems(harvestRun, runEntries, profile.literals, sessionLiterals, policy);
 
     // The harvest SWEEP (#197): every distinctive harvested value, in every
     // spelling the literal pass knows, wherever else it travels -- and the
@@ -1067,8 +1162,16 @@ function main() {
     // inside a bare JSON number, the number becomes a quoted fake first (#68).
     // A value that is also a key or pair NAME somewhere in the capture is not
     // swept: it would rename that key everywhere (#197 review I3).
-    const harvestSweeper = harvest.compileSweeper(harvestRun.values, runFakes, harvestRun.keyNames);
-    const harvestNumbers = jsonNumbers.numericNeedles([...harvestRun.values]
+    //
+    // The same sweep carries every REMEMBERED spelling (#207) and every profile
+    // and sign-in literal, so a value an earlier capture replaced -- or one the
+    // operator typed -- is found here at a token edge, in any letter case
+    // (#194), with the replacement it had then. This run's own harvest wins.
+    const sweepValues = new Map(rememberedReplacement);
+    for (const l of profile.literals) if (!l.remembered) sweepValues.set(l.literal, l.sentinel);
+    for (const [v, f] of harvestRun.values) sweepValues.set(v, f);
+    const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);
+    const harvestNumbers = jsonNumbers.numericNeedles([...sweepValues]
         .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
         .map(([needle, replacement]) => ({ needle, replacement })));
     const harvestStats = { leaves: harvestRun.leaves, distinct: harvestRun.values.size };
@@ -1095,9 +1198,15 @@ function main() {
     // walk 2 would have built -- and holding two copies of it is what made the
     // largest capture run out of memory. Nor does it need to record originals.
     const ctx2 = createContext(policy, subs, salt);
+    ctx2.remembered = rememberedReplacement;
+    // A remembered replacement the sweep writes is a fake this run produced:
+    // no later pass may take it for a value and rewrite it.
+    for (const r of rememberedReplacement.values()) ctx2.produced.add(r);
+    for (const l of profile.literals) ctx2.produced.add(l.sentinel);
     // Walk 2 harvests again, from the raw: a pure function of the entry, so it
     // writes walk 1's fakes, and it needs no record of walk 1's values.
-    const harvestRun2 = harvest.createHarvest(policy, salt, { produced: ctx2.produced });
+    const harvestRun2 = harvest.createHarvest(policy, salt,
+        { produced: ctx2.produced, remembered: rememberedReplacement });
     ctx2.originals = null;
     const envelope = JSON.parse(rawEnvelope);
     const keys = envelopeKeys(envelope);
@@ -1356,6 +1465,9 @@ function main() {
     for (const { path: table } of tableDestinations) {
         console.log(`sanitize-har: subs-table: ${table}`);
     }
+
+    // Only now, with the output written: a refused run remembers nothing.
+    rememberRun(profile, args.in, toRemember);
 
     // A class the project set to `off` means REAL personal data is still in the
     // file that was just written, on purpose (issue #346). That is what #297

@@ -173,22 +173,40 @@ function createHarvest(policy, salt, options) {
         }
     };
 
-    const record = (value) => {
+    // A value an earlier capture remembered keeps the fake it got then (#207),
+    // across a salt change too -- when that fake has the shape a fresh one
+    // would: a numeric fake for a number, the string fake otherwise. Anything
+    // else (a credential's or a literal's replacement) is not a harvest fake,
+    // and the gate would block it under a harvest key.
+    const remembered = (options && options.remembered) || null;
+    const rememberedFake = (value) => {
+        const r = remembered && remembered.get(value);
+        if (!r || !harShapes.isHarvestFake(r)) return null;
+        return readsAsNumber(value) === NUMERIC_RE.test(r) ? r : null;
+    };
+
+    // Every field NAME each value was found under, for the store (#207).
+    run.fields = new Map();
+    const record = (value, field) => {
         let fake = run.values.get(value);
         if (fake === undefined) {
-            fake = fakeFor(value, salt);
+            fake = rememberedFake(value) || fakeFor(value, salt);
             run.values.set(value, fake);
             run.produced.add(fake);
+        }
+        if (field) {
+            if (!run.fields.has(value)) run.fields.set(value, new Set());
+            run.fields.get(value).add(field);
         }
         run.leaves++;
         return fake;
     };
 
     // The replacement TOKEN for one leaf the scanner found under a harvest key.
-    const rewrite = (value, isString) => {
+    const rewrite = (value, isString, keyPath) => {
         if (value === '') return null;
         if (!isString && (value === 'true' || value === 'false' || value === 'null')) return null;
-        const fake = record(value);
+        const fake = record(value, fieldOf(keyPath));
         if (isString) return JSON.stringify(fake);
         return readsAsNumber(fake) ? fake : JSON.stringify(fake);
     };
@@ -215,7 +233,7 @@ function createHarvest(policy, salt, options) {
         if (!run.active || !entry || typeof entry !== 'object') return;
         // Name/value pairs outside JSON first -- headers, cookies, query and
         // form parameters -- so the walk below sees a fake and leaves it.
-        harShapes.harvestPairs(entry, harvestKey, (value) => (value === '' ? null : record(value)), noteName);
+        harShapes.harvestPairs(entry, harvestKey, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
             if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
@@ -224,6 +242,14 @@ function createHarvest(policy, salt, options) {
     }
 
     return run;
+}
+
+// The field a JSON leaf sits under: the last segment of its key path, without
+// an array index (`trip.tickets[0].number` -> `number`).
+function fieldOf(keyPath) {
+    if (typeof keyPath !== 'string' || keyPath === '') return null;
+    const last = keyPath.replace(/\[\d+\]/g, '').split('.').filter(Boolean).pop();
+    return last || null;
 }
 
 function escapeRegExp(s) {

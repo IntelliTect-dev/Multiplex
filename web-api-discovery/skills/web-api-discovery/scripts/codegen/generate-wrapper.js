@@ -88,6 +88,8 @@ function fail(msg) { console.error('generate-wrapper: ' + msg); process.exit(1);
 //                            committed directory, and only these two entries
 //                            stop `git add -A` publishing what the scrub was
 //                            run to remove.
+// - .har-remembered.json     the remembered-values store beside the profile (#207):
+//                            every value a scrub replaced, credentials included.
 // - .har-captures/           the recorder's own tree: the raw capture lives
 //                            here and carries live session cookies. The
 //                            scrub tooling's comments call this tree
@@ -100,6 +102,7 @@ const SCAFFOLD_GITIGNORE_ENTRIES = [
     '.har-profile.json',
     LEGACY_SUBS_FILENAME,
     PII_SUBS_FILENAME,
+    '.har-remembered.json',
     '.har-captures/',
 ];
 

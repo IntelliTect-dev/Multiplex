@@ -548,6 +548,9 @@ raw.snapshot.ndjson
 
 # The operator's HAR profile: real account identifiers and the scrub salt.
 .har-profile.json
+# The remembered-values store beside the profile (#207): every value a scrub
+# replaced, credentials included. The scrub writes it only where git ignores it.
+.har-remembered.json
 
 # Playwright storage state -- a serialized signed-in session. The recorder
 # discovers .har-storage-state.json by walking upward, so that exact name has

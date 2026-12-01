@@ -57,6 +57,10 @@ function assert(cond, msg) {
     // hand-authored root .gitignore: a scaffolded consumer got the two table
     // names (which a bare entry matches at any depth) but nothing covering the
     // raw capture sitting beside them.
+    // The remembered-values store (#207) sits beside the profile and holds the
+    // live values every scrub replaced, credentials included.
+    assert(SCAFFOLD_GITIGNORE_ENTRIES.includes('.har-remembered.json'),
+        '[fresh] the remembered-values store must be gitignored -- it holds live values');
     assert(SCAFFOLD_GITIGNORE_ENTRIES.includes('.har-captures/'),
         '[fresh] the captures tree must be gitignored -- it holds the UNSCRUBBED capture');
     const body = readGi(dir);
