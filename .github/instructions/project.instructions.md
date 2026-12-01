@@ -102,6 +102,28 @@ Serves on `http://localhost:5190`; MCP endpoints at `/<slug>/mcp`.
 Browser-driven tests need `MULTIPLEX_CHROMIUM` on Windows (the default path is
 Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
 
+## Push, PR and Merge -- Owner's Standing Rule
+
+The owner's standing instruction for every agent in this repository: **push,
+open the pull request, and merge once CI is green, without asking first.**
+This is the durable authorization the harness looks for; do not ask per PR.
+
+1. **Push** the feature branch as soon as the work is committed.
+2. **Open the PR** right away, ready for review (not a draft), linked to its
+   issue with `Closes #<n>`.
+3. **Merge when CI is green** and the independent review in `CLAUDE.md`
+   (**Reviewer != Author Model**) has passed:
+   `gh pr merge <n> --rebase --delete-branch`. Then close the issue, clean up
+   the worktree, and report. The report replaces the permission prompt.
+
+The exceptions still apply. **Stop and ask only when:**
+
+- the PR or its issue carries the `hold` label, or is otherwise explicitly held;
+- hosted CI ran and failed (that is red, not green);
+- the reviewer's model is not recorded;
+- the PR belongs to another session or another author;
+- the change is outside the approved design and needs an owner decision.
+
 ## Key Conventions
 
 - **Call the site's API, not its pages.** Find the API with the
