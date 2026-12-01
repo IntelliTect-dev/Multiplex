@@ -437,7 +437,10 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
 // directory and discarding it skips the cleanup.
 {
     const dir = makeProject('cleanup');
-    const countStaging = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('har-reference-')).length;
+    // Beside the input since #205; the OS temp directory is still counted, so
+    // a move back there is caught as well.
+    const countStaging = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('har-reference-')).length
+        + fs.readdirSync(dir).filter((n) => n.startsWith('.har-reference-')).length;
     const before = countStaging();
 
     const raw = writeRaw(dir, [entry({ request: { url: 'https://example.invalid/graphql' } })]);
@@ -771,6 +774,34 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     assert.ok(/not blocking email .*inside a base64 request body, decoded forwards/.test(g.stderr),
         '20.h: the off-class finding inside the decoded body was not printed as an advisory: ' + g.stderr);
     assert.ok(!(g.stdout + g.stderr).includes(EMAIL), '20.i: the advisory echoed the decoded value');
+}
+
+// --- 21. The reference is scrubbed under the PROJECT's policy (#205). ---
+// The gate finds `.har-policy.project.json` by walking up from the reference;
+// the scrub found it by walking up from its staged input, which sat in the OS
+// temp directory where no project file is. So a field the project names was
+// left in the reference and the gate, reading the project file, blocked it.
+{
+    const dir = makeProject('project-policy');
+    fs.writeFileSync(path.join(dir, '.har-policy.project.json'),
+        JSON.stringify({ harvestFields: ['acmeMemberRef'] }));
+    const MEMBER_REF = 'QX7731904';
+    const raw = writeRaw(dir, [entry({
+        request: { url: 'https://example.invalid/api/member' },
+        response: { content: { size: 0, mimeType: 'application/json',
+            text: JSON.stringify({ member: { acmeMemberRef: MEMBER_REF, tier: 'gold' } }) } },
+    })]);
+    const out = path.join(dir, 'acme', 'acme-member-2026-11-30.har');
+    const r = runNode(extract, ['--in', raw, '--match', 'member', '--out', out], dir);
+    assert.strictEqual(r.code, 0, '21.a: extraction failed: ' + r.stderr);
+    const written = fs.readFileSync(out, 'utf8');
+    assert.ok(!written.includes(MEMBER_REF),
+        '21.b: a field the project policy harvests survived into the reference');
+    assert.ok(written.includes('gold'), '21.c: the rest of the body was not kept');
+    // The reference folder only: the raw capture beside it is not one. The
+    // gate still finds the project file by walking up from it.
+    const g = runNode(verifyRef, ['--dir', path.dirname(out)], dir);
+    assert.strictEqual(g.code, 0, '21.d: the gate refused the reference the extractor wrote: ' + g.stdout + g.stderr);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
