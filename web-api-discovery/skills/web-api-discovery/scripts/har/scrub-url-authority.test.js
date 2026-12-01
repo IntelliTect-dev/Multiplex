@@ -113,6 +113,13 @@ for (let i = 0; i < 6; i++) {
         resHeaders: [{ name: 'Location', value: `https://u:${s1}@${h4}.a.test/next` }],
         resText: JSON.stringify({ next: `https://${h5}.img.a.test/i/${b1}.png`, id: 1 }).replace(/\//g, '\\/'),
     }));
+    // ADJACENT, review round 1: a token standing where a host would be is
+    // NOT a host. A custom-scheme deep link's single label, a protocol-relative
+    // `//<token>` with no dot, and `<token>.pdf` outside a Host header.
+    const d1 = P(); const d2 = P(); const d3 = P(); const d4 = P();
+    entries.push(entry('https://app.a.test/open', {
+        resText: JSON.stringify({ link: `myapp://${d1}?go=1`, rel: `//${d2}`, file: `${d3}.pdf`, cb: `x-cb://${d4}/done` }),
+    }));
     const h6 = H(); const h7 = H(); const p2 = P();
     entries.push(entry('https://www.a.test/page', {
         mimeType: 'text/html',
@@ -162,6 +169,10 @@ test('3. the gate passes a hex label in a host and still fails a hex32 in a path
         const bad = verify(file, profile);
         assert.notStrictEqual(bad.status, 0, 'the gate passed a live hex32 in a path');
         assert.ok(!`${bad.stdout}${bad.stderr}`.includes(secret), 'the report printed the value');
+        for (const [where, text] of [['a deep link', `myapp://${secret}`], ['a file name', `${secret}.pdf`]]) {
+            fs.writeFileSync(file, har([entry('https://a.test/x', { resText: JSON.stringify({ v: text }) })]));
+            assert.notStrictEqual(verify(file, profile).status, 0, `the gate passed a live hex32 in ${where}`);
+        }
     });
 });
 

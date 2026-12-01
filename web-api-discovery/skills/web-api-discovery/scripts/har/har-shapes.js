@@ -489,7 +489,7 @@ function settingFor(policy, cls, kind) {
  *     `loosenedSecretNames` exists to prevent, and the reason a lapsing waiver
  *     is worth anything at all.
  */
-function findLeaks(text, policy) {
+function findLeaks(text, policy, bareHost) {
     const leaks = [];
     let hosts;
     for (const p of LEAK_PATTERNS) {
@@ -499,7 +499,7 @@ function findLeaks(text, policy) {
             if (p.precheck && !p.precheck(m, policy)) continue;
             if (p.isFake(m)) continue;
             if (HOST_LABEL_KINDS.has(p.name)) {
-                if (hosts === undefined) hosts = hostSpans(text);
+                if (hosts === undefined) hosts = hostSpans(text, bareHost);
                 if (isHostLabel(hosts, text, match.index, m.length)) continue;
             }
             leaks.push(classifiedLeak(p.name, p.class, m, policy));
@@ -521,20 +521,27 @@ function findLeaks(text, policy) {
 //     `scheme:\/\/host` (JSON-escaped), or `//host` at the start of a token --
 //     after any userinfo (`user:pass@`, which IS a credential) and before any
 //     `:port`;
-//   * a string that IS a host name, `label.label[:port]` with an alphabetic
-//     last label: the value of a `Host` or `:authority` header.
+//   * the whole value of a `Host` or `:authority` header that is a host name,
+//     `label.label[:port]` with an alphabetic last label -- only there, by the
+//     header's NAME (`bareHost`): elsewhere `<hex32>.pdf` is a file, not a host.
+//
+// A host has at least one `.`: `myapp://<token>` is a custom-scheme deep link,
+// whose "host" is often a capability token, and is not exempt.
 //
 // Only a WHOLE label is exempt -- the match must run from one `.` (or the
 // host's edge) to the next -- so a host never hides a longer value.
 const HOST_LABEL_KINDS = new Set(['hex32', 'hex64', 'uuid']);
+const HOST_HEADERS = new Set(['host', ':authority']);
+/** True for a header whose whole value is a host name (`Host`, `:authority`). */
+function isHostHeader(name) { return typeof name === 'string' && HOST_HEADERS.has(name.toLowerCase()); }
 const BARE_HOST = /^[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}\.?(?::\d{1,5})?$/;
 const URL_HOST = /(?:[A-Za-z][A-Za-z0-9+.-]{0,31}:)?(?:\/\/|\\\/\\\/)([^\s/\\?#"'<>()[\]{},;|^`]{1,512})/g;
 const HOST_TOKEN_START = /["'=(<,\s]/;
 
-/** The `[from, to)` spans of `text` that are a host name. */
-function hostSpans(text) {
+/** The `[from, to)` spans of `text` that are a host name; `bareHost` for a Host header's value. */
+function hostSpans(text, bareHost) {
     const spans = [];
-    if (BARE_HOST.test(text)) {
+    if (bareHost && BARE_HOST.test(text)) {
         const colon = text.lastIndexOf(':');
         spans.push([0, colon > 0 && /^:\d+$/.test(text.slice(colon)) ? colon : text.length]);
         return spans;
@@ -555,9 +562,17 @@ function hostSpans(text) {
         if (userinfo >= 0) from += userinfo + 1;
         const port = /:\d{0,5}$/.exec(text.slice(from, to));
         if (port) to -= port[0].length;
-        if (to > from) spans.push([from, to]);
+        if (to > from && text.slice(from, to).includes('.')) spans.push([from, to]);
     }
     return spans;
+}
+
+/** True when `keyPath` is the value of an entry's `Host` or `:authority` header. */
+function isHostHeaderPath(entry, keyPath) {
+    const m = /^(request|response)\.headers\[(\d+)\]\.value$/.exec(keyPath || '');
+    if (!m) return false;
+    const h = entry && entry[m[1]] && Array.isArray(entry[m[1]].headers) && entry[m[1]].headers[Number(m[2])];
+    return Boolean(h && isHostHeader(h.name));
 }
 
 /** True when `[at, at+length)` is one whole label of a host span. */
@@ -1059,7 +1074,7 @@ function harvestKeyInRawText(text, harvestKey) {
  * constants and skipping them by content type is the "scrub by size, not
  * sensitivity" mistake the issue calls out.
  */
-function scanString(text, keyPath, policy, push, against, harvestKey) {
+function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) {
     if (typeof text !== 'string' || text === '') return;
 
     // Three passes over one string, each seeing something the others cannot.
@@ -1141,7 +1156,7 @@ function scanString(text, keyPath, policy, push, against, harvestKey) {
     //    what this reported for every finding before key paths existed.
     const rawSeen = new Set();
     const taken = new Map();
-    for (const l of findLeaks(text, policy)) {
+    for (const l of findLeaks(text, policy, bareHost)) {
         const key = `${l.kind}:${l.fingerprint}`;
         rawSeen.add(key);
         const located = pathFor.get(key);
@@ -1498,7 +1513,8 @@ function createLeakCollector(policy) {
                 count: 1,
             }));
         };
-        collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push, noteAgainst, harvestKey));
+        collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push, noteAgainst, harvestKey,
+            isHostHeaderPath(entry, keyPath)));
         // A HEADER named by a harvest field (#197) is harvested whole by the
         // scrub; a value there that is not a fake is a leak.
         // So is a name/value pair outside JSON -- a query or form parameter, a
@@ -1524,6 +1540,7 @@ module.exports = {
     LEAK_PATTERNS,
     HOST_LABEL_KINDS,
     hostSpans,
+    isHostHeader,
     isHostLabel,
     FIELD_LEAK_RULES,
     findFieldLeak,
