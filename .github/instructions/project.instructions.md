@@ -106,20 +106,25 @@ Linux-only), e.g. `C:\Program Files\Google\Chrome\Application\chrome.exe`.
 
 The owner's standing instruction for every agent in this repository: **push,
 open the pull request, and merge once CI is green, without asking first.**
-This is the durable authorization the harness looks for; do not ask per PR.
+This restates the standing authorization in `CLAUDE.md` and keeps all of its
+gates; do not ask per PR.
 
-1. **Push** the feature branch as soon as the work is committed.
+1. **Push** the feature branch (from a worktree, never `main`) once the work is
+   committed and local build and tests pass.
 2. **Open the PR** right away, ready for review (not a draft), linked to its
    issue with `Closes #<n>`.
 3. **Merge when CI is green** and the independent review in `CLAUDE.md`
-   (**Reviewer != Author Model**) has passed:
+   (**Reviewer != Author Model**) has passed, with the reviewer's model recorded
+   and every review thread resolved:
    `gh pr merge <n> --rebase --delete-branch`. Then close the issue, clean up
    the worktree, and report. The report replaces the permission prompt.
 
 The exceptions still apply. **Stop and ask only when:**
 
 - the PR or its issue carries the `hold` label, or is otherwise explicitly held;
-- hosted CI ran and failed (that is red, not green);
+- hosted CI ran and failed (that is red, not green), unless the identical
+  failure is shown in the PR to be pre-existing on `main`. When hosted CI cannot
+  run at all, follow **Merging a Finished PR Is Pre-Authorized** in `CLAUDE.md`;
 - the reviewer's model is not recorded;
 - the PR belongs to another session or another author;
 - the change is outside the approved design and needs an owner decision.
