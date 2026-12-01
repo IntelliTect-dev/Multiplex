@@ -13,7 +13,8 @@ namespace Multiplex.Hosting;
 /// The host's one ASP.NET Data Protection key ring: <c>{Multiplex:DataPath}/keys</c>,
 /// application name "Multiplex", and on Windows the keys themselves encrypted with DPAPI for
 /// the account the server runs as. Site sessions, confirm tokens and antiforgery all use it.
-/// Safe to call more than once; the folder is read from configuration when first needed.
+/// Safe to call more than once; the folder is read from configuration when first needed. A provider whose
+/// service keeps protected data (site sessions, confirm tokens) calls it so its data shares the host's ring.
 /// </summary>
 public static class MultiplexDataProtection
 {
