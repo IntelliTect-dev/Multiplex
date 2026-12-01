@@ -39,19 +39,19 @@ public class GoogleFlightsMcpLiveTests(WebApplicationFactory<Program> factory) :
         var home = returns.GetProperty("flights")[0];
         Assert.Equal("DEN", home.GetProperty("from").GetString());
 
-        // Not available over HTTPS (protocol.md section 2): each answers with an error holding the Google Flights link,
-        // and sends nothing.
-        var (bookingIsError, booking) = await mcp.CallAsync("get_booking_options", new { selection = home.GetProperty("selection").GetString() });
-        Assert.True(bookingIsError);
-        Assert.Contains("https://www.google.com/travel/flights/booking?tfs=", booking, StringComparison.Ordinal);
+        // Not available over HTTPS (protocol.md section 2): each answers normally with available: false and the Google
+        // Flights link (#140), and sends nothing.
+        var booking = await CallAsync(mcp, "get_booking_options", new { selection = home.GetProperty("selection").GetString() });
+        Assert.False(booking.GetProperty("available").GetBoolean());
+        Assert.StartsWith("https://www.google.com/travel/flights/booking?tfs=", booking.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
 
-        var (calendarIsError, calendar) = await mcp.CallAsync("get_price_calendar", new
+        var calendar = await CallAsync(mcp, "get_price_calendar", new
         {
             origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(50).ToString("yyyy-MM-dd"),
             trip_length_days = 7,
         });
-        Assert.True(calendarIsError);
-        Assert.Contains("not available", calendar, StringComparison.Ordinal);
+        Assert.False(calendar.GetProperty("available").GetBoolean());
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", calendar.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
 
         var airlines = await CallAsync(mcp, "lookup_airline", new { query = "DL" });
         Assert.Equal("Delta", airlines.GetProperty("airlines")[0].GetProperty("name").GetString());

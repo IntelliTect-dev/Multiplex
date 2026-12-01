@@ -179,8 +179,9 @@ Until #101 settles it:
 - The live suite is run rarely and stopped at the first refusal. The client's
   default pacing (4 back to back, then one per 20 s) allows exactly the close
   requests that came before refusals; it changes once a safe pace is measured.
-- No one-way calendar: the one form tried was refused, and the page's own
-  request is not recorded.
+- No one-way calendar from Google: the one form tried was refused, and the
+  page's own request is not recorded. (No calendar is fetched for any trip
+  now; a one-way call gets the same not-available answer as a round trip.)
 
 ## No browser: the client is direct HTTP (User-Agent superseded 2026-11-22)
 
