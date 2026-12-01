@@ -2296,7 +2296,10 @@ required literal deserves the same treatment before it meets a real capture.
 - A cookie is checked in the structured `cookies[]` array as well as in the
   `Cookie` and `Set-Cookie` headers -- the HAR spec lets them diverge. A
   `Set-Cookie` header joins several cookies (by `\n`, or `, ` before the next
-  `name=`), and every one of them is scrubbed and checked.
+  `name=`), and every one of them is scrubbed and checked. Known limit: a
+  join by a bare `,` with no space (`a=1; Path=/,b=2`) is not recognised,
+  because a cookie value may carry a comma; the later cookie is read as an
+  attribute by the scrub and the gate alike.
 - No forbidden literal survives.
 
 ### Phase 3.5 -- HAR Reference Catalogue
