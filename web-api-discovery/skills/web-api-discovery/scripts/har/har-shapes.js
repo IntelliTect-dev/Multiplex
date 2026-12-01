@@ -491,15 +491,83 @@ function settingFor(policy, cls, kind) {
  */
 function findLeaks(text, policy) {
     const leaks = [];
+    let hosts;
     for (const p of LEAK_PATTERNS) {
-        const matches = text.match(p.re) || [];
-        for (const m of matches) {
+        p.re.lastIndex = 0;
+        for (const match of text.matchAll(p.re)) {
+            const m = match[0];
             if (p.precheck && !p.precheck(m, policy)) continue;
             if (p.isFake(m)) continue;
+            if (HOST_LABEL_KINDS.has(p.name)) {
+                if (hosts === undefined) hosts = hostSpans(text);
+                if (isHostLabel(hosts, text, match.index, m.length)) continue;
+            }
             leaks.push(classifiedLeak(p.name, p.class, m, policy));
         }
     }
     return leaks;
+}
+
+// --- Host names are structure (#78) -------------------------------------------
+//
+// A host whose label is 32 hex characters (a CDN bucket, a tenant id) is the
+// NAME of a machine, not a value a request carries: replacing it leaves a URL
+// that parses and points nowhere. SKILL.md: "an authority is structure, not
+// payload", which #77 made true for the PII pass. These are the hosts, read by
+// grammar and shared by the scrub's shape patterns and this gate, so the two
+// agree on exactly which matches are a host's label:
+//
+//   * the host of a URL written anywhere in a string -- `scheme://host` or
+//     `scheme:\/\/host` (JSON-escaped), or `//host` at the start of a token --
+//     after any userinfo (`user:pass@`, which IS a credential) and before any
+//     `:port`;
+//   * a string that IS a host name, `label.label[:port]` with an alphabetic
+//     last label: the value of a `Host` or `:authority` header.
+//
+// Only a WHOLE label is exempt -- the match must run from one `.` (or the
+// host's edge) to the next -- so a host never hides a longer value.
+const HOST_LABEL_KINDS = new Set(['hex32', 'hex64', 'uuid']);
+const BARE_HOST = /^[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,63}\.?(?::\d{1,5})?$/;
+const URL_HOST = /(?:[A-Za-z][A-Za-z0-9+.-]{0,31}:)?(?:\/\/|\\\/\\\/)([^\s/\\?#"'<>()[\]{},;|^`]{1,512})/g;
+const HOST_TOKEN_START = /["'=(<,\s]/;
+
+/** The `[from, to)` spans of `text` that are a host name. */
+function hostSpans(text) {
+    const spans = [];
+    if (BARE_HOST.test(text)) {
+        const colon = text.lastIndexOf(':');
+        spans.push([0, colon > 0 && /^:\d+$/.test(text.slice(colon)) ? colon : text.length]);
+        return spans;
+    }
+    if (text.indexOf('//') < 0 && text.indexOf('\\/\\/') < 0) return spans;
+    URL_HOST.lastIndex = 0;
+    let m;
+    while ((m = URL_HOST.exec(text)) !== null) {
+        const slashes = m[0].length - m[1].length;
+        const at = m.index;
+        // `//host` with no scheme only at the start of a token, so a `// note`
+        // in a script, or a path's `a//b`, is not a host.
+        const schemeLess = m[0].startsWith('//') || m[0].startsWith('\\/');
+        if (schemeLess && at > 0 && !HOST_TOKEN_START.test(text[at - 1])) continue;
+        let from = at + slashes;
+        let to = from + m[1].length;
+        const userinfo = m[1].lastIndexOf('@');
+        if (userinfo >= 0) from += userinfo + 1;
+        const port = /:\d{0,5}$/.exec(text.slice(from, to));
+        if (port) to -= port[0].length;
+        if (to > from) spans.push([from, to]);
+    }
+    return spans;
+}
+
+/** True when `[at, at+length)` is one whole label of a host span. */
+function isHostLabel(spans, text, at, length) {
+    const end = at + length;
+    for (const [from, to] of spans) {
+        if (at < from || end > to) continue;
+        return (at === from || text[at - 1] === '.') && (end === to || text[end] === '.');
+    }
+    return false;
 }
 
 /** One finding for value `m` of `kind`: setting, waiver and fingerprint, never the value. */
@@ -1461,6 +1529,9 @@ function createLeakCollector(policy) {
 
 module.exports = {
     LEAK_PATTERNS,
+    HOST_LABEL_KINDS,
+    hostSpans,
+    isHostLabel,
     FIELD_LEAK_RULES,
     findFieldLeak,
     STRUCTURAL_LIMITS,
