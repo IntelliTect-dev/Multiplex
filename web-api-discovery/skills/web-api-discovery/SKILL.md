@@ -2196,13 +2196,18 @@ Implementation rules that mattered in practice:
   loads it: a harvested value under a key the list does not name, in free
   text, in a URL or in another letter case is swept with its remembered
   replacement, at a token edge and in every spelling (#194), and a value keeps
-  its replacement across a salt change. Values under 6 characters are not
-  remembered. The gate (`verify-scrub.js`, `verify-har-reference.js`, the
+  its replacement across a salt change -- in any letter case, since every
+  spelling of an entry takes its one replacement. A value later found under a
+  harvest key takes the harvest fake, and its entry follows it. A value that is
+  already a fake (`hv-...`, `redacted-...`, `<Sentinel>`, or any stored
+  replacement) is never remembered, so re-scrubbing a scrubbed capture adds
+  nothing; a store whose replacement equals a remembered spelling is refused.
+  Values under 6 characters are not remembered. The gate (`verify-scrub.js`, `verify-har-reference.js`, the
   extractor) checks the remembered spellings as literals -- only those of 12+
   characters, or 8+ holding a letter and a digit, because a literal has no
   token edge. The store holds live credentials: the scrub writes it only
   where `git check-ignore` confirms it is ignored (a NOTE says when it did
-  not), atomically, after the output is written -- a refused run remembers
+  not; ignore `.har-remembered.json*` so its temp file is covered), atomically, after the output is written -- a refused run remembers
   nothing -- and nothing ever prints a value. One store per machine; copying
   it is manual. A scrub of a file outside `.har-captures/` (a fixture, a
   sample) never writes it. The run says `sanitize-har: remembered: N new

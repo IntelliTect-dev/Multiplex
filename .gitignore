@@ -550,7 +550,8 @@ raw.snapshot.ndjson
 .har-profile.json
 # The remembered-values store beside the profile (#207): every value a scrub
 # replaced, credentials included. The scrub writes it only where git ignores it.
-.har-remembered.json
+# The trailing * covers the temp file its atomic write renames from.
+.har-remembered.json*
 
 # Playwright storage state -- a serialized signed-in session. The recorder
 # discovers .har-storage-state.json by walking upward, so that exact name has
