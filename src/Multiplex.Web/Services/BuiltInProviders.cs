@@ -3,9 +3,7 @@ using Multiplex.Web.Services.Amazon;
 using Multiplex.Web.Services.Delta;
 using Multiplex.Web.Services.GoogleFlights;
 using Multiplex.Web.Services.LinkedIn;
-using Multiplex.Web.Services.LinkedIn.SignIn;
 using Multiplex.Web.Services.TripIt;
-using Multiplex.Web.Services.TripIt.SignIn;
 
 // The providers built into Multiplex (#186), in the order their services are registered: the first one's slug is
 // the one the root protected resource metadata describes. They go through the same checks and the same
@@ -17,33 +15,6 @@ using Multiplex.Web.Services.TripIt.SignIn;
 [assembly: MultiplexProvider(typeof(DeltaProvider))]
 
 namespace Multiplex.Web.Services;
-
-/// <summary>TripIt: connecting it signs in to TripIt (#80), whose session its tools use.</summary>
-public sealed class TripItProvider : IMultiplexProvider
-{
-    public IReadOnlyList<MultiplexService> Services { get; } =
-        [new("tripit", "TripIt", "https://www.tripit.com/") { SignIn = typeof(TripItSignInDefinition) }];
-
-    public void Register(IServiceCollection services, IConfiguration configuration) => services.AddTripItService(configuration);
-}
-
-/// <summary>LinkedIn: connecting it signs in to LinkedIn, whose session its tools use.</summary>
-public sealed class LinkedInProvider : IMultiplexProvider
-{
-    public IReadOnlyList<MultiplexService> Services { get; } =
-        [new("linkedin", "LinkedIn", "https://www.linkedin.com/") { SignIn = typeof(LinkedInSignInDefinition) }];
-
-    public void Register(IServiceCollection services, IConfiguration configuration) => services.AddLinkedInService(configuration);
-}
-
-/// <summary>Amazon acts for no one: connecting it is a consent page.</summary>
-public sealed class AmazonProvider : IMultiplexProvider
-{
-    public IReadOnlyList<MultiplexService> Services { get; } =
-        [new("amazon", "Amazon", "https://www.amazon.com/") { NeedsSiteAccount = false }];
-
-    public void Register(IServiceCollection services, IConfiguration configuration) => services.AddAmazonService();
-}
 
 /// <summary>Google Flights acts for no one: connecting it is a consent page.</summary>
 public sealed class GoogleFlightsProvider : IMultiplexProvider

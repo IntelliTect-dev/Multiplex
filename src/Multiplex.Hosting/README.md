@@ -31,6 +31,12 @@ public static class ExampleTools
 }
 ```
 
+A provider that reads a website's pages over plain HTTP also finds the shared pieces here: `SiteGate`
+(one request in flight, spacing and daily caps), `RobotsRules`, `CircuitBreaker`, the site errors
+(`SiteBlockedException`, ...), the robot-check hand-over contract (`ISiteHandOver`), `IMultiplexAddress` (this
+server's public address, for links in a tool's answer) and `AddMultiplexDataProtection`. The built-in providers'
+host pieces use them from `services/<Name>/src/<Name>.Multiplex/`.
+
 Build it with `dotnet publish`, then install the output folder with Multiplex's `scripts/Add-MultiplexProvider.ps1`.
 Multiplex refuses to start with a provider that breaks a rule, and says which and why:
 

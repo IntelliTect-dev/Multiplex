@@ -7,7 +7,7 @@ namespace Multiplex.Web.Auth;
 /// advertises (issuer, <c>iss</c>, endpoints, resource URLs) is built from this one string, so they
 /// stay byte-identical. It is never derived from the incoming request.
 /// </summary>
-public sealed class AuthIssuer
+public sealed class AuthIssuer : IMultiplexAddress
 {
     /// <summary>Used in Development when neither PublicBaseUrl nor <c>urls</c> is configured.</summary>
     public const string DevelopmentFallback = "http://localhost:5190";
@@ -27,6 +27,8 @@ public sealed class AuthIssuer
 
     /// <summary>The issuer, e.g. <c>https://pc.tailnet.ts.net</c>.</summary>
     public string Issuer => _issuer.Value;
+
+    string IMultiplexAddress.BaseUrl => Issuer;
 
     public string AuthorizationEndpoint => Issuer + "/oauth/authorize";
     public string TokenEndpoint => Issuer + "/oauth/token";

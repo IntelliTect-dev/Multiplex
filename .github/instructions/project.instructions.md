@@ -45,16 +45,19 @@ with the catalog of services, is `spec/product.md`.
   `Mcp/ServiceIdentity.cs` gives each endpoint its own `serverInfo`: title,
   website and icon (`wwwroot/icons/<slug>.png`, served at `/icons/<slug>.png`
   and open without sign-in).
-- `Services/<Name>/` -- one folder per service: its tool class, its README, and
-  for a service that reads pages, a `*Page` class holding that site's DOM
-  knowledge (URLs, selectors, parsing), e.g. `Services/Amazon/AmazonSearchPage.cs`.
+- `Services/<Name>/` -- the host piece (tool class, registration, README) of a
+  built-in service not yet moved to `services/<Name>/`: Google Flights and Delta.
   Its tests and saved pages are in `tests/Multiplex.Tests/Services/<Name>/`.
 - `services/<Name>/` -- one folder per provider (the owner's decision in #83):
   its client library, PowerShell module, scrubbed references, protocol docs and
-  tests. Google Flights (`services/GoogleFlights/`) is the first; its MCP tool
-  class is still in `src/Multiplex.Web/Services/GoogleFlights/`. Now that
-  `Multiplex.Hosting` exists (#186), it can move into its own folder as its own
-  provider assembly (#83).
+  tests, and its host piece as its own project, `services/<Name>/src/<Name>.Multiplex/`:
+  tool classes, registration, sign-in definition, provider class, README, and for a
+  service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
+  `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn and
+  Amazon are laid out this way; Multiplex.Web references their projects and names
+  their providers in `Services/BuiltInProviders.cs`. Their tests are still in
+  `tests/Multiplex.Tests/Services/<Name>/`. Google Flights and Delta have their
+  libraries here and their host pieces still in the web app.
 - `tests/Multiplex.Tests/` -- xUnit: `WebApplicationFactory<Program>`
   integration tests, HTML-fixture parsing tests, and opt-in browser and live
   tests. `tests/Multiplex.FakeProvider/` and `tests/Multiplex.BadProvider/`
@@ -142,11 +145,14 @@ The exceptions still apply. **Stop and ask only when:**
   Instagram are not approved yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
-  shared pieces are in `src/Multiplex.Web/HtmlSites/`; `Services/Amazon/` is the example.
+  shared pieces (`SiteGate`, `RobotsRules`, `CircuitBreaker`, the site errors and the
+  hand-over contracts) are in `src/Multiplex.Hosting/`; the hand-over pages are in
+  `src/Multiplex.Web/HtmlSites/`; `services/Amazon/` is the example.
 - **New service = new folder, from a provider.** A static class with
   `[McpServerToolType]` and `[McpEndpoint("<slug>")]` in
-  `src/Multiplex.Web/Services/<Name>/`, with a README there, and its provider in
-  `Services/BuiltInProviders.cs` (`new MultiplexService("<slug>", "<Display name>",
+  its own project, `services/<Name>/src/<Name>.Multiplex/`, with a README there,
+  its provider class beside it, and the provider named in
+  `src/Multiplex.Web/Services/BuiltInProviders.cs` (`new MultiplexService("<slug>", "<Display name>",
   "https://<site>/")`). A tool class without `[McpEndpoint]`, or serving a slug no
   provider declares, stops startup. Add one row for it to the catalog in
   `spec/product.md`.

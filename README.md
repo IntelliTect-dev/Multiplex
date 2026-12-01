@@ -156,13 +156,16 @@ built in the codi repository.
 1. Find the website's API first, with the
    [web-api-discovery](web-api-discovery/README.md) skill. A service calls that
    API; the [product overview](spec/product.md) says where a browser fits.
-2. Give the service its own folder, `src/Multiplex.Web/Services/<Name>/`, with
-   its tests in `tests/Multiplex.Tests/Services/<Name>/`.
+2. Give the service its own folder, `services/<Name>/`: its client library and,
+   as its own project, its host piece in `services/<Name>/src/<Name>.Multiplex/`,
+   which references `src/Multiplex.Hosting`. Its tests go in
+   `tests/Multiplex.Tests/Services/<Name>/`. `services/Amazon/` is the example.
 3. Mark its tool class with `[McpServerToolType]` and `[McpEndpoint("<name>")]`.
    The host then serves that class's tools, and only those, at `/<name>/mcp`.
    A tool class without `[McpEndpoint]` stops the server from starting.
-4. Add its provider to `src/Multiplex.Web/Services/BuiltInProviders.cs`: an
-   `IMultiplexProvider` whose `MultiplexService` names the slug, display name,
+4. Write its provider in the host project and name it in
+   `src/Multiplex.Web/Services/BuiltInProviders.cs` (and reference the project
+   from `src/Multiplex.Web`): an `IMultiplexProvider` whose `MultiplexService` names the slug, display name,
    website and, for a service that acts on a site account, its sign-in
    definition (`NeedsSiteAccount = false` for one that acts for no one), and
    whose `Register` adds what its tools need. Its icon is
