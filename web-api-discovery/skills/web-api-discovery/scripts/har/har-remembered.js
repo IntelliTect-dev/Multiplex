@@ -181,7 +181,9 @@ function captureLabel(inPath, capturesDir) {
     const segments = path.dirname(path.resolve(inPath)).split(path.sep);
     const at = segments.lastIndexOf(capturesDir);
     if (at < 0) return null;
-    const rest = segments.slice(at + 1);
+    // extract-har-reference.js stages its selection in a `.har-reference-*`
+    // folder inside the capture (#205): the capture is still the source.
+    const rest = segments.slice(at + 1).filter((s) => !s.startsWith('.har-reference-'));
     return rest.length ? rest.slice(-2).join('/') : capturesDir;
 }
 
