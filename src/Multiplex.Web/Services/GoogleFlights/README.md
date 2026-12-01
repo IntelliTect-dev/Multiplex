@@ -16,7 +16,11 @@ the protocol field maps, the references and the tests. Start with
   Google's own order the list is Google's best flights, then the rest by fewest
   stops, price and departure time, since Google lists the rest by price alone;
   a sort asked for is kept as the page gives it. The PowerShell commands return
-  every flight, in Google's order.
+  every flight, in Google's order. `get_booking_options` and
+  `get_price_calendar` answer normally with `available: false`, a reason, the
+  Google Flights link and the next step, not with a tool error, which Claude
+  shows as a failed step (#140). They never return an empty `options` or
+  `prices` list, so "not available" cannot be read as "none found".
 - `GoogleFlightsServiceRegistration.cs`: one shared client for the whole
   server, so its cache, pacing and refusal cool-down cover every request.
   Settings come from the `GoogleFlights` section (`Currency`, `Region`,

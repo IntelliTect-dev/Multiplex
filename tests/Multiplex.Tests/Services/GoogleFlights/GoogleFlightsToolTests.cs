@@ -68,10 +68,10 @@ public class GoogleFlightsToolTests : IDisposable
         var back = returns.GetProperty("flights").EnumerateArray()
             .First(f => f.GetProperty("segments")[0].GetProperty("flight").GetString() == "DL1731");
 
-        var (isError, booking) = await mcp.CallAsync("get_booking_options", new { selection = back.GetProperty("selection").GetString() });
-        Assert.True(isError);
-        Assert.Contains("not available", booking, StringComparison.Ordinal);
-        Assert.Contains("https://www.google.com/travel/flights/booking?tfs=", booking, StringComparison.Ordinal);
+        // #140: not available is a normal answer, not a tool error, so the AI's display shows no failed step.
+        var booking = await CallAsync(mcp, "get_booking_options", new { selection = back.GetProperty("selection").GetString() });
+        AssertUnavailable(booking, "https://www.google.com/travel/flights/booking?tfs=");
+        Assert.Contains("buys from the seller", booking.GetProperty("next_step").GetString(), StringComparison.Ordinal);
 
         // Two search pages went to Google, the second with the chosen outbound pinned (the link H9 fetched); booking sent nothing.
         var sent = _app.Google.SentInnerRequests.ToArray();
@@ -188,16 +188,43 @@ public class GoogleFlightsToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_price_calendar_is_not_available_says_so_and_sends_nothing()
+    public async Task A_round_trip_price_calendar_answers_not_available_with_the_search_link_and_sends_nothing()
     {
-        var (isError, text) = await _app.Mcp().CallAsync("get_price_calendar", new
+        // #140: a normal answer saying plainly that nothing is available, never a tool error and never an empty price list.
+        var calendar = await CallAsync(_app.Mcp(), "get_price_calendar", new
         {
             origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2026-12-20", trip_length_days = 7,
         });
 
+        AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("search_flights", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
+        Assert.Empty(_app.Google.SentInnerRequests);
+    }
+
+    [Fact]
+    public async Task A_one_way_price_calendar_answers_the_same_way_as_a_round_trip()
+    {
+        // #140: a one-way call failed validation ("round trips only") instead of giving the link.
+        var calendar = await CallAsync(_app.Mcp(), "get_price_calendar", new
+        {
+            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2026-12-20",
+        });
+
+        AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Empty(_app.Google.SentInnerRequests);
+    }
+
+    [Fact]
+    public async Task A_price_calendar_request_that_cannot_be_searched_is_still_a_tool_error()
+    {
+        // Only a valid request answers normally: a range wider than the page's own is the caller's mistake to fix.
+        var (isError, text) = await _app.Mcp().CallAsync("get_price_calendar", new
+        {
+            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2027-03-10",
+        });
+
         Assert.True(isError);
-        Assert.Contains("not available", text, StringComparison.Ordinal);
-        Assert.Contains("https://www.google.com/travel/flights/search?tfs=", text, StringComparison.Ordinal);
+        Assert.Contains("at most", text, StringComparison.Ordinal);
         Assert.Empty(_app.Google.SentInnerRequests);
     }
 
@@ -232,6 +259,19 @@ public class GoogleFlightsToolTests : IDisposable
         Assert.Contains(result.GetProperty("airlines").EnumerateArray(), a => a.GetProperty("code").GetString() == "DL");
         Assert.All(result.GetProperty("airlines").EnumerateArray(), a => Assert.Equal("skyteam", a.GetProperty("alliance").GetString()));
         Assert.Empty(_app.Google.SentInnerRequests);
+    }
+
+    /// <summary>
+    /// The not-available answer (#140): available is false, with a reason, the Google Flights link and the next step,
+    /// and no options or prices list at all, so it can never be read as "none found".
+    /// </summary>
+    private static void AssertUnavailable(JsonElement answer, string linkStart)
+    {
+        Assert.False(answer.GetProperty("available").GetBoolean());
+        Assert.Contains("not available", answer.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith(linkStart, answer.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(answer.GetProperty("next_step").GetString()));
+        Assert.Equal(["available", "reason", "google_flights_url", "next_step"], answer.EnumerateObject().Select(p => p.Name));
     }
 
     private static async Task<JsonElement> CallAsync(Multiplex.Tests.Services.TripIt.McpTestClient mcp, string tool, object arguments)

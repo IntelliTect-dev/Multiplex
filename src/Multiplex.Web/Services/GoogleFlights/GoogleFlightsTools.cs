@@ -103,25 +103,12 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
         CancellationToken ct = default)
         => RunAsync(async () =>
         {
-            _ = verify; // booking options are always fetched fresh
-            var booking = await client.GetBookingOptionsAsync(FlightSelection.FromHandle(selection), ct).ConfigureAwait(false);
-            return Serialize(new
-            {
-                retrieved_at = booking.RetrievedAt,
-                from_cache = false,
-                currency = booking.Selection.Request.Currency,
-                google_flights_url = booking.GoogleFlightsUrl,
-                note = "Nothing is booked. The person buys from the seller, or opens google_flights_url.",
-                options = booking.Options.Select(o => new
-                {
-                    fare = o.FareName,
-                    fare_code = o.FareCode,
-                    price = o.Price?.Amount,
-                    sellers = o.Sellers.Select(s => new { s.Name, is_airline = s.IsAirline }),
-                    seller_site = o.SellerSite,
-                    flights = o.Flights,
-                }),
-            });
+            _ = verify; // nothing is fetched: there is nothing to refresh
+            return await UnavailableAsync(
+                () => client.GetBookingOptionsAsync(FlightSelection.FromHandle(selection), ct),
+                "Booking options are not available here: Google Flights lists sellers and fares only through its booking " +
+                "page's own script, which this service does not run. Nothing was sent to Google and nothing is booked.",
+                "The person opens google_flights_url and buys from the seller there.").ConfigureAwait(false);
         });
 
     [McpServerTool(Name = "get_price_calendar", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -161,15 +148,12 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
                 trip_length_days,
                 SearchParameters.Text.OptionalDate(return_date_from, nameof(return_date_from)),
                 SearchParameters.Text.OptionalDate(return_date_to, nameof(return_date_to)));
-            var calendar = await client.GetCalendarAsync(request, verify, ct).ConfigureAwait(false);
-            return Serialize(new
-            {
-                retrieved_at = calendar.RetrievedAt,
-                from_cache = calendar.FromCache,
-                currency = calendar.Request.Search.Currency,
-                cheapest = calendar.Cheapest is { } c ? Price(c) : null,
-                prices = calendar.Prices.Select(Price),
-            });
+            return await UnavailableAsync(
+                () => client.GetCalendarAsync(request, verify, ct),
+                "Price calendars are not available here: Google Flights prices dates only through its page's own script, " +
+                "which this service does not run. Nothing was sent to Google.",
+                "To compare dates here, search each date that matters with search_flights; or the person opens " +
+                "google_flights_url and its Date grid.").ConfigureAwait(false);
         });
 
     [McpServerTool(Name = "lookup_airport", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -294,12 +278,24 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
         }),
     };
 
-    private static object Price(CalendarPrice p) => new
+    /// <summary>
+    /// A call the client answers with <see cref="GoogleFlightsUnavailableException"/>, as a normal answer that says so
+    /// plainly (#140): a tool error shows as a failed step although nothing failed. The answer has no options or prices
+    /// list at all, so it can never be read as "none found". Should the client ever return data instead, this fails
+    /// loudly rather than answer "not available" over real results.
+    /// </summary>
+    private static async Task<string> UnavailableAsync<T>(Func<Task<T>> call, string reason, string nextStep)
     {
-        departure = p.Departure.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        @return = p.Return?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        price = p.Price.Amount,
-    };
+        try
+        {
+            await call().ConfigureAwait(false);
+        }
+        catch (GoogleFlightsUnavailableException e) when (e.GoogleFlightsUrl is { } url)
+        {
+            return Serialize(new { available = false, reason, google_flights_url = url, next_step = nextStep });
+        }
+        throw new InvalidOperationException("The Google Flights client returned data for a call this tool answers as not available.");
+    }
 
     private static string Local(DateTime t) => t.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
 

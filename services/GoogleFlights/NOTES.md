@@ -37,7 +37,15 @@ to its RPC, which needs no token (H5).
 script: booking options (the booking page carries none, H3), multi-city trips
 (the page carries no flights, H4) and price calendars. Those calls send
 nothing and raise `GoogleFlightsUnavailableException` with the Google Flights
-link for a person to open.
+link for a person to open; a one-way calendar too, like a round trip's.
+
+The MCP tools `get_booking_options` and `get_price_calendar` turn that
+exception into a normal answer (owner's decision, #140, option A):
+`{ available: false, reason, google_flights_url, next_step }`. A tool error
+showed as a failed step in Claude although nothing failed. The answer has no
+`options` or `prices` list at all, so it cannot be read as "none found". A
+request that cannot be searched (a bad selection, a range too wide) is still
+a tool error. The PowerShell commands keep writing the exception as an error.
 
 ### Traps
 

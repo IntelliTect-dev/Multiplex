@@ -22,13 +22,15 @@ public static class GoogleFlightsDocs
 
     public const string GetBookingOptions =
         "Not available: Google Flights lists sellers and fares only through its booking page's own script. Given the " +
-        "selection of a return flight, this answers with an error that holds the Google Flights booking page's link, for " +
-        "the person to open and buy from there. Nothing is sent to Google and nothing is booked; verify changes nothing here.";
+        "selection of a return flight, this answers that booking options are not available (available: false; an error " +
+        "in PowerShell) with the Google Flights booking page's link, for the person to open and buy from there. Nothing " +
+        "is sent to Google and nothing is booked; verify changes nothing here.";
 
     public const string GetPriceCalendar =
-        "Not available: Google Flights prices dates only through its page's own script. This answers with an error that " +
-        "holds the Google Flights search page's link, whose Date grid the person can open; to compare dates here, search " +
-        "each date with search_flights (Find-Flight). Nothing is sent to Google." + VerifyNote;
+        "Not available: Google Flights prices dates only through its page's own script. For a one-way or round trip, this " +
+        "answers that price calendars are not available (available: false; an error in PowerShell) with the Google " +
+        "Flights search page's link, whose Date grid the person can open; to compare dates here, search each date with " +
+        "search_flights (Find-Flight). Nothing is sent to Google; verify changes nothing here.";
 
     public const string LookupAirport =
         "Finds airports for a place name, city or code, as Google Flights' own airport box does, e.g. 'Denver', 'Paris' or " +
