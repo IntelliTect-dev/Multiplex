@@ -2294,7 +2294,9 @@ required literal deserves the same treatment before it meets a real capture.
 - No known secret name carries a readable value, at any nesting depth,
   including inside a decoded JSON parameter and inside a multipart body.
 - A cookie is checked in the structured `cookies[]` array as well as in the
-  `Cookie` header -- the HAR spec lets them diverge.
+  `Cookie` and `Set-Cookie` headers -- the HAR spec lets them diverge. A
+  `Set-Cookie` header joins several cookies (by `\n`, or `, ` before the next
+  `name=`), and every one of them is scrubbed and checked.
 - No forbidden literal survives.
 
 ### Phase 3.5 -- HAR Reference Catalogue
