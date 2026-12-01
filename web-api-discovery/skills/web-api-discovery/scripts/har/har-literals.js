@@ -211,26 +211,36 @@ function findLiteralHitsInFile(filePath, literals, chunkBytes) {
     const { StringDecoder } = require('string_decoder');
     const plan = byDescendingLength(literals).map(({ literal, sentinel }) => ({
         sentinel,
-        needles: encodedForms(literal).map((needle) => ({ needle, carry: '', count: 0 })),
+        // `consumed`: the absolute offset where this needle's last match
+        // ended, so text a match already consumed is never offered again.
+        needles: encodedForms(literal).map((needle) => ({ needle, consumed: 0, count: 0 })),
     }));
+    const longest = plan.reduce((m, p) => Math.max(m, ...p.needles.map((n) => n.needle.length)), 1);
+    // ONE buffer per chunk, shared by every needle (#207). Each needle used to
+    // build its own `carry + text` and keep a slice of it as its carry -- a
+    // slice that holds the whole chunk alive -- so memory grew with needles x
+    // chunk size, and a store's worth of literals ran the gate out of heap.
+    let carry = '';
+    let base = 0;   // absolute offset of the buffer's first character
     const scan = (text, final) => {
+        const buf = carry + text;
         for (const p of plan) {
             for (const n of p.needles) {
-                const buf = n.carry + text;
-                let from = 0;
-                let end = 0;
+                let from = Math.max(0, n.consumed - base);
                 for (;;) {
                     const at = buf.indexOf(n.needle, from);
                     if (at === -1) break;
                     n.count++;
                     from = at + n.needle.length;
-                    end = from;
+                    n.consumed = base + from;
                 }
-                // Keep what could still begin a match: never re-offer text a
-                // match already consumed.
-                n.carry = final ? '' : buf.slice(Math.max(end, buf.length - (n.needle.length - 1)));
             }
         }
+        // Keep what could still begin a match. Copied out, so the carry holds
+        // a few characters and not the chunk it was cut from.
+        const keep = final ? '' : buf.slice(Math.max(0, buf.length - (longest - 1)));
+        carry = Buffer.from(keep, 'utf16le').toString('utf16le');
+        base += buf.length - carry.length;
     };
     const decoder = new StringDecoder('utf8');
     const fd = fs.openSync(filePath, 'r');

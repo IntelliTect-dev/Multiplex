@@ -759,7 +759,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
         if (++budget.nodes > STRUCTURAL_LIMITS.maxNodes) { budget.exceeded = true; throw new ScanBudgetError('nodes'); }
         emit(keyPath, value, under, isString);
         if (edits && under) {
-            const token = budget.rewrite(value, isString);
+            const token = budget.rewrite(value, isString, keyPath);
             if (typeof token === 'string') edits.push({ from, to, text: token });
         }
     }

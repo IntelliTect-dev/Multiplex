@@ -1677,6 +1677,7 @@ what is sensitive.
 | `har-policy.default.json` | web-api-discovery | yes | the stringent baseline — **do not edit; the next update overwrites it** |
 | `.har-policy.project.json` | the consuming project | yes | overrides merged over the baseline |
 | `.har-profile.json` | the operator | **no — gitignored** | literals: the operator's own raw identifiers |
+| `.har-remembered.json` | the scrub, beside the profile | **no — gitignored** | every value a scrub replaced, and the replacement it used (#207) |
 
 **The split that matters is values vs rules, not project vs operator.** The two
 policy files hold names, patterns and decisions — safe to commit, reviewable in
@@ -2182,6 +2183,30 @@ Implementation rules that mattered in practice:
   does. That residue is a follow-up to #165.
   `pipeline-check.js` check 3 reads the same pieces from the same module
   (`json-parity.js`), with the run's fakes read back from its own tables.
+- **What one capture replaced, the next one knows (#207).** Every scrub of a
+  capture under `.har-captures/` appends what it replaced to
+  `.har-remembered.json` beside the profile, with no prompt: each harvested
+  value, every credential the policy names secret (a secret field or header, a
+  bearer token, a cookie whose NAME is secret -- not a cookie taken on length
+  alone, which on a real capture were analytics visitor ids and page names),
+  and the profile and sign-in literals. One entry per value holds every
+  spelling seen (letter case joins), every field NAME it was found under, the
+  capture it came from and the ONE replacement it got; an operator merges two
+  entries ("same person") by moving the spellings into one. Every later scrub
+  loads it: a harvested value under a key the list does not name, in free
+  text, in a URL or in another letter case is swept with its remembered
+  replacement, at a token edge and in every spelling (#194), and a value keeps
+  its replacement across a salt change. Values under 6 characters are not
+  remembered. The gate (`verify-scrub.js`, `verify-har-reference.js`, the
+  extractor) checks the remembered spellings as literals -- only those of 12+
+  characters, or 8+ holding a letter and a digit, because a literal has no
+  token edge. The store holds live credentials: the scrub writes it only
+  where `git check-ignore` confirms it is ignored (a NOTE says when it did
+  not), atomically, after the output is written -- a refused run remembers
+  nothing -- and nothing ever prints a value. One store per machine; copying
+  it is manual. A scrub of a file outside `.har-captures/` (a fixture, a
+  sample) never writes it. The run says `sanitize-har: remembered: N new
+  value(s) (identity a, credential b, literal c); store holds M`.
 - **Never default or commit the literals.** They are the operator's own
   account identifiers, and baking a real identifier into a committed script
   is exactly what account hygiene forbids. They live in a gitignored
