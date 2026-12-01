@@ -34,9 +34,13 @@ function check(key, expected, label) {
 
 // --- 1. The exact names that worked before still work. ---
 {
-    for (const key of ['name', 'firstname', 'lastname', 'fullname', 'displayname', 'surname']) {
+    for (const key of ['firstname', 'lastname', 'fullname', 'displayname', 'surname']) {
         check(key, 'person-name', '1.a');
     }
+    // A bare `name` is not a person's name (#78, owner decision 2026-12-01): ad
+    // slots, tags and HAR-style `{name, value}` pairs made it 11,361 of 11,745
+    // person-name detections on one capture. The qualified forms keep it.
+    check('name', null, '1.a bare name'); check('Name', null, '1.a bare Name');
     check('city', 'city', '1.b');
     check('postalcode', 'postal-code', '1.c');
     check('dob', 'dob', '1.d');

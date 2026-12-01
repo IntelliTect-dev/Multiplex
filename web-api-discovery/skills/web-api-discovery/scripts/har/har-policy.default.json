@@ -214,7 +214,6 @@
   "piiFields": {
     "person-name": {
       "exact": [
-        "name",
         "firstname",
         "lastname",
         "fullname",

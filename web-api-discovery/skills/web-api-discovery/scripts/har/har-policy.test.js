@@ -120,7 +120,8 @@ function expectThrows(fn, matcher, label) {
     // the exact-match implementation recognised before Stage 6 widened it to
     // key tails; every one of them must still be recognised.
     const HISTORICAL_PII = {
-        'person-name': ['name', 'firstname', 'lastname', 'fullname', 'displayname', 'givenname', 'familyname', 'surname'],
+        // Bare `name` left the list on purpose (#78, owner decision 2026-12-01).
+        'person-name': ['firstname', 'lastname', 'fullname', 'displayname', 'givenname', 'familyname', 'surname'],
         'street-address': ['address', 'street', 'addressline1', 'addressline2', 'streetaddress', 'streetname'],
         city: ['city', 'town', 'locality'],
         region: ['region', 'state', 'province', 'administrativearea'],

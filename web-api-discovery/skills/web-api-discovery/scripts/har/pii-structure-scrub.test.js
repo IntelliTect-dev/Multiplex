@@ -5,7 +5,8 @@
 // Zero-dep, runs with `node pii-structure-scrub.test.js`. Exits non-zero on any
 // failure.
 //
-// THE DEFECT. `name` is an exact person-name field, so every `{"name": ...}` in
+// THE DEFECT. `name` was an exact person-name field (#78 dropped it; the
+// fixture now enrols through `displayName`), so every `{"name": ...}` in
 // a capture -- a tag, an ad slot, an experiment -- enrolled its value as a
 // person's name. The replacement pass then wrote a fake name over every
 // word-bounded occurrence of that value ANYWHERE in the entry: a hostname
@@ -82,7 +83,7 @@ const WORD = {
 const PERSON = 'Rosalind Featherstonehaugh';
 
 const CONFIG = JSON.stringify({
-    slots: Object.values(WORD).map((w) => ({ name: w })),
+    slots: Object.values(WORD).map((w) => ({ displayName: w })),
     owner: { display_name: PERSON },
     title: `Notes by ${PERSON}`,
 });
@@ -138,11 +139,11 @@ console.log('pii-structure-scrub');
 
 // --- 0. the premise: the words really are enrolled as person names -----------
 
-check('premise: `name` is a person-name field, so every word is enrolled', () => {
-    assert.strictEqual(pii.fieldTypeFor('name'), 'person-name');
+check('premise: `displayName` is a person-name field, so every word is enrolled', () => {
+    assert.strictEqual(pii.fieldTypeFor('displayName'), 'person-name');
     const slots = JSON.parse(after[0].response.content.text).slots;
     for (const [i, w] of Object.values(WORD).entries()) {
-        assert.notStrictEqual(slots[i].name, w,
+        assert.notStrictEqual(slots[i].displayName, w,
             `the value at its own declared field must still be replaced (slot ${i})`);
     }
 });
@@ -172,7 +173,7 @@ check('a request URL authority is structure whole, userinfo with a sub-delimiter
     const url = `https://x;${WORD.letter};!@h.example.test/p`;
     assert.ok(parsed(url), 'premise: the userinfo is legal');
     const har = harOf([
-        entry('https://api.example.test/v1/config', { resBody: JSON.stringify({ name: WORD.letter }) }),
+        entry('https://api.example.test/v1/config', { resBody: JSON.stringify({ displayName: WORD.letter }) }),
         entry(url),
     ]);
     pii.scrubPii(har);
@@ -292,7 +293,7 @@ check('a shape-detected value in the host is still replaced, and the URL still p
 // property cannot pass by enrolling nothing.
 
 const FIELD_FOR = {
-    'person-name': 'name',
+    'person-name': 'displayName',
     'street-address': 'street',
     city: 'city',
     region: 'region',
@@ -363,7 +364,7 @@ function scrubCarrier(carrier) {
     const har = harOf([
         entry('https://api.example.test/v1/config', {
             resBody: JSON.stringify({
-                slots: Object.values(WORD).map((w) => ({ name: w })),
+                slots: Object.values(WORD).map((w) => ({ displayName: w })),
                 owner: { display_name: SURNAME },
             }),
         }),

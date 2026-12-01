@@ -1776,7 +1776,7 @@ incidental:
 - **The field-only kinds are the exception to that composition (#66).** A
   person's name, street, city, region, postal code or country has no shape, so
   the gate has no pattern for it and cannot refuse what the scrub leaves in
-  structure. Enrol `Zorblat` at a `name` field and `/users/Zorblat/profile`,
+  structure. Enrol `Zorblat` at a `displayName` field and `/users/Zorblat/profile`,
   `?Zorblat=1`, a `Zorblat` JSON key inside a nested document and
   `Host: Zorblat.test` all survive, and `verify-scrub` exits 0. Only an
   operator literal in `.har-profile.json` catches such a value there. That is a
@@ -2097,9 +2097,12 @@ Implementation rules that mattered in practice:
 - **A value found only by its field name is never written into structure**
   (#66). A person's name, street, city, region, postal code or country is
   detected because of the key it sits under, not its shape, so its spelling
-  elsewhere is no evidence. `name` is such a key, and on a signed-out capture
-  it enrolled ad slots and tags -- single letters, short words -- whose fakes
-  then landed in hostnames: 160 of 651 request URLs stopped parsing. Those
+  elsewhere is no evidence. A bare `name` was such a key, and on a signed-out
+  capture it enrolled ad slots and tags -- single letters, short words -- whose fakes
+  then landed in hostnames: 160 of 651 request URLs stopped parsing. Bare
+  `name` is no longer a person-name field (#78); the qualified forms
+  (`firstName`, `fullName`, `displayName`, ...) are, and the operator's own
+  name is caught as a literal. Those
   values reach payload (a field value, a query value, a cookie value, free
   text) and not structure: a URL's scheme, authority and path segments, its
   query, form, fragment and matrix parameter names, a cookie's name and its
