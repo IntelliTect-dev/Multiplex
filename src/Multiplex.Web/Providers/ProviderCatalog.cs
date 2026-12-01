@@ -11,7 +11,7 @@ namespace Multiplex.Web.Providers;
 
 /// <summary>One provider Multiplex serves, built in or installed.</summary>
 /// <param name="Provider">The provider itself.</param>
-/// <param name="Assembly">The assembly that names it, whose tool classes it serves.</param>
+/// <param name="Assembly">The assembly whose tool classes it serves: a built-in provider's own, an installed one's folder assembly.</param>
 /// <param name="Folder">Where an installed provider was loaded from; null for a built-in one.</param>
 public sealed record LoadedProvider(IMultiplexProvider Provider, Assembly Assembly, string? Folder)
 {
@@ -326,9 +326,11 @@ public sealed class ProviderCatalog
             }
             try
             {
-                // The provider's OWN assembly holds its tools: a built-in provider's host piece may be a project of its
-                // own (services/<Name>/, #83) that Multiplex names but does not contain.
-                providers.Add(new LoadedProvider((IMultiplexProvider)Activator.CreateInstance(type)!, type.Assembly, folder));
+                // A built-in provider's tools are in its OWN assembly: its host piece may be a project of its own
+                // (services/<Name>/, #83) that Multiplex names but does not contain. An installed provider's stay in
+                // the assembly its folder installed, whatever type its attribute names.
+                providers.Add(new LoadedProvider((IMultiplexProvider)Activator.CreateInstance(type)!,
+                    folder is null ? type.Assembly : assembly, folder));
             }
             catch (Exception e) when (e is MissingMethodException or TargetInvocationException or MemberAccessException)
             {
