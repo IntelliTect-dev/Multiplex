@@ -2760,14 +2760,15 @@ function markEmbeddedUrls(text, mask) {
 
 // --- Base64 data URIs written inside text (#82) ------------------------------
 //
-// `data:<type>[;param=value]*;base64,<payload>` (RFC 2397): the payload is
+// `data:[<type>][;param=value]*;base64,<payload>` (RFC 2397, the type may be
+// omitted): the payload is
 // base64, encoding rather than text, for the reason on `textContent`. Marked
 // STRUCTURE, so a field-only needle is refused there exactly as in a URL's
 // authority. Recognised by its grammar -- the `;base64,` the RFC requires --
 // never by how base64-like a run looks. A data URI without `;base64` carries
 // its text as the payload and is left to the pass. The payload runs over the
 // base64 alphabet and the JSON-escaped `\/` an inline script writes.
-const DATA_URI_BASE64 = /data:[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:;[A-Za-z0-9!#$&^_.+-]+=[^;,\s"'<>]{0,64})*;base64,/gi;
+const DATA_URI_BASE64 = /data:(?:[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+)?(?:;[A-Za-z0-9!#$&^_.+-]+=[^;,\s"'<>]{0,64})*;base64,/gi;
 
 function markBase64DataUris(text, mask) {
     DATA_URI_BASE64.lastIndex = 0;

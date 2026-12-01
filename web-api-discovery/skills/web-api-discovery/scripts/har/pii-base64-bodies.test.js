@@ -135,7 +135,8 @@ names.forEach((n, i) => {
         mimeType = 'application/json';
         expectSame = (t) => t.includes(`base64,${escaped}"`);
     } else if (kind === 4) {
-        resText = `<img alt="" src='data:image/gif;base64,${payload}'>`;
+        // The media type is optional (RFC 2397): `data:;base64,` alternates with it.
+        resText = `<img alt="" src='data:${i % 12 === 4 ? 'image/gif' : ''};base64,${payload}'>`;
         mimeType = 'text/html';
         expectSame = (t) => t.includes(`base64,${payload}'`);
     } else {
