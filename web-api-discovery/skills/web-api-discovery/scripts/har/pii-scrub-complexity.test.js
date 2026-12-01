@@ -173,7 +173,7 @@ check('an overlapping value is replaced longest-first, not shortest-first', () =
                     headers: [],
                     content: {
                         mimeType: 'application/json',
-                        text: JSON.stringify({ items: [{ name: 'Casey Stone' }, { name: 'Casey' }] })
+                        text: JSON.stringify({ items: [{ fullName: 'Casey Stone' }, { fullName: 'Casey' }] })
                     }
                 }
             }]
@@ -187,7 +187,7 @@ check('an overlapping value is replaced longest-first, not shortest-first', () =
         'expected one substitution per distinct name'
     );
     assert.notStrictEqual(
-        out.items[0].name, out.items[1].name,
+        out.items[0].fullName, out.items[1].fullName,
         'the two distinct names collapsed onto one fake'
     );
 });
