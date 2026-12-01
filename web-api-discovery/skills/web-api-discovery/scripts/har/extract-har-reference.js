@@ -372,8 +372,22 @@ function main() {
     // project names was left in the reference -- for the gate, reading the
     // project file, to block. Beside the input, the scrub walks up from where a
     // scrub of the capture itself would, and the staged copy holds nothing the
-    // input beside it does not.
-    const work = fs.mkdtempSync(path.join(path.dirname(path.resolve(args.in)), '.har-reference-'));
+    // input beside it does not. A stranded folder (a signal skips every
+    // cleanup path) is ignored by git by name.
+    //
+    // Known limit: the gate walks up from the REFERENCE. Where --out lies
+    // outside the input's ancestry and a project file sits above only one of
+    // them, the two still disagree. That fails closed -- the gate blocks --
+    // and closing it would take a policy option, which is not made here.
+    const inputDir = path.dirname(path.resolve(args.in));
+    let work;
+    try {
+        work = fs.mkdtempSync(path.join(inputDir, '.har-reference-'));
+    } catch (e) {
+        fail(`cannot stage beside the input in ${inputDir} (${e.code || e.message}); ` +
+            'the scrub must run there to find the project policy. Make the folder writable, ' +
+            'or copy the capture to one that is.');
+    }
     const discardWork = () => {
         // A cleanup failure must never displace the error we are trying to
         // report. On Windows a just-exited child can still hold a handle, and

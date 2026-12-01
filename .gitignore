@@ -539,6 +539,10 @@ raw.ndjson
 *.raw.ndjson
 raw.snapshot.har
 raw.snapshot.ndjson
+# extract-har-reference.js stages the UNSCRUBBED selection beside its input
+# (#205). Every exit path removes it, but a signal does not take one, so a
+# stranded folder must never be committable wherever the input sat.
+.har-reference-*/
 *.snapshot.har
 *.snapshot.ndjson
 
