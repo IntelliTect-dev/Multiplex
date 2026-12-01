@@ -59,8 +59,16 @@ function assert(cond, msg) {
     // raw capture sitting beside them.
     // The remembered-values store (#207) sits beside the profile and holds the
     // live values every scrub replaced, credentials included.
-    assert(SCAFFOLD_GITIGNORE_ENTRIES.includes('.har-remembered.json'),
-        '[fresh] the remembered-values store must be gitignored -- it holds live values');
+    // The store AND the temp file its atomic write renames from (#207 review
+    // #4): both hold live values. Asked of git itself, in a real repository.
+    {
+        const { execFileSync, spawnSync } = require('child_process');
+        execFileSync('git', ['init', '--quiet'], { cwd: dir, stdio: 'ignore' });
+        for (const name of ['.har-remembered.json', '.har-remembered.json.4242.tmp']) {
+            const r = spawnSync('git', ['check-ignore', '-q', '--', name], { cwd: dir });
+            assert(r.status === 0, `[fresh] ${name} must be gitignored -- it holds live values`);
+        }
+    }
     assert(SCAFFOLD_GITIGNORE_ENTRIES.includes('.har-captures/'),
         '[fresh] the captures tree must be gitignored -- it holds the UNSCRUBBED capture');
     const body = readGi(dir);

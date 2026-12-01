@@ -178,9 +178,11 @@ function createHarvest(policy, salt, options) {
     // would: a numeric fake for a number, the string fake otherwise. Anything
     // else (a credential's or a literal's replacement) is not a harvest fake,
     // and the gate would block it under a harvest key.
+    // `remembered` is har-remembered.js `lookup`: any letter case of a
+    // remembered spelling finds its entry's one replacement.
     const remembered = (options && options.remembered) || null;
     const rememberedFake = (value) => {
-        const r = remembered && remembered.get(value);
+        const r = remembered && remembered(value);
         if (!r || !harShapes.isHarvestFake(r)) return null;
         return readsAsNumber(value) === NUMERIC_RE.test(r) ? r : null;
     };

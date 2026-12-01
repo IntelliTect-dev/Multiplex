@@ -443,7 +443,7 @@ function substitute(kind, name, value, ctx, wireQuotes) {
 // and a cookie both take -- so the gate reads it exactly as a fresh one.
 const REDACTED_FAKE_RE = /^redacted-[0-9a-f]+$/;
 function rememberedCredentialFake(value, ctx) {
-    const r = ctx.remembered && ctx.remembered.get(value);
+    const r = ctx.remembered && ctx.remembered(value);
     return r && REDACTED_FAKE_RE.test(r) ? r : null;
 }
 
@@ -915,8 +915,15 @@ function envelopeKeys(har) {
 // 55,000 echoes from the next capture at 2.5 times the run time while adding no
 // sign-in secret. The shape kinds (hex, uuid, jwt as a pattern) are identifiers
 // the shapes find again in any capture.
+// The bearer fake's token: 40 lowercase hex (`fakeFor('hex64', ...)`, cut to
+// 40). The gate already reads `Bearer <this>` as a fake (har-shapes.js), so a
+// token of this shape is one this toolkit wrote, met again in a re-scrub --
+// remembering it would chain a fake to a fake (#207 review #2).
+const BEARER_FAKE_TOKEN_RE = /^[0-9a-f]{40}$/;
+
 function isRememberedCredential(e, policy) {
-    if (e.kind === 'field' || e.kind === 'bearer') return true;
+    if (e.kind === 'bearer') return !BEARER_FAKE_TOKEN_RE.test(e.original);
+    if (e.kind === 'field') return true;
     return e.kind === 'cookie' && typeof e.name === 'string'
         && (isKnownSecretField(e.name, policy) || isKnownSecretHeader(e.name, policy));
 }
@@ -970,7 +977,7 @@ function rememberRun(profile, inPath, items) {
     }
     const r = harRemembered.remember(entries, items, label);
     const added = r.added.identity + r.added.credential + r.added.literal;
-    if (added || r.spellings) {
+    if (r.changed) {
         // Asked immediately before the write, as for the tables.
         const status = subsDestination.classifyDestination(storePath);
         if (status !== subsDestination.IGNORED) {
@@ -1004,8 +1011,10 @@ function main() {
     }
     const salt = profile.salt;
     // What earlier captures replaced (#207): spelling -> the replacement used.
-    const rememberedReplacement = harRemembered.replacementMap(
-        profile.remembered ? profile.remembered.entries : []);
+    const rememberedEntries = profile.remembered ? profile.remembered.entries : [];
+    const rememberedReplacement = harRemembered.replacementMap(rememberedEntries);
+    // The same, in any letter case: one entry, one replacement (review #1).
+    const rememberedLookup = harRemembered.lookup(rememberedEntries);
 
     // The merged policy is discovered from the file being scrubbed, exactly as
     // verify-scrub.js discovers it from the file being verified, so a consuming
@@ -1067,13 +1076,13 @@ function main() {
 
     const subs = {};
     const ctx = createContext(policy, subs, salt);
-    ctx.remembered = rememberedReplacement;
+    ctx.remembered = rememberedLookup;
     const detections = [];
     // The harvest runs FIRST on each entry (#197): a leaf under a harvest key
     // is replaced before any other pass reads it, so the typed-PII faker and
     // the shape patterns never write a second, different fake for it.
     const harvestRun = harvest.createHarvest(policy, salt,
-        { produced: ctx.produced, remembered: rememberedReplacement });
+        { produced: ctx.produced, remembered: rememberedLookup });
     try {
         const envelope = JSON.parse(rawEnvelope);
         const keys = envelopeKeys(envelope);
@@ -1201,7 +1210,7 @@ function main() {
     // walk 2 would have built -- and holding two copies of it is what made the
     // largest capture run out of memory. Nor does it need to record originals.
     const ctx2 = createContext(policy, subs, salt);
-    ctx2.remembered = rememberedReplacement;
+    ctx2.remembered = rememberedLookup;
     // A remembered replacement the sweep writes is a fake this run produced:
     // no later pass may take it for a value and rewrite it.
     for (const r of rememberedReplacement.values()) ctx2.produced.add(r);
@@ -1209,7 +1218,7 @@ function main() {
     // Walk 2 harvests again, from the raw: a pure function of the entry, so it
     // writes walk 1's fakes, and it needs no record of walk 1's values.
     const harvestRun2 = harvest.createHarvest(policy, salt,
-        { produced: ctx2.produced, remembered: rememberedReplacement });
+        { produced: ctx2.produced, remembered: rememberedLookup });
     ctx2.originals = null;
     const envelope = JSON.parse(rawEnvelope);
     const keys = envelopeKeys(envelope);

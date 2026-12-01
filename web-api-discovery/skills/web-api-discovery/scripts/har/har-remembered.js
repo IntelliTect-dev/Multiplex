@@ -102,6 +102,18 @@ function loadStore(storePath) {
             throw new StoreError(`${where}: "replacement" must be a non-empty string.`);
         }
     });
+    // A replacement that is itself a spelling -- of its own entry or another's
+    // -- writes a remembered value back into the output (#207 review #3). Any
+    // letter case: the sweep matches spellings in any case. Named by index,
+    // never by value.
+    const spellings = new Set();
+    for (const e of parsed.entries) for (const s of e.spellings) spellings.add(s.toLowerCase());
+    parsed.entries.forEach((e, i) => {
+        if (spellings.has(e.replacement.toLowerCase())) {
+            throw new StoreError(`${storePath}: entry ${i}: "replacement" equals a remembered spelling; ` +
+                'it must be a redaction, never a value.');
+        }
+    });
     return parsed.entries;
 }
 
@@ -113,6 +125,43 @@ function replacementMap(entries) {
     }
     return map;
 }
+
+/**
+ * The replacement for `value`: its exact spelling's, else the entry's that
+ * holds it in another letter case (#207 review #1). One entry, one
+ * replacement, whatever case the value arrives in -- the store already joins
+ * a case spelling to its entry, so the output must use that entry's
+ * replacement too, or the two disagree.
+ */
+function lookup(entries) {
+    const exact = replacementMap(entries);
+    const folded = new Map();
+    for (const e of entries) {
+        for (const s of e.spellings) {
+            const k = s.toLowerCase();
+            if (!folded.has(k)) folded.set(k, e.replacement);
+        }
+    }
+    return (value) => {
+        if (typeof value !== 'string') return undefined;
+        const r = exact.get(value);
+        return r !== undefined ? r : folded.get(value.toLowerCase());
+    };
+}
+
+// The shapes this toolkit writes in place of a value (#207 review #2): a
+// harvest string fake, a `redacted-...` fake, an angle-bracket sentinel. A
+// scrub of an already-scrubbed capture meets them under the same keys, and
+// remembering one would chain a fake to a fake. Required here, not at the top:
+// har-policy requires har-profile, which requires this module.
+function isFakeShaped(value) {
+    const harShapes = require(path.join(__dirname, 'har-shapes.js'));
+    const harSecrets = require(path.join(__dirname, 'har-secrets.js'));
+    return harSecrets.isRedacted(value) || (harShapes.isHarvestFake(value) && !/^-?\d/.test(value));
+}
+
+const isHarvestStringFake = (v) => /^hv-[a-p]{12}$/.test(v);
+const isHarvestNumberFake = (v) => /^-?\d+(?:\.\d+)?$/.test(v);
 
 /** The spellings the gate checks as literals, in the profile's literal shape. */
 function gateLiterals(entries) {
@@ -144,12 +193,29 @@ function remember(entries, items, firstCapture) {
     }
     const added = { identity: 0, credential: 0, literal: 0 };
     let spellings = 0;
+    let changed = 0;
+    // Every replacement, stored or about to be: a value equal to one is a fake
+    // this toolkit wrote, met again (#207 review #2).
+    const replacements = new Set(out.map((e) => e.replacement.toLowerCase()));
+    for (const item of items) if (typeof item.replacement === 'string') replacements.add(item.replacement.toLowerCase());
     for (const item of items) {
         const value = String(item.value);
         if (value.length < MIN_REMEMBERED_LENGTH || !CATEGORIES.includes(item.category)) continue;
         if (typeof item.replacement !== 'string' || item.replacement === '' || item.replacement === value) continue;
         const k = value.toLowerCase();
+        if (replacements.has(k) || isFakeShaped(value)) continue;
         let e = byFolded.get(k);
+        // The HARVEST fake is what the output carries wherever the value sits
+        // under a harvest key, and the gate blocks anything else there; so an
+        // entry first remembered with another kind of replacement follows it
+        // (#207 review #6). The harvest never overrides a harvest fake: it
+        // reused that one.
+        if (e && item.category === 'identity' && isHarvestStringFake(item.replacement)
+            && !isHarvestStringFake(e.replacement) && !isHarvestNumberFake(e.replacement)) {
+            e.replacement = item.replacement;
+            e.category = 'identity';
+            changed++;
+        }
         if (!e) {
             e = { category: item.category, spellings: [], fields: [], firstCapture, replacement: item.replacement };
             out.push(e);
@@ -159,18 +225,28 @@ function remember(entries, items, firstCapture) {
         if (!e.spellings.includes(value)) {
             e.spellings.push(value);
             spellings++;
+            changed++;
         }
-        if (item.field && !e.fields.includes(item.field)) e.fields.push(item.field);
+        if (item.field && !e.fields.includes(item.field)) {
+            e.fields.push(item.field);
+            changed++;
+        }
     }
-    return { entries: out, added, spellings };
+    // `changed`: anything to write -- an entry, a spelling, a field, a replacement.
+    return { entries: out, added, spellings, changed };
 }
 
 /** Write the store atomically: a temp file beside it, then a rename. */
 function writeStore(storePath, entries) {
     const doc = JSON.stringify({ schemaVersion: SCHEMA_VERSION, entries }, null, 2) + '\n';
     const temp = `${storePath}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, doc, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temp, storePath);
+    try {
+        fs.writeFileSync(temp, doc, { encoding: 'utf8', mode: 0o600 });
+        fs.renameSync(temp, storePath);
+    } finally {
+        // Gone after a rename; left behind -- live values -- after a failure.
+        fs.rmSync(temp, { force: true });
+    }
 }
 
 /**
@@ -196,6 +272,8 @@ module.exports = {
     storePathFor,
     loadStore,
     replacementMap,
+    lookup,
+    isFakeShaped,
     gateLiterals,
     isGateworthy,
     remember,

@@ -326,4 +326,154 @@ test('10. the gate\'s file scan holds one chunk, not one chunk per needle', () =
     fs.rmSync(root, { recursive: true, force: true });
 });
 
+// --- 12. Every spelling of an entry takes its ONE replacement (review #1) ---------
+test('12. a case variant under a harvest key or a secret field takes the stored replacement', () => {
+    const root = project();
+    const a = scrub(root, capture(root, 'a', CAPTURE_A()));
+    assert.strictEqual(a.status, 0, a.stderr);
+    const b = scrub(root, capture(root, 'b', [
+        entry('https://www.a.test/api/trip', { resText: JSON.stringify({ trip: { ticketNumber: TICKET.toLowerCase() } }) }),
+        entry('https://www.a.test/api/login', { reqText: JSON.stringify({ password: PASSWORD.toUpperCase() }) }),
+    ]));
+    assert.strictEqual(b.status, 0, b.stderr);
+    const store = readStore(root).entries;
+    const ticket = store.find((e) => e.spellings.includes(TICKET));
+    const pw = store.find((e) => e.spellings.includes(PASSWORD));
+    assert.strictEqual(body(b.entries[0], 'res').trip.ticketNumber, ticket.replacement,
+        'the lower-case ticket took a fresh fake: output and store disagree');
+    assert.strictEqual(body(b.entries[1], 'req').password, pw.replacement,
+        'the upper-case password took a fresh fake: output and store disagree');
+    assert.ok(ticket.spellings.includes(TICKET.toLowerCase()), 'the case spelling did not join the entry');
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 13. The store records the replacement actually used (review #6) ---------------
+test('13. a remembered credential later found under a harvest key: the store follows the harvest fake', () => {
+    const root = project({ salt: 'first-salt' });
+    const a = scrub(root, capture(root, 'a', [
+        entry('https://www.a.test/api/login', { reqText: JSON.stringify({ password: TICKET }) })]));
+    assert.strictEqual(a.status, 0, a.stderr);
+    const b = scrub(root, capture(root, 'b', [
+        entry('https://www.a.test/api/trip', { resText: JSON.stringify({ ticketNumber: TICKET }) })]));
+    assert.strictEqual(b.status, 0, b.stderr);
+    const used = body(b.entries[0], 'res').ticketNumber;
+    assert.match(used, /^hv-[a-p]{12}$/, 'the harvest site must carry a harvest fake, or the gate blocks it');
+    const e = readStore(root).entries.find((x) => x.spellings.includes(TICKET));
+    assert.strictEqual(e.replacement, used, 'the store kept a replacement the output does not use');
+    writeProfile(root, 'second-salt');
+    const c = scrub(root, capture(root, 'c', [
+        entry('https://www.a.test/api/trip', { resText: JSON.stringify({ ticketNumber: TICKET }) })]));
+    assert.strictEqual(body(c.entries[0], 'res').ticketNumber, used);
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 14. Re-scrubbing scrubbed output remembers no fake (review #2) -----------------
+test('14. scrubbing an already-scrubbed capture remembers none of its fakes as values', () => {
+    const root = project();
+    // A number too: its fake (`99...`) has no shape only a fake has, so only
+    // its equality to a stored replacement tells the re-scrub it is one.
+    const a = scrub(root, capture(root, 'a', [...CAPTURE_A(),
+        entry('https://www.a.test/api/n', { resText: '{"ticketNumber":1234567890123}' })]));
+    assert.strictEqual(a.status, 0, a.stderr);
+    const before = readStore(root).entries;
+    const again = path.join(root, '.har-captures', 'www.a.test', 'again');
+    fs.mkdirSync(again, { recursive: true });
+    fs.copyFileSync(path.join(root, '.har-captures', 'www.a.test', 'a', 'scrubbed.har'), path.join(again, 'raw.har'));
+    const r = scrub(root, path.join(again, 'raw.har'));
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, /remembered: 0 new value\(s\)/, r.stdout);
+    const after = readStore(root).entries;
+    assert.deepStrictEqual(after.map((e) => e.spellings), before.map((e) => e.spellings),
+        'a fake was remembered as a live value');
+    // Even with no store to compare against, a fake's SHAPE is never a value.
+    const fresh = remembered.remember([], [
+        { category: 'identity', value: 'hv-abcdefghijkl', replacement: 'hv-pppppppppppp' },
+        { category: 'credential', value: 'redacted-0123456789abcdef', replacement: 'redacted-fedcba9876543210' },
+        { category: 'literal', value: '<UserHandle>', replacement: '<Other>' },
+    ], 'x');
+    assert.strictEqual(fresh.entries.length, 0, 'a fake-shaped value was remembered');
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('14b. a bearer fake is not remembered when its token was first stored with a cookie fake', () => {
+    // One token, two sites: a secret cookie (first) and a bearer header. The
+    // entry keeps the cookie's fake, so the bearer's fake -- 40 hex, the shape
+    // the gate itself reads as a fake -- is no stored replacement; a re-scrub
+    // met it as a live token (found on a real capture).
+    const TOKEN = 'Tok3nSharedBySites0123456789';
+    const root = project();
+    const e = entry('https://www.a.test/api/me');
+    e.request.headers = [{ name: 'Cookie', value: `xs=${TOKEN}` }, { name: 'Authorization', value: `Bearer ${TOKEN}` }];
+    const a = scrub(root, capture(root, 'a', [e]));
+    assert.strictEqual(a.status, 0, a.stderr);
+    assert.ok(!a.text.includes(TOKEN), 'the premise: the token is scrubbed at both sites');
+    const again = path.join(root, '.har-captures', 'www.a.test', 'again');
+    fs.mkdirSync(again, { recursive: true });
+    fs.copyFileSync(path.join(root, '.har-captures', 'www.a.test', 'a', 'scrubbed.har'), path.join(again, 'raw.har'));
+    const r = scrub(root, path.join(again, 'raw.har'));
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, /remembered: 0 new value\(s\)/, r.stdout);
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 15. Numeric fakes ---------------------------------------------------------------
+test('15. a numeric harvested value keeps its numeric fake, as a JSON number, across a salt change', () => {
+    const NUMBER = 1234567890123;
+    const root = project({ salt: 'first-salt' });
+    const raw = () => [entry('https://www.a.test/api/trip', { resText: `{"ticketNumber":${NUMBER}}` })];
+    const a = scrub(root, capture(root, 'a', raw()));
+    assert.strictEqual(a.status, 0, a.stderr);
+    const fakeA = body(a.entries[0], 'res').ticketNumber;
+    assert.strictEqual(typeof fakeA, 'number');
+    assert.notStrictEqual(fakeA, NUMBER);
+    writeProfile(root, 'second-salt');
+    const b = scrub(root, capture(root, 'b', raw()));
+    assert.strictEqual(b.status, 0, b.stderr);
+    assert.strictEqual(body(b.entries[0], 'res').ticketNumber, fakeA, 'the number took a new fake under the new salt');
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 16. The gate's threshold ------------------------------------------------------------
+test('16. the gate checks a remembered spelling of 12+, or 8+ with a letter and a digit -- nothing shorter', () => {
+    const cases = { abcdefg1: true, abcdefgh: false, abcdefghijk: false, abcdefghijkl: true,
+        '1234567890': false, abc1234: false, '12345678901x': true };
+    for (const [s, want] of Object.entries(cases)) {
+        assert.strictEqual(remembered.isGateworthy(s), want, `isGateworthy wrong for a ${s.length}-char spelling`);
+    }
+    const root = project();
+    remembered.writeStore(storeOf(root), Object.keys(cases).map((s, i) => ({
+        category: 'identity', spellings: [s], fields: [], firstCapture: 'x', replacement: `hv-${'abcdefghijklmnop'[i].repeat(12)}` })));
+    const lits = harProfile.loadProfile({ profilePath: path.join(root, '.har-profile.json') }).literals
+        .filter((l) => l.remembered).map((l) => l.literal).sort();
+    assert.deepStrictEqual(lits, Object.keys(cases).filter((s) => cases[s]).sort());
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 17. An edited store that would leave a value standing (review #3) ---------------
+test('17. a store whose replacement is a spelling -- its own or another entry\'s -- is refused, naming no value', () => {
+    const root = project();
+    const load = () => harProfile.loadProfile({ profilePath: path.join(root, '.har-profile.json') });
+    const doc = (entries) => fs.writeFileSync(storeOf(root), JSON.stringify({ schemaVersion: 1, entries }));
+    const e = (spellings, replacement) => ({ category: 'identity', spellings, fields: [], firstCapture: 'x', replacement });
+    doc([e([TICKET], TICKET)]);
+    assert.throws(load, (err) => err instanceof harProfile.ProfileError && /entry 0/.test(err.message)
+        && /replacement/.test(err.message) && !err.message.includes(TICKET));
+    doc([e([PASSWORD], 'hv-aaaaaaaaaaaa'), e([TICKET], PASSWORD.toLowerCase())]);
+    assert.throws(load, (err) => err instanceof harProfile.ProfileError && /entry 1/.test(err.message)
+        && !err.message.toLowerCase().includes(PASSWORD.toLowerCase()));
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
+// --- 18. A failed write leaves no temp file (review #4) --------------------------------
+test('18. a write that fails removes its temp file', () => {
+    const root = project();
+    fs.mkdirSync(storeOf(root));                         // the rename onto it fails
+    fs.writeFileSync(path.join(storeOf(root), 'keep'), 'x');
+    assert.throws(() => remembered.writeStore(storeOf(root), [
+        { category: 'identity', spellings: [TICKET], fields: [], firstCapture: 'x', replacement: 'hv-aaaaaaaaaaaa' }]));
+    const left = fs.readdirSync(root).filter((n) => n.startsWith('.har-remembered.json.'));
+    assert.deepStrictEqual(left, [], 'a temp file holding live values was left behind');
+    fs.rmSync(root, { recursive: true, force: true });
+});
+
 console.log(`\n${passed} passed`);
