@@ -1255,14 +1255,20 @@ function main() {
         for (const entry of capture.entries()) {
             const snap = jsonParity.snapshot(entry);
             if (snap) parity.parsedBefore += snap.pieces.size;
-            // The harvest first, as in walk 1: structurally, then the sweep of
-            // the distinctive values, before any other pass can respell them.
+            // The harvest first, structurally, and then the key-name and shape
+            // scrub -- the order walk 1 ran them in, so this walk reads the SAME
+            // values walk 1 recorded and writes the fakes the table holds
+            // (#209). The sweep used to run between them, and a token that
+            // carried a swept value (an id_token holding the operator's own id
+            // in base64) was already changed when the scrub reached it: a
+            // second reading, a second fake, and a table entry the output
+            // never carried. The sweep then finds whatever the scrub left.
             harvestRun2.harvestEntry(entry);
+            walk(entry, ctx2);
             if (harvestSweeper) {
                 jsonNumbers.rewriteEntryNumbers(entry, harvestNumbers);
                 harvestSweeper.sweepEntry(entry, index);
             }
-            walk(entry, ctx2);
             pii.applyReplacementsToEntry(entry, piiResult.replacements, policy);
             // Where a swept original sits as a bare JSON number, it becomes a
             // QUOTED fake here, before the sweep's blind text replacement
