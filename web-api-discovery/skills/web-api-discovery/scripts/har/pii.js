@@ -855,8 +855,8 @@ function detectPiiInEntry(entry, entryIndex, policy, out) {
         if (entry.request && entry.request.postData && typeof entry.request.postData.text === 'string') {
             tryWalkJsonText(entry.request.postData.text, entryIndex, 'request.postData', out, policy);
         }
-        // response body
-        if (entry.response && entry.response.content && typeof entry.response.content.text === 'string') {
+        // response body -- never one stored as base64 (`textContent`, #82).
+        if (entry.response && typeof textContent(entry.response.content) === 'string') {
             tryWalkJsonText(entry.response.content.text, entryIndex, 'response.content', out, policy);
         }
         // The unretained-request-body descriptor (#442). A `filename` IS
@@ -1800,6 +1800,25 @@ function summariseRetained(entries, replacedValues) {
 // (`HEADER_GRAMMAR`).
 const AUTHORITY_HEADERS = new Set(['host', ':authority', 'origin']);
 
+/**
+ * A response body's text, or null when there is none or it is stored as
+ * base64 (issue #82).
+ *
+ * Base64 text is ENCODING: its letters decode to unrelated bytes, so a whole
+ * word inside it is not the value it spells. The text pass found enrolled
+ * names there anyway -- in 62 of 137 image and font bodies of one capture --
+ * and wrote a fake, often with a space base64 cannot hold, so the body no
+ * longer decoded. Detection skips the same bodies, so the two walks still
+ * cover the same nodes.
+ *
+ * Only this pass. The literal pass looks for a literal's own base64 spellings
+ * there on purpose (#190) and is unchanged.
+ */
+function textContent(content) {
+    if (!content || typeof content.text !== 'string') return null;
+    return content.encoding === 'base64' ? null : content.text;
+}
+
 function applyReplacementsToEntry(entry, replacements, policy) {
     // headers
     for (const ctx of ['request', 'response']) {
@@ -1841,7 +1860,7 @@ function applyReplacementsToEntry(entry, replacements, policy) {
     if (entry.request && entry.request.postData && typeof entry.request.postData.text === 'string') {
         entry.request.postData.text = replaceJsonOrText(entry.request.postData.text, replacements, policy);
     }
-    if (entry.response && entry.response.content && typeof entry.response.content.text === 'string') {
+    if (entry.response && typeof textContent(entry.response.content) === 'string') {
         entry.response.content.text = replaceJsonOrText(entry.response.content.text, replacements, policy);
     }
     // The unretained-request-body descriptor (#442). Paired with the walk in
@@ -2591,6 +2610,7 @@ function replaceAll(text, replacements, spansOut, grammar) {
         MASK = scratch(MASK, text.length);
         mask = MASK;
         markEmbeddedUrls(text, mask);
+        markBase64DataUris(text, mask);
         if (grammar) grammar(text, mask);
         break;
     }
@@ -2735,6 +2755,34 @@ function markEmbeddedUrls(text, mask) {
         if (start === at && text.slice(authorityStart, i).indexOf('.') < 0) continue;
         const end = markUrlTail(text, mask, start, i);
         re.lastIndex = Math.max(end, re.lastIndex);
+    }
+}
+
+// --- Base64 data URIs written inside text (#82) ------------------------------
+//
+// `data:<type>[;param=value]*;base64,<payload>` (RFC 2397): the payload is
+// base64, encoding rather than text, for the reason on `textContent`. Marked
+// STRUCTURE, so a field-only needle is refused there exactly as in a URL's
+// authority. Recognised by its grammar -- the `;base64,` the RFC requires --
+// never by how base64-like a run looks. A data URI without `;base64` carries
+// its text as the payload and is left to the pass. The payload runs over the
+// base64 alphabet and the JSON-escaped `\/` an inline script writes.
+const DATA_URI_BASE64 = /data:[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:;[A-Za-z0-9!#$&^_.+-]+=[^;,\s"'<>]{0,64})*;base64,/gi;
+
+function markBase64DataUris(text, mask) {
+    DATA_URI_BASE64.lastIndex = 0;
+    let m;
+    while ((m = DATA_URI_BASE64.exec(text)) !== null) {
+        let i = m.index + m[0].length;
+        for (;;) {
+            const c = text.charCodeAt(i);
+            if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+                || c === 43 || c === 47 || c === 61) { i++; continue; }
+            if (c === 92 && text.charCodeAt(i + 1) === 47) { i += 2; continue; }
+            break;
+        }
+        mask.fill(STRUCTURE, m.index, i);
+        DATA_URI_BASE64.lastIndex = Math.max(i, DATA_URI_BASE64.lastIndex);
     }
 }
 
