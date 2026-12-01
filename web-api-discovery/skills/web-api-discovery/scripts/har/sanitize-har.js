@@ -600,9 +600,16 @@ function scrubFlat(s, ctx) {
     const numbers = quoteNumericShapes(out, ctx);
     out = numbers.text;
     for (const { kind, re } of PATTERNS) {
-        out = out.replace(re, (match) => {
+        // A host's label is the host's name, not a value (#78): the gate reads
+        // the same spans (`harShapes.hostSpans`) and does not report it either.
+        const hosts = harShapes.HOST_LABEL_KINDS.has(kind) ? harShapes.hostSpans(out) : null;
+        const text = out;
+        out = out.replace(re, (match, ...rest) => {
             // A fake the step above just wrote, quoted, is ours, not a shape.
             if (numbers.fakes.has(match)) return match;
+            if (hosts && hosts.length && harShapes.isHostLabel(hosts, text, rest[rest.length - 2], match.length)) {
+                return match;
+            }
             return patternFake(kind, match, ctx);
         });
     }
