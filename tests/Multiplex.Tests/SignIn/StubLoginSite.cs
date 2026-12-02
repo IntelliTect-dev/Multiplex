@@ -133,6 +133,24 @@ public sealed class StubLoginSite : IAsyncDisposable
               shy.addEventListener('focus', () => { if (++window.__focuses === 1) shy.blur(); });
             </script></body></html>
             """, "text/html"));
+        // One plain text box, with nothing of a sign-in about it.
+        app.MapGet("/plain-box", () => Results.Content("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Plain</title>
+            <style>body{margin:0;padding:16px} input{display:block;width:100%;height:56px;font-size:20px;box-sizing:border-box}</style>
+            </head><body><input id="plain" name="nickname" placeholder="Plain"></body></html>
+            """, "text/html"));
+        // A box that never keeps the focus: it hands it straight back to the box above it, which
+        // holds text of its own.
+        app.MapGet("/stubborn-box", () => Results.Content("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Stubborn</title>
+            <style>body{margin:0;padding:16px} input{display:block;width:100%;height:56px;font-size:20px;margin:0 0 16px;box-sizing:border-box}</style>
+            </head><body><input id="other" name="other" placeholder="Other" value="keep me"><input id="stubborn" name="stubborn" placeholder="Stubborn">
+            <script>
+              const other = document.getElementById('other');
+              document.getElementById('stubborn').addEventListener('focus', () => other.focus());
+              other.focus();
+            </script></body></html>
+            """, "text/html"));
     }
 
     private string LoginPage(HttpContext c, string? error) => $$"""

@@ -49,8 +49,8 @@ public static class MirrorFields
     /// <para>
     /// What each box is for (<c>kind</c>), so the phone's box gets the type and <c>autocomplete</c> a
     /// password manager looks for: <c>password</c> (type=password, or a password by any other type: one
-    /// a "show password" toggle made type=text, whose autocomplete or name still says so, and a PIN; its
-    /// value is never read either); <c>otp</c>; <c>username</c> (autocomplete=username, or an email,
+    /// a "show password" toggle made type=text, whose autocomplete or name still says so, one the page's
+    /// style draws as dots, and a PIN; its value is never read either); <c>otp</c>; <c>username</c> (autocomplete=username, or an email,
     /// phone or name box beside a password or on a sign-in address); <c>email</c> (an email box on its
     /// own); <c>tel</c>, <c>number</c>, <c>text</c>.
     /// </para>
@@ -74,14 +74,20 @@ public static class MirrorFields
           const named = (el, re) => re.test(el.name || '') || re.test(el.id || '');
           const tokens = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).filter(Boolean);
           const isTextBox = (el) => el.tagName === 'INPUT' && TEXT_TYPES.includes(typeOf(el)) && !el.disabled && !el.readOnly;
+          // Dots drawn by the page's style over a plain box: a password, whatever its type says.
+          const masked = (el) => {
+            const security = getComputedStyle(el).getPropertyValue('-webkit-text-security');
+            return !!security && security !== 'none';
+          };
           const kindOf = (el) => {
             const type = typeOf(el);
             const ac = tokens(el);
             // A NAME saying password counts on a plain text box only (what a "show password" toggle
             // leaves), and not one that also says email or user: forgot_password_email is an email box.
-            const namedPassword = (type === '' || type === 'text') && named(el, /passw|pwd|passcode/i) && !named(el, /email|user/i);
+            const namedPassword = (type === '' || type === 'text') && !named(el, /email|user/i) &&
+              named(el, /passw|pwd|passcode|secret|senha|contrase|kennwort|wachtwoord|mot.?de.?passe|(^|[^a-z])pw([^a-z]|$)/i);
             if (type === 'password' || ac.includes('current-password') || ac.includes('new-password') ||
-                namedPassword || named(el, /(^|[^a-z])pin([^a-z]|$)/i)) return 'password';
+                masked(el) || namedPassword || named(el, /(^|[^a-z])pin([^a-z]|$)/i)) return 'password';
             if (ac.includes('one-time-code') || named(el, /otp|totp/i)) return 'otp';
             if (ac.includes('username')) return 'username';
             if (type === 'email' || ac.includes('email')) return signIn ? 'username' : 'email';
@@ -147,31 +153,50 @@ public static class MirrorFields
         }
         """;
 
-    /// <summary>Whether this frame has the focus, on a box text can be typed into.</summary>
-    private const string TextBoxFocusedScript = """
-        () => {
-          if (!document.hasFocus()) return false;
+    /// <summary>
+    /// In one frame, at a point in its own viewport: <c>box</c> when the box with this frame's focus
+    /// takes text and covers the point, <c>frame</c> when the focus is in a child frame, else null.
+    /// </summary>
+    private const string FocusAtScript = """
+        (x, y) => {
           let el = document.activeElement;
           while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-          if (!el) return false;
-          if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+          if (!el) return null;
+          if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') return 'frame';
           const type = (el.getAttribute('type') || '').toLowerCase();
-          return el.tagName === 'INPUT' && ['', 'text', 'email', 'password', 'tel', 'number', 'search', 'url'].includes(type);
+          const takesText = el.isContentEditable || el.tagName === 'TEXTAREA' ||
+            (el.tagName === 'INPUT' && ['', 'text', 'email', 'password', 'tel', 'number', 'search', 'url'].includes(type));
+          if (!takesText) return null;
+          const r = el.getBoundingClientRect();
+          return x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1 ? 'box' : null;
         }
         """;
 
     /// <summary>
-    /// Whether a box text can be typed into has the focus, in any frame of <paramref name="page"/>.
+    /// Whether the focus is on a box that takes text and covers the point (<paramref name="x"/>,
+    /// <paramref name="y"/>) of the page's viewport, in whatever frame that box is: where a click there
+    /// should have put it. Not so when another box kept the focus, or the frame around the box took it.
     /// A frame that does not answer in time counts as not having it.
     /// </summary>
-    public static async Task<bool> TextBoxHasFocusAsync(IPage page)
+    public static async Task<bool> TextBoxFocusedAtAsync(IPage page, double x, double y)
     {
+        var main = page.MainFrame;
+        string? top;
+        try
+        {
+            top = await main.EvaluateFunctionAsync<string?>(FocusAtScript, x, y).WaitAsync(s_frameTimeout);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        if (top != "frame") return top == "box";
         foreach (var frame in page.Frames)
         {
-            if (frame.Detached) continue;
+            if (frame == main || frame.Detached) continue;
             try
             {
-                if (await frame.EvaluateFunctionAsync<bool>(TextBoxFocusedScript).WaitAsync(s_frameTimeout)) return true;
+                if (await InFrameAsync(frame).WaitAsync(s_frameTimeout)) return true;
             }
             catch (Exception)
             {
@@ -179,6 +204,10 @@ public static class MirrorFields
             }
         }
         return false;
+
+        async Task<bool> InFrameAsync(IFrame frame) =>
+            await FrameWindowAsync(frame) is { Active: true } window
+            && await frame.EvaluateFunctionAsync<string?>(FocusAtScript, x - window.X, y - window.Y) == "box";
     }
 
     /// <summary>
@@ -224,23 +253,25 @@ public static class MirrorFields
         return new FieldRead(top.Vw, top.Vh, boxes, focus);
     }
 
-    private static async Task<(FrameWindow, FrameRead)?> ReadFrameAsync(IFrame frame, object args)
+    private static async Task<(FrameWindow, FrameRead)?> ReadFrameAsync(IFrame frame, object args) =>
+        await FrameWindowAsync(frame) is { } window ? (window, await frame.EvaluateFunctionAsync<FrameRead>(CollectScript, args)) : null;
+
+    /// <summary>Where a child frame's content is on the page, and whether it has its parent's focus; null when it is not laid out.</summary>
+    private static async Task<FrameWindow?> FrameWindowAsync(IFrame frame)
     {
         var element = await frame.FrameElementAsync();
         if (element is null) return null;
-        FrameWindow window;
         try
         {
             if (await element.BoundingBoxAsync() is not { } box) return null;
             var inset = await element.EvaluateFunctionAsync<FrameInset>(FrameWindowScript);
-            window = new FrameWindow((double)box.X + inset.L, (double)box.Y + inset.T,
+            return new FrameWindow((double)box.X + inset.L, (double)box.Y + inset.T,
                 (double)(box.X + box.Width), (double)(box.Y + box.Height), inset.Active);
         }
         finally
         {
             await element.DisposeAsync();
         }
-        return (window, await frame.EvaluateFunctionAsync<FrameRead>(CollectScript, args));
     }
 
     /// <summary>
