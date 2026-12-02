@@ -188,7 +188,7 @@ public sealed class MicrosoftSignInTests : IDisposable
     }
 
     [Fact]
-    public async Task The_sign_in_cookie_is_httponly_lax_secure_and_lasts_twelve_hours()
+    public async Task The_sign_in_cookie_is_httponly_lax_secure_and_lasts_seven_days()
     {
         var back = await SignInAsync(_app.Browser());
 
@@ -199,19 +199,19 @@ public sealed class MicrosoftSignInTests : IDisposable
         Assert.Contains("samesite=lax", attributes, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("path=/", attributes, StringComparer.OrdinalIgnoreCase);
         var expires = DateTimeOffset.Parse(attributes.Single(a => a.StartsWith("expires=", StringComparison.OrdinalIgnoreCase))["expires=".Length..]);
-        Assert.InRange(expires - _app.Clock.GetUtcNow(), TimeSpan.FromHours(12) - TimeSpan.FromMinutes(1), TimeSpan.FromHours(12) + TimeSpan.FromMinutes(1));
+        Assert.InRange(expires - _app.Clock.GetUtcNow(), TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1), TimeSpan.FromDays(7) + TimeSpan.FromMinutes(1));
     }
 
     [Fact]
-    public async Task A_sign_in_lasts_twelve_hours_however_much_it_is_used()
+    public async Task A_sign_in_lasts_seven_days_however_much_it_is_used()
     {
         var browser = _app.Browser();
         await SignInAsync(browser);
         Assert.Equal(HttpStatusCode.OK, (await HomeThroughTunnelAsync(browser)).StatusCode);
 
-        _app.Clock.Advance(TimeSpan.FromHours(6));
+        _app.Clock.Advance(TimeSpan.FromDays(6));
         Assert.Equal(HttpStatusCode.OK, (await HomeThroughTunnelAsync(browser)).StatusCode);
-        _app.Clock.Advance(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1));
+        _app.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
 
         var expired = await HomeThroughTunnelAsync(browser);
         Assert.Equal(HttpStatusCode.Redirect, expired.StatusCode);
