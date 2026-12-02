@@ -87,7 +87,9 @@ public static class MultiplexAuthExtensions
 
         services.AddMultiplexIdentity();
 
-        services.AddOptions<MultiplexAuthOptions>().Bind(configuration.GetSection("Multiplex"));
+        services.AddOptions<MultiplexAuthOptions>().Bind(configuration.GetSection("Multiplex"))
+            .Validate(o => o.Auth.RefreshTokenLifetime > TimeSpan.Zero, "Multiplex:Auth:RefreshTokenLifetime must be longer than zero.")
+            .ValidateOnStart();
         services.AddOptions<AuthenticatedEndpointOptions>();
 
         services.TryAddSingleton(TimeProvider.System);

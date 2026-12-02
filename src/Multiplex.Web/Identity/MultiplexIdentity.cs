@@ -67,7 +67,8 @@ public static class MultiplexIdentity
             .AddCookie(CookieScheme)
             .AddOpenIdConnect(MicrosoftScheme, _ => { });
 
-        services.AddOptions<CookieAuthenticationOptions>(CookieScheme).Configure<AuthIssuer, IConfiguration>(ConfigureCookie);
+        // ValidateOnStart builds the cookie options at startup, so a bad SignInLifetime stops the server there.
+        services.AddOptions<CookieAuthenticationOptions>(CookieScheme).Configure<AuthIssuer, IConfiguration>(ConfigureCookie).ValidateOnStart();
         services.AddOptions<OpenIdConnectOptions>(MicrosoftScheme).Configure<IConfiguration, AuthIssuer>(ConfigureMicrosoft);
         return services;
     }
