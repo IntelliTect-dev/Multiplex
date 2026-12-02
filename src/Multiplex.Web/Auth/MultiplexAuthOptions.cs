@@ -36,6 +36,13 @@ public sealed class AuthLimits
 
     public int AuthorizePermitLimit { get; set; } = 60;
     public TimeSpan AuthorizeWindow { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How long a connector's refresh token lasts (<c>Multiplex:Auth:RefreshTokenLifetime</c>, a TimeSpan such
+    /// as <c>90.00:00:00</c>). Every refresh rotates the token and starts this again, so it is how long a
+    /// connector may go unused before it has to reconnect.
+    /// </summary>
+    public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(90);
 }
 
 /// <summary>The slugs whose <c>/{slug}/mcp</c> endpoint requires a bearer token; filled by
@@ -55,7 +62,6 @@ internal static class AuthLifetimes
     public static readonly TimeSpan PendingAuthorization = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan AuthorizationCode = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan AccessToken = TimeSpan.FromHours(1);
-    public static readonly TimeSpan RefreshToken = TimeSpan.FromDays(90);
     public static readonly TimeSpan UnusedClient = TimeSpan.FromDays(90);
 
     /// <summary>Last-used stamps are written at most this often per client, so busy clients don't rewrite the store.</summary>

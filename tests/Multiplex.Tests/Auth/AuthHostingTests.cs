@@ -82,6 +82,37 @@ public class AuthHostingTests
         Assert.Equal("invalid_grant", expired.GetProperty("error").GetString());
     }
 
+    private sealed class TwoDayRefresh : AuthTestApp
+    {
+        protected override IDictionary<string, string?> Settings
+        {
+            get
+            {
+                var settings = base.Settings;
+                settings["Multiplex:Auth:RefreshTokenLifetime"] = "2.00:00:00";
+                return settings;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RefreshTokenLifetime_ComesFromConfiguration()
+    {
+        using var app = new TwoDayRefresh();
+        var driver = new OAuthDriver(app);
+        var tokens = await driver.ConnectAsync();
+
+        app.Clock.Advance(TimeSpan.FromDays(2) - TimeSpan.FromMinutes(1));
+        var (stillStatus, still, _) = await driver.TokenAsync(OAuthDriver.Refresh(tokens.ClientId, tokens.RefreshToken));
+        Assert.Equal(HttpStatusCode.OK, stillStatus);
+
+        app.Clock.Advance(TimeSpan.FromDays(2) + TimeSpan.FromMinutes(1));
+        var (expiredStatus, expired, _) = await driver.TokenAsync(
+            OAuthDriver.Refresh(tokens.ClientId, still.GetProperty("refresh_token").GetString()!));
+        Assert.Equal(HttpStatusCode.BadRequest, expiredStatus);
+        Assert.Equal("invalid_grant", expired.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task Register_IsRateLimitedPerAddress()
     {
@@ -102,7 +133,7 @@ public class AuthHostingTests
         var driver = new OAuthDriver(app);
         var clientId = await driver.RegisterAsync();
 
-        // A sign-in to Multiplex lasts hours, not days: the person signs in again each time.
+        // A sign-in to Multiplex lasts days, not months: the person signs in again each time.
         app.Clock.Advance(TimeSpan.FromDays(89));
         await driver.SignInAgainAsync();
         await driver.StartAsync(OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce()));

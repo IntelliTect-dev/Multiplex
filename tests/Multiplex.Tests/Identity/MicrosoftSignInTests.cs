@@ -13,7 +13,7 @@ namespace Multiplex.Tests.Identity;
 /// </summary>
 public sealed class MicrosoftSignInTests : IDisposable
 {
-    private readonly MicrosoftTestApp _app = new();
+    private MicrosoftTestApp _app = new();
 
     public void Dispose() => _app.Dispose();
 
@@ -200,6 +200,26 @@ public sealed class MicrosoftSignInTests : IDisposable
         Assert.Contains("path=/", attributes, StringComparer.OrdinalIgnoreCase);
         var expires = DateTimeOffset.Parse(attributes.Single(a => a.StartsWith("expires=", StringComparison.OrdinalIgnoreCase))["expires=".Length..]);
         Assert.InRange(expires - _app.Clock.GetUtcNow(), TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1), TimeSpan.FromDays(7) + TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task The_sign_in_lifetime_comes_from_configuration()
+    {
+        _app.Dispose();
+        _app = new MicrosoftTestApp
+        {
+            ExtraSettings = { [Multiplex.Web.Identity.MultiplexIdentity.SignInLifetimeKey] = "1.00:00:00" },
+        };
+        var browser = _app.Browser();
+        var back = await SignInAsync(browser);
+
+        var cookie = Assert.Single(back.Headers.GetValues("Set-Cookie"), c => c.StartsWith("multiplex_session=", StringComparison.Ordinal));
+        var expires = DateTimeOffset.Parse(cookie.Split(';', StringSplitOptions.TrimEntries)
+            .Single(a => a.StartsWith("expires=", StringComparison.OrdinalIgnoreCase))["expires=".Length..]);
+        Assert.InRange(expires - _app.Clock.GetUtcNow(), TimeSpan.FromDays(1) - TimeSpan.FromMinutes(1), TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
+
+        _app.Clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.Redirect, (await HomeThroughTunnelAsync(browser)).StatusCode);
     }
 
     [Fact]
