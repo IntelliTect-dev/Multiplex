@@ -88,8 +88,9 @@ public static class MirrorProtocol
                 _ => null,
             };
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            // InvalidOperationException: a string holding half a surrogate pair, which is not text.
             return null;
         }
     }

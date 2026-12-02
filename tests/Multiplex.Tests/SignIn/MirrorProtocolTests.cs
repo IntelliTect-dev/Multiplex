@@ -83,6 +83,9 @@ public sealed class MirrorProtocolTests
     [InlineData("""{"t":"eval","js":"alert(1)"}""")]
     [InlineData("not json")]
     [InlineData("[]")]
+    // Half a surrogate pair is not text: it cannot be typed, and must not break the connection.
+    [InlineData("""{"t":"value","v":"a\ud800"}""")]
+    [InlineData("""{"t":"text","v":"\udc00b"}""")]
     public void Rejects_anything_else(string json)
     {
         Assert.Null(Parse(json));

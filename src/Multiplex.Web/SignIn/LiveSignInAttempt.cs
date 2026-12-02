@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -67,6 +68,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
     // The page's text boxes, as the phone was last told them (#224).
     private readonly SemaphoreSlim _readFieldsSoon = new(0, 1);
+
+    /// <summary>One input replayed at a time, even across a connection and the one that replaced it: two would type over each other.</summary>
+    private readonly SemaphoreSlim _inputGate = new(1, 1);
     private readonly Lock _fieldsLock = new();
     private readonly Dictionary<int, IReadOnlyList<PhoneField>> _generations = [];
     private string? _fieldsKey;
@@ -653,6 +657,8 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                 } while (!result.EndOfMessage && result.MessageType != WebSocketMessageType.Close);
 
                 if (result.MessageType == WebSocketMessageType.Close) break;
+                // A connection a newer one replaced is not heard any more, whatever it still sends.
+                if (!ReferenceEquals(Volatile.Read(ref _client), socket)) break;
                 if (result.MessageType != WebSocketMessageType.Text) continue;
                 if (MirrorProtocol.Parse(buffer.AsSpan(0, length)) is not { } input) continue;
                 // Answered on the socket it came in on, after every input before it has been replayed.
@@ -688,8 +694,21 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         }
     }
 
-    /// <summary>Replays one input from the phone into the mirrored page. Ignored unless the attempt is live.</summary>
+    /// <summary>Replays one input from the phone into the mirrored page, after any before it. Ignored unless the attempt is live.</summary>
     internal async Task HandleInputAsync(MirrorInput input)
+    {
+        await _inputGate.WaitAsync();
+        try
+        {
+            await ReplayAsync(input);
+        }
+        finally
+        {
+            _inputGate.Release();
+        }
+    }
+
+    private async Task ReplayAsync(MirrorInput input)
     {
         // The phone reports its size as soon as it connects, usually while the browser is still starting.
         if (input is ViewportInput viewport)
@@ -774,23 +793,43 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             box = _generations.TryGetValue(focus.Generation, out var list) && focus.Index < list.Count ? list[focus.Index] : null;
         if (box is null)
         {
-            _focusLost = true;
-            if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, MirrorProtocol.Lost());
+            await LoseFocusAsync();
             return;
         }
         _focusLost = false;
-        var x = (decimal)((box.X + (box.W / 2)) * _frameCssWidth);
-        var y = (decimal)((box.Y + (box.H / 2)) * _frameCssHeight);
+        var x = (box.X + (box.W / 2)) * _frameCssWidth;
+        var y = (box.Y + (box.H / 2)) * _frameCssHeight;
         // A frame from another origin that has only just loaded can miss a click: the browser hands it
         // to the page around the frame, which focuses the frame and not the box in it. Click again
-        // until a text box has the focus, a few times at most.
-        for (var clicks = 1; ; clicks++)
+        // until a box that takes text and covers the point has the focus, a few times at most.
+        var landed = false;
+        for (var clicks = 1; clicks <= 3 && !landed; clicks++)
         {
-            await page.Mouse.ClickAsync(x, y);
-            if (clicks == 3 || await MirrorFields.TextBoxHasFocusAsync(page)) break;
-            await Task.Delay(250);
+            if (clicks > 1) await Task.Delay(250);
+            await page.Mouse.ClickAsync((decimal)x, (decimal)y);
+            landed = await MirrorFields.TextBoxFocusedAtAsync(page, x, y);
         }
-        // Select all by its editing command, which works whatever the platform's shortcut is.
+        if (!landed)
+        {
+            // Nothing there takes the typing. Another box may still have the focus: it must not be
+            // cleared, nor typed into.
+            await LoseFocusAsync();
+            return;
+        }
+        await ClearBoxAsync(page);
+        _typedBox = new TypedBox(box.K);
+    }
+
+    /// <summary>The phone's box no longer names one on the page: say so, and hold back the next Enter until a tap.</summary>
+    private async Task LoseFocusAsync()
+    {
+        _focusLost = true;
+        if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, MirrorProtocol.Lost());
+    }
+
+    /// <summary>Empties the focused box: select all by its editing command, which works whatever the platform's shortcut is, then Backspace.</summary>
+    private static async Task ClearBoxAsync(IPage page)
+    {
         await page.Keyboard.DownAsync("Control");
         try
         {
@@ -801,15 +840,15 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             await page.Keyboard.UpAsync("Control");
         }
         await page.Keyboard.PressAsync("Backspace");
-        _typedBox = new TypedBox(box.K);
     }
 
     /// <summary>Types only the difference between what the page's box holds and the phone's whole text, key by key.</summary>
     private async Task TypeValueAsync(IPage page, string value)
     {
         if (_typedBox is not { } box) return;
-        var (left, back, insert) = EditKeys(box.Value, value);
+        var (clear, left, back, insert) = EditKeys(box.Value, value);
         box.Value = value;
+        if (clear) await ClearBoxAsync(page);
         if (!box.Logged && (back > 0 || insert.Length > 0))
         {
             box.Logged = true;
@@ -834,8 +873,14 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// How to turn <paramref name="previous"/> into <paramref name="next"/> with the caret at the
     /// end: <c>Left</c> presses of ArrowLeft past what the two share at the end, <c>Back</c>
     /// Backspaces, then type <c>Insert</c> (and End again, when the caret moved).
+    /// <para>
+    /// The caret steps over, and Backspace deletes, what the browser draws as one character: an emoji
+    /// of several code points, a letter and its accent mark. Counting those the browser's way is not
+    /// possible here, so when any of what the keys would pass is not one character on its own, the box
+    /// is cleared and the whole text typed again instead.
+    /// </para>
     /// </summary>
-    internal static (int Left, int Back, string Insert) EditKeys(string previous, string next)
+    internal static KeyEdit EditKeys(string previous, string next)
     {
         var a = previous.EnumerateRunes().ToArray();
         var b = next.EnumerateRunes().ToArray();
@@ -843,8 +888,19 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         while (p < a.Length && p < b.Length && a[p] == b[p]) p++;
         var q = 0;
         while (q < a.Length - p && q < b.Length - p && a[a.Length - 1 - q] == b[b.Length - 1 - q]) q++;
-        return (q, a.Length - p - q, string.Concat(b[p..(b.Length - q)].Select(r => r.ToString())));
+        // Every UTF-16 unit from the edit to the end starts a character of its own: one ArrowLeft or Backspace each.
+        var from = a[..p].Sum(r => r.Utf16SequenceLength);
+        if (StringInfo.ParseCombiningCharacters(previous).Count(start => start >= from) != previous.Length - from)
+            return new KeyEdit(true, 0, 0, next);
+        return new KeyEdit(false, q, a.Length - p - q, string.Concat(b[p..(b.Length - q)].Select(r => r.ToString())));
     }
+
+    /// <summary>
+    /// The keys that turn the page box's text into the phone's: with <see cref="Clear"/>, select all,
+    /// Backspace, and type <see cref="Insert"/> (the whole text); else <see cref="Left"/> presses of
+    /// ArrowLeft, <see cref="Back"/> Backspaces, then type <see cref="Insert"/> (and End, after a Left).
+    /// </summary>
+    internal readonly record struct KeyEdit(bool Clear, int Left, int Back, string Insert);
 
     private void ReadFieldsSoon()
     {

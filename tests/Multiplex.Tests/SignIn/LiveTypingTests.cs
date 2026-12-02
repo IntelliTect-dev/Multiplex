@@ -111,6 +111,106 @@ public sealed class LiveTypingTests
     }
 
     [ChromiumFact]
+    public async Task Deleting_what_the_browser_draws_as_one_character_clears_the_box_and_types_it_again()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        await page.GoToAsync(new Uri(site.BaseUrl, "/plain-box").AbsoluteUri);
+        var fields = await WaitForFieldsAsync(mirror, m => Boxes(m) is [var b] && Str(b, "l") == "Plain", "the plain box");
+        async Task<string> ValueAsync() => await page.EvaluateExpressionAsync<string>("document.getElementById('plain').value");
+
+        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 0 });
+        await mirror.SendAsync(new { t = "value", v = "René" });
+        await LiveMirrorTests.WaitForAsync(async () => await ValueAsync() == "René", TimeSpan.FromSeconds(20));
+
+        // The accent mark deleted on its own: Backspace's idea of a character is not the server's, so
+        // the box is cleared and typed again, and ends up what the phone shows.
+        await mirror.SendAsync(new { t = "value", v = "Ren" });
+        await LiveMirrorTests.WaitForAsync(async () => await ValueAsync() == "Ren", TimeSpan.FromSeconds(20));
+    }
+
+    [ChromiumFact]
+    public async Task A_box_that_never_takes_the_focus_is_lost_and_no_other_box_is_cleared_or_typed_into()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        await page.GoToAsync(new Uri(site.BaseUrl, "/stubborn-box").AbsoluteUri);
+        var fields = await WaitForFieldsAsync(mirror, m => Boxes(m) is [_, var b] && Str(b, "l") == "Stubborn", "the two boxes");
+
+        // The click on the stubborn box leaves the other box focused: that one is not the box asked for.
+        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 1 });
+        await mirror.SendAsync(new { t = "value", v = "typed" });
+        await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "lost", TimeSpan.FromSeconds(20), "the box lost");
+        await PingAsync(mirror);
+
+        Assert.Equal("keep me", await page.EvaluateExpressionAsync<string>("document.getElementById('other').value"));
+        Assert.Equal("", await page.EvaluateExpressionAsync<string>("document.getElementById('stubborn').value"));
+    }
+
+    [ChromiumFact]
+    public async Task A_connection_another_has_replaced_types_nothing_more()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var first = await client.OpenMirrorAsync(attempt.Id);
+        await first.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        await page.EvaluateExpressionAsync("document.getElementById('email').focus(); 0");
+
+        // The first connection is replaced but never answers the close, as a half-open one would not (#60).
+        await using var second = await client.OpenMirrorAsync(attempt.Id);
+        await second.WaitForStatusAsync("live", TimeSpan.FromSeconds(10));
+        await first.SendAsync(new { t = "text", v = "from-the-old-tab" });
+        await second.SendAsync(new { t = "text", v = "new" });
+        await PingAsync(second);
+        await Task.Delay(1500);
+
+        Assert.Equal("new", await page.EvaluateExpressionAsync<string>("document.getElementById('email').value"));
+    }
+
+    [ChromiumFact]
+    public async Task A_box_masked_by_its_style_or_named_for_a_password_is_a_password_and_its_value_never_read()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        await attempt.ActivePage!.EvaluateExpressionAsync("""
+            document.querySelector('form').insertAdjacentHTML('afterbegin',
+              '<input id="masked" type="text" style="-webkit-text-security:disc" value="masked-secret-1">' +
+              '<input id="pw" name="pw" type="text" value="named-secret-2">' +
+              '<input id="senha" name="senha" value="named-secret-3">'); 0
+            """);
+
+        var fields = await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 5, "the three new boxes and the two sign-in boxes");
+
+        foreach (var box in Boxes(fields)[..3])
+        {
+            Assert.Equal(("password", "password"), (Str(box, "k"), Str(box, "t")));
+            Assert.False(box.TryGetProperty("v", out _));
+        }
+        Assert.DoesNotContain("secret-", string.Join("\n", mirror.Messages.Select(m => m.GetRawText())));
+    }
+
+    [ChromiumFact]
     public async Task Typing_into_a_listed_box_clears_it_then_replays_only_each_edit_as_key_presses()
     {
         await using var site = await StubLoginSite.StartAsync();
