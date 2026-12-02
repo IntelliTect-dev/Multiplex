@@ -13,7 +13,7 @@ namespace Multiplex.Web.Identity;
 /// <summary>
 /// Signing in to Multiplex itself: OpenID Connect against the Microsoft identity platform (personal and
 /// work or school accounts), the email allowlist (<see cref="PersonAdmission"/>), and a cookie that
-/// remembers the person for <see cref="SessionLifetime"/>. Microsoft only says who the person is;
+/// remembers the person for <see cref="SignInLifetime"/>. Microsoft only says who the person is;
 /// Multiplex stays the OAuth server Claude and ChatGPT talk to. Microsoft never calls this host: the
 /// person's browser brings the answer back to <see cref="CallbackPath"/>, and the host calls out to
 /// Microsoft to redeem it. Another provider (Google) is one more scheme mapped to an
@@ -32,8 +32,19 @@ public static class MultiplexIdentity
     public const string ClientIdKey = "Multiplex:Identity:Microsoft:ClientId";
     public const string ClientSecretKey = "Multiplex:Identity:Microsoft:ClientSecret";
 
+    /// <summary>Configures how long one sign-in lasts (a TimeSpan such as <c>7.00:00:00</c>).</summary>
+    public const string SignInLifetimeKey = "Multiplex:Identity:SignInLifetime";
+
+    /// <summary>How long one sign-in lasts when <see cref="SignInLifetimeKey"/> is not set.</summary>
+    public static readonly TimeSpan DefaultSignInLifetime = TimeSpan.FromDays(7);
+
     /// <summary>How long one sign-in lasts before Microsoft is asked again. Not sliding.</summary>
-    public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
+    public static TimeSpan SignInLifetime(IConfiguration configuration) =>
+        configuration.GetValue<TimeSpan?>(SignInLifetimeKey) is { } configured
+            ? configured > TimeSpan.Zero
+                ? configured
+                : throw new InvalidOperationException($"{SignInLifetimeKey} must be longer than zero.")
+            : DefaultSignInLifetime;
 
     // Lets the handler start when the owner has not configured Microsoft yet; it is never sent anywhere,
     // because nothing challenges until MicrosoftSignInSettings.IsConfigured.
@@ -56,7 +67,7 @@ public static class MultiplexIdentity
             .AddCookie(CookieScheme)
             .AddOpenIdConnect(MicrosoftScheme, _ => { });
 
-        services.AddOptions<CookieAuthenticationOptions>(CookieScheme).Configure<AuthIssuer>(ConfigureCookie);
+        services.AddOptions<CookieAuthenticationOptions>(CookieScheme).Configure<AuthIssuer, IConfiguration>(ConfigureCookie);
         services.AddOptions<OpenIdConnectOptions>(MicrosoftScheme).Configure<IConfiguration, AuthIssuer>(ConfigureMicrosoft);
         return services;
     }
@@ -107,7 +118,7 @@ public static class MultiplexIdentity
     private static CookieSecurePolicy SecurePolicy(AuthIssuer issuer) =>
         issuer.Issuer.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
 
-    private static void ConfigureCookie(CookieAuthenticationOptions o, AuthIssuer issuer)
+    private static void ConfigureCookie(CookieAuthenticationOptions o, AuthIssuer issuer, IConfiguration configuration)
     {
         o.Cookie.Name = "multiplex_session";
         o.Cookie.HttpOnly = true;
@@ -117,7 +128,7 @@ public static class MultiplexIdentity
         // Behind an HTTPS tunnel the server itself sees http; the public address decides.
         o.Cookie.SecurePolicy = SecurePolicy(issuer);
         o.Cookie.IsEssential = true;
-        o.ExpireTimeSpan = SessionLifetime;
+        o.ExpireTimeSpan = SignInLifetime(configuration);
         o.SlidingExpiration = false;
         o.Events = new CookieAuthenticationEvents
         {
@@ -213,7 +224,7 @@ public static class MultiplexIdentity
                     authenticationType: CookieScheme, nameType: "email", roleType: null));
                 context.Properties!.IsPersistent = true;
                 context.Properties.AllowRefresh = false;
-                context.Properties.ExpiresUtc = now + SessionLifetime;
+                context.Properties.ExpiresUtc = now + SignInLifetime(configuration);
             },
             OnRemoteFailure = async context =>
             {

@@ -48,7 +48,7 @@ public static class TestPeople
             [new Claim(SiteClaims.Owner, person.Owner), new Claim("email", person.Email)],
             MultiplexIdentity.CookieScheme, "email", null));
         var ticket = new AuthenticationTicket(principal,
-            new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now + MultiplexIdentity.SessionLifetime, IsPersistent = true },
+            new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = now + options.ExpireTimeSpan, IsPersistent = true },
             MultiplexIdentity.CookieScheme);
         return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
     }

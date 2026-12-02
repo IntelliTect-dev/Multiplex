@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using System.Security.Claims;
 using Multiplex.Web.Auth.Clients;
 using Multiplex.Web.Auth.Store;
@@ -18,7 +19,8 @@ public sealed record OAuthResponse(int Status, object? Body)
 /// their SHA-256 hashes are stored. Every check and the update it guards run in one store write. Every
 /// grant belongs to the person who made it, and works only while that person is still allowed in.
 /// </summary>
-public sealed partial class TokenService(IAuthStore store, AllowedPeople allowed, TimeProvider time, ILogger<TokenService> logger)
+public sealed partial class TokenService(
+    IAuthStore store, AllowedPeople allowed, TimeProvider time, IOptions<MultiplexAuthOptions> options, ILogger<TokenService> logger)
     : IGrantRevoker
 {
     private const string NotAllowedDescription = "The person this grant belongs to is no longer allowed to use this server.";
@@ -224,11 +226,11 @@ public sealed partial class TokenService(IAuthStore store, AllowedPeople allowed
         return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "Bearer", nameType: SiteClaims.Owner, roleType: null));
     }
 
-    private static void Issue(AuthState s, GrantRecord g, string access, string refresh, DateTimeOffset now)
+    private void Issue(AuthState s, GrantRecord g, string access, string refresh, DateTimeOffset now)
     {
         s.AccessTokens[OAuthCrypto.Hash(access)] = new AccessTokenRecord(
             g.Id, g.ClientId, g.Site, g.AccountId, g.Resource, g.Scope, now + AuthLifetimes.AccessToken, g.Owner);
-        s.RefreshTokens[OAuthCrypto.Hash(refresh)] = new RefreshTokenRecord(g.Id, g.ClientId, now + AuthLifetimes.RefreshToken);
+        s.RefreshTokens[OAuthCrypto.Hash(refresh)] = new RefreshTokenRecord(g.Id, g.ClientId, now + options.Value.Auth.RefreshTokenLifetime);
     }
 
     /// <summary>What a token store write produced: the grant tokens were issued in, or the refusal.</summary>

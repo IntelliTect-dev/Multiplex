@@ -176,8 +176,8 @@ metadata and the 401 challenge).
   code (60 s lifetime) bound to client, redirect URI, PKCE challenge, resource and account.
 - `/oauth/token`: `authorization_code` (verifies PKCE) and `refresh_token` (rotation: each
   refresh token is single-use; reuse revokes the family). Access tokens live 1 hour; refresh
-  tokens 90 days from their last use (#221), but **never longer than the TripIt session they front**: when the TripIt
-  session is gone, refresh returns `invalid_grant` so the client must reconnect.
+  tokens 90 days from their last use (#221, `Multiplex:Auth:RefreshTokenLifetime`), but
+  **never longer than the TripIt session they front**: when the TripIt session is gone, refresh returns `invalid_grant` so the client must reconnect.
 - Known redirect URIs to expect: `https://claude.ai/api/mcp/auth_callback` (Claude web,
   mobile and Desktop connectors), `https://chatgpt.com/connector_platform_oauth_redirect`
   (ChatGPT with issuer identification; `https://chatgpt.com/connector/oauth/{callback_id}`

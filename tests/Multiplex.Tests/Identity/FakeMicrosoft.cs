@@ -136,6 +136,9 @@ public sealed class FakeMicrosoft : HttpMessageHandler
 /// <summary>The app with Microsoft sign-in configured against <see cref="FakeMicrosoft"/>.</summary>
 public sealed class MicrosoftTestApp : AuthTestApp
 {
+    /// <summary>Settings added to, or replacing, the defaults (set before the first request).</summary>
+    public IDictionary<string, string?> ExtraSettings { get; init; } = new Dictionary<string, string?>();
+
     public FakeMicrosoft Microsoft { get; } = new();
 
     /// <summary>Every log entry the host writes (shown when a sign-in test fails, to say why).</summary>
@@ -148,6 +151,7 @@ public sealed class MicrosoftTestApp : AuthTestApp
             var settings = base.Settings;
             settings[MultiplexIdentity.ClientIdKey] = FakeMicrosoft.ClientId;
             settings[MultiplexIdentity.ClientSecretKey] = "test-client-secret";
+            foreach (var (key, value) in ExtraSettings) settings[key] = value;
             return settings;
         }
     }
