@@ -109,6 +109,30 @@ public sealed class StubLoginSite : IAsyncDisposable
         app.MapGet("/foreign", () => Results.Content("<h1 id='foreign'>Somewhere else</h1>", "text/html"));
         app.MapGet("/foreign-tab", () => Results.Content("<h1>Somewhere else, new tab</h1>", "text/html"));
         app.MapGet("/help", () => Results.Content("<!doctype html><title>Help</title><h1 id='help'>Help</h1>", "text/html"));
+        // A code box inside a frame from another origin (localhost, not 127.0.0.1), as some sites put
+        // their second step. The frame's border and padding offset where its content starts.
+        app.MapGet("/framed", (HttpContext c) => Results.Content($$"""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Framed</title>
+            <style>body{margin:0;padding:24px 0 0} iframe{display:block;margin-left:10px;width:300px;height:160px;border:4px solid #000;padding:6px}</style>
+            </head><body><iframe id="frame" src="http://localhost:{{c.Request.Host.Port}}/frame-form"></iframe></body></html>
+            """, "text/html"));
+        app.MapGet("/frame-form", () => Results.Content("""
+            <!doctype html><html><head><title>Code</title>
+            <style>body{margin:0} input{position:absolute;left:12px;top:30px;width:200px;height:40px;font-size:20px;box-sizing:border-box}</style>
+            </head><body><input id="code" name="code" autocomplete="one-time-code"></body></html>
+            """, "text/html"));
+        // A box that lets go of the first focus it gets, as when a click lands before the page is
+        // ready for it: the first click on it leaves no box focused.
+        app.MapGet("/shy-box", () => Results.Content("""
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shy</title>
+            <style>body{margin:0;padding:16px} input{display:block;width:100%;height:56px;font-size:20px;box-sizing:border-box}</style>
+            </head><body><input id="shy" name="name" placeholder="Name">
+            <script>
+              window.__focuses = 0;
+              const shy = document.getElementById('shy');
+              shy.addEventListener('focus', () => { if (++window.__focuses === 1) shy.blur(); });
+            </script></body></html>
+            """, "text/html"));
     }
 
     private string LoginPage(HttpContext c, string? error) => $$"""

@@ -39,6 +39,22 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// </summary>
     internal static readonly TimeSpan KeystrokePause = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>How often the page's text boxes are read while a phone is connected (#224).</summary>
+    private static readonly TimeSpan s_fieldPollInterval = TimeSpan.FromMilliseconds(700);
+
+    /// <summary>How soon after an input they are read again: a tap can open a form, a scroll moves one.</summary>
+    private static readonly TimeSpan s_fieldSoonDelay = TimeSpan.FromMilliseconds(150);
+
+    /// <summary>The longest one read of the boxes may take before the phone keeps the list it has.</summary>
+    private static readonly TimeSpan s_fieldReadTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Lists of boxes a focus may still name: a tap on a list that changed a moment ago still means
+    /// that box. A generation is the boxes (how many, where, what for), not their values: typing
+    /// changes a value with every key, and must not age out the box being typed in.
+    /// </summary>
+    private const int FieldGenerations = 16;
+
     private readonly LiveSignInServices _services;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Lock _stateLock = new();
@@ -48,6 +64,26 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private readonly List<IPage> _pages = [];
     private readonly Channel<byte[]> _frames = Channel.CreateBounded<byte[]>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+
+    // The page's text boxes, as the phone was last told them (#224).
+    private readonly SemaphoreSlim _readFieldsSoon = new(0, 1);
+    private readonly Lock _fieldsLock = new();
+    private readonly Dictionary<int, IReadOnlyList<PhoneField>> _generations = [];
+    private string? _fieldsKey;
+    private string? _layoutKey;
+    private int _fieldGeneration;
+    private string? _lastFields;
+    private Task<FieldRead>? _pendingFieldRead;
+
+    /// <summary>The box being typed into from the phone, and what it holds as far as this has typed it; null when none is.</summary>
+    private TypedBox? _typedBox;
+
+    /// <summary>
+    /// A focus named a box no list holds any more: the phone thinks it is typing into a box, and the
+    /// page has none. The Enter after it is not pressed (it would submit the form from the box
+    /// before, without this one) until a focus lands or the picture is tapped.
+    /// </summary>
+    private bool _focusLost;
 
     private IDisposable? _slot;
     private IBrowser? _browser;
@@ -135,6 +171,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     {
         var ct = _lifetime.Token;
         var pump = Task.Run(() => PumpFramesAsync(ct));
+        var fields = Task.Run(() => WatchFieldsAsync(ct));
         try
         {
             _browser = await _services.Manager.LaunchAsync(Slug, TempProfile, ct);
@@ -201,6 +238,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             await CleanUpAsync();
             _frames.Writer.TryComplete();
             await pump.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await fields.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
@@ -462,7 +500,11 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                     await page.CloseAsync();
                 return;
             }
-            if (page == _activePage) await SendUrlAsync(url);
+            if (page == _activePage)
+            {
+                ReadFieldsSoon();
+                await SendUrlAsync(url);
+            }
         }
         catch (Exception ex)
         {
@@ -514,6 +556,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             try { await previous.Client.SendAsync("Page.stopScreencast"); } catch (Exception) { }
         }
         await StartScreencastAsync(page);
+        ReadFieldsSoon();
         if (Uri.TryCreate(page.Url, UriKind.Absolute, out _)) await SendUrlAsync(page.Url);
     }
 
@@ -582,11 +625,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     public async Task ServeClientAsync(WebSocket socket, CancellationToken requestAborted)
     {
         var previous = Interlocked.Exchange(ref _client, socket);
-        if (previous is not null && previous != socket)
-        {
-            // A distinct close code tells the older tab not to reconnect (else two tabs would take turns forever).
-            try { await previous.CloseAsync(MirrorProtocol.ReplacedCloseStatus, "replaced", CancellationToken.None); } catch (Exception) { }
-        }
+        if (previous is not null && previous != socket) _ = CloseReplacedAsync(previous);
 
         try
         {
@@ -594,6 +633,8 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             await SendTextAsync(socket, MirrorProtocol.Viewport(_viewportWidth, _viewportHeight));
             if (_currentHost is not null) await SendTextAsync(socket, MirrorProtocol.Url(_currentHost, _currentSecure));
             if (_lastFrame is { } frame && !HasEnded) await SendAsync(socket, frame, WebSocketMessageType.Binary);
+            if (LastFields() is { } fields && State == AttemptState.Live) await SendTextAsync(socket, fields);
+            ReadFieldsSoon();
 
             var buffer = new byte[MirrorProtocol.MaxMessageBytes];
             while (socket.State == WebSocketState.Open && !requestAborted.IsCancellationRequested)
@@ -613,8 +654,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
                 if (result.MessageType == WebSocketMessageType.Close) break;
                 if (result.MessageType != WebSocketMessageType.Text) continue;
-                if (MirrorProtocol.Parse(buffer.AsSpan(0, length)) is { } input)
-                    await HandleInputAsync(input);
+                if (MirrorProtocol.Parse(buffer.AsSpan(0, length)) is not { } input) continue;
+                // Answered on the socket it came in on, after every input before it has been replayed.
+                if (input is PingInput) await SendTextAsync(socket, MirrorProtocol.Pong());
+                else await HandleInputAsync(input);
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
@@ -623,6 +666,25 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         finally
         {
             Interlocked.CompareExchange(ref _client, null, socket);
+        }
+    }
+
+    /// <summary>
+    /// Closes a connection a newer one replaced, with a code that tells the older tab not to reconnect
+    /// (else two tabs would take turns forever). Not awaited by the newer one: the older may be
+    /// half-open (a phone back from another app) and never answer the close, and the newer must
+    /// not wait on it (#60). One that does not answer in time is dropped.
+    /// </summary>
+    private static async Task CloseReplacedAsync(WebSocket previous)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await previous.CloseAsync(MirrorProtocol.ReplacedCloseStatus, "replaced", timeout.Token);
+        }
+        catch (Exception)
+        {
+            previous.Abort();
         }
     }
 
@@ -645,6 +707,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             switch (input)
             {
                 case TapInput tap:
+                    _focusLost = false;
                     await page.Mouse.ClickAsync((decimal)(tap.X * _frameCssWidth), (decimal)(tap.Y * _frameCssHeight));
                     break;
                 case ScrollInput scroll:
@@ -652,14 +715,26 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                     await page.Mouse.WheelAsync((decimal)(scroll.DeltaX * _frameCssWidth), (decimal)(scroll.DeltaY * _frameCssHeight));
                     break;
                 case TextInput text:
+                    // That typing happened, so a failed sign-in can be followed (#60); never what was typed.
+                    _services.Logger.LogInformation("Typed text from the type-here box into the {Site} sign-in page.", Slug);
                     // One key press per character, at a typing pace, as the person typed it on the
                     // phone; a character no key types is inserted as text. A site's bot protection
                     // scores the keystrokes on its sign-in form, and text that appears with no key
                     // presses is not how a person types (#61).
-                    await page.Keyboard.TypeAsync(text.Text, new TypeOptions { Delay = (int)KeystrokePause.TotalMilliseconds });
+                    await TypeAsync(page, text.Text);
                     break;
                 case KeyInput key:
+                    if (_focusLost && key.Key == "Enter") break;
                     await page.Keyboard.PressAsync(key.Key);
+                    break;
+                case FocusInput focus:
+                    await FocusBoxAsync(page, focus);
+                    break;
+                case ValueInput value:
+                    await TypeValueAsync(page, value.Value);
+                    break;
+                case BlurInput:
+                    _typedBox = null;
                     break;
                 case BackInput:
                     if (page != _mainPage) await page.CloseAsync();
@@ -675,6 +750,183 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             // Never log the input itself: it may be a password.
             _services.Logger.LogDebug("Replaying a {Input} into the {Site} page failed: {Error}", input.GetType().Name, Slug, ex.GetType().Name);
         }
+        finally
+        {
+            ReadFieldsSoon();
+        }
+    }
+
+    // ---------------------------------------------------------------- the page's own text boxes (#224)
+
+    private static Task TypeAsync(IPage page, string text) =>
+        page.Keyboard.TypeAsync(text, new TypeOptions { Delay = (int)KeystrokePause.TotalMilliseconds });
+
+    /// <summary>
+    /// The phone focused its box over one of the page's: tap the page's box and clear it, whatever it
+    /// held. The phone sends its box's whole text next, so the page's box ends up exactly what the
+    /// phone shows, not what a list read before the last keystroke said it held.
+    /// </summary>
+    private async Task FocusBoxAsync(IPage page, FocusInput focus)
+    {
+        _typedBox = null;
+        PhoneField? box;
+        lock (_fieldsLock)
+            box = _generations.TryGetValue(focus.Generation, out var list) && focus.Index < list.Count ? list[focus.Index] : null;
+        if (box is null)
+        {
+            _focusLost = true;
+            if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, MirrorProtocol.Lost());
+            return;
+        }
+        _focusLost = false;
+        var x = (decimal)((box.X + (box.W / 2)) * _frameCssWidth);
+        var y = (decimal)((box.Y + (box.H / 2)) * _frameCssHeight);
+        // A frame from another origin that has only just loaded can miss a click: the browser hands it
+        // to the page around the frame, which focuses the frame and not the box in it. Click again
+        // until a text box has the focus, a few times at most.
+        for (var clicks = 1; ; clicks++)
+        {
+            await page.Mouse.ClickAsync(x, y);
+            if (clicks == 3 || await MirrorFields.TextBoxHasFocusAsync(page)) break;
+            await Task.Delay(250);
+        }
+        // Select all by its editing command, which works whatever the platform's shortcut is.
+        await page.Keyboard.DownAsync("Control");
+        try
+        {
+            await page.Keyboard.PressAsync("a", new PressOptions { Commands = ["selectAll"] });
+        }
+        finally
+        {
+            await page.Keyboard.UpAsync("Control");
+        }
+        await page.Keyboard.PressAsync("Backspace");
+        _typedBox = new TypedBox(box.K);
+    }
+
+    /// <summary>Types only the difference between what the page's box holds and the phone's whole text, key by key.</summary>
+    private async Task TypeValueAsync(IPage page, string value)
+    {
+        if (_typedBox is not { } box) return;
+        var (left, back, insert) = EditKeys(box.Value, value);
+        box.Value = value;
+        if (!box.Logged && (back > 0 || insert.Length > 0))
+        {
+            box.Logged = true;
+            // That typing happened, so a failed sign-in can be followed (#60); never what was typed.
+            _services.Logger.LogInformation("Typed into a {Kind} box on the {Site} sign-in page.", box.Kind, Slug);
+        }
+        for (var i = 0; i < left; i++) await page.Keyboard.PressAsync("ArrowLeft");
+        for (var i = 0; i < back; i++)
+        {
+            if (i > 0) await Task.Delay(KeystrokePause);
+            await page.Keyboard.PressAsync("Backspace");
+        }
+        if (insert.Length > 0)
+        {
+            if (back > 0) await Task.Delay(KeystrokePause);
+            await TypeAsync(page, insert);
+        }
+        if (left > 0) await page.Keyboard.PressAsync("End");
+    }
+
+    /// <summary>
+    /// How to turn <paramref name="previous"/> into <paramref name="next"/> with the caret at the
+    /// end: <c>Left</c> presses of ArrowLeft past what the two share at the end, <c>Back</c>
+    /// Backspaces, then type <c>Insert</c> (and End again, when the caret moved).
+    /// </summary>
+    internal static (int Left, int Back, string Insert) EditKeys(string previous, string next)
+    {
+        var a = previous.EnumerateRunes().ToArray();
+        var b = next.EnumerateRunes().ToArray();
+        var p = 0;
+        while (p < a.Length && p < b.Length && a[p] == b[p]) p++;
+        var q = 0;
+        while (q < a.Length - p && q < b.Length - p && a[a.Length - 1 - q] == b[b.Length - 1 - q]) q++;
+        return (q, a.Length - p - q, string.Concat(b[p..(b.Length - q)].Select(r => r.ToString())));
+    }
+
+    private void ReadFieldsSoon()
+    {
+        try { _readFieldsSoon.Release(); } catch (SemaphoreFullException) { }
+    }
+
+    private string? LastFields()
+    {
+        lock (_fieldsLock) return _lastFields;
+    }
+
+    /// <summary>Reads the page's text boxes while a phone is connected, and tells it when they change.</summary>
+    private async Task WatchFieldsAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!HasEnded)
+            {
+                if (await _readFieldsSoon.WaitAsync(s_fieldPollInterval, ct)) await Task.Delay(s_fieldSoonDelay, ct);
+                if (State == AttemptState.Live && _client is { State: WebSocketState.Open } && _activePage is { IsClosed: false } page)
+                    await ReadFieldsAsync(page);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task ReadFieldsAsync(IPage page)
+    {
+        // A read the page has not answered, even one past its deadline, is not joined by another: they would pile up.
+        if (_pendingFieldRead is { IsCompleted: false }) return;
+        FieldRead read;
+        try
+        {
+            var call = MirrorFields.ReadAsync(page);
+            _pendingFieldRead = call;
+            read = await call.WaitAsync(s_fieldReadTimeout);
+        }
+        catch (Exception ex)
+        {
+            // Usually a page mid-navigation; the next read looks again.
+            _services.Logger.LogDebug("Reading the {Site} page's text boxes failed: {Error}", Slug, ex.GetType().Name);
+            return;
+        }
+
+        var fields = MirrorFields.ForPhone(read);
+        var focusedKind = MirrorFields.FocusedKind(read);
+        string message;
+        lock (_fieldsLock)
+        {
+            var key = JsonSerializer.Serialize(fields) + "|" + focusedKind;
+            if (key == _fieldsKey) return;
+            _fieldsKey = key;
+            // A new generation only when the boxes moved or changed kind; a value that changed is the same
+            // generation, sent again. Positions to a thousandth of the picture: sub-pixel layout jitter is
+            // not a new set of boxes.
+            var layout = string.Join(";", fields.Select(f => FormattableString.Invariant(
+                $"{Math.Round(f.X * 1000)},{Math.Round(f.Y * 1000)},{Math.Round(f.W * 1000)},{Math.Round(f.H * 1000)},{f.K},{f.T}")));
+            if (layout != _layoutKey)
+            {
+                _layoutKey = layout;
+                _fieldGeneration++;
+            }
+            _generations[_fieldGeneration] = fields;
+            while (_generations.Count > FieldGenerations) _generations.Remove(_generations.Keys.Min());
+            message = MirrorProtocol.Fields(_fieldGeneration, fields, focusedKind);
+            _lastFields = message;
+        }
+        if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, message);
+    }
+
+    /// <summary>The page's box being typed into from the phone.</summary>
+    private sealed class TypedBox(string kind)
+    {
+        public string Kind { get; } = kind;
+
+        /// <summary>What the page's box holds, as far as this has typed it.</summary>
+        public string Value { get; set; } = "";
+
+        /// <summary>Whether typing into it has been logged (once per focus).</summary>
+        public bool Logged { get; set; }
     }
 
     /// <summary>Matches the mirrored page's viewport to the phone's mirror area, within sane bounds.</summary>
