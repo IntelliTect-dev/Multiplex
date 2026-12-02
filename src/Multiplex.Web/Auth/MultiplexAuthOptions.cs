@@ -55,7 +55,7 @@ internal static class AuthLifetimes
     public static readonly TimeSpan PendingAuthorization = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan AuthorizationCode = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan AccessToken = TimeSpan.FromHours(1);
-    public static readonly TimeSpan RefreshToken = TimeSpan.FromDays(30);
+    public static readonly TimeSpan RefreshToken = TimeSpan.FromDays(90);
     public static readonly TimeSpan UnusedClient = TimeSpan.FromDays(90);
 
     /// <summary>Last-used stamps are written at most this often per client, so busy clients don't rewrite the store.</summary>

@@ -56,7 +56,7 @@ public class AuthHostingTests
     }
 
     [Fact]
-    public async Task Tokens_ExpireAfterAnHour_AndRefreshAfter30Days()
+    public async Task Tokens_ExpireAfterAnHour_AndRefreshAfter90DaysUnused()
     {
         using var app = new AuthTestApp();
         var driver = new OAuthDriver(app);
@@ -70,9 +70,14 @@ public class AuthHostingTests
         var (status, refreshed, _) = await driver.TokenAsync(OAuthDriver.Refresh(tokens.ClientId, tokens.RefreshToken));
         Assert.Equal(HttpStatusCode.OK, status);
 
-        app.Clock.Advance(TimeSpan.FromDays(30));
-        var (expiredStatus, expired, _) = await driver.TokenAsync(
+        app.Clock.Advance(TimeSpan.FromDays(89));
+        var (stillStatus, still, _) = await driver.TokenAsync(
             OAuthDriver.Refresh(tokens.ClientId, refreshed.GetProperty("refresh_token").GetString()!));
+        Assert.Equal(HttpStatusCode.OK, stillStatus);
+
+        app.Clock.Advance(TimeSpan.FromDays(90));
+        var (expiredStatus, expired, _) = await driver.TokenAsync(
+            OAuthDriver.Refresh(tokens.ClientId, still.GetProperty("refresh_token").GetString()!));
         Assert.Equal(HttpStatusCode.BadRequest, expiredStatus);
         Assert.Equal("invalid_grant", expired.GetProperty("error").GetString());
     }

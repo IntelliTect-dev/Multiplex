@@ -33,7 +33,7 @@ public static class MultiplexIdentity
     public const string ClientSecretKey = "Multiplex:Identity:Microsoft:ClientSecret";
 
     /// <summary>How long one sign-in lasts before Microsoft is asked again. Not sliding.</summary>
-    public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(7);
 
     // Lets the handler start when the owner has not configured Microsoft yet; it is never sent anywhere,
     // because nothing challenges until MicrosoftSignInSettings.IsConfigured.
