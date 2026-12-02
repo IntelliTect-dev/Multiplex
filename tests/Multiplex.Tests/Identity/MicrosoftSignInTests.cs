@@ -222,6 +222,18 @@ public sealed class MicrosoftSignInTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, (await HomeThroughTunnelAsync(browser)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("00:00:00")]
+    [InlineData("-1.00:00:00")]
+    [InlineData("seven days")]
+    public void A_bad_sign_in_lifetime_stops_the_server_at_startup(string lifetime)
+    {
+        using var app = new MicrosoftTestApp { ExtraSettings = { [Multiplex.Web.Identity.MultiplexIdentity.SignInLifetimeKey] = lifetime } };
+
+        var failure = Assert.ThrowsAny<Exception>(() => app.Browser());
+        Assert.Contains("SignInLifetime", failure.ToString());
+    }
+
     [Fact]
     public async Task A_sign_in_lasts_seven_days_however_much_it_is_used()
     {

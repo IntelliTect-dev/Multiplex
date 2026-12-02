@@ -82,17 +82,30 @@ public class AuthHostingTests
         Assert.Equal("invalid_grant", expired.GetProperty("error").GetString());
     }
 
-    private sealed class TwoDayRefresh : AuthTestApp
+    private class RefreshLifetimeApp(string lifetime) : AuthTestApp
     {
         protected override IDictionary<string, string?> Settings
         {
             get
             {
                 var settings = base.Settings;
-                settings["Multiplex:Auth:RefreshTokenLifetime"] = "2.00:00:00";
+                settings["Multiplex:Auth:RefreshTokenLifetime"] = lifetime;
                 return settings;
             }
         }
+    }
+
+    private sealed class TwoDayRefresh() : RefreshLifetimeApp("2.00:00:00");
+
+    [Theory]
+    [InlineData("00:00:00")]
+    [InlineData("-1.00:00:00")]
+    public void A_refresh_lifetime_of_zero_or_less_stops_the_server_at_startup(string lifetime)
+    {
+        using var app = new RefreshLifetimeApp(lifetime);
+
+        var failure = Assert.ThrowsAny<Exception>(() => app.Client());
+        Assert.Contains("RefreshTokenLifetime", failure.ToString());
     }
 
     [Fact]
