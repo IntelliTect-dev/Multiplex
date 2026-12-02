@@ -83,14 +83,16 @@ public sealed class ConnectGateTests : IAsyncLifetime
 
         var (_, html) = await client.GetAsync(started.Headers.Location!.OriginalString);
 
-        // Always shown, never dismissed, in the bar with the text box, and read out with the box each time it is focused.
-        const string warning = """<p id="type-warning" class="warning">Anything you send here, passwords included, goes through this Multiplex server. It is never logged.</p>""";
+        // Always shown, never dismissed, in the bar after the type-here box, and read out with it (and with each of the
+        // page's own boxes laid over the picture) each time it is focused.
+        const string warning = """<p id="type-warning" class="warning">Anything you type here, passwords included, goes through this Multiplex server. It is never logged.</p>""";
         Assert.Contains(warning, html);
         Assert.InRange(html.IndexOf(warning, StringComparison.Ordinal), html.IndexOf("id=\"txt\"", StringComparison.Ordinal), html.IndexOf("id=\"stage\"", StringComparison.Ordinal));
         Assert.Matches("""<input id="txt"[^>]* aria-describedby="type-warning"[^>]*>""", html);
         Assert.DoesNotContain("not stored", html);
         // Once the sign-in ends, the warning goes with the text box it describes.
-        Assert.Contains("querySelectorAll('.row.type, .row.keys, #type-warning')", html);
+        Assert.Contains("querySelectorAll('#fallback, .row.keys, #type-warning')", html);
+        Assert.Contains("setAttribute('aria-describedby', 'type-warning')", html);
     }
 
     [Fact]

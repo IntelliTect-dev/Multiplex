@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 using Multiplex.Tests.Identity;
 using Multiplex.Web.SignIn;
 using Multiplex.Web.Sites;
@@ -300,6 +301,12 @@ public sealed class LiveMirrorTests
         await mirror.SendAsync(new { t = "text", v = noKeys });
         await WaitForAsync(async () => await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('password').value") == noKeys,
             TimeSpan.FromSeconds(20));
+
+        // That text was typed is logged, so a failed sign-in can be followed (#60); the text never is.
+        Assert.Equal(2, host.Logs.Entries.Count(e => e.Level == LogLevel.Information
+            && e.Message.StartsWith("Typed text from the type-here box into the stub sign-in page", StringComparison.Ordinal)));
+        Assert.DoesNotContain(typed, host.Logs.AllText);
+        Assert.DoesNotContain(noKeys, host.Logs.AllText);
     }
 
     // ---------------------------------------------------------------- helpers

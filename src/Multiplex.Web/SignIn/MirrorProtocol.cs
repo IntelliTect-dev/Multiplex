@@ -21,10 +21,25 @@ public sealed record ReloadInput : MirrorInput;
 public sealed record ViewportInput(int Width, int Height) : MirrorInput;
 
 /// <summary>
+/// The phone focused its box over one of the page's text boxes: box <paramref name="Index"/> of the
+/// list the server sent as <paramref name="Generation"/>. The page's box is tapped and cleared.
+/// </summary>
+public sealed record FocusInput(int Generation, int Index) : MirrorInput;
+
+/// <summary>The whole text of the phone's focused box; only the difference is typed into the page's box.</summary>
+public sealed record ValueInput(string Value) : MirrorInput;
+
+/// <summary>The phone left its box: a value after this types nowhere until the next focus.</summary>
+public sealed record BlurInput : MirrorInput;
+
+/// <summary>The phone checks its connection is still heard; the server answers with a pong.</summary>
+public sealed record PingInput : MirrorInput;
+
+/// <summary>
 /// The live WebSocket protocol. Client → server: small JSON text messages (parsed here,
 /// everything else ignored). Server → client: binary messages are JPEG frames; text messages
-/// are JSON <c>{t:"status"|"url"|"blocked", …}</c>. Payloads are never logged: they carry
-/// what the person types, including passwords.
+/// are JSON <c>{t:"status"|"url"|"blocked"|"viewport"|"fields"|"lost"|"pong", …}</c>. Payloads are
+/// never logged: they carry what the person types, including passwords.
 /// </summary>
 public static class MirrorProtocol
 {
@@ -64,6 +79,12 @@ public static class MirrorProtocol
                 "back" => new BackInput(),
                 "reload" => new ReloadInput(),
                 "viewport" when Int(root, "w") is { } w && Int(root, "h") is { } h => new ViewportInput(w, h),
+                "focus" when Int(root, "g") is { } g && g >= 0 && Int(root, "i") is { } i && i >= 0 => new FocusInput(g, i),
+                // Empty is a value too: everything in the phone's box was deleted.
+                "value" when root.TryGetProperty("v", out var v) && v.ValueKind == JsonValueKind.String
+                             && v.GetString() is { Length: <= MaxTextLength } whole => new ValueInput(WithoutControlCharacters(whole)),
+                "blur" => new BlurInput(),
+                "ping" => new PingInput(),
                 _ => null,
             };
         }
@@ -103,4 +124,18 @@ public static class MirrorProtocol
     public static string Blocked(string host) => JsonSerializer.Serialize(new { t = "blocked", host });
 
     public static string Viewport(int width, int height) => JsonSerializer.Serialize(new { t = "viewport", w = width, h = height });
+
+    /// <summary>
+    /// The page's text boxes, for the phone to lay its own over (<see cref="MirrorFields"/>), and the
+    /// kind of box that has the page's focus. <paramref name="generation"/> changes only when the
+    /// boxes move or change kind; a focus names a box by it.
+    /// </summary>
+    public static string Fields(int generation, IReadOnlyList<PhoneField> fields, string? focusedKind) =>
+        JsonSerializer.Serialize(new { t = "fields", g = generation, f = fields, fk = focusedKind });
+
+    /// <summary>The box the phone focused is gone from the page's list.</summary>
+    public static string Lost() =>
+        JsonSerializer.Serialize(new { t = "lost", msg = "That box changed on the page. Tap it again." });
+
+    public static string Pong() => JsonSerializer.Serialize(new { t = "pong" });
 }

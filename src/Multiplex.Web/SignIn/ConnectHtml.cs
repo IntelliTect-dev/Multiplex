@@ -83,22 +83,27 @@ public static class ConnectHtml
                 {CancelForm(site.Slug, token, "a", attempt.Id, "Cancel", "cancel-inline")}
               </div>
               <p id="status" class="status" role="status" aria-live="polite">{E(attempt.StatusMessage)}</p>
-              <div class="row type">
-                <input id="txt" type="text" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Tap a field below, then type here" aria-label="Text to type into the {E(site.DisplayName)} page" aria-describedby="type-warning">
-                <button id="send" type="button">Send</button>
+              <div id="fallback" class="fallback" hidden>
+                <div class="row type">
+                  <input id="txt" type="password" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Tap the picture, then type here" aria-label="Text to type into the {E(site.DisplayName)} page" aria-describedby="type-warning">
+                  <button id="show" type="button" aria-pressed="false">Show</button>
+                  <button id="send" type="button">Send</button>
+                </div>
+                <div class="row keys">
+                  <button type="button" data-key="Enter" aria-label="Press Enter">Enter</button>
+                  <button type="button" data-key="Backspace" aria-label="Delete one character">Delete</button>
+                  <button type="button" data-key="Tab" aria-label="Press Tab">Tab</button>
+                </div>
               </div>
-              <p id="type-warning" class="warning">Anything you send here, passwords included, goes through this Multiplex server. It is never logged.</p>
+              <p id="type-warning" class="warning">Anything you type here, passwords included, goes through this Multiplex server. It is never logged.</p>
               <div class="row keys">
-                <button type="button" data-key="Enter" aria-label="Press Enter">Enter</button>
-                <button type="button" data-key="Backspace" aria-label="Delete one character">Delete</button>
-                <button type="button" data-key="Tab" aria-label="Press Tab">Tab</button>
-                <button type="button" id="hide" aria-pressed="false">Hide text</button>
+                <button type="button" id="kbd" aria-expanded="false" aria-controls="fallback">Keyboard</button>
                 <button type="button" id="back">Back</button>
                 <button type="button" id="reload">Reload</button>
               </div>
               <div id="toast" class="toast" role="alert" hidden></div>
             </div>
-            <div id="stage" class="stage"><img id="screen" alt="Live view of the {E(site.DisplayName)} sign-in page" draggable="false"><span class="loading">Loading {E(site.DisplayName)}…</span></div>
+            <div id="stage" class="stage"><div id="shot" class="shot"><img id="screen" alt="Live view of the {E(site.DisplayName)} sign-in page" draggable="false"><form id="fields" autocomplete="on" novalidate></form></div><span class="loading">Loading {E(site.DisplayName)}…</span></div>
             <div id="end" class="card" hidden>
               <p id="end-msg"></p>
               <a id="end-return" class="button" hidden>Return to the app</a>
@@ -226,14 +231,21 @@ public static class ConnectHtml
         .cancel-inline{margin:0}
         .cancel-inline button.link{margin:0;padding:6px 10px;min-height:40px}
         .status{margin:4px 2px;font-size:15px}
+        .fallback{margin-top:6px}
         .row.type input{flex:1;min-width:0}
-        .row.type button{width:auto;margin:0;min-width:5rem}
+        .row.type button{width:auto;margin:0;min-width:4.5rem}
+        .row.type #show{background:var(--card);color:var(--fg);border-color:var(--border)}
         .row.keys{flex-wrap:wrap;margin-top:6px}
         .row.keys button{flex:1 1 30%;width:auto;margin:0;min-height:44px;font-size:15px;padding:8px 6px;background:var(--card);color:var(--fg);border-color:var(--border)}
-        .row.keys button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
+        .row.keys button[aria-expanded=true]{background:var(--accent);color:var(--accent-fg)}
         .toast{margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--danger);color:var(--danger);font-size:14px}
         .stage{position:relative;width:100%;min-height:240px;background:var(--card);touch-action:none;user-select:none;-webkit-user-select:none}
-        .stage img{display:block;width:100%;max-width:100%;height:auto;margin:0 auto;touch-action:none;-webkit-touch-callout:none}
+        .shot{position:relative;margin:0 auto;max-width:100%}
+        .stage img{display:block;width:100%;max-width:100%;height:auto;margin:0;touch-action:none;-webkit-touch-callout:none}
+        #fields{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;pointer-events:none}
+        .stage:not(.has-frame) #fields{display:none}
+        #fields input{position:absolute;pointer-events:auto;margin:0;padding:0 6px;box-sizing:border-box;border:2px solid var(--accent);border-radius:4px;background:transparent;color:transparent;caret-color:transparent;opacity:.75;font:16px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;outline:none;-webkit-appearance:none;appearance:none;min-height:0;user-select:text;-webkit-user-select:text}
+        #fields input:focus{opacity:1;background:var(--card);color:var(--fg);caret-color:auto;min-height:44px;z-index:3;box-shadow:0 2px 12px rgba(0,0,0,.35)}
         .stage .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted)}
         .stage.has-frame .loading{display:none}
         body.live #end,body.live .hint{margin:12px 10px}
@@ -249,15 +261,26 @@ public static class ConnectHtml
         });
         """;
 
+    /// <summary>
+    /// The live page's script. The picture is a screencast of the sign-in browser; taps and swipes
+    /// on it are replayed there. Over the picture lie real text boxes, one over each of the page's own
+    /// (#224): tapping one opens the phone's keyboard, its password manager can fill it, and what it
+    /// holds is replayed into the page's box as key presses. The separate type-here box, behind
+    /// "Keyboard", is for anything that is not a real text box; it is masked whenever the page's
+    /// focused box is a password (#110), and Send keeps what it could not send (#60).
+    /// </summary>
     private const string LiveScript = """
         (function () {
           var cfg = JSON.parse(document.getElementById('cfg').textContent);
-          var img = document.getElementById('screen'), stage = document.getElementById('stage');
+          var img = document.getElementById('screen'), stage = document.getElementById('stage'), shot = document.getElementById('shot');
           var statusEl = document.getElementById('status'), hostEl = document.getElementById('host');
           var txt = document.getElementById('txt'), toastEl = document.getElementById('toast');
-          var ws = null, finished = false, lastUrl = null, sentW = 0, retry = 0, toastTimer = null;
+          var form = document.getElementById('fields');
+          var ws = null, finished = false, lastUrl = null, sentW = 0, retry = 0, toastTimer = null, reconnectTimer = null;
+          var heardAt = 0, aliveTimer = null;
 
-          function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+          // Sends one message; false when there is no open connection to send it on.
+          function send(m) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; }
           function toast(text) {
             toastEl.textContent = text; toastEl.hidden = false;
             clearTimeout(toastTimer); toastTimer = setTimeout(function () { toastEl.hidden = true; }, 5000);
@@ -271,10 +294,16 @@ public static class ConnectHtml
             if (force || Math.abs(s.w - sentW) > 4) { sentW = s.w; send({ t: 'viewport', w: s.w, h: s.h }); }
           }
           function connect() {
-            ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + cfg.ws);
-            ws.binaryType = 'blob';
-            ws.onopen = function () { retry = 0; reportSize(true); };
-            ws.onmessage = function (e) {
+            var sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + cfg.ws);
+            ws = sock;
+            sock.binaryType = 'blob';
+            sock.onopen = function () {
+              retry = 0; heardAt = Date.now(); reportSize(true);
+              // Typing into one of the page's boxes when the connection went: start that box again.
+              if (active) focusBox(active);
+            };
+            sock.onmessage = function (e) {
+              heardAt = Date.now();
               if (typeof e.data !== 'string') {
                 var u = URL.createObjectURL(e.data);
                 img.onload = function () { if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = u; stage.classList.add('has-frame'); };
@@ -284,26 +313,49 @@ public static class ConnectHtml
               var m; try { m = JSON.parse(e.data); } catch (_) { return; }
               if (m.t === 'status') onStatus(m);
               else if (m.t === 'url') { hostEl.textContent = (m.secure ? '' : 'Not secure: ') + m.host; hostEl.classList.toggle('insecure', !m.secure); }
-              else if (m.t === 'viewport') img.style.width = m.w + 'px';
+              else if (m.t === 'viewport') shot.style.width = m.w + 'px';
               else if (m.t === 'blocked') toast('Blocked a link to ' + m.host + '. Only ' + cfg.site + ' sign-in pages open here.');
+              else if (m.t === 'fields') { gen = m.g; boxes = m.f || []; render(); followFocus(m.fk || null); }
+              else if (m.t === 'lost') { toast(m.msg); if (active) { var el = active; active = null; el.blur(); } }
             };
-            ws.onclose = function (e) {
-              if (finished) return;
+            sock.onclose = function (e) {
+              if (finished || ws !== sock) return;
               if (e.code === 4000) { finished = true; statusEl.textContent = 'This sign-in is now showing in another tab or window.'; return; }
               statusEl.textContent = 'Reconnecting…';
               clearTimeout(reconnectTimer);
               reconnectTimer = setTimeout(connect, Math.min(10000, 1000 * (++retry)));
             };
           }
-          var reconnectTimer = null;
-          // Back from another app (e.g. after reading a code): reconnect straight away.
+          // A connection can die without closing (a phone back from another app, a network change):
+          // it is asked, and one that does not answer is replaced.
+          function replaceSocket() {
+            var old = ws; ws = null;
+            if (old) { old.onopen = null; old.onclose = null; old.onmessage = null; try { old.close(); } catch (_) { } }
+            clearTimeout(reconnectTimer);
+            statusEl.textContent = 'Reconnecting…';
+            connect();
+          }
+          function checkAlive() {
+            if (finished || aliveTimer || !ws || ws.readyState !== 1) return;
+            var asked = Date.now(), sock = ws;
+            send({ t: 'ping' });
+            aliveTimer = setTimeout(function () {
+              aliveTimer = null;
+              if (!finished && ws === sock && heardAt < asked) replaceSocket();
+            }, 5000);
+          }
+          // Back from another app (e.g. after reading a code): reconnect, or check the connection still works.
           document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'visible' && !finished && ws && ws.readyState === 3) {
-              clearTimeout(reconnectTimer); connect();
-            }
+            if (document.visibilityState !== 'visible' || finished) return;
+            if (!ws || ws.readyState === 3) { clearTimeout(reconnectTimer); connect(); }
+            else checkAlive();
           });
+          window.addEventListener('online', checkAlive);
+          setInterval(function () { if (document.visibilityState === 'visible') checkAlive(); }, 20000);
+
           function onStatus(m) {
             statusEl.textContent = m.msg;
+            if (m.s !== 'live' && m.s !== 'starting') { boxes = []; render(); }
             if ((m.s === 'ready' || m.s === 'cancelled') && m.next) { finished = true; location.replace(m.next); return; }
             if (m.s === 'timeout' || m.s === 'failed' || m.s === 'cancelled') {
               // A cancellation's way back to the app may follow a moment later; keep listening for it.
@@ -315,7 +367,7 @@ public static class ConnectHtml
               if (m.s === 'timeout' || m.s === 'failed') document.getElementById('end-restart').hidden = false;
               document.getElementById('end').hidden = false;
               stage.hidden = true;
-              document.querySelectorAll('.row.type, .row.keys, #type-warning').forEach(function (r) { r.hidden = true; });
+              document.querySelectorAll('#fallback, .row.keys, #type-warning').forEach(function (r) { r.hidden = true; });
               if (!waitForLink) { try { ws.close(); } catch (_) { } }
             }
           }
@@ -324,10 +376,14 @@ public static class ConnectHtml
             var r = img.getBoundingClientRect();
             return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)), r: r };
           }
-          var start = null, lastX = 0, lastY = 0, moved = false, pdx = 0, pdy = 0, flush = null;
+          var start = null, lastX = 0, lastY = 0, moved = false, pdx = 0, pdy = 0, flush = null, onBox = false;
           stage.addEventListener('pointerdown', function (e) {
             if (!e.isPrimary || !stage.classList.contains('has-frame')) return;
             start = frac(e); lastX = e.clientX; lastY = e.clientY; moved = false;
+            // A tap on one of the page's boxes is a tap on a real text box: the phone focuses it and
+            // opens its keyboard (its focus tells the page). Only a swipe that starts there is ours.
+            onBox = !!e.target && e.target.parentNode === form;
+            if (onBox) return;
             try { stage.setPointerCapture(e.pointerId); } catch (_) { }
             e.preventDefault();
           });
@@ -345,17 +401,30 @@ public static class ConnectHtml
           });
           stage.addEventListener('pointerup', function (e) {
             if (!start) return;
-            if (!moved) { var f = frac(e); send({ t: 'tap', x: f.x, y: f.y }); }
-            start = null;
+            if (!moved && !onBox) { var f = frac(e); settleBoxes(); maskFor(f); send({ t: 'tap', x: f.x, y: f.y }); }
+            start = null; onBox = false;
           });
-          stage.addEventListener('pointercancel', function () { start = null; });
+          stage.addEventListener('pointercancel', function () { start = null; onBox = false; });
           stage.addEventListener('wheel', function (e) {
             e.preventDefault();
             var f = frac(e);
             send({ t: 'scroll', x: f.x, y: f.y, dx: e.deltaX / f.r.width, dy: e.deltaY / f.r.height });
           }, { passive: false });
 
-          function sendText() { if (txt.value) { send({ t: 'text', v: txt.value }); txt.value = ''; } }
+          // ---- THE FALLBACK: a separate box for anything that is not a real text box.
+          var kbd = document.getElementById('kbd'), fallback = document.getElementById('fallback');
+          kbd.addEventListener('click', function () {
+            fallback.hidden = !fallback.hidden;
+            kbd.setAttribute('aria-expanded', fallback.hidden ? 'false' : 'true');
+            if (!fallback.hidden) txt.focus();
+          });
+          // Cleared only once it has gone; otherwise kept, and the person told (#60).
+          function sendText() {
+            if (!txt.value) return true;
+            if (send({ t: 'text', v: txt.value })) { txt.value = ''; return true; }
+            toast('Not connected. What you typed is kept: tap Send again once it has reconnected.');
+            return false;
+          }
           var sendBtn = document.getElementById('send');
           // Keep the text field focused (and the phone keyboard open) when Send is tapped.
           sendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); });
@@ -363,17 +432,144 @@ public static class ConnectHtml
           txt.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); sendText(); } });
           document.querySelectorAll('[data-key]').forEach(function (b) {
             b.addEventListener('pointerdown', function (e) { if (document.activeElement === txt) e.preventDefault(); });
-            b.addEventListener('click', function () { sendText(); send({ t: 'key', k: b.dataset.key }); });
+            b.addEventListener('click', function () { settleBoxes(); if (sendText()) send({ t: 'key', k: b.dataset.key }); });
           });
-          var hide = document.getElementById('hide');
-          hide.addEventListener('click', function () {
-            var on = txt.type !== 'password';
-            txt.type = on ? 'password' : 'text';
-            hide.setAttribute('aria-pressed', on ? 'true' : 'false');
-            hide.textContent = on ? 'Show text' : 'Hide text';
+          // MASKED while the page's focused box is a password, shown for any other (#110); it starts
+          // masked. "Show" / "Hide" overrides it until the page's focus moves again.
+          var show = document.getElementById('show'), focusKind;
+          function setMasked(masked) {
+            txt.type = masked ? 'password' : 'text';
+            show.setAttribute('aria-pressed', masked ? 'false' : 'true');
+            show.textContent = masked ? 'Show' : 'Hide';
+          }
+          show.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+          show.addEventListener('click', function () { setMasked(txt.type !== 'password'); });
+          function followFocus(kind) {
+            if (kind === focusKind) return;
+            focusKind = kind;
+            if (kind) setMasked(kind === 'password');
+          }
+          // A tap on the picture of a listed box: masked at once for a password, before the page says so.
+          function maskFor(f) {
+            var hit = boxes.filter(function (b) { return f.x >= b.x && f.x <= b.x + b.w && f.y >= b.y && f.y <= b.y + b.h; })[0];
+            if (hit) setMasked(hit.k === 'password');
+          }
+
+          // ---- THE PAGE'S OWN TEXT BOXES, as real ones over the picture (#224).
+          var boxes = [], gen = 0, active = null, focusSent = false, sendTimer = null, lastSent = null, enterAt = 0;
+          function pct(v) { return (v * 100).toFixed(3) + '%'; }
+          // The phone box's whole text, when it changed; the server types only the difference.
+          function sendValue() {
+            if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+            if (active && focusSent && active.value !== lastSent && send({ t: 'value', v: active.value })) {
+              lastSent = active.value; active.sent = active.value; active.sentAt = Date.now();
+            }
+          }
+          // The page's box is cleared on focus; this box's whole text follows.
+          function focusBox(el) {
+            lastSent = '';
+            focusSent = send({ t: 'focus', g: Number(el.dataset.g), i: Number(el.dataset.i) });
+            if (focusSent) sendValue();
+          }
+          // A box whose text the page has not been sent: one a password manager filled while another
+          // box was being typed in.
+          function dirty(el) { return !!el.value && el.value !== el.sent; }
+          // Typed in a moment ago, and the list does not show it yet.
+          function catchingUp(el, b) { return !!el.sentAt && Date.now() - el.sentAt < 3000 && shown(el, b) !== el.sent; }
+          // What the page's box holds, as far as the phone can know: its text, or for a password, what
+          // this box sent while the page's holds that many characters (a password never comes back).
+          function shown(el, b) {
+            if (b.k !== 'password') return b.v || '';
+            return el.sent && el.sent.length === b.n ? el.sent : '';
+          }
+          // BEFORE ANYTHING ELSE REACHES THE PAGE (a tap, Back, a key): every box a password manager
+          // filled is sent, and the box being typed in is left, so what was typed is there first.
+          function settleBoxes() {
+            Array.prototype.slice.call(form.elements).forEach(function (o) { if (o !== active && dirty(o)) o.focus(); });
+            if (active) active.blur();
+          }
+          function next(el) {
+            var all = Array.prototype.slice.call(form.elements), i = all.indexOf(el);
+            return i >= 0 ? all[i + 1] : null;
+          }
+          function place(el, b) {
+            el.style.left = pct(b.x); el.style.top = pct(b.y);
+            el.style.width = pct(b.w); el.style.height = pct(b.h);
+          }
+          function render() {
+            // The box being typed in stays as it is (replacing it would close the keyboard), unless the
+            // page's box under it went away or changed kind.
+            var els = Array.prototype.slice.call(form.elements);
+            if (active && (!boxes[active.dataset.i] || boxes[active.dataset.i].k !== active.dataset.k)) active.blur();
+            boxes.forEach(function (b, i) {
+              var el = els[i];
+              if (!el) { el = document.createElement('input'); form.appendChild(el); wire(el); }
+              el.dataset.i = String(i); el.dataset.g = String(gen); el.dataset.k = b.k;
+              if (el !== active) {
+                if (el.type !== b.t) el.type = b.t;
+                if (!dirty(el) && !catchingUp(el, b)) { el.value = shown(el, b); el.sent = el.value; }
+              }
+              el.setAttribute('autocomplete', b.ac);
+              el.name = { password: 'password', username: 'username', otp: 'one-time-code', email: 'email' }[b.k] || ('field' + i);
+              el.maxLength = b.ml || 512;
+              if (b.im) el.setAttribute('inputmode', b.im); else el.removeAttribute('inputmode');
+              el.setAttribute('aria-label', b.l || b.k);
+              el.setAttribute('aria-describedby', 'type-warning');
+              el.setAttribute('autocapitalize', 'none'); el.setAttribute('autocorrect', 'off'); el.spellcheck = false;
+              var after = boxes.slice(i + 1).some(function (o) { return o.k === 'password'; });
+              el.enterKeyHint = (b.k === 'username' || b.k === 'email') && after ? 'next'
+                : (b.k === 'password' || b.k === 'otp' || b.k === 'username') ? 'go' : 'enter';
+              if (el !== active) place(el, b);
+            });
+            for (var j = els.length - 1; j >= boxes.length; j--) { if (els[j] === active) active.blur(); form.removeChild(els[j]); }
+          }
+          function wire(el) {
+            el.addEventListener('focus', function () {
+              active = el;
+              // Wide enough to see what is typed, and inside the picture.
+              var b = boxes[el.dataset.i];
+              if (b) { var w = Math.max(b.w, 0.6); el.style.width = pct(w); el.style.left = pct(Math.min(b.x, 1 - w)); }
+              focusBox(el);
+            });
+            el.addEventListener('input', function () {
+              if (el !== active) return;   // filled by a password manager: sent when it is focused, or before Enter
+              if (sendTimer) clearTimeout(sendTimer);
+              sendTimer = setTimeout(sendValue, 120);
+            });
+            el.addEventListener('blur', function () {
+              if (active !== el) return;
+              sendValue();
+              active = null;
+              send({ t: 'blur' });
+              var b = boxes[el.dataset.i];
+              if (b) place(el, b);
+            });
+            el.addEventListener('keydown', function (e) {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              enterAt = Date.now();
+              sendValue();
+              var n = next(el);
+              if (el.enterKeyHint === 'next' && n) { n.focus(); return; }
+              submit();
+            });
+          }
+          // ENTER SUBMITS, after any box a password manager filled is sent too: focusing it sends its
+          // text, and the Enter then goes to the page's form.
+          function submit() {
+            Array.prototype.slice.call(form.elements).forEach(function (o) { if (o !== active && dirty(o)) o.focus(); });
+            send({ t: 'key', k: 'Enter' });
+          }
+          // The keyboard's "Go" can arrive as a submit rather than an Enter key.
+          form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            if (Date.now() - enterAt < 500 || !active) return;
+            sendValue();
+            submit();
           });
-          document.getElementById('back').addEventListener('click', function () { send({ t: 'back' }); });
-          document.getElementById('reload').addEventListener('click', function () { send({ t: 'reload' }); });
+
+          document.getElementById('back').addEventListener('click', function () { settleBoxes(); send({ t: 'back' }); });
+          document.getElementById('reload').addEventListener('click', function () { settleBoxes(); send({ t: 'reload' }); });
           window.addEventListener('resize', function () { reportSize(false); });
           connect();
         })();

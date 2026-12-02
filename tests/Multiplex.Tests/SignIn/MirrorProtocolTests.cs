@@ -17,6 +17,60 @@ public sealed class MirrorProtocolTests
         Assert.IsType<BackInput>(Parse("""{"t":"back"}"""));
         Assert.IsType<ReloadInput>(Parse("""{"t":"reload"}"""));
         Assert.Equal(new ViewportInput(390, 600), Parse("""{"t":"viewport","w":390,"h":600}"""));
+        Assert.Equal(new FocusInput(3, 1), Parse("""{"t":"focus","g":3,"i":1}"""));
+        Assert.Equal(new ValueInput("tester@example.test"), Parse("""{"t":"value","v":"tester@example.test"}"""));
+        Assert.IsType<BlurInput>(Parse("""{"t":"blur"}"""));
+        Assert.IsType<PingInput>(Parse("""{"t":"ping"}"""));
+    }
+
+    [Fact]
+    public void A_box_emptied_on_the_phone_is_a_value_too()
+    {
+        // The phone sends its box's whole text; deleting everything in it must reach the page.
+        Assert.Equal(new ValueInput(""), Parse("""{"t":"value","v":""}"""));
+        Assert.Equal(new ValueInput("ab"), Parse("""{"t":"value","v":"a\nb"}"""));
+        Assert.Equal(new ValueInput(new string('a', MirrorProtocol.MaxTextLength)),
+            Parse($$"""{"t":"value","v":"{{new string('a', MirrorProtocol.MaxTextLength)}}"}"""));
+        Assert.Null(Parse($$"""{"t":"value","v":"{{new string('a', MirrorProtocol.MaxTextLength + 1)}}"}"""));
+    }
+
+    [Theory]
+    [InlineData("""{"t":"focus","g":-1,"i":0}""")]
+    [InlineData("""{"t":"focus","g":1,"i":-1}""")]
+    [InlineData("""{"t":"focus","g":1.5,"i":0}""")]
+    [InlineData("""{"t":"focus","g":1,"i":"0"}""")]
+    [InlineData("""{"t":"focus","g":1}""")]
+    [InlineData("""{"t":"value","v":5}""")]
+    [InlineData("""{"t":"value"}""")]
+    public void Rejects_a_focus_or_value_that_names_nothing(string json)
+    {
+        Assert.Null(Parse(json));
+    }
+
+    [Fact]
+    public void Tells_the_phone_the_boxes_without_a_password_value()
+    {
+        var fields = MirrorProtocol.Fields(7,
+        [
+            new PhoneField { I = 0, X = 0.1, Y = 0.2, W = 0.8, H = 0.05, K = "username", T = "email", Ac = "username", V = "me@example.test", N = 15, Ml = 512, L = "Email" },
+            new PhoneField { I = 1, X = 0.1, Y = 0.3, W = 0.8, H = 0.05, K = "password", T = "password", Ac = "current-password", N = 8, Ml = 512, L = "Password" },
+        ], focusedKind: "password");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(fields);
+        var root = doc.RootElement;
+        Assert.Equal("fields", root.GetProperty("t").GetString());
+        Assert.Equal(7, root.GetProperty("g").GetInt32());
+        Assert.Equal("password", root.GetProperty("fk").GetString());
+        var boxes = root.GetProperty("f").EnumerateArray().ToArray();
+        Assert.Equal("me@example.test", boxes[0].GetProperty("v").GetString());
+        Assert.False(boxes[1].TryGetProperty("v", out _));
+        Assert.False(boxes[1].TryGetProperty("im", out _));
+        Assert.Equal(8, boxes[1].GetProperty("n").GetInt32());
+
+        Assert.Equal("""{"t":"pong"}""", MirrorProtocol.Pong());
+        using var lost = System.Text.Json.JsonDocument.Parse(MirrorProtocol.Lost());
+        Assert.Equal("lost", lost.RootElement.GetProperty("t").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(lost.RootElement.GetProperty("msg").GetString()));
     }
 
     [Theory]
