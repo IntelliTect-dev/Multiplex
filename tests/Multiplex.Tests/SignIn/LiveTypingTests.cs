@@ -160,7 +160,7 @@ public sealed class LiveTypingTests
     }
 
     [ChromiumFact]
-    public async Task A_connection_another_has_replaced_types_nothing_more()
+    public async Task What_a_connection_sent_before_another_replaced_it_still_reaches_the_page_in_turn()
     {
         await using var site = await StubLoginSite.StartAsync();
         await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
@@ -171,16 +171,28 @@ public sealed class LiveTypingTests
         await LiveMirrorTests.CenterOfAsync(attempt, "#email");
         var page = attempt.ActivePage!;
         await page.EvaluateExpressionAsync("document.getElementById('email').focus(); 0");
+        async Task<string> EmailAsync() => await page.EvaluateExpressionAsync<string>("document.getElementById('email').value");
 
-        // The first connection is replaced but never answers the close, as a half-open one would not (#60).
+        // The phone sends text, then more, while the server is still typing the first; then it gives up
+        // on that connection (it was slow to answer) and opens another, which types too.
+        var slow = new string('a', 60);
+        await first.SendAsync(new { t = "text", v = slow });
+        await first.SendAsync(new { t = "text", v = "-sent-before" });
         await using var second = await client.OpenMirrorAsync(attempt.Id);
         await second.WaitForStatusAsync("live", TimeSpan.FromSeconds(10));
-        await first.SendAsync(new { t = "text", v = "from-the-old-tab" });
-        await second.SendAsync(new { t = "text", v = "new" });
-        await PingAsync(second);
-        await Task.Delay(1500);
+        Assert.False((await EmailAsync()).EndsWith("-sent-before", StringComparison.Ordinal), "The second connection came too late to test anything.");
+        await second.SendAsync(new { t = "text", v = "-then-new" });
 
-        Assert.Equal("new", await page.EvaluateExpressionAsync<string>("document.getElementById('email').value"));
+        // Nothing the first sent is lost, and the two never type over each other.
+        var expected = slow + "-sent-before-then-new";
+        try
+        {
+            await LiveMirrorTests.WaitForAsync(async () => await EmailAsync() == expected, TimeSpan.FromSeconds(30));
+        }
+        catch (TimeoutException)
+        {
+            Assert.Equal(expected, await EmailAsync());
+        }
     }
 
     [ChromiumFact]

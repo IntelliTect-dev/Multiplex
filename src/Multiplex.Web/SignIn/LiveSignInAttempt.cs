@@ -96,6 +96,14 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private IPage? _mainPage;
     private volatile IPage? _activePage;
     private WebSocket? _client;
+
+    /// <summary>Ends when the current connection's receive loop does: what a newer connection waits on before its first input.</summary>
+    private Task _clientServed = Task.CompletedTask;
+
+    // Inputs being replayed or waiting their turn, and when the last one ended: whether a replaced
+    // connection still has some to replay.
+    private int _replaying;
+    private long _lastReplayEnded;
     private byte[]? _lastFrame;
     private string? _currentHost;
     private bool _currentSecure;
@@ -628,8 +636,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// </summary>
     public async Task ServeClientAsync(WebSocket socket, CancellationToken requestAborted)
     {
+        var served = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connectedAt = TimeProvider.System.GetTimestamp();
         var previous = Interlocked.Exchange(ref _client, socket);
+        var previousServed = Interlocked.Exchange(ref _clientServed, served.Task);
         if (previous is not null && previous != socket) _ = CloseReplacedAsync(previous);
+        var first = true;
 
         try
         {
@@ -641,7 +653,8 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             ReadFieldsSoon();
 
             var buffer = new byte[MirrorProtocol.MaxMessageBytes];
-            while (socket.State == WebSocketState.Open && !requestAborted.IsCancellationRequested)
+            // Read on after a replacement has sent this one its close (CloseSent), until the phone answers it.
+            while ((socket.State is WebSocketState.Open or WebSocketState.CloseSent) && !requestAborted.IsCancellationRequested)
             {
                 var length = 0;
                 ValueWebSocketReceiveResult result;
@@ -657,10 +670,16 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                 } while (!result.EndOfMessage && result.MessageType != WebSocketMessageType.Close);
 
                 if (result.MessageType == WebSocketMessageType.Close) break;
-                // A connection a newer one replaced is not heard any more, whatever it still sends.
-                if (!ReferenceEquals(Volatile.Read(ref _client), socket)) break;
+                // Still replayed after a newer connection replaced this one: the phone sent it before it
+                // moved on (a phone replaces a connection that is slow to answer), and dropping it would
+                // lose what was typed (#60). A replaced tab is told so, and sends nothing more.
                 if (result.MessageType != WebSocketMessageType.Text) continue;
                 if (MirrorProtocol.Parse(buffer.AsSpan(0, length)) is not { } input) continue;
+                if (first)
+                {
+                    first = false;
+                    await AfterReplacedAsync(previousServed, connectedAt);
+                }
                 // Answered on the socket it came in on, after every input before it has been replayed.
                 if (input is PingInput) await SendTextAsync(socket, MirrorProtocol.Pong());
                 else await HandleInputAsync(input);
@@ -672,6 +691,28 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         finally
         {
             Interlocked.CompareExchange(ref _client, null, socket);
+            served.TrySetResult();
+        }
+    }
+
+    /// <summary>How long a replaced connection may be quiet before a newer one stops waiting for it.</summary>
+    private static readonly TimeSpan s_replacedQuiet = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Waits, before a newer connection's first input, until the one it replaced has replayed what it
+    /// had already received, so the two never type out of turn. That one is done when its loop ends
+    /// (the phone answered the close), or when it has been quiet for a moment since the newer one
+    /// connected: a dead connection (half-open, #60) sends nothing more and must not hold the newer
+    /// one up for long.
+    /// </summary>
+    private async Task AfterReplacedAsync(Task previousServed, long connectedAt)
+    {
+        while (!previousServed.IsCompleted)
+        {
+            var lastActive = Math.Max(connectedAt, Volatile.Read(ref _lastReplayEnded));
+            if (Volatile.Read(ref _replaying) == 0 && TimeProvider.System.GetElapsedTime(lastActive) >= s_replacedQuiet)
+                return;
+            await Task.WhenAny(previousServed, Task.Delay(100));
         }
     }
 
@@ -679,14 +720,21 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// Closes a connection a newer one replaced, with a code that tells the older tab not to reconnect
     /// (else two tabs would take turns forever). Not awaited by the newer one: the older may be
     /// half-open (a phone back from another app) and never answer the close, and the newer must
-    /// not wait on it (#60). One that does not answer in time is dropped.
+    /// not wait on it (#60).
+    /// <para>
+    /// Only the close is sent: its loop goes on reading, so what the phone sent before it is still
+    /// replayed. (A full close would read and throw away anything that came in while it waited for the
+    /// answer.) One that has not closed in a while is dropped.
+    /// </para>
     /// </summary>
     private static async Task CloseReplacedAsync(WebSocket previous)
     {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await previous.CloseAsync(MirrorProtocol.ReplacedCloseStatus, "replaced", timeout.Token);
+            await previous.CloseOutputAsync(MirrorProtocol.ReplacedCloseStatus, "replaced", timeout.Token);
+            await Task.Delay(s_replacedGrace);
+            if (previous.State != WebSocketState.Closed) previous.Abort();
         }
         catch (Exception)
         {
@@ -694,17 +742,29 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         }
     }
 
+    /// <summary>How long a replaced connection has to answer its close before it is dropped.</summary>
+    private static readonly TimeSpan s_replacedGrace = TimeSpan.FromSeconds(30);
+
     /// <summary>Replays one input from the phone into the mirrored page, after any before it. Ignored unless the attempt is live.</summary>
     internal async Task HandleInputAsync(MirrorInput input)
     {
-        await _inputGate.WaitAsync();
+        Interlocked.Increment(ref _replaying);
         try
         {
-            await ReplayAsync(input);
+            await _inputGate.WaitAsync();
+            try
+            {
+                await ReplayAsync(input);
+            }
+            finally
+            {
+                _inputGate.Release();
+            }
         }
         finally
         {
-            _inputGate.Release();
+            Volatile.Write(ref _lastReplayEnded, TimeProvider.System.GetTimestamp());
+            Interlocked.Decrement(ref _replaying);
         }
     }
 
