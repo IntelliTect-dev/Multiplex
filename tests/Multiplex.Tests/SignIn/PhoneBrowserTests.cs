@@ -18,11 +18,14 @@ public sealed class PhoneBrowserTests
 {
     private static readonly TimeSpan s_long = TimeSpan.FromSeconds(90);
 
+    /// <summary>The sign-in's own debug lines, which a failed flow prints: why an input was not replayed, for one.</summary>
+    private const string DebugSignInLog = "Logging:LogLevel:Multiplex.Web.SignIn";
+
     [ChromiumFact]
     public async Task Phone_signs_in_through_the_connect_pages_and_lands_back_in_the_client()
     {
         await using var site = await StubLoginSite.StartAsync();
-        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
         await using var phone = await Phone.OpenAsync(host);
 
         await phone.RunAsync(async step =>
@@ -111,7 +114,7 @@ public sealed class PhoneBrowserTests
     public async Task Send_keeps_text_that_did_not_reach_the_server_and_a_connection_that_stopped_answering_is_replaced()
     {
         await using var site = await StubLoginSite.StartAsync();
-        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
         await using var phone = await Phone.OpenAsync(host);
         // Every WebSocket the page opens, kept where the test can drop it, or make it stop hearing.
         await phone.Page.EvaluateExpressionOnNewDocumentAsync("""
@@ -167,6 +170,11 @@ public sealed class PhoneBrowserTests
             await page.EvaluateExpressionAsync("window.__deafen(window.__sockets.at(-1)); document.dispatchEvent(new Event('visibilitychange')); 0");
             await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>("window.__sockets.length === 3 && window.__sockets[2].readyState === 1"),
                 TimeSpan.FromSeconds(30));
+
+            // The new connection does not start the box Send typed into again, which would clear it.
+            step("what Send typed, after the connection was replaced");
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            Assert.Equal("kept@example.test", await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('email').value"));
         });
     }
 
@@ -286,10 +294,44 @@ public sealed class PhoneBrowserTests
                 var attempt = _host.Get<LiveSignInRegistry>().FindForPending("p1");
                 throw new Xunit.Sdk.XunitException(
                     $"Phone flow failed at '{step}': {ex.GetType().Name}: {ex.Message}\nphone url: {Page.Url}\n" +
-                    $"attempt: {attempt?.State} ({attempt?.StatusMessage}) remote url: {attempt?.ActivePage?.Url}\nconsole:\n{_console}");
+                    $"attempt: {attempt?.State} ({attempt?.StatusMessage}) remote url: {attempt?.ActivePage?.Url}\n" +
+                    $"phone: {await StateAsync(Page, PhoneStateScript)}\nremote page: {await StateAsync(attempt?.ActivePage, RemoteStateScript)}\n" +
+                    $"console:\n{_console}\nserver log (sign-in):\n" +
+                    string.Join("\n", _host.Logs.Entries.Where(e => e.Category.Contains("SignIn", StringComparison.Ordinal)).TakeLast(40).Select(e => $"{e.Level}: {e.Message}")));
             }
             Assert.DoesNotContain("pageerror", _console.ToString());
             Assert.DoesNotContain("Content Security Policy", _console.ToString());
+        }
+
+        // What a failure needs to be understood without running it again; never a password's value.
+        private const string PhoneStateScript = """
+            JSON.stringify({
+              sockets: (window.__sockets || []).map(s => s.readyState + (s.__deaf ? ' deaf' : '')),
+              focused: document.activeElement && (document.activeElement.id || document.activeElement.name || document.activeElement.tagName),
+              toast: document.getElementById('toast') && !document.getElementById('toast').hidden ? document.getElementById('toast').textContent : null,
+              status: document.getElementById('status') && document.getElementById('status').textContent,
+              boxes: document.querySelectorAll('#fields input').length,
+            })
+            """;
+
+        private const string RemoteStateScript = """
+            JSON.stringify({
+              focused: document.activeElement && (document.activeElement.id || document.activeElement.tagName),
+              email: document.getElementById('email') && document.getElementById('email').value,
+            })
+            """;
+
+        private static async Task<string> StateAsync(IPage? page, string script)
+        {
+            if (page is null) return "(none)";
+            try
+            {
+                return await page.EvaluateExpressionAsync<string>(script).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception ex)
+            {
+                return $"({ex.GetType().Name})";
+            }
         }
 
         public async ValueTask DisposeAsync()

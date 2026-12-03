@@ -428,7 +428,9 @@ public static class ConnectHtml
           var sendBtn = document.getElementById('send');
           // Keep the text field focused (and the phone keyboard open) when Send is tapped.
           sendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); });
-          sendBtn.addEventListener('click', sendText);
+          // The page's box being typed in is left first: what is sent goes into the page's box as it
+          // is, and a reconnect later does not start that box again, clearing what was sent (#60).
+          sendBtn.addEventListener('click', function () { if (active) active.blur(); sendText(); });
           txt.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); sendText(); } });
           document.querySelectorAll('[data-key]').forEach(function (b) {
             b.addEventListener('pointerdown', function (e) { if (document.activeElement === txt) e.preventDefault(); });
