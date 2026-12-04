@@ -51,7 +51,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
     /// <summary>
     /// Lists of boxes a focus may still name: a tap on a list that changed a moment ago still means
-    /// that box. A generation is the boxes (how many, where, what for), not their values: typing
+    /// that box, found again in the latest list. A generation is the boxes (how many, where, what for), not their values: typing
     /// changes a value with every key, and must not age out the box being typed in.
     /// </summary>
     private const int FieldGenerations = 16;
@@ -850,7 +850,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         _typedBox = null;
         PhoneField? box;
         lock (_fieldsLock)
-            box = _generations.TryGetValue(focus.Generation, out var list) && focus.Index < list.Count ? list[focus.Index] : null;
+            box = _generations.TryGetValue(focus.Generation, out var seen) && focus.Index < seen.Count ? SameBoxNow(seen[focus.Index], focus.Index) : null;
         if (box is null)
         {
             await LoseFocusAsync();
@@ -878,6 +878,22 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         }
         await ClearBoxAsync(page);
         _typedBox = new TypedBox(box.K);
+    }
+
+    /// <summary>
+    /// The box the phone tapped, where it is now. A focus names the list the phone saw, which the page
+    /// may have changed since: an error that pushes the form down moves the box, and a step that swaps
+    /// it for another puts a different box in its place. It is the box of the same kind and label in
+    /// the latest list (the one at the same place in the list, else the only one), or none.
+    /// Call holding <c>_fieldsLock</c>.
+    /// </summary>
+    private PhoneField? SameBoxNow(PhoneField seen, int index)
+    {
+        var now = _generations[_fieldGeneration];
+        bool Same(PhoneField box) => box.K == seen.K && box.T == seen.T && box.L == seen.L;
+        if (index < now.Count && Same(now[index])) return now[index];
+        var same = now.Where(Same).Take(2).ToList();
+        return same.Count == 1 ? same[0] : null;
     }
 
     /// <summary>The phone's box no longer names one on the page: say so, and hold back the next Enter until a tap.</summary>

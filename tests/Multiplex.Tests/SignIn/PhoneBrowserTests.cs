@@ -64,6 +64,8 @@ public sealed class PhoneBrowserTests
             step("the page's boxes laid over the picture");
             await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
             Assert.Equal("on", await page.EvaluateExpressionAsync<string>("document.getElementById('fields').getAttribute('autocomplete')"));
+            // Never submitted, but a form that were would carry a password in a POST body, not in the URL.
+            Assert.Equal("post", await page.EvaluateExpressionAsync<string>("document.getElementById('fields').method"));
             var boxes = await page.EvaluateExpressionAsync<Overlay[]>(
                 "[...document.querySelectorAll('#fields input')].map(i => { const r = i.getBoundingClientRect(); return { type: i.type, autocomplete: i.getAttribute('autocomplete'), name: i.name, describedBy: i.getAttribute('aria-describedby'), x: r.left + r.width / 2, y: r.top + r.height / 2 }; })");
             Assert.Equal(("email", "username", "username", "type-warning"), (boxes[0].Type, boxes[0].Autocomplete, boxes[0].Name, boxes[0].DescribedBy));
@@ -107,6 +109,55 @@ public sealed class PhoneBrowserTests
             var completed = Assert.Single(host.Completer.Completed);
             Assert.Equal(TestPeople.OwnerOf(), completed.Owner);
             Assert.Equal(StubLoginSite.AccountId, completed.Account?.AccountId);
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_box_the_page_swaps_for_another_in_the_same_place_starts_empty_and_takes_only_what_is_typed_into_it()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            await page.GoToAsync(new Uri(phone.BaseUrl, "/connect/stub?p=p1").AbsoluteUri);
+            await Task.WhenAll(page.WaitForNavigationAsync(), TapAsync(page, "main form[action^='/connect/stub/start'] button[type=submit]"));
+            var attempt = host.Get<LiveSignInRegistry>().FindForPending("p1")!;
+            await WaitForFrameAsync(page);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+            var remote = attempt.ActivePage!;
+
+            step("typing the email");
+            await TapAsync(page, "#fields input[name=username]");
+            await page.Keyboard.TypeAsync(StubLoginSite.Email);
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.getElementById('email').value") == StubLoginSite.Email);
+
+            // The site's next step, straight away: its password box where the email box was.
+            step("the page swaps the email box for a password box");
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  document.getElementById('password').remove();
+                  const next = Object.assign(document.createElement('input'), { id: 'next', type: 'password', placeholder: 'Password' });
+                  document.getElementById('email').replaceWith(next);
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>(
+                "(() => { const all = document.querySelectorAll('#fields input'); return all.length === 1 && all[0].type === 'password'; })()"));
+
+            step("typing the password into the new box");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("pw");
+            try
+            {
+                await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.getElementById('next').value") == "pw",
+                    TimeSpan.FromSeconds(10));
+            }
+            catch (TimeoutException)
+            {
+                Assert.Equal("pw", await remote.EvaluateExpressionAsync<string>("document.getElementById('next').value"));
+            }
         });
     }
 
