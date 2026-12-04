@@ -158,6 +158,83 @@ public sealed class PhoneBrowserTests
             {
                 Assert.Equal("pw", await remote.EvaluateExpressionAsync<string>("document.getElementById('next').value"));
             }
+
+            // Another password box in its place, for another purpose: the phone's box, though it is
+            // the one being typed in, is left and starts empty (#226).
+            step("the page swaps the password box for one with another label");
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  const confirm = Object.assign(document.createElement('input'), { id: 'confirm', type: 'password', placeholder: 'Confirm password' });
+                  document.getElementById('next').replaceWith(confirm);
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>(
+                "(() => { const b = document.querySelector('#fields input'); return b.getAttribute('aria-label') === 'Confirm password' && document.activeElement !== b && b.value === ''; })()"),
+                TimeSpan.FromSeconds(10));
+
+            step("typing into the box that replaced it");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("pw2");
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.getElementById('confirm').value") == "pw2",
+                TimeSpan.FromSeconds(10));
+        });
+    }
+
+    [ChromiumFact]
+    public async Task After_a_failed_sign_in_the_phone_password_box_is_empty_too_and_the_retry_types_only_the_new_password()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            await page.GoToAsync(new Uri(phone.BaseUrl, "/connect/stub?p=p1").AbsoluteUri);
+            await Task.WhenAll(page.WaitForNavigationAsync(), TapAsync(page, "main form[action^='/connect/stub/start'] button[type=submit]"));
+            var attempt = host.Get<LiveSignInRegistry>().FindForPending("p1")!;
+            await WaitForFrameAsync(page);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+            int Logins() => site.Requests.Count(r => r == "/login");
+            // The phone's password box is empty and not being typed in: a tap starts it again.
+            Task<bool> PasswordBoxLeftEmptyAsync() => page.EvaluateExpressionAsync<bool>(
+                "(() => { const b = document.querySelector('#fields input[name=password]'); return !!b && b.value === '' && document.activeElement !== b; })()");
+
+            step("the email and a wrong password");
+            await TapAsync(page, "#fields input[name=username]");
+            await page.Keyboard.TypeAsync(StubLoginSite.Email);
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('email').value") == StubLoginSite.Email);
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("wrong-pass-1");
+
+            // Signed in with the page's own button, on the picture: the phone's box is left first, and
+            // the page empties its password box within moments of the last of it being sent.
+            step("a failed sign-in from the page's button");
+            var before = Logins();
+            await TapMirrorAsync(page, attempt, "#submit");
+            await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
+            await LiveMirrorTests.WaitForAsync(PasswordBoxLeftEmptyAsync, TimeSpan.FromSeconds(10));
+
+            // Go on the phone's keyboard, while its box is still the one being typed in.
+            step("a failed sign-in with Go");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("wrong-pass-2");
+            before = Logins();
+            await page.Keyboard.PressAsync("Enter");
+            await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
+            await LiveMirrorTests.WaitForAsync(PasswordBoxLeftEmptyAsync, TimeSpan.FromSeconds(10));
+
+            step("the right password");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync(StubLoginSite.Password);
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('password').value") == StubLoginSite.Password,
+                TimeSpan.FromSeconds(10));
+            await page.Keyboard.PressAsync("Enter");
+
+            step("back to the client");
+            await LiveMirrorTests.WaitForAsync(() => Task.FromResult(page.Url.StartsWith("https://client.example.test/callback?code=code-for-p1", StringComparison.Ordinal)), s_long);
         });
     }
 

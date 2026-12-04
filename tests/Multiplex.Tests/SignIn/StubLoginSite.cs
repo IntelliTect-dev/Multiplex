@@ -93,7 +93,8 @@ public sealed class StubLoginSite : IAsyncDisposable
                 c.Response.Cookies.Append(CookieName, token, new CookieOptions { HttpOnly = true, Path = "/", Expires = DateTimeOffset.UtcNow.AddDays(1) });
                 return Results.Redirect("/app");
             }
-            return Results.Content(LoginPage(c, "Wrong email or password."), "text/html");
+            // As a real site does: the email kept, the password box empty (#226).
+            return Results.Content(LoginPage(c, "Wrong email or password.", form["email"]), "text/html");
         });
         app.MapGet("/app", (HttpContext c) => SignedIn(c) is not null
             ? Results.Content("""
@@ -153,13 +154,13 @@ public sealed class StubLoginSite : IAsyncDisposable
             """, "text/html"));
     }
 
-    private string LoginPage(HttpContext c, string? error) => $$"""
+    private string LoginPage(HttpContext c, string? error, string? email = null) => $$"""
         <!doctype html>
         <html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Stub sign in</title>
         <style>body{font:18px sans-serif;margin:0;padding:16px} input,button,a{display:block;width:100%;height:56px;font-size:20px;margin:0 0 16px;box-sizing:border-box}</style>
         </head><body>
         <form method="post" action="/login">
-          <input id="email" name="email" type="email" placeholder="Email">
+          <input id="email" name="email" type="email" placeholder="Email" value="{{WebUtility.HtmlEncode(email ?? "")}}">
           <input id="password" name="password" type="password" placeholder="Password">
           <button id="submit" type="submit">Sign in</button>
         </form>

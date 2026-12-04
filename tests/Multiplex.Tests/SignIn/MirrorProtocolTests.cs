@@ -73,6 +73,16 @@ public sealed class MirrorProtocolTests
         Assert.False(string.IsNullOrWhiteSpace(lost.RootElement.GetProperty("msg").GetString()));
     }
 
+    [Fact]
+    public void Tells_the_phone_which_box_the_page_emptied()
+    {
+        using var emptied = System.Text.Json.JsonDocument.Parse(MirrorProtocol.Emptied(7, 1));
+
+        var root = emptied.RootElement;
+        Assert.Equal(("emptied", 7, 1), (root.GetProperty("t").GetString(), root.GetProperty("g").GetInt32(), root.GetProperty("i").GetInt32()));
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("msg").GetString()));
+    }
+
     [Theory]
     [InlineData("""{"t":"tap","x":1.5,"y":0.5}""")]       // outside the frame
     [InlineData("""{"t":"tap","x":"0.5","y":0.5}""")]     // not a number

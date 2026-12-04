@@ -38,7 +38,7 @@ public sealed record PingInput : MirrorInput;
 /// <summary>
 /// The live WebSocket protocol. Client → server: small JSON text messages (parsed here,
 /// everything else ignored). Server → client: binary messages are JPEG frames; text messages
-/// are JSON <c>{t:"status"|"url"|"blocked"|"viewport"|"fields"|"lost"|"pong", …}</c>. Payloads are
+/// are JSON <c>{t:"status"|"url"|"blocked"|"viewport"|"fields"|"lost"|"emptied"|"pong", …}</c>. Payloads are
 /// never logged: they carry what the person types, including passwords.
 /// </summary>
 public static class MirrorProtocol
@@ -137,6 +137,14 @@ public static class MirrorProtocol
     /// <summary>The box the phone focused is gone from the page's list.</summary>
     public static string Lost() =>
         JsonSerializer.Serialize(new { t = "lost", msg = "That box changed on the page. Tap it again." });
+
+    /// <summary>
+    /// The page emptied the box the phone was typing into, as a failed sign-in does to its password
+    /// box: the phone's box at <paramref name="index"/> in the list of <paramref name="generation"/>
+    /// empties too, and a tap starts it again (#226).
+    /// </summary>
+    public static string Emptied(int generation, int index) =>
+        JsonSerializer.Serialize(new { t = "emptied", g = generation, i = index, msg = "The page emptied that box. Tap it to type again." });
 
     public static string Pong() => JsonSerializer.Serialize(new { t = "pong" });
 }

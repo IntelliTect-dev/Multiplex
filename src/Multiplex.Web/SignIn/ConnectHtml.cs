@@ -316,7 +316,8 @@ public static class ConnectHtml
               else if (m.t === 'viewport') shot.style.width = m.w + 'px';
               else if (m.t === 'blocked') toast('Blocked a link to ' + m.host + '. Only ' + cfg.site + ' sign-in pages open here.');
               else if (m.t === 'fields') { gen = m.g; boxes = m.f || []; render(); followFocus(m.fk || null); }
-              else if (m.t === 'lost') { toast(m.msg); if (active) { var el = active; active = null; el.blur(); } }
+              else if (m.t === 'lost') { toast(m.msg); if (active) leave(active); }
+              else if (m.t === 'emptied') emptied(m);
             };
             sock.onclose = function (e) {
               if (finished || ws !== sock) return;
@@ -458,14 +459,33 @@ public static class ConnectHtml
           }
 
           // ---- THE PAGE'S OWN TEXT BOXES, as real ones over the picture (#224).
-          var boxes = [], gen = 0, active = null, focusSent = false, sendTimer = null, lastSent = null, enterAt = 0;
+          var boxes = [], gen = 0, active = null, focusSent = false, sendTimer = null, lastSent = null, enterAt = 0, caughtUpTimer = null;
           function pct(v) { return (v * 100).toFixed(3) + '%'; }
           // The phone box's whole text, when it changed; the server types only the difference.
           function sendValue() {
             if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
             if (active && focusSent && active.value !== lastSent && send({ t: 'value', v: active.value })) {
               lastSent = active.value; active.sent = active.value; active.sentAt = Date.now();
+              // Once it has had time to catch up, the box shows what the page's holds, even when no
+              // list comes after it: a page that emptied it a moment after sends none (#226).
+              clearTimeout(caughtUpTimer); caughtUpTimer = setTimeout(render, 3100);
             }
+          }
+          // Stops typing into a box without telling the page: it already knows.
+          function leave(el) {
+            active = null; el.blur();
+            var b = boxes[el.dataset.i];
+            if (b) place(el, b);
+          }
+          // The page emptied a box typed into from here (a failed sign-in empties its password box):
+          // this one empties too, or what is typed next would be added to what was there. It is left,
+          // as the page's box may no longer have the focus, and a tap starts it again (#226).
+          function emptied(m) {
+            var el = m.g === gen ? form.elements[m.i] : null;
+            if (!el) return;
+            toast(m.msg);
+            if (el === active) leave(el);
+            el.value = ''; el.sent = ''; el.sentAt = 0;
           }
           // The page's box is cleared on focus; this box's whole text follows.
           function focusBox(el) {
@@ -500,9 +520,9 @@ public static class ConnectHtml
           }
           function render() {
             // The box being typed in stays as it is (replacing it would close the keyboard), unless the
-            // page's box under it went away or changed kind.
-            var els = Array.prototype.slice.call(form.elements);
-            if (active && (!boxes[active.dataset.i] || boxes[active.dataset.i].k !== active.dataset.k)) active.blur();
+            // page's box under it went away or is another: of another kind, or with another label (#226).
+            var els = Array.prototype.slice.call(form.elements), under = active && boxes[active.dataset.i];
+            if (active && (!under || under.k !== active.dataset.k || (under.l || '') !== active.dataset.l)) active.blur();
             boxes.forEach(function (b, i) {
               var el = els[i];
               if (!el) { el = document.createElement('input'); form.appendChild(el); wire(el); }
