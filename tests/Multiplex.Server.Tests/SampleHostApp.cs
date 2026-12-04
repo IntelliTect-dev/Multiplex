@@ -82,3 +82,14 @@ public sealed class SampleHostApp : WebApplicationFactory<Program>
         }
     }
 }
+
+public static class SampleHostClients
+{
+    /// <summary>A client that sends <paramref name="cookie"/> on every request.</summary>
+    public static HttpClient WithCookie(this HttpClient client, string cookie)
+    {
+        client.DefaultRequestHeaders.Remove("Cookie");
+        client.DefaultRequestHeaders.Add("Cookie", cookie);
+        return client;
+    }
+}

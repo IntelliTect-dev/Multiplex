@@ -95,6 +95,8 @@ public sealed class SiteAccountIndex(IDataProtectionProvider provider, SignInPat
     /// <summary>
     /// The accounts on <paramref name="site"/> (a service's slug) that the person signed in on this web request
     /// (<see cref="Identity.MultiplexIdentity.PersonOf"/>) has connected; none when no one is signed in.
+    /// A tool call's user is its token, not a web sign-in, so a tool or a background job passes the owner
+    /// (a tool call's <see cref="SiteClaims.Owner"/> claim) to <see cref="ListAsync(string, string, CancellationToken)"/>.
     /// </summary>
     public Task<IReadOnlyList<SiteAccount>> ListAsync(ClaimsPrincipal user, string site, CancellationToken ct) =>
         Identity.MultiplexIdentity.PersonOf(user) is { } person
