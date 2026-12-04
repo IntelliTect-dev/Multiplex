@@ -81,7 +81,8 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
     /// <summary>
     /// The box being typed into from the phone, or last typed into if the phone left it and has tapped
-    /// no other since, and what it holds as far as this has typed it; null when there is none.
+    /// no other since, and what it holds as far as this has typed it (once left, only whether it holds
+    /// anything); null when there is none.
     /// </summary>
     private TypedBox? _typedBox;
 
@@ -821,7 +822,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                 case BlurInput:
                     // Not typed into any more, but still watched: a page's own Sign in button, tapped
                     // on the picture, can fail and empty it (#226).
-                    if (_typedBox is { } left) left.Left = true;
+                    _typedBox?.Leave();
                     break;
                 case BackInput:
                     if (page != _mainPage) await page.CloseAsync();
@@ -1094,7 +1095,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         if (_typedBox is null || !_inputGate.Wait(0)) return null;
         try
         {
-            if (Interlocked.Read(ref _replaysStarted) != replays || _typedBox is not { Value.Length: > 0 } typed) return null;
+            if (Interlocked.Read(ref _replaysStarted) != replays || _typedBox is not { HoldsText: true } typed) return null;
             if (typed.FindIn(fields, generation) is not { N: 0 } box) return null;
             _typedBox = null;
             return MirrorProtocol.Emptied(generation, box.I);
@@ -1120,7 +1121,23 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         public bool Logged { get; set; }
 
         /// <summary>The phone left it: nothing more is typed into it, but the page emptying it is still noticed.</summary>
-        public bool Left { get; set; }
+        public bool Left { get; private set; }
+
+        /// <summary>Whether this typed text into it that the page has not been seen to empty.</summary>
+        public bool HoldsText => Value.Length > 0 || _leftHolding;
+
+        private bool _leftHolding;
+
+        /// <summary>
+        /// The phone left it. What was typed (a password, often) is not kept any longer than before
+        /// it was watched once left: only whether there was any.
+        /// </summary>
+        public void Leave()
+        {
+            _leftHolding = Value.Length > 0;
+            Value = "";
+            Left = true;
+        }
 
         /// <summary>
         /// This box in <paramref name="fields"/>, the list of <paramref name="generation"/>. In a list of
