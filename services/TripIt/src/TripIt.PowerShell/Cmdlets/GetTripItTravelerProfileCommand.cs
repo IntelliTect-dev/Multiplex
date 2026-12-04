@@ -13,9 +13,7 @@ public sealed class GetTripItTravelerProfileCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var profile = RunSync(ct => client.GetTravelerProfileAsync(
-            ExcludeTemplates.IsPresent ? true : null, ct));
+        var profile = RunSync(ct => Operations.ReadTravelerProfileAsync(ExcludeTemplates.IsPresent, ct));
         WriteObject(profile);
     }
 }

@@ -12,11 +12,6 @@ public sealed class GetTripItProAlertCommand : TripItCmdletBase
 {
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var result = RunSync(client.ListProAlertsAsync);
-        foreach (var alert in result.Items)
-        {
-            WriteObject(alert);
-        }
+        WriteObject(RunSync(Operations.ReadProAlertsAsync), enumerateCollection: true);
     }
 }

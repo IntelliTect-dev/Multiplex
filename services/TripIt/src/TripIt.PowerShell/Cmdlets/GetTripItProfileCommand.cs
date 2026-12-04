@@ -11,8 +11,7 @@ public sealed class GetTripItProfileCommand : TripItCmdletBase
 {
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var profile = RunSync(client.GetProfileAsync);
+        var profile = RunSync(Operations.ReadProfileAsync);
         WriteObject(profile);
     }
 }

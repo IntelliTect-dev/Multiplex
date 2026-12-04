@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using TripIt.Json;
 using TripIt.Models;
+using TripIt.Tools;
 
 namespace TripIt.PowerShell;
 
@@ -54,6 +55,9 @@ internal static class PSJson
         }
     }
 
+    /// <summary>A PowerShell date as TripIt takes it: <c>yyyy-MM-dd</c>.</summary>
+    public static string Date(DateTime date) => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>Converts a TripIt object to a PSCustomObject (empty fields removed).</summary>
     public static PSObject ToPSObject(PSCmdlet cmdlet, TripItObjectType type, JsonElement obj)
     {
@@ -86,20 +90,10 @@ public sealed class NewTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var input = new TripInput
-        {
-            DisplayName = Name,
-            PrimaryLocation = Destination,
-            StartDate = StartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            EndDate = EndDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            Description = Description,
-            IsPrivate = !ShareWithInnerCircle.IsPresent,
-            PurposeTypeCode = Purpose == "Business" ? "B" : "L",
-            IsOwnerTraveler = !NotTraveling.IsPresent,
-        };
-        if (!ShouldProcess($"{Name ?? Destination} ({input.StartDate} – {input.EndDate})", "Create TripIt trip")) return;
-        var client = GetClient();
-        WriteObject(RunSync(ct => client.Trips.CreateAsync(input, ct)));
+        var trip = new NewTrip(Destination, PSJson.Date(StartDate), PSJson.Date(EndDate), Name, Description,
+            ShareWithInnerCircle.IsPresent, Purpose, IAmTraveling: !NotTraveling.IsPresent);
+        if (!ShouldProcess($"{Name ?? Destination} ({trip.StartDate} – {trip.EndDate})", "Create TripIt trip")) return;
+        WriteObject(RunSync(ct => Operations.CreateTripAsync(trip, ct)));
     }
 }
 
@@ -123,23 +117,17 @@ public sealed class SetTripItTripCommand : TripItCmdletBase
     protected override void ProcessRecord()
     {
         if (!ShouldProcess(Uuid, "Update TripIt trip")) return;
-        static string? D(DateTime? d) => d?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        var client = GetClient();
-        WriteObject(RunSync(ct => client.Trips.UpdateAsync(Uuid, t => t with
-        {
-            DisplayName = Name ?? t.DisplayName,
-            PrimaryLocation = Destination ?? t.PrimaryLocation,
-            StartDate = D(StartDate) ?? t.StartDate,
-            EndDate = D(EndDate) ?? t.EndDate,
-            Description = Description ?? t.Description,
-            IsPrivate = ShareWithInnerCircle is { } s ? !s : t.IsPrivate,
-            IsOwnerTraveler = IAmTraveling ?? t.IsOwnerTraveler,
-        }, ct)));
+        var changes = new TripChanges(Name, Destination, StartDate is { } s ? PSJson.Date(s) : null,
+            EndDate is { } e ? PSJson.Date(e) : null, Description, ShareWithInnerCircle, IAmTraveling: IAmTraveling);
+        WriteObject(RunSync(ct => Operations.UpdateTripAsync(Uuid, changes, ct)));
     }
 }
 
 /// <summary>
 /// <para type="synopsis">Permanently deletes a trip and every plan in it.</para>
+/// <para type="description">Asks first, naming the trip, its dates and how many plans go with it
+/// (-Confirm:$false skips the question; -WhatIf only describes). The trip is read again just
+/// before the delete, and nothing is deleted if its name has changed since it was shown.</para>
 /// </summary>
 [Cmdlet(VerbsCommon.Remove, "TripItTrip", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 public sealed class RemoveTripItTripCommand : TripItCmdletBase
@@ -148,13 +136,9 @@ public sealed class RemoveTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var detail = RunSync(ct => client.Trips.GetAsync(Uuid, includeObjects: true, ct));
-        if (!ShouldProcess($"'{detail.Trip.DisplayName}' ({Uuid}) and its {detail.ObjectCount} plan(s)", "Permanently delete TripIt trip"))
-        {
-            return;
-        }
-        RunSync(ct => client.Trips.DeleteAsync(Uuid, ct));
+        var trip = RunSync(ct => Operations.ReadTripAsync(Uuid, ct));
+        if (!ShouldProcessPreview(TripItOperations.DeleteTripPreview(trip), "Permanently delete TripIt trip")) return;
+        RunSync(ct => Operations.DeleteTripAsync(trip, ct));
     }
 }
 
@@ -181,10 +165,7 @@ public sealed class NewTripItPlanCommand : TripItCmdletBase
         var type = TripItObjectTypes.Parse(Type);
         var fields = PSJson.ToJsonObject(Fields, nameof(Fields));
         if (!ShouldProcess(TripUuid ?? "(auto-filed)", $"Add {type.ToDisplayName()}")) return;
-        var client = GetClient();
-        var result = RunSync(ct => client.Objects.CreateAsync(type, fields, TripUuid, ct));
-        foreach (var w in result.Warnings.Where(w => !w.Contains("marketing_airline_code", StringComparison.Ordinal))) WriteWarning(w);
-        WriteObject(PSJson.ToPSObject(this, type, result.Object));
+        WritePlan(RunSync(ct => Operations.AddPlanAsync(type, fields, TripUuid, ct)));
     }
 }
 
@@ -216,14 +197,14 @@ public sealed class SetTripItPlanCommand : TripItCmdletBase
         var type = TripItObjectTypes.Parse(Type);
         var changes = PSJson.ToJsonObject(Changes, nameof(Changes));
         if (!ShouldProcess($"{type.ToDisplayName()} {Uuid}", "Update TripIt plan")) return;
-        var client = GetClient();
-        var result = RunSync(ct => client.Objects.UpdateAsync(type, Uuid, changes, SegmentUuid, ct));
-        WriteObject(PSJson.ToPSObject(this, type, result.Object));
+        WritePlan(RunSync(ct => Operations.UpdatePlanAsync(type, Uuid, changes, SegmentUuid, ct)));
     }
 }
 
 /// <summary>
 /// <para type="synopsis">Permanently deletes a plan, or one segment (leg) of it.</para>
+/// <para type="description">-SegmentUuid deletes one leg of the plan named by -Type and -Uuid, and
+/// only if the leg belongs to that plan. A piped itinerary item supplies -Type and -Uuid.</para>
 /// </summary>
 [Cmdlet(VerbsCommon.Remove, "TripItPlan", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High,
     DefaultParameterSetName = PlanSet)]
@@ -232,35 +213,38 @@ public sealed class RemoveTripItPlanCommand : TripItCmdletBase
     private const string PlanSet = "Plan";
     private const string SegmentSet = "Segment";
 
+    // Type and Uuid name the plan in both sets: a segment is deleted only if it is a leg of that plan.
     [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
     [Alias("ObjectType")]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
-    public string? Type { get; set; }
+    public string Type { get; set; } = "";
 
     [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
     [Alias("ObjectUuid")]
-    public string? Uuid { get; set; }
+    public string Uuid { get; set; } = "";
 
     [Parameter(ParameterSetName = SegmentSet, Mandatory = true)]
     public string? SegmentUuid { get; set; }
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
         if (ParameterSetName == SegmentSet)
         {
-            if (ShouldProcess(SegmentUuid!, "Permanently delete TripIt segment"))
+            // Both calls check that the segment is a leg of the named plan; the second checks again
+            // because the plan may have changed while the prompt was open.
+            var leg = RunSync(ct => Operations.PreviewDeleteSegmentAsync(SegmentUuid!, Type, Uuid, ct));
+            if (ShouldProcessPreview(leg, "Permanently delete TripIt segment"))
             {
-                RunSync(ct => client.Objects.DeleteSegmentAsync(SegmentUuid!, ct));
+                RunSync(ct => Operations.DeleteSegmentAsync(SegmentUuid!, Type, Uuid, ct));
             }
             return;
         }
-        var type = TripItObjectTypes.Parse(Type!);
-        var current = RunSync(ct => client.Objects.GetAsync(type, Uuid!, ct));
-        var title = string.Join("; ", ItineraryBuilder.FromObject(type, current).Select(i => i.Title));
-        if (ShouldProcess($"{title} ({Uuid})", "Permanently delete TripIt plan"))
+        var plan = RunSync(ct => Operations.PreviewDeletePlanAsync(Type, Uuid, ct));
+        if (ShouldProcessPreview(plan, "Permanently delete TripIt plan"))
         {
-            RunSync(ct => client.Objects.DeleteAsync(type, Uuid!, ct));
+            RunSync(ct => Operations.DeletePlanAsync(Type, Uuid, ct));
         }
     }
 }
@@ -292,9 +276,7 @@ public sealed class MoveTripItPlanCommand : TripItCmdletBase
         var type = TripItObjectTypes.Parse(Type);
         var target = Unfiled.IsPresent ? null : DestinationTripUuid;
         if (!ShouldProcess($"{type.ToDisplayName()} {Uuid}", $"Move to {target ?? "Unfiled Items"}")) return;
-        var client = GetClient();
-        var result = RunSync(ct => client.Objects.MoveAsync(type, Uuid, target, ct));
-        WriteObject(PSJson.ToPSObject(this, type, result.Object));
+        WritePlan(RunSync(ct => Operations.MovePlanAsync(type, Uuid, target, ct)));
     }
 }
 

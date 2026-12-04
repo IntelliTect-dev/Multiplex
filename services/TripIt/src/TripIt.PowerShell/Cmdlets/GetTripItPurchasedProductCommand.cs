@@ -11,8 +11,7 @@ public sealed class GetTripItPurchasedProductCommand : TripItCmdletBase
 {
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var result = RunSync(client.GetPurchasedProductsAsync);
+        var result = RunSync(Operations.ReadPurchasedProductsAsync);
         WriteObject(result);
     }
 }

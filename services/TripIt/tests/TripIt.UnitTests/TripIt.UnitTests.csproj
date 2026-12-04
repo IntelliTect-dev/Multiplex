@@ -12,11 +12,14 @@
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.0.0" />
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <!-- Hosts the TripIt cmdlets in-process, so they run against FakeTripIt like the MCP tools do. -->
+    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.10" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TripIt\TripIt.csproj" />
     <ProjectReference Include="..\..\src\TripItMcp\TripItMcp.csproj" />
+    <ProjectReference Include="..\..\src\TripIt.PowerShell\TripIt.PowerShell.csproj" />
   </ItemGroup>
 
 </Project>

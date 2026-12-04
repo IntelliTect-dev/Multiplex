@@ -11,8 +11,7 @@ public sealed class GetTripItAppConfigCommand : TripItCmdletBase
 {
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var result = RunSync(client.GetAppConfigAsync);
+        var result = RunSync(Operations.ReadAppConfigAsync);
         WriteObject(result);
     }
 }

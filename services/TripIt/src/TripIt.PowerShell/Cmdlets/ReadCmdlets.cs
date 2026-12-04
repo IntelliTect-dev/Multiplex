@@ -25,13 +25,8 @@ public sealed class GetTripItItineraryCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var details = TripUuid is null
-            ? RunSync(ct => client.Trips.ListWithObjectsAsync(TripTimeframe.Upcoming, 100, 1, ct,
-                TripsClient.ParseTravelerFilter(Traveler)))
-            : [RunSync(ct => client.Trips.GetAsync(TripUuid, includeObjects: true, ct))];
-
-        foreach (var detail in details.OrderBy(d => d.Trip.StartDate, StringComparer.Ordinal))
+        var details = RunSync(ct => Operations.ReadItinerariesAsync(TripUuid, Traveler, ct));
+        foreach (var detail in details)
         {
             foreach (var item in ItineraryBuilder.Build(detail.Objects, IncludeWeather.IsPresent))
             {
@@ -84,35 +79,24 @@ public sealed class GetTripItObjectCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
         TripItObjectType? filter = Type is null ? null : TripItObjectTypes.Parse(Type);
 
         if (ParameterSetName == ByUuidSet)
         {
-            var obj = RunSync(ct => client.Objects.GetAsync(filter!.Value, Uuid!, ct));
-            WriteObject(ToPSObject(filter!.Value, obj));
+            var obj = RunSync(ct => Operations.ReadObjectAsync(filter!.Value, Uuid!, ct));
+            WriteObject(PSJson.ToPSObject(this, filter!.Value, obj));
             return;
         }
 
-        var list = RunSync(ct => client.Objects.ListAsync(
-            ParameterSetName == ByTripSet ? TripUuid : null, Unfiled.IsPresent, PageSize, PageNum, ct));
+        var list = RunSync(ct => Operations.ReadObjectsAsync(
+            ParameterSetName == ByTripSet ? TripUuid : null, Unfiled.IsPresent, filter, PageSize, PageNum, ct));
         foreach (var (type, objects) in list.Objects)
         {
-            if (filter is not null && type != filter) continue;
             foreach (var obj in objects)
             {
-                WriteObject(ToPSObject(type, obj));
+                WriteObject(PSJson.ToPSObject(this, type, obj));
             }
         }
-    }
-
-    private PSObject ToPSObject(TripItObjectType type, JsonElement obj)
-    {
-        var json = TripItJson.Prune(obj)?.ToJsonString() ?? "{}";
-        var converted = InvokeCommand.InvokeScript("param($j) $j | ConvertFrom-Json -Depth 64", json)
-            .FirstOrDefault() ?? new PSObject();
-        converted.Properties.Add(new PSNoteProperty("ObjectType", type.ToPathSegment()));
-        return converted;
     }
 }
 
@@ -145,9 +129,7 @@ public sealed class SearchTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var trips = RunSync(ct => client.Trips.SearchAsync(Text, !UpcomingOnly.IsPresent, MaxResults, ct,
-            TripsClient.ParseTravelerFilter(Traveler)));
+        var trips = RunSync(ct => Operations.FindTripsAsync(Text, !UpcomingOnly.IsPresent, MaxResults, Traveler, ct));
         WriteObject(trips, enumerateCollection: true);
     }
 }
@@ -169,16 +151,6 @@ public sealed class FindTripItReferenceCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var lookup = GetClient().Lookup;
-        var results = RunSync(ct => Kind switch
-        {
-            "Airline" => lookup.AirlinesAsync(Query, ct),
-            "Place" => lookup.PlacesAsync(Query, ct),
-            "Country" => lookup.CountriesAsync(Query, ct),
-            "State" => lookup.StatesAsync(Query, ct),
-            "Address" => lookup.AddressesAsync(Query, ct),
-            _ => lookup.AirportsAsync(Query, ct),
-        });
-        WriteObject(results, enumerateCollection: true);
+        WriteObject(RunSync(ct => Operations.FindReferencesAsync(Kind, Query, ct)), enumerateCollection: true);
     }
 }

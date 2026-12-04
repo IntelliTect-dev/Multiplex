@@ -362,6 +362,22 @@ public sealed class TripItServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Delete_segment_refuses_a_leg_of_another_plan()
+    {
+        // LegOut belongs to some other plan: the named plan holds only LegBack.
+        _host.SignIn("acct-a", "cookie-a");
+        _host.TripIt.OnJson($"/api/v2/get/air/uuid/{AirUuid}", _ => AirJson(LegBack));
+        _host.TripIt.OnJson($"/api/v2/delete/segment/uuid/{LegOut}", _ => """{"timestamp":"1"}""");
+
+        var (isError, text) = await _host.McpFor("acct-a").CallAsync("tripit_delete_segment",
+            new { segmentUuid = LegOut, type = "air", objectUuid = AirUuid });
+
+        Assert.True(isError);
+        Assert.Contains($"Segment {LegOut} is not a leg of air {AirUuid}", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(_host.TripIt.Requests, r => r.Method == "POST");
+    }
+
+    [Fact]
     public async Task Delete_segment_deletes_the_leg_after_checking_it_is_still_in_the_plan()
     {
         _host.SignIn("acct-a", "cookie-a");
