@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 
 namespace Multiplex.Tests.SignIn;
 

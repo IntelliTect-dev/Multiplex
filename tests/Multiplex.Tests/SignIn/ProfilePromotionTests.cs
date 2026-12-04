@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 using Xunit;
 
 namespace Multiplex.Tests.SignIn;

@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The host machinery of a Multiplex server (#231), so an ASP.NET Core app other than Multiplex.Web can host it:
+    the OAuth 2.1 server, Microsoft sign-in with the allowlist and the access gate, mirrored live site sign-in
+    with its account index, per-slug MCP routing and the Data Protection key ring. Multiplex.Web is this package
+    plus its built-in services and the provider loader. Entry points: AddMultiplexServer and MapMultiplexServer.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <PackageId>Multiplex.Server</PackageId>
+    <Authors>IntelliTect</Authors>
+    <Description>Host a Multiplex server in your own ASP.NET Core app: OAuth 2.1 for MCP clients, Microsoft sign-in with an allowlist, mirrored live site sign-in and per-service MCP endpoints.</Description>
+    <RepositoryUrl>https://github.com/IntelliTect-dev/Multiplex</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/IntelliTect-dev/Multiplex</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <!-- The sample host's tests seed the account index, which only the server's own sign-in writes. -->
+    <InternalsVisibleTo Include="Multiplex.Server.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <!-- The usings an ASP.NET Core app gets implicitly, which this code was written with. -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.12" />
+    <PackageReference Include="Microsoft.IdentityModel.Validators" Version="8.19.2" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

@@ -1,11 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Multiplex.Web.Sites;
-using Multiplex.Web.Auth;
-using Multiplex.Web.SignIn;
+using Multiplex.Server;
 
 namespace Multiplex.Web.Providers;
 
@@ -65,9 +61,6 @@ public sealed class ProviderCatalog
 
     /// <summary>Every service served, in order.</summary>
     public IEnumerable<MultiplexService> Services => Providers.SelectMany(p => p.Provider.Services);
-
-    /// <summary>The MCP address of every service: <c>/{slug}/mcp</c>.</summary>
-    public IReadOnlyList<string> EndpointPaths => [.. Services.Select(s => $"/{s.Slug}/mcp")];
 
     /// <summary>The full path of an installed service's icon; null for a built-in service, whose icon is in wwwroot.</summary>
     public string? IconFileOf(string slug) => _iconFiles.GetValueOrDefault(slug);
@@ -185,26 +178,22 @@ public sealed class ProviderCatalog
     }
 
     /// <summary>
-    /// Registers every service's sign-in, its sign-in definition, what the provider registers itself, and its tools:
-    /// one registration per provider, of the tool classes in its assembly that serve its slugs.
+    /// Adds every service to the server (<see cref="MultiplexServerBuilder.AddService"/>: its sign-in and its sign-in
+    /// definition), an installed service's icon, what the provider registers itself, and its tools: one registration
+    /// per provider, of the tool classes in its assembly that serve its slugs.
     /// </summary>
-    public void Register(IServiceCollection services, IConfiguration configuration, MultiplexAuthBuilder auth, SiteSignInBuilder signIn,
-        IMcpServerBuilder mcp)
+    public void Register(MultiplexServerBuilder server)
     {
-        // What every provider may take from the host, whichever providers are served (IMultiplexProvider.Register).
-        services.AddMultiplexDataProtection();
-        services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<ConfirmTokens>();
         foreach (var provider in Providers)
         {
             var slugs = provider.Provider.Services.Select(s => s.Slug).ToHashSet(StringComparer.Ordinal);
             foreach (var service in provider.Provider.Services)
             {
-                auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning);
-                if (service.SignIn is { } definition) signIn.AddSite(definition);
+                server.AddService(service);
+                if (IconFileOf(service.Slug) is { } icon) server.UseIconFile(service.Slug, icon);
             }
-            provider.Provider.Register(services, configuration);
-            mcp.WithTools(ProviderRules.ToolTypes(TypesOf(provider.Assembly, [])).Where(t => t.Slug is not null && slugs.Contains(t.Slug)).Select(t => t.Type));
+            provider.Provider.Register(server.Services, server.Configuration);
+            server.Mcp.WithTools(ProviderRules.ToolTypes(TypesOf(provider.Assembly, [])).Where(t => t.Slug is not null && slugs.Contains(t.Slug)).Select(t => t.Type));
         }
     }
 
@@ -349,26 +338,7 @@ public sealed class ProviderCatalog
 
         foreach (var service in services)
         {
-            // The same rules a registration enforces, checked here so every problem is reported at once.
-            string? registration = null;
-            try
-            {
-                new MultiplexAuthBuilder(new ServiceCollection()).RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount,
-                    service.WebsiteUrl, service.Stage, service.Warning);
-            }
-            catch (ArgumentException e)
-            {
-                registration = $"service '{service.Slug}': {e.Message.Split(" (Parameter")[0]}";
-            }
-            if (registration is not null) yield return registration;
-            if (string.IsNullOrWhiteSpace(service.WebsiteUrl)) yield return $"service '{service.Slug}' names no website";
-
-            if (service.NeedsSiteAccount && service.SignIn is null)
-                yield return $"service '{service.Slug}' acts on a site account but names no sign-in definition (SignIn)";
-            if (!service.NeedsSiteAccount && service.SignIn is not null)
-                yield return $"service '{service.Slug}' acts for no one, so it takes no sign-in definition";
-            if (service.SignIn is { } signIn && !(typeof(ISiteSignInDefinition).IsAssignableFrom(signIn) && signIn is { IsClass: true, IsAbstract: false }))
-                yield return $"service '{service.Slug}': {signIn.FullName} is not an ISiteSignInDefinition class";
+            foreach (var problem in ServiceRules.ProblemsOf(service)) yield return problem;
 
             if (!provider.IsBuiltIn && IconProblem(provider.Folder!, service) is { } icon) yield return icon;
         }

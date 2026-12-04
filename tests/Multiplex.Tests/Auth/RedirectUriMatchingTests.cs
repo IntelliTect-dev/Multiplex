@@ -1,4 +1,4 @@
-using Multiplex.Web.Auth.Clients;
+using Multiplex.Server.Auth.Clients;
 
 namespace Multiplex.Tests.Auth;
 

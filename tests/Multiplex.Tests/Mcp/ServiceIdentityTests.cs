@@ -4,8 +4,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Tests.Auth;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Mcp;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Mcp;
 
 namespace Multiplex.Tests.Mcp;
 

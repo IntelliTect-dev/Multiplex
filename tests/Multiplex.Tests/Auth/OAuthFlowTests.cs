@@ -7,9 +7,9 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Identity;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Identity;
+using Multiplex.Server.Sites;
 using static Multiplex.Tests.Auth.OAuthDriver;
 
 namespace Multiplex.Tests.Auth;

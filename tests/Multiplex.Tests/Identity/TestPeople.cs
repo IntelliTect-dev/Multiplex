@@ -3,8 +3,8 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Multiplex.Web.Identity;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Identity;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.Identity;
 

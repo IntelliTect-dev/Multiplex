@@ -4,8 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Auth.Store;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Auth.Store;
 using static Multiplex.Tests.Auth.OAuthDriver;
 
 namespace Multiplex.Tests.Auth;

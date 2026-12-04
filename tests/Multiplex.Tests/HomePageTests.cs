@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.Auth;
+using Multiplex.Server.Auth;
 
 namespace Multiplex.Tests;
 

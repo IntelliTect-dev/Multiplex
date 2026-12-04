@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Hosting;
-using Multiplex.Web.Identity;
+using Multiplex.Server.Identity;
 
 namespace Multiplex.Tests.Identity;
 

@@ -2,8 +2,8 @@ using System.Net;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
-using Multiplex.Web.Sites;
+using Multiplex.Server.SignIn;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.SignIn;
 

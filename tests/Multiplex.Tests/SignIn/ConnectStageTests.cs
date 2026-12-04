@@ -2,7 +2,7 @@ using System.Net;
 using Microsoft.Extensions.Configuration;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.Auth;
+using Multiplex.Server.Auth;
 
 namespace Multiplex.Tests.SignIn;
 

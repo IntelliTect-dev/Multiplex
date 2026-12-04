@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
-using Multiplex.Web.Auth.Clients;
+using Multiplex.Server.Auth.Clients;
 
 namespace Multiplex.Tests.Auth;
 

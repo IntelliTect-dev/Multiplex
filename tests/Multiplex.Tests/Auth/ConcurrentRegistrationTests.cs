@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.Auth;
+using Multiplex.Server.Auth;
 using static Multiplex.Tests.Auth.OAuthDriver;
 
 namespace Multiplex.Tests.Auth;

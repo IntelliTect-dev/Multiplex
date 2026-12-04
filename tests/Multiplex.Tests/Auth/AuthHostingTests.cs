@@ -5,8 +5,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Auth.Clients;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Auth.Clients;
 
 namespace Multiplex.Tests.Auth;
 

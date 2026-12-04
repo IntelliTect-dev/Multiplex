@@ -14,7 +14,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Multiplex.Tests.Auth;
-using Multiplex.Web.Identity;
+using Multiplex.Server.Identity;
 
 namespace Multiplex.Tests.Identity;
 

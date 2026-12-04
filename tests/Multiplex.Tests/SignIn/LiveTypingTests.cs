@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 
 namespace Multiplex.Tests.SignIn;
 

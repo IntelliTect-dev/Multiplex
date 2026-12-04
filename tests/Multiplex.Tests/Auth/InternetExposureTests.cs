@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Http;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.Auth;
 

@@ -12,7 +12,7 @@ using Multiplex.Tests.Identity;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Services.TripIt;
 using Multiplex.Web.Services.LinkedIn;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.Services.LinkedIn;
 
