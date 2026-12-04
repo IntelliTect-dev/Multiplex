@@ -90,8 +90,9 @@ public sealed class NewTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var trip = new NewTrip(Destination, PSJson.Date(StartDate), PSJson.Date(EndDate), Name, Description,
-            ShareWithInnerCircle.IsPresent, Purpose, IAmTraveling: !NotTraveling.IsPresent);
+        var trip = new NewTrip(Destination: Destination, StartDate: PSJson.Date(StartDate), EndDate: PSJson.Date(EndDate),
+            Name: Name, Description: Description, ShareWithInnerCircle: ShareWithInnerCircle.IsPresent, Purpose: Purpose,
+            IAmTraveling: !NotTraveling.IsPresent);
         if (!ShouldProcess($"{Name ?? Destination} ({trip.StartDate} – {trip.EndDate})", "Create TripIt trip")) return;
         WriteObject(RunSync(ct => Operations.CreateTripAsync(trip, ct)));
     }
@@ -117,8 +118,9 @@ public sealed class SetTripItTripCommand : TripItCmdletBase
     protected override void ProcessRecord()
     {
         if (!ShouldProcess(Uuid, "Update TripIt trip")) return;
-        var changes = new TripChanges(Name, Destination, StartDate is { } s ? PSJson.Date(s) : null,
-            EndDate is { } e ? PSJson.Date(e) : null, Description, ShareWithInnerCircle, IAmTraveling: IAmTraveling);
+        var changes = new TripChanges(Destination: Destination, StartDate: StartDate is { } s ? PSJson.Date(s) : null,
+            EndDate: EndDate is { } e ? PSJson.Date(e) : null, Name: Name, Description: Description,
+            ShareWithInnerCircle: ShareWithInnerCircle, IAmTraveling: IAmTraveling);
         WriteObject(RunSync(ct => Operations.UpdateTripAsync(Uuid, changes, ct)));
     }
 }

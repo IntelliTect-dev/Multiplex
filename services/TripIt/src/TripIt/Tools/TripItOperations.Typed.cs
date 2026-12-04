@@ -25,10 +25,10 @@ public sealed record NewTrip(
 /// takes. A null property keeps the trip's current value.
 /// </summary>
 public sealed record TripChanges(
-    string? Name = null,
     string? Destination = null,
     string? StartDate = null,
     string? EndDate = null,
+    string? Name = null,
     string? Description = null,
     bool? ShareWithInnerCircle = null,
     string? Purpose = null,
@@ -47,6 +47,7 @@ public sealed partial class TripItOperations
     public Task<Profile> ReadProfileAsync(CancellationToken ct) => client.GetProfileAsync(ct);
 
     /// <summary>The traveler profile as TripIt holds it: document numbers are not masked.</summary>
+    /// <remarks>For the PowerShell module only. Not for an MCP tool: the MCP read masks them unless asked (<see cref="GetTravelerProfileAsync"/>).</remarks>
     public Task<TravelerProfile> ReadTravelerProfileAsync(bool excludeTemplates, CancellationToken ct)
         => client.GetTravelerProfileAsync(excludeTemplates ? true : null, ct);
 
@@ -60,6 +61,7 @@ public sealed partial class TripItOperations
     public Task<GtmData> ReadGtmDataAsync(CancellationToken ct) => client.GetGtmDataAsync(ct);
 
     /// <summary>An authenticated GET of any path under www.tripit.com, returning the raw body.</summary>
+    /// <remarks>A developer tool for the PowerShell module. Not for an MCP tool: it would hand a model the whole site.</remarks>
     public Task<string> RawGetAsync(string path, IEnumerable<KeyValuePair<string, string?>>? query, CancellationToken ct)
     {
         if (!path.StartsWith('/')) throw new ArgumentException("Path must start with '/'.", nameof(path));
@@ -192,7 +194,7 @@ public sealed partial class TripItOperations
     /// trip is read again first; if it is no longer named as shown, nothing is deleted.
     /// </summary>
     public async Task DeleteTripAsync(TripDetail confirmed, CancellationToken ct)
-        => await DeleteNamedTripAsync(UuidOf(confirmed), confirmed.Trip.DisplayName ?? "", AsShown(confirmed), ct)
+        => await DeleteNamedTripAsync(UuidOf(confirmed), confirmed.Trip.DisplayName, AsShown(confirmed), ct)
             .ConfigureAwait(false);
 
     /// <summary>
@@ -201,7 +203,7 @@ public sealed partial class TripItOperations
     /// named as shown, nothing is merged.
     /// </summary>
     public async Task<TripDetail> MergeTripsAsync(TripDetail confirmedSource, string destinationTripUuid, CancellationToken ct)
-        => (await MergeNamedTripAsync(UuidOf(confirmedSource), destinationTripUuid, confirmedSource.Trip.DisplayName ?? "",
+        => (await MergeNamedTripAsync(UuidOf(confirmedSource), destinationTripUuid, confirmedSource.Trip.DisplayName,
             AsShown(confirmedSource), ct).ConfigureAwait(false)).Merged;
 
     private static string UuidOf(TripDetail trip) => trip.Trip.Uuid ?? throw new ArgumentException("The trip has no uuid.");
