@@ -283,12 +283,19 @@ public sealed class PhoneBrowserTests
             var before = Logins();
             await TapMirrorAsync(page, attempt, "#submit");
             await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
-            await LiveMirrorTests.WaitForAsync(PasswordBoxLeftEmptyAsync, TimeSpan.FromSeconds(10));
+            // Told so by the server, not only caught up with the page 3 s after the last send: a tap
+            // straight after the failure would otherwise bring the old password back.
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordBoxLeftEmptyAsync() && await page.EvaluateExpressionAsync<bool>(
+                "(() => { const t = document.getElementById('toast'); return !t.hidden && t.textContent.includes('emptied that box'); })()"),
+                TimeSpan.FromSeconds(10));
 
             // Go on the phone's keyboard, while its box is still the one being typed in.
             step("a failed sign-in with Go");
             await TapAsync(page, "#fields input[name=password]");
             await page.Keyboard.TypeAsync("wrong-pass-2");
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('password').value") == "wrong-pass-2",
+                TimeSpan.FromSeconds(10));
             before = Logins();
             await page.Keyboard.PressAsync("Enter");
             await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
