@@ -81,8 +81,10 @@ library (`src/Delta`), so both say the same thing:
   tool's first call returns it; `-WhatIf` and the confirm prompt show it.
 - `ReimbursementInput` reads text input: an expense's type and base64 receipt,
   and the flight date.
-- `DeltaFailure.From` words every error. The tool's error and the PowerShell
-  error's message are the same text.
+- `DeltaFailure.From` words every error a Delta call or a request can raise.
+  The tool's error and the PowerShell error's message are the same text.
+  (PowerShell's own errors, such as a bad parameter or `New-DeltaExpense`'s
+  missing receipt file, are PowerShell's.)
 - `DeltaDocs` describes the tools and the commands.
 
 `tests/Multiplex.Tests/Services/Delta/DeltaFrontEndTests.cs` sends both the
