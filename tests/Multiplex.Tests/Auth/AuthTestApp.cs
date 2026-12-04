@@ -7,9 +7,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Auth.Clients;
-using Multiplex.Web.Auth.Store;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Auth.Clients;
+using Multiplex.Server.Auth.Store;
 
 namespace Multiplex.Tests.Auth;
 
@@ -34,7 +34,7 @@ public class AuthTestApp : WebApplicationFactory<Program>
         ["Multiplex:Auth:RegisterPermitLimit"] = "10000",
         ["Multiplex:Auth:TokenPermitLimit"] = "10000",
         ["Multiplex:Auth:AuthorizePermitLimit"] = "10000",
-        [Multiplex.Web.Identity.AllowedPeople.Key] = Identity.TestPeople.AllowList,
+        [Multiplex.Server.Identity.AllowedPeople.Key] = Identity.TestPeople.AllowList,
     };
 
     /// <summary>False keeps the app's own encrypted file store under <c>Multiplex:DataPath</c>.</summary>

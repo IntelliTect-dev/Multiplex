@@ -12,11 +12,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.SignIn;
-using Multiplex.Web.Identity;
-using Multiplex.Web.Auth.Store;
+using Multiplex.Server.Identity;
+using Multiplex.Server.Auth.Store;
 using Multiplex.Web.Services.TripIt;
-using Multiplex.Web.SignIn;
-using Multiplex.Web.Sites;
+using Multiplex.Server.SignIn;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.Services.TripIt;
 

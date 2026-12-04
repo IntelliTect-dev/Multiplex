@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
-using Multiplex.Web.HtmlSites;
+using Multiplex.Server.HtmlSites;
 using Multiplex.Web.Services.Amazon;
 
 namespace Multiplex.Tests.Services.Amazon;

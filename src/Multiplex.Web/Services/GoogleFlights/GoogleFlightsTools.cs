@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Multiplex.Sites.GoogleFlights;
-using Multiplex.Web.Mcp;
+using Multiplex.Server.Mcp;
 using Docs = Multiplex.Sites.GoogleFlights.GoogleFlightsDocs;
 
 namespace Multiplex.Web.Services.GoogleFlights;

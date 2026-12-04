@@ -4,8 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
-using Multiplex.Web.Auth.Store;
-using Multiplex.Web.Identity;
+using Multiplex.Server.Auth.Store;
+using Multiplex.Server.Identity;
 
 namespace Multiplex.Tests.Identity;
 

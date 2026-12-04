@@ -1,6 +1,6 @@
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
-using Multiplex.Web.Sites;
+using Multiplex.Server.SignIn;
+using Multiplex.Server.Sites;
 using PuppeteerSharp;
 
 namespace Multiplex.Tests.SignIn;

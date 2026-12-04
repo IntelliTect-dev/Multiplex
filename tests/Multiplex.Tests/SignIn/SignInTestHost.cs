@@ -13,9 +13,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.Identity;
-using Multiplex.Web.SignIn;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Identity;
+using Multiplex.Server.SignIn;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.SignIn;
 

@@ -3,7 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.HtmlSites;
+using Multiplex.Server.HtmlSites;
 using Multiplex.Web.Services.Amazon;
 using Xunit.Abstractions;
 

@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Multiplex.Web.Auth;
+using Multiplex.Server.Auth;
 
 namespace Multiplex.Web.Pages;
 

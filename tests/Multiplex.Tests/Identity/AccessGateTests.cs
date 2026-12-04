@@ -3,7 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Tests.Auth;
-using Multiplex.Web.Auth;
+using Multiplex.Server.Auth;
 
 namespace Multiplex.Tests.Identity;
 
@@ -291,8 +291,8 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         Assert.True(endpoints.FindBySlug("linkedin")!.NeedsSiteAccount);
         Assert.False(endpoints.FindBySlug("amazon")!.NeedsSiteAccount);
         Assert.False(endpoints.FindBySlug("google-flights")!.NeedsSiteAccount);
-        Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(
-            _app.Services.GetRequiredService<Multiplex.Web.Providers.ProviderCatalog>(),
+        Multiplex.Server.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(
+            _app.Services.GetRequiredService<Multiplex.Web.Providers.ProviderCatalog>().Services,
             _app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticatedEndpointOptions>>());
     }
 
@@ -309,7 +309,7 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         var registrations = services.BuildServiceProvider().GetRequiredService<Microsoft.Extensions.Options.IOptions<AuthenticatedEndpointOptions>>();
         var catalog = Multiplex.Web.Providers.ProviderCatalog.Load(config, typeof(Program).Assembly);
 
-        var refused = Assert.Throws<InvalidOperationException>(() => Multiplex.Web.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(catalog, registrations));
+        var refused = Assert.Throws<InvalidOperationException>(() => Multiplex.Server.Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(catalog.Services, registrations));
         Assert.Contains("amazon", refused.Message);
         Assert.Contains("linkedin", refused.Message);
     }

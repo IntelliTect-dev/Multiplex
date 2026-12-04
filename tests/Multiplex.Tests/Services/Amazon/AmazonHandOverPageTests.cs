@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Tests.Services.TripIt;
-using Multiplex.Web.HtmlSites;
+using Multiplex.Server.HtmlSites;
 using Multiplex.Web.Services.Amazon;
 
 namespace Multiplex.Tests.Services.Amazon;

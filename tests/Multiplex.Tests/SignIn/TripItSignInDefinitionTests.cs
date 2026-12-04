@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Multiplex.Web.Services.TripIt.SignIn;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 
 namespace Multiplex.Tests.SignIn;
 

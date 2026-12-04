@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 
 namespace Multiplex.Tests.SignIn;
 

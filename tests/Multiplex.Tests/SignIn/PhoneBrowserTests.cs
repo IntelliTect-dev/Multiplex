@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json.Serialization;
 using Multiplex.Tests.Identity;
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 using PuppeteerSharp;
 
 namespace Multiplex.Tests.SignIn;
@@ -19,7 +19,7 @@ public sealed class PhoneBrowserTests
     private static readonly TimeSpan s_long = TimeSpan.FromSeconds(90);
 
     /// <summary>The sign-in's own debug lines, which a failed flow prints: why an input was not replayed, for one.</summary>
-    private const string DebugSignInLog = "Logging:LogLevel:Multiplex.Web.SignIn";
+    private const string DebugSignInLog = "Logging:LogLevel:Multiplex.Server.SignIn";
 
     [ChromiumFact]
     public async Task Phone_signs_in_through_the_connect_pages_and_lands_back_in_the_client()

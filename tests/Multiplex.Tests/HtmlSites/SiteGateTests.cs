@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
-using Multiplex.Web.HtmlSites;
+using Multiplex.Server.HtmlSites;
 
 namespace Multiplex.Tests.HtmlSites;
 

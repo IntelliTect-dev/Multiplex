@@ -208,7 +208,7 @@ public sealed class MicrosoftSignInTests : IDisposable
         _app.Dispose();
         _app = new MicrosoftTestApp
         {
-            ExtraSettings = { [Multiplex.Web.Identity.MultiplexIdentity.SignInLifetimeKey] = "1.00:00:00" },
+            ExtraSettings = { [Multiplex.Server.Identity.MultiplexIdentity.SignInLifetimeKey] = "1.00:00:00" },
         };
         var browser = _app.Browser();
         var back = await SignInAsync(browser);
@@ -228,7 +228,7 @@ public sealed class MicrosoftSignInTests : IDisposable
     [InlineData("seven days")]
     public void A_bad_sign_in_lifetime_stops_the_server_at_startup(string lifetime)
     {
-        using var app = new MicrosoftTestApp { ExtraSettings = { [Multiplex.Web.Identity.MultiplexIdentity.SignInLifetimeKey] = lifetime } };
+        using var app = new MicrosoftTestApp { ExtraSettings = { [Multiplex.Server.Identity.MultiplexIdentity.SignInLifetimeKey] = lifetime } };
 
         var failure = Assert.ThrowsAny<Exception>(() => app.Browser());
         Assert.Contains("SignInLifetime", failure.ToString());
@@ -258,7 +258,7 @@ public sealed class MicrosoftSignInTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await HomeThroughTunnelAsync(browser)).StatusCode);
         var config = _app.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
 
-        config[Multiplex.Web.Identity.AllowedPeople.Key] = TestPeople.Friend;
+        config[Multiplex.Server.Identity.AllowedPeople.Key] = TestPeople.Friend;
         var after = await HomeThroughTunnelAsync(browser);
 
         Assert.Equal(HttpStatusCode.Redirect, after.StatusCode);
@@ -308,7 +308,7 @@ public sealed class MicrosoftSignInTests : IDisposable
         var back = await ReturnFromMicrosoftAsync(browser, signIn);
 
         Assert.Equal(HttpStatusCode.BadRequest, back.StatusCode);
-        Assert.Empty(await _app.Services.GetRequiredService<Multiplex.Web.Auth.Store.IAuthStore>()
+        Assert.Empty(await _app.Services.GetRequiredService<Multiplex.Server.Auth.Store.IAuthStore>()
             .ReadAsync(s => s.People.Keys.ToList(), CancellationToken.None));
         Assert.StartsWith(FakeMicrosoft.AuthorizationEndpoint, (await HomeThroughTunnelAsync(browser)).Headers.Location!.AbsoluteUri);
     }
@@ -433,7 +433,7 @@ public sealed class MicrosoftSignInTests : IDisposable
     [InlineData("/a\\b", "/")]
     [InlineData("/a\u007fb", "/")]
     public void The_fresh_start_link_is_only_ever_a_path_on_this_server(string? returnTo, string expected) =>
-        Assert.Equal(expected, Multiplex.Web.Identity.MultiplexIdentity.StartAgainPath(returnTo));
+        Assert.Equal(expected, Multiplex.Server.Identity.MultiplexIdentity.StartAgainPath(returnTo));
 
     [Fact]
     public async Task Without_the_Microsoft_app_registration_nothing_outside_this_PC_can_sign_in()

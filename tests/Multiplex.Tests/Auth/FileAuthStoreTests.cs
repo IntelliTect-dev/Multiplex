@@ -1,8 +1,8 @@
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Multiplex.Web.Auth;
-using Multiplex.Web.Auth.Store;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Auth.Store;
 
 namespace Multiplex.Tests.Auth;
 

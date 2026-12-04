@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.SignIn;
 

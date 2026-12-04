@@ -1,4 +1,4 @@
-using Multiplex.Web.SignIn;
+using Multiplex.Server.SignIn;
 
 namespace Multiplex.Tests.SignIn;
 

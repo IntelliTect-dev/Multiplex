@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Web.Sites;
+using Multiplex.Server.Sites;
 
 namespace Multiplex.Tests.Auth;
 
@@ -37,7 +37,7 @@ public sealed class OAuthDriver(AuthTestApp app, string person = Identity.TestPe
 
     /// <summary>
     /// Signs the driver's browser in to Multiplex again, as the person must once their sign-in has lapsed
-    /// (it lasts <see cref="Multiplex.Web.Identity.MultiplexIdentity.SignInLifetime"/>, by the app's clock).
+    /// (it lasts <see cref="Multiplex.Server.Identity.MultiplexIdentity.SignInLifetime"/>, by the app's clock).
     /// </summary>
     public async Task SignInAgainAsync()
     {

@@ -13,14 +13,13 @@
 
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.10.5" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.12" />
-    <PackageReference Include="Microsoft.IdentityModel.Validators" Version="8.19.2" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
-    <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <!-- The host machinery (#231): OAuth, Microsoft sign-in, site sign-in and MCP routing, shared with other hosts. -->
+    <ProjectReference Include="../Multiplex.Server/Multiplex.Server.csproj" />
     <!-- Built-in providers whose host piece lives with the service (#83); named in Services/BuiltInProviders.cs. -->
     <ProjectReference Include="../../services/TripIt/src/TripIt.Multiplex/TripIt.Multiplex.csproj" />
     <ProjectReference Include="../../services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
