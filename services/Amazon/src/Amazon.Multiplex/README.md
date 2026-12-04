@@ -145,7 +145,7 @@ hours, and a success resets it. While paused, calls fail at once and say until w
 
 Nothing in the service answers a robot check. A person does, and the service only passes on
 what they press or type (`AmazonClient.HandOver.cs`, `AmazonRobotCheckPage.cs`,
-`src/Multiplex.Hosting/SiteHandOver.cs` and `src/Multiplex.Web/HtmlSites/SiteHandOver.cs`).
+`src/Multiplex.Hosting/SiteHandOver.cs` and `src/Multiplex.Server/HtmlSites/SiteHandOver.cs`).
 
 1. Amazon answers a request with a check. The tool fails at once with a message for the AI
    to pass on: "Amazon wants a person to prove they're human ... Open
@@ -201,7 +201,7 @@ record on #121 whether the pass held for the requests after it.
 | `AmazonPageClassifier.cs` | What an answer is |
 | `AmazonClient.HandOver.cs`, `AmazonRobotCheckPage.cs` | The open robot check, its session's cookies, reading Amazon's check form, sending a person's answer |
 | `AmazonText.cs`, `AmazonModels.cs` | Reading numbers out of text; the answer shapes |
-| `src/Multiplex.Hosting/` (pages in `src/Multiplex.Web/HtmlSites/`) | The gate, robots.txt rules, the pause, the errors and the hand-over pages, which know nothing about Amazon |
+| `src/Multiplex.Hosting/` (pages in `src/Multiplex.Server/HtmlSites/`) | The gate, robots.txt rules, the pause, the errors and the hand-over pages, which know nothing about Amazon |
 
 ## Tests
 
