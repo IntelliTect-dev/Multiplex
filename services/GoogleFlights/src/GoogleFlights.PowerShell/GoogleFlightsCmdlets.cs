@@ -6,7 +6,9 @@ namespace Multiplex.Sites.GoogleFlights.PowerShell;
 
 /// <summary>
 /// The commands' shared plumbing: one client for the whole PowerShell session, so the cache, pacing and refusal
-/// cool-down carry across commands, and the client's errors turned into PowerShell errors.
+/// cool-down carry across commands, and the failures the library classifies turned into PowerShell errors. Flights
+/// come listed by <see cref="GoogleFlightsOperations"/>, in the same order as the MCP tools list them (#232); the
+/// commands only map their parameters in and the result out.
 /// </summary>
 public abstract class GoogleFlightsCmdlet : PSCmdlet
 {
@@ -18,31 +20,34 @@ public abstract class GoogleFlightsCmdlet : PSCmdlet
 
     protected static GoogleFlightsClient Client => ClientFactory();
 
+    /// <summary>What the commands do with the client; flights come listed in the library's one order.</summary>
+    protected static GoogleFlightsOperations Operations => new(Client);
+
     protected CancellationToken Cancellation => _stopping.Token;
 
     protected override void StopProcessing() => _stopping.Cancel();
 
-    /// <summary>Runs one client call; a failure becomes an error record that says what to do.</summary>
+    /// <summary>Runs one library call; a failure becomes an error record that says what to do.</summary>
     protected T? Run<T>(Func<CancellationToken, Task<T>> call, object? target) where T : class
     {
         try
         {
             return call(Cancellation).GetAwaiter().GetResult();
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (GoogleFlightsFailure.Of(e) is { } failure)
         {
-            WriteError(new ErrorRecord(e, "InvalidArgument", ErrorCategory.InvalidArgument, target));
-        }
-        catch (GoogleFlightsThrottledException e)
-        {
-            WriteError(new ErrorRecord(e, $"GoogleFlights{e.Reason}", ErrorCategory.ResourceBusy, target)
+            var category = failure.Kind switch
             {
-                ErrorDetails = new ErrorDetails($"{e.Message} Try again after {e.RetryAfter.ToLocalTime():t}."),
+                GoogleFlightsFailureKind.InvalidRequest => ErrorCategory.InvalidArgument,
+                GoogleFlightsFailureKind.Throttled => ErrorCategory.ResourceBusy,
+                _ => ErrorCategory.ReadError,
+            };
+            WriteError(new ErrorRecord(failure.Exception, failure.Id, category, target)
+            {
+                ErrorDetails = failure.RetryAfter is { } retry
+                    ? new ErrorDetails($"{failure.Message} Try again after {retry.ToLocalTime():t}.")
+                    : null,
             });
-        }
-        catch (GoogleFlightsException e)
-        {
-            WriteError(new ErrorRecord(e, e.GetType().Name, ErrorCategory.ReadError, target));
         }
         catch (OperationCanceledException) when (Cancellation.IsCancellationRequested)
         {
@@ -59,12 +64,14 @@ public abstract class GoogleFlightsCmdlet : PSCmdlet
         WriteObject(pso);
     }
 
-    protected void WriteFlights(FlightSearchResult result)
+    /// <summary>Writes every flight listed, in the listing's order, with the search answer's metadata on each.</summary>
+    protected void WriteFlights(FlightListing listing)
     {
-        foreach (var (option, best) in result.BestFlights.Select(o => (o, true)).Concat(result.OtherFlights.Select(o => (o, false))))
+        var result = listing.Result;
+        foreach (var listed in listing.Flights)
         {
-            WriteResult(option,
-                ("Best", best), ("Leg", result.Leg + 1), ("RetrievedAt", result.RetrievedAt),
+            WriteResult(listed.Flight,
+                ("Best", listed.Best), ("Leg", result.Leg + 1), ("RetrievedAt", result.RetrievedAt),
                 ("FromCache", result.FromCache), ("GoogleFlightsUrl", result.GoogleFlightsUrl));
         }
     }
@@ -181,8 +188,8 @@ public sealed class FindFlightCommand : GoogleFlightsCmdlet
             Currency = Currency,
             Region = Region,
         };
-        if (Run(ct => Client.SearchAsync(parameters.ToRequest(), Verify, ct), parameters) is { } result)
-            WriteFlights(result);
+        if (Run(ct => Operations.SearchFlightsAsync(parameters.ToRequest(), Verify, mostFlights: null, ct), parameters) is { } listing)
+            WriteFlights(listing);
     }
 }
 
@@ -199,8 +206,8 @@ public sealed class GetFlightReturnCommand : GoogleFlightsCmdlet
 
     protected override void ProcessRecord()
     {
-        if (Run(ct => Client.GetReturnFlightsAsync(Selection, Verify, ct), Selection) is { } result)
-            WriteFlights(result);
+        if (Run(ct => Operations.GetReturnFlightsAsync(Selection, Verify, mostFlights: null, ct), Selection) is { } listing)
+            WriteFlights(listing);
     }
 }
 

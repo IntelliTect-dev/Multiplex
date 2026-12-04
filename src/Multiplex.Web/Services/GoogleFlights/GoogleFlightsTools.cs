@@ -12,13 +12,15 @@ using Docs = Multiplex.Sites.GoogleFlights.GoogleFlightsDocs;
 namespace Multiplex.Web.Services.GoogleFlights;
 
 /// <summary>
-/// Google Flights at <c>/google-flights/mcp</c>: thin wrappers over <see cref="GoogleFlightsClient"/>. They read
-/// their parameters through <see cref="SearchParameters"/> and their descriptions from <see cref="GoogleFlightsDocs"/>,
-/// so the PowerShell commands accept the same inputs and say the same things. Nothing here books or buys.
+/// Google Flights at <c>/google-flights/mcp</c>: thin wrappers over <see cref="GoogleFlightsOperations"/> and
+/// <see cref="GoogleFlightsClient"/>. They read their parameters through <see cref="SearchParameters"/> and their
+/// descriptions from <see cref="GoogleFlightsDocs"/>, so the PowerShell commands accept the same inputs and say the same
+/// things; flights come listed in the library's one order (#232), and failures are classified there too. Only the
+/// arguments in and the JSON out are here. Nothing here books or buys.
 /// </summary>
 [McpServerToolType]
 [McpEndpoint("google-flights")]
-public sealed class GoogleFlightsTools(GoogleFlightsClient client)
+public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlightsOperations operations)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -83,7 +85,8 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
                 Currency = currency,
                 Region = region,
             };
-            return Flights(await client.SearchAsync(parameters.ToRequest(), verify, ct).ConfigureAwait(false));
+            return Flights(await operations.SearchFlightsAsync(parameters.ToRequest(), verify, FlightListing.MostInOneAnswer, ct)
+                .ConfigureAwait(false));
         });
 
     [McpServerTool(Name = "get_return_flights", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -93,7 +96,8 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
         [Description(Docs.Verify)] bool verify = false,
         CancellationToken ct = default)
         => RunAsync(async () =>
-            Flights(await client.GetReturnFlightsAsync(FlightSelection.FromHandle(selection), verify, ct).ConfigureAwait(false)));
+            Flights(await operations.GetReturnFlightsAsync(FlightSelection.FromHandle(selection), verify, FlightListing.MostInOneAnswer, ct)
+                .ConfigureAwait(false)));
 
     [McpServerTool(Name = "get_booking_options", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.GetBookingOptions)]
@@ -195,24 +199,10 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
             }));
         });
 
-    /// <summary>
-    /// The most flights one answer lists (owner's decision, #134). Search pages carry every flight. Measured on live
-    /// answers, a flight is about 0.8-1.1 KB of JSON, so SEA-DEN's 98 are about 105 KB (roughly 30k tokens), past
-    /// an AI's limit for one tool answer; 30 are about 32 KB.
-    /// </summary>
-    private const int MostFlightsListed = 30;
-
-    private static string Flights(FlightSearchResult result)
+    private static string Flights(FlightListing listing)
     {
+        var result = listing.Result;
         var request = result.Request;
-        var lastLeg = result.Leg == request.Legs.Count - 1;
-        // In its own order Google lists the flights after its best ones by price alone, so slow cheap connections came
-        // before pricier nonstops. There, fewer stops come first (owner's decision, #134); a sort asked for is kept.
-        var googlesOrder = request.Sort == FlightSort.Best;
-        var others = googlesOrder
-            ? result.OtherFlights.OrderBy(f => f.Stops).ThenBy(f => f.Price?.Amount ?? decimal.MaxValue).ThenBy(f => f.DepartsLocal)
-            : result.OtherFlights.AsEnumerable();
-        var all = result.BestFlights.Select(f => (Flight: f, Best: true)).Concat(others.Select(f => (Flight: f, Best: false))).ToArray();
         return Serialize(new
         {
             trip_type = request.TripType switch
@@ -227,18 +217,16 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
             retrieved_at = result.RetrievedAt,
             from_cache = result.FromCache,
             google_flights_url = result.GoogleFlightsUrl,
-            next_step = lastLeg
+            next_step = listing.IsLastLeg
                 ? "Booking options are not available here: the person opens google_flights_url and buys from the seller there."
                 : $"Pass a flight's selection to get_return_flights for leg {result.Leg + 2}.",
-            total_flights = all.Length,
-            more_flights = all.Length > MostFlightsListed
-                ? $"Listing the first {MostFlightsListed} of {all.Length} flights, " +
-                  (googlesOrder ? "Google's best, then the rest by fewest stops, price and departure time" : "in the order asked for") +
-                  ". To see the others, narrow " +
-                  "the search (max_stops, airlines, alliances, the departure and arrival hours, max_duration_hours, max_price) or " +
-                  "sort it differently; the person can see them all at google_flights_url."
+            total_flights = listing.TotalFlights,
+            more_flights = listing.HasMore
+                ? $"Listing the first {listing.Flights.Count} of {listing.TotalFlights} flights, {listing.Order}. To see the others, " +
+                  "narrow the search (max_stops, airlines, alliances, the departure and arrival hours, max_duration_hours, max_price) " +
+                  "or sort it differently; the person can see them all at google_flights_url."
                 : null,
-            flights = all.Take(MostFlightsListed).Select(f => Flight(f.Flight, f.Best)),
+            flights = listing.Flights.Select(f => Flight(f.Flight, f.Best)),
             airlines_in_results = result.Airlines.Select(a => new { a.Code, a.Name }),
         });
     }
@@ -308,24 +296,18 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client)
 
     private static string Serialize(object value) => JsonSerializer.Serialize(value, Json);
 
-    /// <summary>Turns the client's errors into tool errors whose message the AI can act on.</summary>
+    /// <summary>Turns the failures the library classifies into tool errors whose message the AI can act on.</summary>
     private static async Task<string> RunAsync(Func<Task<string>> action)
     {
         try
         {
             return await action().ConfigureAwait(false);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (GoogleFlightsFailure.Of(e) is { } failure)
         {
-            throw new McpException(e.Message);
-        }
-        catch (GoogleFlightsThrottledException e)
-        {
-            throw new McpException($"{e.Message} Do not retry before {e.RetryAfter:u}; tell the user instead.");
-        }
-        catch (GoogleFlightsException e)
-        {
-            throw new McpException(e.Message);
+            throw new McpException(failure.RetryAfter is { } retry
+                ? $"{failure.Message} Do not retry before {retry:u}; tell the user instead."
+                : failure.Message);
         }
     }
 }

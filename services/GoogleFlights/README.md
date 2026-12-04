@@ -47,6 +47,16 @@ data (deliberately not exposed), and anything that books.
 The tools, the commands' help and the client's docs share one set of
 descriptions (`src/GoogleFlights/GoogleFlightsDocs.cs`).
 
+**One order, every front end (#232).** The MCP tools and the PowerShell
+commands are thin adapters over `GoogleFlightsOperations`, which lists a leg's
+flights as a `FlightListing`: Google's best first, then, in Google's own
+order, the rest by fewest stops, price and departure time (owner's decision,
+#134); a sort asked for is kept as the page gives it. The MCP tools list at
+most 30 in an answer (`FlightListing.MostInOneAnswer`), the PowerShell commands
+all of them, in the same order. A failed call is classified once
+(`GoogleFlightsFailure`): a request to fix, a refusal to wait out, or any other
+failure, and each front end words it its own way.
+
 ## Use it
 
 **From an AI client:** Multiplex serves the tools at `/google-flights/mcp`,
