@@ -56,8 +56,8 @@ public sealed class MirrorProtocolTests
     {
         var fields = MirrorProtocol.Fields(
         [
-            new PhoneField { Id = "k3x9-1", I = 0, X = 0.1, Y = 0.2, W = 0.8, H = 0.05, K = "username", T = "email", Ac = "username", V = "me@example.test", N = 15, Ml = 512, L = "Email" },
-            new PhoneField { Id = "k3x9-2", I = 1, X = 0.1, Y = 0.3, W = 0.8, H = 0.05, K = "password", T = "password", Ac = "current-password", N = 8, Ml = 512, L = "Password" },
+            new PhoneField { Id = "k3x9-1", X = 0.1, Y = 0.2, W = 0.8, H = 0.05, K = "username", T = "email", Ac = "username", V = "me@example.test", N = 15, Ml = 512, L = "Email" },
+            new PhoneField { Id = "k3x9-2", X = 0.1, Y = 0.3, W = 0.8, H = 0.05, K = "password", T = "password", Ac = "current-password", N = 8, Ml = 512, L = "Password" },
         ], focusedKind: "password");
 
         using var doc = System.Text.Json.JsonDocument.Parse(fields);

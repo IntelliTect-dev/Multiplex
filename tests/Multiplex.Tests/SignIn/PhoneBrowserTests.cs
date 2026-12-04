@@ -246,6 +246,11 @@ public sealed class PhoneBrowserTests
                 """);
             await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 3,
                 TimeSpan.FromSeconds(10));
+            // In the page's order too, for the phone keyboard's own previous and next: the others are
+            // put around the box being typed in, which stays where it is.
+            Assert.Equal(["Nickname", "Email", "Password"],
+                await page.EvaluateExpressionAsync<string[]>("[...document.querySelectorAll('#fields input')].map(i => i.getAttribute('aria-label'))"));
+            Assert.Equal("username", await page.EvaluateExpressionAsync<string>("document.activeElement.name"));
             await page.Keyboard.PressAsync("Enter");
             await LiveMirrorTests.WaitForAsync(async () =>
                 await page.EvaluateExpressionAsync<bool>("document.activeElement === document.querySelector('#fields input[name=password]')"));
@@ -397,6 +402,86 @@ public sealed class PhoneBrowserTests
     }
 
     [ChromiumFact]
+    public async Task Word_heard_twice_that_the_page_emptied_a_box_keeps_what_was_typed_into_it_since()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+        await RecordSocketsAsync(phone.Page);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            await TypeAPasswordThePageEmptiesAsync(page, remote, step);
+
+            step("typing it again");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("new");
+            await LiveMirrorTests.WaitForAsync(async () => await RemotePasswordAsync(remote) == "new", TimeSpan.FromSeconds(10));
+
+            // The same word again, as the server sends it to a tap it refused before the phone had
+            // heard: it was heard already, so what was typed since stays (#230).
+            step("the same word again");
+            var id = await page.EvaluateExpressionAsync<string>(PhonePassword + ".dataset.id");
+            await page.EvaluateExpressionAsync($$"""
+                window.__sockets.at(-1).onmessage({ data: JSON.stringify({ t: 'emptied', id: '{{id}}', n: 1, msg: 'The page emptied that box. Tap it to type again.' }) }); 0
+                """);
+            Assert.True(await page.EvaluateExpressionAsync<bool>($"document.activeElement === {PhonePassword} && {PhonePassword}.value === 'new'"),
+                "The box was emptied again by a word already heard.");
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_phone_page_opened_again_types_into_the_box_the_page_emptied_with_one_tap()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            await TypeAPasswordThePageEmptiesAsync(page, remote, step);
+
+            // A new page has heard no word yet, so the server turns its tap away and tells it. Its box
+            // holds nothing to take back, so it taps again by itself, and no toast is shown (#230).
+            step("the phone page opened again");
+            await page.ReloadAsync();
+            await WaitForFrameAsync(page);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+            await remote.EvaluateExpressionAsync("document.activeElement.blur(); 0");
+            await TapAsync(page, "#fields input[name=password]");
+            // The server's click on the box: a tap it turned away clicks nothing.
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.activeElement.id") == "password",
+                TimeSpan.FromSeconds(10));
+            await page.Keyboard.TypeAsync("new");
+            await LiveMirrorTests.WaitForAsync(async () => await RemotePasswordAsync(remote) == "new", TimeSpan.FromSeconds(10));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("document.getElementById('toast').hidden"), "A toast was shown for a box that held nothing.");
+        });
+    }
+
+    private const string PhonePassword = "document.querySelector('#fields input[name=password]')";
+
+    private static Task<string> RemotePasswordAsync(IPage remote) => remote.EvaluateExpressionAsync<string>("document.getElementById('password').value");
+
+    /// <summary>A password typed, the box left, and then emptied by the page, which the phone is told.</summary>
+    private static async Task TypeAPasswordThePageEmptiesAsync(IPage page, IPage remote, Action<string> step)
+    {
+        step("a password, then the page empties it");
+        await TapAsync(page, "#fields input[name=password]");
+        await page.Keyboard.TypeAsync("old");
+        await LiveMirrorTests.WaitForAsync(async () => await RemotePasswordAsync(remote) == "old", TimeSpan.FromSeconds(10));
+        // Done on the phone's keyboard: the box is left, and no other is tapped.
+        await page.EvaluateExpressionAsync("document.activeElement.blur(); 0");
+        await remote.EvaluateExpressionAsync("document.getElementById('password').value = ''; 0");
+        await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>(
+            $"(() => {{ const t = document.getElementById('toast'); return !t.hidden && t.textContent.includes('emptied that box') && {PhonePassword}.value === ''; }})()"),
+            TimeSpan.FromSeconds(10));
+    }
+
+    [ChromiumFact]
     public async Task A_box_the_phone_has_left_shows_what_the_page_holds_once_caught_up_even_when_nothing_else_changes()
     {
         await using var site = await StubLoginSite.StartAsync();
@@ -510,26 +595,7 @@ public sealed class PhoneBrowserTests
         await using var site = await StubLoginSite.StartAsync();
         await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
         await using var phone = await Phone.OpenAsync(host);
-        // Every WebSocket the page opens, kept where the test can drop it, or make it stop hearing.
-        await phone.Page.EvaluateExpressionOnNewDocumentAsync("""
-            (() => {
-              const Real = window.WebSocket;
-              const onmessage = Object.getOwnPropertyDescriptor(Real.prototype, 'onmessage');
-              window.__sockets = [];
-              window.__deafen = s => { s.__deaf = true; };
-              window.WebSocket = function (url, protocols) {
-                const s = protocols === undefined ? new Real(url) : new Real(url, protocols);
-                window.__sockets.push(s);
-                Object.defineProperty(s, 'onmessage', {
-                  configurable: true,
-                  get() { return onmessage.get.call(s); },
-                  set(fn) { onmessage.set.call(s, fn ? e => { if (!s.__deaf) fn.call(s, e); } : null); },
-                });
-                return s;
-              };
-              window.WebSocket.prototype = Real.prototype;
-            })();
-            """);
+        await RecordSocketsAsync(phone.Page);
 
         await phone.RunAsync(async step =>
         {
@@ -587,6 +653,30 @@ public sealed class PhoneBrowserTests
         await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
         return attempt.ActivePage!;
     }
+
+    /// <summary>
+    /// Every WebSocket the page opens, kept in <c>window.__sockets</c> where the test can drop it, make
+    /// it stop hearing (<c>window.__deafen</c>), or hand the page a message (its <c>onmessage</c>).
+    /// </summary>
+    private static Task RecordSocketsAsync(IPage page) => page.EvaluateExpressionOnNewDocumentAsync("""
+        (() => {
+          const Real = window.WebSocket;
+          const onmessage = Object.getOwnPropertyDescriptor(Real.prototype, 'onmessage');
+          window.__sockets = [];
+          window.__deafen = s => { s.__deaf = true; };
+          window.WebSocket = function (url, protocols) {
+            const s = protocols === undefined ? new Real(url) : new Real(url, protocols);
+            window.__sockets.push(s);
+            Object.defineProperty(s, 'onmessage', {
+              configurable: true,
+              get() { return onmessage.get.call(s); },
+              set(fn) { onmessage.set.call(s, fn ? e => { if (!s.__deaf) fn.call(s, e); } : null); },
+            });
+            return s;
+          };
+          window.WebSocket.prototype = Real.prototype;
+        })();
+        """);
 
     private static Task WaitForFrameAsync(IPage page) => LiveMirrorTests.WaitForAsync(async () =>
         await page.EvaluateExpressionAsync<bool>("document.getElementById('stage').classList.contains('has-frame')"));

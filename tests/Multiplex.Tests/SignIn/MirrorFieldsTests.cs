@@ -58,7 +58,18 @@ public sealed class MirrorFieldsTests
             Box("password", "password", id: "k3x9-2"));
 
         Assert.Equal(["k3x9-1", "k3x9-2"], phone.Select(b => b.Id));
-        Assert.Equal([0, 1], phone.Select(b => b.I));
+    }
+
+    [Fact]
+    public void A_box_whose_id_another_box_has_already_is_not_shown()
+    {
+        // A page that tampered with the ids it was given: a tap could not say which of the two it meant.
+        var phone = ForPhone(
+            Box("username", id: "k3x9-1", label: "Email"),
+            Box("password", "password", id: "k3x9-1", label: "Password"),
+            Box("text", id: "k3x9-2"));
+
+        Assert.Equal([("k3x9-1", "Email"), ("k3x9-2", "")], phone.Select(b => (b.Id, b.L)));
     }
 
     [Fact]
@@ -76,7 +87,7 @@ public sealed class MirrorFieldsTests
     {
         var box = Assert.Single(ForPhone(Box("text", x: 40, y: 200, w: 320, h: 48)));
 
-        Assert.Equal((0, 0.1, 0.25, 0.8, 0.06), (box.I, box.X, box.Y, box.W, box.H));
+        Assert.Equal((0.1, 0.25, 0.8, 0.06), (box.X, box.Y, box.W, box.H));
     }
 
     [Fact]
@@ -129,7 +140,6 @@ public sealed class MirrorFieldsTests
         var phone = ForPhone(many);
 
         Assert.Equal(MirrorFields.MaxFields, phone.Count);
-        Assert.Equal(Enumerable.Range(0, MirrorFields.MaxFields), phone.Select(b => b.I));
         Assert.All(phone, b =>
         {
             Assert.Equal(MirrorProtocol.MaxTextLength, b.V!.Length);

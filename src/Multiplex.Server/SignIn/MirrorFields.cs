@@ -74,11 +74,11 @@ public static class MirrorFields
           const TEXT_TYPES = ['', 'text', 'email', 'password', 'tel', 'number', 'search', 'url'];
           const INPUT_MODES = ['text', 'numeric', 'decimal', 'tel', 'email', 'url', 'search'];
           const signInPath = new RegExp(args.signInPath, 'i').test(location.pathname);
-          let ids = window.__multiplexBoxIds;
+          let ids = window.__boxIds;
           if (!ids) {
             const token = Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('');
             ids = { elements: new WeakMap(), token, next: 0 };
-            try { Object.defineProperty(window, '__multiplexBoxIds', { value: ids }); } catch (_) { }
+            try { Object.defineProperty(window, '__boxIds', { value: ids }); } catch (_) { }
           }
           const idOf = (el) => {
             let id = ids.elements.get(el);
@@ -313,17 +313,18 @@ public static class MirrorFields
         var (vw, vh) = (read.ViewportWidth, read.ViewportHeight);
         if (!(vw > 0) || !(vh > 0)) return [];
         var fields = new List<PhoneField>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var f in read.Boxes)
         {
             if (fields.Count == MaxFields) break;
-            // Without its element's id, a box could not be told from another: the phone is not shown it.
-            if (f.Id is not { Length: > 0 and <= MaxBoxId }) continue;
+            // Without its element's id, or with one another box has (a page that tampered with them), a
+            // box could not be told from another: the phone is not shown it.
+            if (f.Id is not { Length: > 0 and <= MaxBoxId } || !ids.Add(f.Id)) continue;
             if (!double.IsFinite(f.X) || !double.IsFinite(f.Y) || !double.IsFinite(f.W) || !double.IsFinite(f.H) || !(f.W > 0) || !(f.H > 0))
                 continue;
             var kind = s_kinds.Contains(f.Kind) ? f.Kind : "text";
             fields.Add(new PhoneField
             {
-                I = fields.Count,
                 Id = f.Id,
                 X = Fraction(f.X / vw),
                 Y = Fraction(f.Y / vh),
@@ -415,7 +416,7 @@ public sealed record PageBox
 
 /// <summary>
 /// One of the page's text boxes as the phone is told it. <c>id</c> is its element's, which the phone
-/// names it by; <c>i</c> its place in the list. Position and size are fractions of the picture;
+/// names it by, and the list is in the page's order. Position and size are fractions of the picture;
 /// <c>k</c> is what it is for, <c>t</c> and <c>ac</c> the phone box's type and autocomplete, <c>v</c>
 /// what it shows (never for a password), <c>n</c> how many characters it holds (-1: something the page
 /// cannot read out), <c>ml</c> its maximum length, <c>l</c> its label, <c>im</c> its input mode.
@@ -423,7 +424,6 @@ public sealed record PageBox
 public sealed class PhoneField
 {
     [JsonPropertyName("id")] public string Id { get; init; } = "";
-    [JsonPropertyName("i")] public int I { get; init; }
     [JsonPropertyName("x")] public double X { get; init; }
     [JsonPropertyName("y")] public double Y { get; init; }
     [JsonPropertyName("w")] public double W { get; init; }

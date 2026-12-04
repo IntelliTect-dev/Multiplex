@@ -488,9 +488,15 @@ public static class ConnectHtml
           // this one empties too, or what is typed next would be added to what was there. It is left,
           // as the page's box may no longer have the focus, and a tap starts it again (#226).
           function emptied(m) {
-            emptiedHeard = Math.max(emptiedHeard, m.n || 0);
+            // Each is acted on once: the server says it again to a tap made before the phone heard it,
+            // and what was typed after hearing it the first time stays (#230).
+            if (!((m.n || 0) > emptiedHeard)) return;
+            emptiedHeard = m.n;
             var el = elFor(m.id);
             if (!el) return;
+            // Tapped with nothing in it (a phone page opened again has heard none of them): there is no
+            // old text to take back, so the tap is sent again, now that it has been heard.
+            if (el === active && !el.value) { focusBox(el); return; }
             toast(m.msg);
             if (el === active) leave(el);
             el.value = ''; el.sent = ''; el.sentAt = 0;
@@ -529,13 +535,11 @@ public static class ConnectHtml
             el.style.width = pct(b.w); el.style.height = pct(b.h);
           }
           function render() {
-            var listed = {};
-            boxes.forEach(function (b) { listed[b.id] = true; });
             // A box whose element left the page goes with it, the one being typed in too: what it held was
             // for that element (a sign-in's next step puts its password box where the email box was).
             // Left without a word: the server, which read the page, lets go of it too.
             Array.prototype.slice.call(form.elements).forEach(function (el) {
-              if (listed[el.dataset.id]) return;
+              if (boxFor(el)) return;
               if (el === active) leave(el);
               form.removeChild(el);
             });
@@ -562,11 +566,15 @@ public static class ConnectHtml
                 : (b.k === 'password' || b.k === 'otp' || b.k === 'username') ? 'go' : 'enter';
               if (el !== active) place(el, b);
             });
-            // In the list's order, for the phone keyboard's own next and previous: all but the box being
-            // typed in, which moving would close the keyboard.
-            var order = boxes.map(function (b) { return elFor(b.id); }).filter(function (el) { return el !== active; });
-            var now = Array.prototype.filter.call(form.elements, function (el) { return el !== active; });
-            if (order.some(function (el, k) { return now[k] !== el; })) order.forEach(function (el) { form.appendChild(el); });
+            // In the list's order, for the phone keyboard's own next and previous. The box being typed in
+            // is never moved, which would close the keyboard: the others are put around it.
+            var at = form.firstElementChild;
+            boxes.forEach(function (b) {
+              var el = elFor(b.id);
+              if (el === active) at = el.nextElementSibling;
+              else if (el === at) at = el.nextElementSibling;
+              else form.insertBefore(el, at);
+            });
           }
           function wire(el) {
             el.addEventListener('focus', function () {
