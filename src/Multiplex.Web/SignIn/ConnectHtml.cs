@@ -520,9 +520,11 @@ public static class ConnectHtml
           }
           function render() {
             // The box being typed in stays as it is (replacing it would close the keyboard), unless the
-            // page's box under it went away or is another: of another kind, or with another label (#226).
-            var els = Array.prototype.slice.call(form.elements), under = active && boxes[active.dataset.i];
-            if (active && (!under || under.k !== active.dataset.k || (under.l || '') !== active.dataset.l)) active.blur();
+            // page's box under it went away or changed kind. Not for another label alone: pages change
+            // labels on the same box (a placeholder cleared on focus). A box swapped for another in its
+            // place, once typed into, is one the page emptied, and the server says so (#226).
+            var els = Array.prototype.slice.call(form.elements);
+            if (active && (!boxes[active.dataset.i] || boxes[active.dataset.i].k !== active.dataset.k)) active.blur();
             boxes.forEach(function (b, i) {
               var el = els[i];
               if (!el) { el = document.createElement('input'); form.appendChild(el); wire(el); }
