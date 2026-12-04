@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,8 +12,10 @@ using Docs = Multiplex.Sites.Delta.DeltaDocs;
 namespace Multiplex.Web.Services.Delta;
 
 /// <summary>
-/// Delta at <c>/delta/mcp</c>: thin wrappers over <see cref="DeltaClient"/>, with the descriptions the PowerShell
-/// commands share (<see cref="DeltaDocs"/>). No Delta sign-in: the reimbursement form works without one.
+/// Delta at <c>/delta/mcp</c>: thin wrappers over the Delta library, which the PowerShell commands share. The library
+/// reads the arguments (<see cref="ReimbursementInput"/>), builds the preview (<see cref="ReimbursementPreview"/>),
+/// words the errors (<see cref="DeltaFailure"/>) and describes the tools (<see cref="DeltaDocs"/>); this class maps
+/// arguments in and JSON out, and runs the confirm step. No Delta sign-in: the reimbursement form works without one.
 /// <c>delta_request_reimbursement</c> files a real claim, so it takes the confirm step (<see cref="ConfirmTokens"/>).
 /// </summary>
 [McpServerToolType]
@@ -121,10 +122,10 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
                 new Claimant(first_name, last_name, email, phone_number,
                     new MailingAddress(address_line1, address_line2, city, state, postal_code, country),
                     middle_name, phone_country, skymiles_number),
-                new DisruptedFlight(confirmation_number, ParseDate(flight_date), origin, destination, flight_number, airline, ticket_number),
+                new DisruptedFlight(confirmation_number, ReimbursementInput.ParseFlightDate(flight_date), origin, destination, flight_number, airline, ticket_number),
                 (expenses ?? []).Select((e, i) => e.ToExpense(i + 1)).ToArray(),
                 passengers_affected);
-            ReimbursementRules.Validate(request);
+            var preview = ReimbursementPreview.For(request);
 
             var arguments = new Dictionary<string, string?>
             {
@@ -153,7 +154,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
                 {
                     confirmation_required = true,
                     nothing_sent = true,
-                    preview = Preview(request),
+                    preview,
                     confirm_token = confirmTokens.Issue(caller, RequestTool, arguments),
                     expires_in_seconds = (int)ConfirmTokens.Lifetime.TotalSeconds,
                     next_step = $"Show the preview to the person and ask whether to file it with Delta. Only if they agree, call {RequestTool} again with exactly the same arguments plus this confirm_token.",
@@ -172,34 +173,6 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
             });
         });
 
-    /// <summary>What the person agrees to: every value that goes to Delta, and each receipt by name and size.</summary>
-    internal static string Preview(ReimbursementRequest r)
-    {
-        var c = r.Claimant;
-        var a = c.Address;
-        var f = r.Flight;
-        var text = new StringBuilder();
-        text.AppendLine("Will file this reimbursement request with Delta (a real claim; Delta opens a case and writes to the email address):");
-        text.AppendLine(CultureInfo.InvariantCulture, $"- From: {string.Join(' ', new[] { c.FirstName, c.MiddleName, c.LastName }.Where(n => !string.IsNullOrWhiteSpace(n)))}, {c.Email}, phone {c.PhoneNumber}");
-        text.AppendLine(CultureInfo.InvariantCulture, $"- Address: {a.Line1}{(string.IsNullOrWhiteSpace(a.Line2) ? "" : ", " + a.Line2)}, {a.City}, {a.StateCode.ToUpperInvariant()} {a.PostalCode}, {a.CountryCode.ToUpperInvariant()}");
-        if (!string.IsNullOrWhiteSpace(c.SkyMilesNumber)) text.AppendLine(CultureInfo.InvariantCulture, $"- Frequent flyer: {c.LoyaltyProgramCode} {c.SkyMilesNumber}");
-        text.AppendLine(CultureInfo.InvariantCulture,
-            $"- Flight: {f.CarrierCode.ToUpperInvariant()} {DeltaClient.FlightNumberOf(f.FlightNumber)} {f.OriginAirportCode.ToUpperInvariant()} to {f.DestinationAirportCode.ToUpperInvariant()} on {f.DepartureDate:yyyy-MM-dd}, confirmation {f.ConfirmationNumber.ToUpperInvariant()}{(string.IsNullOrWhiteSpace(f.TicketNumber) ? "" : ", ticket " + f.TicketNumber)}");
-        text.AppendLine(CultureInfo.InvariantCulture, $"- Passengers affected: {r.PassengersImpacted}");
-        text.AppendLine(CultureInfo.InvariantCulture, $"- Expenses ({r.Expenses.Count}):");
-        foreach (var (e, i) in r.Expenses.Select((e, i) => (e, i)))
-        {
-            text.AppendLine(CultureInfo.InvariantCulture,
-                $"  {i + 1}. {e.Type} {e.Amount.ToString("0.##", CultureInfo.InvariantCulture)} {e.Currency.ToUpperInvariant()}, receipt \"{e.Receipt.FileName}\" ({Size(e.Receipt.Content.Length)})");
-        }
-        foreach (var total in r.Expenses.GroupBy(e => e.Currency.ToUpperInvariant()))
-            text.AppendLine(CultureInfo.InvariantCulture, $"- Total {total.Key}: {total.Sum(e => e.Amount).ToString("0.##", CultureInfo.InvariantCulture)}");
-        return text.ToString().TrimEnd();
-    }
-
-    private static string Size(long bytes) =>
-        bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024):0.0} MB" : $"{Math.Max(1, (bytes + 512) / 1024)} KB";
-
     /// <summary>
     /// Whom a confirm token belongs to: the Multiplex person calling. A call from this machine without a token has
     /// no person (the host's own exemption), and shares one key.
@@ -207,40 +180,23 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
     private string CallerKey() =>
         httpContext.HttpContext?.User.FindFirst(SiteClaims.Owner)?.Value is { Length: > 0 } owner ? owner : "local";
 
-    private static DateOnly ParseDate(string value) =>
-        DateOnly.TryParseExact((value ?? "").Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            ? date
-            : throw new ArgumentException($"flight_date \"{value}\" is not a date in the form yyyy-MM-dd.");
-
     private static string Serialize(object value) => JsonSerializer.Serialize(value, Json);
 
-    /// <summary>Turns the client's errors into tool errors whose message the AI can act on.</summary>
+    /// <summary>Reports a failed Delta call as a tool error, in the words every Delta front end uses (<see cref="DeltaFailure"/>).</summary>
     private static async Task<string> RunAsync(Func<Task<string>> action)
     {
         try
         {
             return await action().ConfigureAwait(false);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (DeltaFailure.From(e) is { } failure)
         {
-            throw new McpException(e.Message);
-        }
-        catch (DeltaValidationException e)
-        {
-            throw new McpException(e.Message + " Nothing was sent to Delta; fix these and call again.");
-        }
-        catch (DeltaServiceException e) when (e.MayHaveBeenFiled)
-        {
-            throw new McpException(e.Message + " Do not call again; tell the person to look for Delta's email with a case number.");
-        }
-        catch (DeltaException e)
-        {
-            throw new McpException(e.Message);
+            throw new McpException(failure.Message);
         }
     }
 }
 
-/// <summary>One expense as a tool caller sends it.</summary>
+/// <summary>One expense as a tool caller sends it; <see cref="ReimbursementInput"/> reads it.</summary>
 public sealed class ExpenseInput
 {
     [Description("Hotel, Transportation or Meal.")]
@@ -263,25 +219,5 @@ public sealed class ExpenseInput
     [JsonPropertyName("content_base64")]
     public string ContentBase64 { get; set; } = "";
 
-    /// <summary>The longest base64 a receipt Delta could accept can be (its 20 MB per file); longer is refused before decoding.</summary>
-    public const int MaxBase64Length = (int)((ReimbursementRules.MaxFileBytes + 2) / 3 * 4);
-
-    internal Expense ToExpense(int number)
-    {
-        var name = Enum.GetNames<ExpenseType>().FirstOrDefault(n => n.Equals((Type ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException($"Expense {number}: type \"{Type}\" must be Hotel, Transportation or Meal.");
-        var type = Enum.Parse<ExpenseType>(name);
-        if ((ContentBase64 ?? "").Length > MaxBase64Length + 8)
-            throw new ArgumentException($"Expense {number}: the receipt is larger than Delta's 20 MB. Nothing was sent to Delta.");
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String((ContentBase64 ?? "").Trim());
-        }
-        catch (FormatException)
-        {
-            throw new ArgumentException($"Expense {number}: content_base64 is not valid base64.");
-        }
-        return new Expense(type, Amount, Currency ?? "", new Receipt(FileName ?? "", bytes));
-    }
+    internal Expense ToExpense(int number) => ReimbursementInput.ParseExpense(number, Type, Amount, Currency, FileName, ContentBase64);
 }

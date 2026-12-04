@@ -70,6 +70,25 @@ Delta's answers matched the capture. The submit body follows the one the form
 posted in the capture, field for field. The service is **Beta** until the
 first real request succeeds.
 
+## One library, two front ends
+
+The MCP tool and the PowerShell commands are thin (#235). They map arguments
+in and results out, and each asks before filing in its own way: the tool with
+its confirm token, PowerShell with `ShouldProcess`. Everything else is in the
+library (`src/Delta`), so both say the same thing:
+
+- `ReimbursementPreview.For` checks a request and builds its preview. The
+  tool's first call returns it; `-WhatIf` and the confirm prompt show it.
+- `ReimbursementInput` reads text input: an expense's type and base64 receipt,
+  and the flight date.
+- `DeltaFailure.From` words every error. The tool's error and the PowerShell
+  error's message are the same text.
+- `DeltaDocs` describes the tools and the commands.
+
+`tests/Multiplex.Tests/Services/Delta/DeltaFrontEndTests.cs` sends both the
+same request, running the command in `pwsh`, and checks the preview and the
+errors match word for word.
+
 ## Sign-in (not built)
 
 Delta's sign-in is PingFederate guarded by PingOne Protect. The first step
@@ -98,7 +117,8 @@ dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~Delta"
 dotnet build services/Delta/src/Delta.PowerShell; Invoke-Pester services/Delta/tests/Delta.PowerShell.Tests
 ```
 
-None of them reaches delta.com.
+None of them reaches delta.com. `DeltaFrontEndTests` needs `pwsh` (7.6, for
+.NET 10) on the path.
 
 ## Icon
 

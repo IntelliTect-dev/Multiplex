@@ -183,7 +183,7 @@ public sealed class DeltaMcpTests : IDisposable
         var (isError, text) = await _mcp.CallAsync("delta_request_reimbursement", Arguments(token));
 
         Assert.True(isError);
-        Assert.Contains("Do not call again", text);
+        Assert.Contains("Do not send this request again", text);
         Assert.Contains("case number", text);
     }
 
@@ -205,7 +205,7 @@ public sealed class DeltaMcpTests : IDisposable
     public async Task A_receipt_too_large_to_be_accepted_is_refused_before_it_is_decoded()
     {
         var bad = JsonSerializer.SerializeToNode(Arguments())!.AsObject();
-        bad["expenses"]![0]!["content_base64"] = new string('A', ExpenseInput.MaxBase64Length + 4);
+        bad["expenses"]![0]!["content_base64"] = new string('A', ReimbursementInput.MaxBase64Length + 4);
 
         var (isError, text) = await _mcp.CallAsync("delta_request_reimbursement", bad);
 
