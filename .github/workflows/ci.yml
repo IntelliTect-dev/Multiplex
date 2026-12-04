@@ -41,6 +41,10 @@ jobs:
       - name: Check the browser the browser-driven tests use
         run: '"$MULTIPLEX_CHROMIUM" --version'
 
+      # Delta's front-end tests run its PowerShell module (net10.0) in pwsh, which must be 7.6 or later.
+      - name: Check the pwsh the Delta front-end tests use
+        run: pwsh -NoProfile -Command '$PSVersionTable.PSVersion; if ($PSVersionTable.PSVersion -lt [version]"7.6") { throw "pwsh 7.6 or later is needed" }'
+
       - name: Restore
         run: dotnet restore Multiplex.slnx
 

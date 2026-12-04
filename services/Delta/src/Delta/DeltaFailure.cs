@@ -3,7 +3,10 @@ namespace Multiplex.Sites.Delta;
 /// <summary>What kind of failure a Delta call met. A front end picks how to show it (a tool error, an error record's category) from this.</summary>
 public enum DeltaFailureKind
 {
-    /// <summary>A value could not be read (a date, an expense type, a receipt's base64). Nothing was sent to Delta.</summary>
+    /// <summary>
+    /// An argument was refused (<see cref="ArgumentException"/>): most often a value <see cref="ReimbursementInput"/>
+    /// could not read (a date, an expense type, a receipt's base64), which is refused before anything is sent.
+    /// </summary>
     InvalidArgument,
 
     /// <summary>The request breaks Delta's form rules. Nothing was sent to Delta.</summary>
@@ -28,8 +31,9 @@ public sealed record DeltaFailure(DeltaFailureKind Kind, string Id, string Messa
 {
     /// <summary>
     /// The failure an exception from <see cref="DeltaClient"/>, <see cref="ReimbursementRules"/>,
-    /// <see cref="ReimbursementPreview"/> or <see cref="ReimbursementInput"/> stands for; <c>null</c> for any other
-    /// exception, which a front end lets through as the bug it is.
+    /// <see cref="ReimbursementPreview"/> or <see cref="ReimbursementInput"/> stands for: any
+    /// <see cref="ArgumentException"/> or <see cref="DeltaException"/>. <c>null</c> for any other exception, which a
+    /// front end lets through.
     /// </summary>
     public static DeltaFailure? From(Exception exception) => exception switch
     {

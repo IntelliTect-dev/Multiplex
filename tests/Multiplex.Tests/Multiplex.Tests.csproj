@@ -37,7 +37,7 @@
     <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" ReferenceOutputAssembly="false" />
     <!-- Delta's PowerShell module, run in pwsh to show both Delta front ends agree (#235); its output is copied below. -->
-    <ProjectReference Include="..\..\services\Delta\src\Delta.PowerShell\Delta.PowerShell.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\services\Delta\src\Delta.PowerShell\Delta.PowerShell.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
 
   <!--

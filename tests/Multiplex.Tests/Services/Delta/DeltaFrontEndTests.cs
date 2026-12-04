@@ -101,7 +101,8 @@ public sealed class DeltaFrontEndTests : IDisposable
     public async Task The_tool_and_the_command_report_a_Delta_they_cannot_reach_with_the_same_error()
     {
         var mcp = Mcp(new DeltaClient(new DeltaClientOptions { BaseAddress = Nowhere, RequestTimeout = TimeSpan.FromSeconds(5) }));
-        var (_, first) = await mcp.CallAsync(Tool, ToolArguments());
+        var (previewFailed, first) = await mcp.CallAsync(Tool, ToolArguments());
+        Assert.False(previewFailed, first);
         var token = JsonDocument.Parse(first).RootElement.GetProperty("confirm_token").GetString()!;
 
         var (isError, toolError) = await mcp.CallAsync(Tool, ToolArguments(confirmToken: token));
@@ -192,7 +193,17 @@ public sealed class DeltaFrontEndTests : IDisposable
         using var pwsh = Process.Start(start) ?? throw new InvalidOperationException("pwsh did not start.");
         var output = pwsh.StandardOutput.ReadToEndAsync();
         var errors = pwsh.StandardError.ReadToEndAsync();
-        using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1))) await pwsh.WaitForExitAsync(timeout.Token);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            await pwsh.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            pwsh.Kill(entireProcessTree: true);
+            await pwsh.WaitForExitAsync();
+            Assert.Fail($"pwsh did not finish within a minute: {await errors}{await output}");
+        }
         Assert.True(pwsh.ExitCode == 0, $"pwsh exited {pwsh.ExitCode}: {await errors}{await output}");
 
         var lines = (await output).ReplaceLineEndings("\n");
