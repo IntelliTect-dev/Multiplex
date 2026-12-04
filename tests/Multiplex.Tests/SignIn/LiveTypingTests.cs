@@ -420,6 +420,18 @@ public sealed class LiveTypingTests
         await mirror.SendAsync(new { t = "value", v = "wrong-1x" });
         await PingAsync(mirror);
         Assert.Equal("", await PasswordAsync());
+
+        // A box the phone has left is still watched: the page's own Sign in button, tapped on the
+        // picture, fails the same way once the phone's box has been left.
+        int Emptieds() => mirror.Messages.Count(m => m.GetProperty("t").GetString() == "emptied");
+        var before = Emptieds();
+        await mirror.SendAsync(new { t = "focus", g, i = 1 });
+        await mirror.SendAsync(new { t = "value", v = "wrong-2" });
+        await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "wrong-2", TimeSpan.FromSeconds(20));
+        await mirror.SendAsync(new { t = "blur" });
+        await PingAsync(mirror);
+        await page.EvaluateExpressionAsync("document.getElementById('password').value = ''; 0");
+        await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Emptieds() > before), TimeSpan.FromSeconds(20));
     }
 
     // ---------------------------------------------------------------- helpers

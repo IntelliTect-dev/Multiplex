@@ -181,6 +181,75 @@ public sealed class PhoneBrowserTests
     }
 
     [ChromiumFact]
+    public async Task A_box_whose_label_the_page_changes_as_it_takes_the_focus_is_still_the_one_typed_in()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            await page.GoToAsync(new Uri(phone.BaseUrl, "/connect/stub?p=p1").AbsoluteUri);
+            await Task.WhenAll(page.WaitForNavigationAsync(), TapAsync(page, "main form[action^='/connect/stub/start'] button[type=submit]"));
+            var attempt = host.Get<LiveSignInRegistry>().FindForPending("p1")!;
+            await WaitForFrameAsync(page);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+            var remote = attempt.ActivePage!;
+            Task<string> PasswordAsync() => remote.EvaluateExpressionAsync<string>("document.getElementById('password').value");
+            // Some pages clear a box's placeholder, which is its label here, as it takes the focus.
+            await remote.EvaluateExpressionAsync("document.getElementById('password').addEventListener('focus', e => { e.target.placeholder = ''; }); 0");
+
+            step("typing into the box");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("abc");
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "abc", TimeSpan.FromSeconds(10));
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=password]').getAttribute('aria-label')") == "password",
+                TimeSpan.FromSeconds(10));
+
+            // The same box with another label: the phone's box is not left, and typing goes on.
+            step("typing on, after the label went");
+            Assert.True(await page.EvaluateExpressionAsync<bool>("document.activeElement === document.querySelector('#fields input[name=password]')"),
+                "The phone's box was left, though only the page's label for it changed.");
+            await page.Keyboard.TypeAsync("def");
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "abcdef", TimeSpan.FromSeconds(10));
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_box_the_phone_has_left_shows_what_the_page_holds_once_caught_up_even_when_nothing_else_changes()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            await page.GoToAsync(new Uri(phone.BaseUrl, "/connect/stub?p=p1").AbsoluteUri);
+            await Task.WhenAll(page.WaitForNavigationAsync(), TapAsync(page, "main form[action^='/connect/stub/start'] button[type=submit]"));
+            var attempt = host.Get<LiveSignInRegistry>().FindForPending("p1")!;
+            await WaitForFrameAsync(page);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+            var remote = attempt.ActivePage!;
+
+            step("the email, then the password box");
+            await TapAsync(page, "#fields input[name=username]");
+            await page.Keyboard.TypeAsync(StubLoginSite.Email);
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.getElementById('email').value") == StubLoginSite.Email);
+            await TapAsync(page, "#fields input[name=password]");
+            // Moments after the email was sent, while the phone still waits for the list to show it,
+            // the page empties the email box; nothing on the page changes after that.
+            await remote.EvaluateExpressionAsync("document.getElementById('email').value = ''; 0");
+
+            step("the email box, caught up");
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=username]').value") == "",
+                TimeSpan.FromSeconds(10));
+        });
+    }
+
+    [ChromiumFact]
     public async Task After_a_failed_sign_in_the_phone_password_box_is_empty_too_and_the_retry_types_only_the_new_password()
     {
         await using var site = await StubLoginSite.StartAsync();

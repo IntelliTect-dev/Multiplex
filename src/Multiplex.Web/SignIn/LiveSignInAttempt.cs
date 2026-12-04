@@ -79,7 +79,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private string? _lastFields;
     private Task<FieldRead>? _pendingFieldRead;
 
-    /// <summary>The box being typed into from the phone, and what it holds as far as this has typed it; null when none is.</summary>
+    /// <summary>
+    /// The box being typed into from the phone, or last typed into if the phone left it and has tapped
+    /// no other since, and what it holds as far as this has typed it; null when there is none.
+    /// </summary>
     private TypedBox? _typedBox;
 
     /// <summary>
@@ -816,7 +819,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
                     await TypeValueAsync(page, value.Value);
                     break;
                 case BlurInput:
-                    _typedBox = null;
+                    // Not typed into any more, but still watched: a page's own Sign in button, tapped
+                    // on the picture, can fail and empty it (#226).
+                    if (_typedBox is { } left) left.Left = true;
                     break;
                 case BackInput:
                     if (page != _mainPage) await page.CloseAsync();
@@ -933,7 +938,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// <summary>Types only the difference between what the page's box holds and the phone's whole text, key by key.</summary>
     private async Task TypeValueAsync(IPage page, string value)
     {
-        if (_typedBox is not { } box) return;
+        if (_typedBox is not { Left: false } box) return;
         var (clear, left, back, insert) = EditKeys(box.Value, value);
         box.Value = value;
         if (clear) await ClearBoxAsync(page);
@@ -1022,8 +1027,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         // A read the page has not answered, even one past its deadline, is not joined by another: they would pile up.
         if (_pendingFieldRead is { IsCompleted: false }) return;
         // Whether a replay overlaps this read: one may be part way through typing what it was sent.
-        var quiet = Volatile.Read(ref _replaying) == 0;
+        // The count first: a replay that starts after it is a different count later, and one that
+        // started before it is still running here, or has ended.
         var replays = Interlocked.Read(ref _replaysStarted);
+        var quiet = Volatile.Read(ref _replaying) == 0;
         FieldRead read;
         try
         {
@@ -1073,12 +1080,14 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     }
 
     /// <summary>
-    /// The page emptied the box being typed into from the phone, as a failed sign-in does to its
-    /// password box (#226). The phone's box still holds what was typed, and what is typed next would
-    /// be added to it, into a box that may no longer have the focus. The box is let go, and the phone
-    /// told which it was, so it empties its own and a tap starts it again. Null, with nothing let go,
-    /// unless the box being typed into is in <paramref name="fields"/> and empty there, and no replay
-    /// has started since the read began: one may have typed what the read missed, or be about to.
+    /// The page emptied the box typed into from the phone, as a failed sign-in does to its password
+    /// box (#226), whether the phone is still in it (Go on its keyboard) or has left it (the page's
+    /// own button, tapped on the picture). The phone's box still holds what was typed, and what is
+    /// typed next would be added to it, into a box that may no longer have the focus. The box is let
+    /// go, and the phone told which it was, so it empties its own and a tap starts it again. A box
+    /// swapped for another in its place, once typed into, is one the page emptied too. Null, with
+    /// nothing let go, unless the typed box is in <paramref name="fields"/> and empty there, and no
+    /// replay has started since the read began: one may have typed what the read missed, or be about to.
     /// </summary>
     private string? LetGoOfEmptiedBox(IReadOnlyList<PhoneField> fields, int generation, long replays)
     {
@@ -1096,7 +1105,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         }
     }
 
-    /// <summary>The page's box being typed into from the phone: the box as the list it was tapped in shows it, and that list's generation.</summary>
+    /// <summary>The page's box typed into from the phone: the box as the latest list it was found in shows it, and that list's generation.</summary>
     private sealed class TypedBox(PhoneField box, int generation)
     {
         private PhoneField _box = box;
@@ -1110,15 +1119,20 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         /// <summary>Whether typing into it has been logged (once per focus).</summary>
         public bool Logged { get; set; }
 
+        /// <summary>The phone left it: nothing more is typed into it, but the page emptying it is still noticed.</summary>
+        public bool Left { get; set; }
+
         /// <summary>
-        /// This box in <paramref name="fields"/>, the list of <paramref name="generation"/>: at its place
-        /// in a list of its own generation, if the box there is still like it, else the only box like it
-        /// in a later list. Null when it is gone, or cannot be told from another.
+        /// This box in <paramref name="fields"/>, the list of <paramref name="generation"/>. In a list of
+        /// its own generation, the box at its place: the generation's boxes are in the same places, of
+        /// the same kinds and types, and a label is no sign of another box, as pages change them (a
+        /// placeholder cleared on focus). In a later list, the only box like it. Null when it is gone,
+        /// or cannot be told from another.
         /// </summary>
         public PhoneField? FindIn(IReadOnlyList<PhoneField> fields, int generation)
         {
             var found = generation != _generation ? OnlyOneLike(fields, _box)
-                : _box.I < fields.Count && Alike(fields[_box.I], _box) ? fields[_box.I]
+                : _box.I < fields.Count ? fields[_box.I]
                 : null;
             if (found is not null) (_box, _generation) = (found, generation);
             return found;
