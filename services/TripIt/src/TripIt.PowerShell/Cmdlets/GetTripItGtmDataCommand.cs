@@ -11,8 +11,7 @@ public sealed class GetTripItGtmDataCommand : TripItCmdletBase
 {
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var result = RunSync(client.GetGtmDataAsync);
+        var result = RunSync(Operations.ReadGtmDataAsync);
         WriteObject(result);
     }
 }

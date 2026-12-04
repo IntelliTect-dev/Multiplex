@@ -16,7 +16,7 @@ namespace TripIt.Tools;
 /// Output is compact JSON: TripIt's raw payloads are mostly empty fields and UI plumbing, so
 /// trips are summarized and each trip's contents are flattened into a chronological itinerary.
 /// </remarks>
-public sealed class TripItOperations(TripItClient client)
+public sealed partial class TripItOperations(TripItClient client)
 {
     public static string ToJson<T>(T value) => JsonSerializer.Serialize(value, TripItJson.IndentedOptions);
 
@@ -41,28 +41,25 @@ public sealed class TripItOperations(TripItClient client)
 
     public async Task<string> SearchTripsAsync(string text, bool includePast, int maxResults, string traveler, CancellationToken ct)
     {
-        var trips = await client.Trips.SearchAsync(text, includePast, maxResults, ct, TripsClient.ParseTravelerFilter(traveler))
-            .ConfigureAwait(false);
+        var trips = await FindTripsAsync(text, includePast, maxResults, traveler, ct).ConfigureAwait(false);
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
         return ToJson(new { query = text, count = trips.Count, trips = trips.Select(t => Summarize(t, me)) });
     }
 
     public async Task<string> GetTripAsync(string tripUuid, bool includeRaw, bool includeWeather, CancellationToken ct)
     {
-        var detail = await client.Trips.GetAsync(tripUuid, includeObjects: true, ct).ConfigureAwait(false);
+        var detail = await ReadTripAsync(tripUuid, ct).ConfigureAwait(false);
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
         return ToJson(DescribeTrip(detail, includeRaw, includeWeather, me));
     }
 
     public async Task<string> GetUpcomingItineraryAsync(int withinDays, bool includeWeather, string traveler, CancellationToken ct)
     {
-        var trips = await client.Trips.ListWithObjectsAsync(TripTimeframe.Upcoming, 100, 1, ct,
-            TripsClient.ParseTravelerFilter(traveler)).ConfigureAwait(false);
+        var trips = await ReadItinerariesAsync(tripUuid: null, traveler, ct).ConfigureAwait(false);
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
         var cutoff = withinDays > 0 ? DateOnly.FromDateTime(DateTime.Today.AddDays(withinDays)) : (DateOnly?)null;
         var selected = trips
             .Where(t => cutoff is null || !DateOnly.TryParse(t.Trip.StartDate, CultureInfo.InvariantCulture, out var s) || s <= cutoff)
-            .OrderBy(t => t.Trip.StartDate, StringComparer.Ordinal)
             .Select(t => DescribeTrip(t, includeRaw: false, includeWeather, me));
         return ToJson(new { trips = selected });
     }
@@ -72,15 +69,9 @@ public sealed class TripItOperations(TripItClient client)
     public async Task<string> ListObjectsAsync(string? tripUuid, bool unfiledOnly, string? type, int pageSize, int pageNum,
         bool includeRaw, CancellationToken ct)
     {
-        if ((tripUuid is null) == !unfiledOnly)
-        {
-            throw new ArgumentException("Specify exactly one of a trip uuid or unfiled-only.");
-        }
         TripItObjectType? filter = type is null ? null : TripItObjectTypes.Parse(type);
-        var list = await client.Objects.ListAsync(tripUuid, unfiledOnly, pageSize, pageNum, ct).ConfigureAwait(false);
-        var objects = filter is { } f
-            ? list.Objects.Where(kv => kv.Key == f).ToDictionary(kv => kv.Key, kv => kv.Value)
-            : list.Objects.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var list = await ReadObjectsAsync(tripUuid, unfiledOnly, filter, pageSize, pageNum, ct).ConfigureAwait(false);
+        var objects = list.Objects;
         return ToJson(new
         {
             page_num = list.PageNum,
@@ -96,7 +87,7 @@ public sealed class TripItOperations(TripItClient client)
     public async Task<string> GetObjectAsync(string type, string uuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
-        var obj = await client.Objects.GetAsync(t, uuid, ct).ConfigureAwait(false);
+        var obj = await ReadObjectAsync(t, uuid, ct).ConfigureAwait(false);
         return ToJson(new
         {
             type = t.ToPathSegment(),
@@ -171,16 +162,7 @@ public sealed class TripItOperations(TripItClient client)
 
     public async Task<string> LookupAsync(string kind, string query, CancellationToken ct)
     {
-        var results = kind.Trim().ToLowerInvariant() switch
-        {
-            "airport" or "airports" => await client.Lookup.AirportsAsync(query, ct).ConfigureAwait(false),
-            "airline" or "airlines" => await client.Lookup.AirlinesAsync(query, ct).ConfigureAwait(false),
-            "place" or "places" or "city" => await client.Lookup.PlacesAsync(query, ct).ConfigureAwait(false),
-            "country" or "countries" => await client.Lookup.CountriesAsync(query, ct).ConfigureAwait(false),
-            "state" or "states" => await client.Lookup.StatesAsync(query, ct).ConfigureAwait(false),
-            "address" or "addresses" => await client.Lookup.AddressesAsync(query, ct).ConfigureAwait(false),
-            _ => throw new ArgumentException("kind must be one of: airport, airline, place, country, state, address."),
-        };
+        var results = await FindReferencesAsync(kind, query, ct).ConfigureAwait(false);
         return ToJson(results.Select(r => new { id = r.Id, label = r.Label }));
     }
 
@@ -265,17 +247,8 @@ public sealed class TripItOperations(TripItClient client)
     {
         // Read "who am I" first: a failure after the create would invite a duplicate on retry.
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-        var trip = await client.Trips.CreateAsync(new TripInput
-        {
-            DisplayName = name,
-            PrimaryLocation = destination,
-            StartDate = startDate,
-            EndDate = endDate,
-            Description = description,
-            IsPrivate = !shareWithInnerCircle,
-            PurposeTypeCode = PurposeCode(purpose),
-            IsOwnerTraveler = iAmTraveling,
-        }, ct).ConfigureAwait(false);
+        var trip = await CreateTripAsync(new NewTrip(destination, startDate, endDate, name, description,
+            shareWithInnerCircle, purpose, iAmTraveling), ct).ConfigureAwait(false);
         return ToJson(new { created = Summarize(trip, me) });
     }
 
@@ -284,17 +257,8 @@ public sealed class TripItOperations(TripItClient client)
         CancellationToken ct)
     {
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-        var trip = await client.Trips.UpdateAsync(tripUuid, t => t with
-        {
-            DisplayName = name ?? t.DisplayName,
-            PrimaryLocation = destination ?? t.PrimaryLocation,
-            StartDate = startDate ?? t.StartDate,
-            EndDate = endDate ?? t.EndDate,
-            Description = description ?? t.Description,
-            IsPrivate = shareWithInnerCircle is { } share ? !share : t.IsPrivate,
-            PurposeTypeCode = purpose is null ? t.PurposeTypeCode : PurposeCode(purpose),
-            IsOwnerTraveler = iAmTraveling ?? t.IsOwnerTraveler,
-        }, ct).ConfigureAwait(false);
+        var trip = await UpdateTripAsync(tripUuid, new TripChanges(name, destination, startDate, endDate, description,
+            shareWithInnerCircle, purpose, iAmTraveling), ct).ConfigureAwait(false);
         return ToJson(new { updated = Summarize(trip, me) });
     }
 
@@ -302,14 +266,12 @@ public sealed class TripItOperations(TripItClient client)
     public async Task<string> PreviewDeleteTripAsync(string tripUuid, string confirmName, CancellationToken ct)
     {
         var current = await TripNamedAsync(tripUuid, confirmName, "confirmName", "deleted", ct).ConfigureAwait(false);
-        return $"Will permanently delete trip '{current.Trip.DisplayName}' ({Dates(current.Trip)}) and its " +
-               $"{Plans(current.ObjectCount)}.";
+        return DeleteTripPreview(current);
     }
 
     public async Task<string> DeleteTripAsync(string tripUuid, string confirmName, CancellationToken ct)
     {
-        var current = await TripNamedAsync(tripUuid, confirmName, "confirmName", "deleted", ct).ConfigureAwait(false);
-        await client.Trips.DeleteAsync(tripUuid, ct).ConfigureAwait(false);
+        var current = await DeleteNamedTripAsync(tripUuid, confirmName, "confirmName", ct).ConfigureAwait(false);
         return ToJson(new { deleted = Summarize(current.Trip), plans_deleted = current.ObjectCount });
     }
 
@@ -319,17 +281,16 @@ public sealed class TripItOperations(TripItClient client)
         var source = await TripNamedAsync(sourceTripUuid, confirmSourceName, "confirmSourceName", "merged", ct)
             .ConfigureAwait(false);
         var into = await client.Trips.GetAsync(destinationTripUuid, includeObjects: false, ct).ConfigureAwait(false);
-        return $"Will move {Plans(source.ObjectCount)} from trip '{source.Trip.DisplayName}' ({Dates(source.Trip)}) into " +
-               $"trip '{into.Trip.DisplayName}' ({Dates(into.Trip)}), then delete trip '{source.Trip.DisplayName}'.";
+        return MergeTripsPreview(source, into);
     }
 
     public async Task<string> MergeTripsAsync(string sourceTripUuid, string destinationTripUuid, string confirmSourceName,
         CancellationToken ct)
     {
-        var source = await TripNamedAsync(sourceTripUuid, confirmSourceName, "confirmSourceName", "merged", ct)
-            .ConfigureAwait(false);
+        // Read "who am I" first: a failure after the merge would invite a retry against a trip that is gone.
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-        var merged = await client.Trips.MergeAsync(sourceTripUuid, destinationTripUuid, ct).ConfigureAwait(false);
+        var (source, merged) = await MergeNamedTripAsync(sourceTripUuid, destinationTripUuid, confirmSourceName,
+            "confirmSourceName", ct).ConfigureAwait(false);
         return ToJson(new
         {
             merged_from = Summarize(source.Trip, me),
@@ -338,11 +299,41 @@ public sealed class TripItOperations(TripItClient client)
         });
     }
 
+    /// <summary>What deleting <paramref name="trip"/> removes, as a sentence for a confirmation.</summary>
+    public static string DeleteTripPreview(TripDetail trip)
+        => $"Will permanently delete trip '{trip.Trip.DisplayName}' ({Dates(trip.Trip)}) and its {Plans(trip.ObjectCount)}.";
+
+    /// <summary>What merging <paramref name="source"/> into <paramref name="into"/> does, as a sentence for a confirmation.</summary>
+    public static string MergeTripsPreview(TripDetail source, TripDetail into)
+        => $"Will move {Plans(source.ObjectCount)} from trip '{source.Trip.DisplayName}' ({Dates(source.Trip)}) into " +
+           $"trip '{into.Trip.DisplayName}' ({Dates(into.Trip)}), then delete trip '{source.Trip.DisplayName}'.";
+
+    /// <summary>Deletes the trip only if it is still named <paramref name="name"/>.</summary>
+    private async Task<TripDetail> DeleteNamedTripAsync(string tripUuid, string name, string parameter, CancellationToken ct)
+    {
+        var current = await TripNamedAsync(tripUuid, name, parameter, "deleted", ct).ConfigureAwait(false);
+        await client.Trips.DeleteAsync(tripUuid, ct).ConfigureAwait(false);
+        return current;
+    }
+
+    /// <summary>Merges the source trip only if it is still named <paramref name="sourceName"/>.</summary>
+    private async Task<(TripDetail Source, TripDetail Merged)> MergeNamedTripAsync(string sourceTripUuid,
+        string destinationTripUuid, string sourceName, string parameter, CancellationToken ct)
+    {
+        var source = await TripNamedAsync(sourceTripUuid, sourceName, parameter, "merged", ct).ConfigureAwait(false);
+        var merged = await client.Trips.MergeAsync(sourceTripUuid, destinationTripUuid, ct).ConfigureAwait(false);
+        return (source, merged);
+    }
+
+    /// <summary>
+    /// Reads the trip and refuses unless its name is <paramref name="confirmName"/>: a typed name for
+    /// an MCP caller, the name shown at the prompt for a PowerShell caller.
+    /// </summary>
     private async Task<TripDetail> TripNamedAsync(string tripUuid, string confirmName, string parameter, string verb,
         CancellationToken ct)
     {
         var current = await client.Trips.GetAsync(tripUuid, includeObjects: true, ct).ConfigureAwait(false);
-        if (!string.Equals(current.Trip.DisplayName, confirmName, StringComparison.Ordinal))
+        if (!string.Equals(current.Trip.DisplayName ?? "", confirmName, StringComparison.Ordinal))
         {
             throw new ArgumentException(
                 $"{parameter} does not match. The trip is named '{current.Trip.DisplayName}'. Nothing was {verb}.");
@@ -422,12 +413,10 @@ public sealed class TripItOperations(TripItClient client)
     /// </summary>
     private async Task<string> ParticipantsAsync(string tripUuid, object action, CancellationToken ct)
     {
-        string? me;
-        TripDetail detail;
+        IReadOnlyList<TripParticipant> participants;
         try
         {
-            me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-            detail = await client.Trips.GetAsync(tripUuid, includeObjects: false, ct).ConfigureAwait(false);
+            participants = await ReadParticipantsAsync(tripUuid, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && TripItErrorText.ForTool(ex) is { } why)
         {
@@ -441,7 +430,7 @@ public sealed class TripItOperations(TripItClient client)
         return ToJson(new
         {
             action,
-            participants = TripsClient.Participants(detail, me).Select(p => new
+            participants = participants.Select(p => new
             {
                 profile_ref = p.ProfileRef,
                 name = p.Name ?? p.ScreenName,
@@ -565,8 +554,7 @@ public sealed class TripItOperations(TripItClient client)
     public async Task<string> AddPlanAsync(string type, string fieldsJson, string? tripUuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
-        var result = await client.Objects.CreateAsync(t, ParseObject(fieldsJson, "fieldsJson"), tripUuid, ct)
-            .ConfigureAwait(false);
+        var result = await AddPlanAsync(t, ParseObject(fieldsJson, "fieldsJson"), tripUuid, ct).ConfigureAwait(false);
         return Describe(result);
     }
 
@@ -575,19 +563,7 @@ public sealed class TripItOperations(TripItClient client)
     {
         var t = TripItObjectTypes.Parse(type);
         var changes = ParseObject(changesJson, "changesJson");
-        if (segmentUuid is not null)
-        {
-            // A leg patch may change any leg field except the leg's own uuid.
-            var segFields = PlanSchema.For(t).SegmentFields?.Where(f => f != "uuid").ToList()
-                ?? throw new ArgumentException($"{t.ToPathSegment()} plans have no segments.");
-            var unknown = changes.Select(kv => kv.Key).Where(k => !segFields.Contains(k)).ToList();
-            if (unknown.Count > 0)
-            {
-                throw new ArgumentException(
-                    $"Unknown segment field(s): {string.Join(", ", unknown)}. Valid: {string.Join(", ", segFields)}");
-            }
-        }
-        var result = await client.Objects.UpdateAsync(t, uuid, changes, segmentUuid, ct).ConfigureAwait(false);
+        var result = await UpdatePlanAsync(t, uuid, changes, segmentUuid, ct).ConfigureAwait(false);
         return Describe(result);
     }
 
@@ -672,7 +648,7 @@ public sealed class TripItOperations(TripItClient client)
     public async Task<string> MovePlanAsync(string type, string uuid, string? tripUuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
-        var result = await client.Objects.MoveAsync(t, uuid, tripUuid, ct).ConfigureAwait(false);
+        var result = await MovePlanAsync(t, uuid, tripUuid, ct).ConfigureAwait(false);
         return Describe(result);
     }
 
@@ -740,7 +716,7 @@ public sealed class TripItOperations(TripItClient client)
             itinerary = ItineraryBuilder.FromObject(result.Type, result.Object).ToList(),
             schedule_lookups = lookedUp,
             assumptions = assumptions is { Count: > 0 } ? assumptions : null,
-            warnings = result.Warnings.Where(w => !w.Contains("marketing_airline_code", StringComparison.Ordinal)).ToList() is { Count: > 0 } ws ? ws : null,
+            warnings = result.Warnings.Where(IsShownWarning).ToList() is { Count: > 0 } ws ? ws : null,
         });
 
     private static string Dates(Trip t) => $"{t.StartDate}–{t.EndDate}";

@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using TripIt.Models;
+using TripIt.Tools;
 
 namespace TripIt.PowerShell;
 
@@ -16,10 +17,7 @@ public sealed class GetTripItParticipantCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var me = RunSync(client.GetMyProfileRefAsync);
-        var detail = RunSync(ct => client.Trips.GetAsync(TripUuid, includeObjects: false, ct));
-        foreach (var p in TripsClient.Participants(detail, me))
+        foreach (var p in RunSync(ct => Operations.ReadParticipantsAsync(TripUuid, ct)))
         {
             var pso = PSObject.AsPSObject(p);
             pso.Properties.Add(new PSNoteProperty("TripUuid", TripUuid));
@@ -46,9 +44,11 @@ public sealed class AddTripItParticipantCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        if (!ShouldProcess(string.Join(", ", Email), $"Email a TripIt invitation ({Role}) for trip {TripUuid}")) return;
-        var client = GetClient();
-        RunSync(ct => client.Trips.InviteAsync(TripUuid, Email, TripsClient.ParseRole(Role), Message, ct));
+        var emails = string.Join(", ", Email);
+        // The preview checks every address and the role before anyone is emailed.
+        var preview = RunSync(ct => Operations.PreviewAddParticipantsAsync(TripUuid, emails, Role, Message, ct));
+        if (!ShouldProcessPreview(preview, "Email TripIt invitations")) return;
+        RunSync(ct => Operations.AddParticipantsAsync(TripUuid, emails, Role, Message, ct));
     }
 }
 
@@ -65,8 +65,7 @@ public sealed class SetTripItParticipantCommand : TripItCmdletBase
     protected override void ProcessRecord()
     {
         if (!ShouldProcess($"{ProfileRef} on {TripUuid}", $"Set role to {Role}")) return;
-        var client = GetClient();
-        RunSync(ct => client.Trips.ChangeRoleAsync(TripUuid, ProfileRef, TripsClient.ParseRole(Role), ct));
+        RunSync(ct => Operations.ChangeParticipantRoleAsync(TripUuid, ProfileRef, Role, ct));
     }
 }
 
@@ -81,19 +80,18 @@ public sealed class RemoveTripItParticipantCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var me = RunSync(client.GetMyProfileRefAsync);
-        var detail = RunSync(ct => client.Trips.GetAsync(TripUuid, includeObjects: false, ct));
-        var target = TripsClient.Participants(detail, me).FirstOrDefault(p => p.ProfileRef == ProfileRef)
-                     ?? throw new ArgumentException($"{ProfileRef} is not a participant of trip {TripUuid}.");
-        if (target.IsOwner) throw new ArgumentException("The trip owner cannot be removed. Use Remove-TripItTrip instead.");
-        if (!ShouldProcess($"{target.Name ?? target.ScreenName ?? ProfileRef} from '{detail.Trip.DisplayName}'", "Remove TripIt participant")) return;
-        RunSync(ct => client.Trips.RemoveParticipantAsync(TripUuid, ProfileRef, ct));
+        // The preview refuses someone who is not on the trip, and the trip's owner.
+        var preview = RunSync(ct => Operations.PreviewRemoveParticipantAsync(TripUuid, ProfileRef, ct));
+        if (!ShouldProcessPreview(preview, "Remove TripIt participant")) return;
+        RunSync(ct => Operations.RemoveParticipantAsync(TripUuid, ProfileRef, ct));
     }
 }
 
 /// <summary>
 /// <para type="synopsis">Merges one trip into another; the source trip is deleted.</para>
+/// <para type="description">Asks first, naming both trips (-Confirm:$false skips the question;
+/// -WhatIf only describes). The source is read again just before the merge, and nothing is merged
+/// if its name has changed since it was shown.</para>
 /// </summary>
 [Cmdlet(VerbsData.Merge, "TripItTrip", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 [OutputType(typeof(TripDetail))]
@@ -104,15 +102,9 @@ public sealed class MergeTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
-        var source = RunSync(ct => client.Trips.GetAsync(SourceUuid, includeObjects: true, ct));
-        var dest = RunSync(ct => client.Trips.GetAsync(DestinationUuid, includeObjects: false, ct));
-        if (!ShouldProcess(
-                $"'{source.Trip.DisplayName}' ({source.ObjectCount} plan(s)) into '{dest.Trip.DisplayName}'",
-                "Merge TripIt trips (the source trip is deleted)"))
-        {
-            return;
-        }
-        WriteObject(RunSync(ct => client.Trips.MergeAsync(SourceUuid, DestinationUuid, ct)));
+        var source = RunSync(ct => Operations.ReadTripAsync(SourceUuid, ct));
+        var into = RunSync(ct => Operations.ReadTripAsync(DestinationUuid, ct));
+        if (!ShouldProcessPreview(TripItOperations.MergeTripsPreview(source, into), "Merge TripIt trips")) return;
+        WriteObject(RunSync(ct => Operations.MergeTripsAsync(source, DestinationUuid, ct)));
     }
 }

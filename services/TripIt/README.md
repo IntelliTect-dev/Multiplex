@@ -226,6 +226,7 @@ Get-TripItObject -TripUuid $trip.Uuid -Type lodging | Set-TripItPlan -Changes @{
 Get-TripItPlanSchema air                         # writable fields per type
 Move-TripItPlan note <uuid> -Unfiled
 Remove-TripItPlan lodging <uuid>
+Remove-TripItPlan air <plan-uuid> -SegmentUuid <leg-uuid>   # one leg; refused unless it is a leg of that plan
 Remove-TripItTrip $trip.Uuid
 
 Get-TripItTrip -Past -All -Traveler Others        # trips I'm on but not travelling on

@@ -35,37 +35,16 @@ public sealed class GetTripItTripCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        var client = GetClient();
         if (ParameterSetName == UuidSet)
         {
-            WriteObject(RunSync(ct => client.Trips.GetAsync(Uuid!, includeObjects: true, ct)));
+            WriteObject(RunSync(ct => Operations.ReadTripAsync(Uuid!, ct)));
             return;
         }
 
-        if (All.IsPresent)
-        {
-            var timeframe = Past.IsPresent ? TripTimeframe.Past : TripTimeframe.Upcoming;
-            var trips = RunSync(async ct =>
-            {
-                var list = new List<Trip>();
-                await foreach (var t in client.Trips.ListAllAsync(timeframe, PageSize ?? 500, ct,
-                    TripsClient.ParseTravelerFilter(Traveler)).ConfigureAwait(false))
-                {
-                    list.Add(t);
-                }
-                return list;
-            });
-            WriteObject(trips, enumerateCollection: true);
-            return;
-        }
-
-        var result = RunSync(ct => client.ListTripsAsync(
-            Past.IsPresent, PageSize, PageNum, TripPermissionFilter,
-            TripsClient.TravelerParam(TripsClient.ParseTravelerFilter(Traveler)),
-            ExcludeTypes, SortByDate.IsPresent ? true : null, ct));
-        foreach (var trip in result.ItemsOf("Trip"))
-        {
-            WriteObject(trip);
-        }
+        var trips = All.IsPresent
+            ? RunSync(ct => Operations.ReadAllTripsAsync(Past.IsPresent, PageSize ?? 500, Traveler, ct))
+            : RunSync(ct => Operations.ReadTripPageAsync(Past.IsPresent, PageSize, PageNum, TripPermissionFilter,
+                Traveler, ExcludeTypes, SortByDate.IsPresent, ct));
+        WriteObject(trips, enumerateCollection: true);
     }
 }

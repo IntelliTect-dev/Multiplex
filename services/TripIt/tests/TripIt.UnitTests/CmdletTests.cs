@@ -1,0 +1,277 @@
+using System.Collections;
+using System.Collections.ObjectModel;
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using TripIt.Models;
+using TripIt.PowerShell;
+using TripIt.Tools;
+using Xunit;
+
+namespace TripIt.UnitTests;
+
+/// <summary>
+/// Runs the TripIt cmdlets in-process against <see cref="FakeTripIt"/>. The cmdlets reach TripIt
+/// only through <see cref="TripItOperations"/>, the same checks the MCP tools run.
+/// </summary>
+/// <remarks>
+/// The operations seam is static, so every cmdlet test lives in this one class, whose tests run
+/// one at a time.
+/// </remarks>
+public sealed class CmdletTests : IDisposable
+{
+    private const string Leg1 = "44444444-dddd-9000-0005-000000000001";
+    private const string Leg2 = "44444444-dddd-9000-0005-000000000002";
+
+    private static readonly InitialSessionState Session = CreateSession();
+
+    private readonly Func<string?, TripItOperations> _originalFactory = TripItCmdletBase.OperationsFactory;
+    private readonly FakeHandler _handler;
+
+    public CmdletTests()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        _handler = handler;
+        TripItCmdletBase.OperationsFactory = _ => new TripItOperations(client);
+    }
+
+    public void Dispose() => TripItCmdletBase.OperationsFactory = _originalFactory;
+
+    private static InitialSessionState CreateSession()
+    {
+        var session = InitialSessionState.CreateDefault();
+        session.ImportPSModule(typeof(TripItCmdletBase).Assembly.Location);
+        return session;
+    }
+
+    private static Collection<PSObject> Run(string command, params (string Name, object? Value)[] parameters)
+    {
+        using var ps = System.Management.Automation.PowerShell.Create(Session);
+        ps.AddCommand(command);
+        foreach (var (name, value) in parameters)
+        {
+            if (value is null) ps.AddParameter(name); else ps.AddParameter(name, value);
+        }
+        return ps.Invoke();
+    }
+
+    private static string AirWithLegs(params string[] legs)
+        => $$$"""{"AirObject":{"uuid":"{{{Fixtures.AirUuid}}}","supplier_conf_num":"ABC123","Segment":[{{{string.Join(",", legs.Select(l =>
+            $$"""{"uuid":"{{l}}","start_airport_code":"JFK","end_airport_code":"LIS","marketing_airline_code":"EX","marketing_flight_number":"1"}"""))}}}]}}""";
+
+    private bool AnyPost => _handler.Requests.Any(r => r.Method == HttpMethod.Post);
+
+    // ── Remove-TripItPlan -SegmentUuid: the segment must belong to the named plan ────────
+
+    [Fact]
+    public void Remove_plan_segment_refuses_a_leg_of_another_plan_and_deletes_nothing()
+    {
+        _handler.OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg2))
+                .OnJson($"/api/v2/delete/segment/uuid/{Leg1}", """{"timestamp":"1"}""");
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Remove-TripItPlan",
+            ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("SegmentUuid", Leg1), ("Confirm", false)));
+
+        Assert.Contains($"Segment {Leg1} is not a leg of air {Fixtures.AirUuid}", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was deleted", ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Remove_plan_segment_deletes_a_leg_of_the_named_plan()
+    {
+        _handler.OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg1, Leg2))
+                .OnJson($"/api/v2/delete/segment/uuid/{Leg1}", """{"timestamp":"1"}""");
+
+        Run("Remove-TripItPlan", ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("SegmentUuid", Leg1), ("Confirm", false));
+
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == $"/api/v2/delete/segment/uuid/{Leg1}");
+    }
+
+    [Fact]
+    public void Remove_plan_segment_needs_the_plan_it_belongs_to()
+    {
+        Assert.ThrowsAny<ParameterBindingException>(() =>
+            Run("Remove-TripItPlan", ("SegmentUuid", Leg1), ("Confirm", false)));
+
+        Assert.Empty(_handler.Requests);
+    }
+
+    [Fact]
+    public void Remove_plan_segment_with_WhatIf_checks_the_leg_and_deletes_nothing()
+    {
+        _handler.OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg1, Leg2));
+
+        Run("Remove-TripItPlan", ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("SegmentUuid", Leg1), ("WhatIf", null));
+
+        Assert.Contains(_handler.Requests, r => r.Uri.AbsolutePath == $"/api/v2/get/air/uuid/{Fixtures.AirUuid}");
+        Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Remove_plan_deletes_the_whole_plan_through_the_shared_operation()
+    {
+        _handler.OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg1, Leg2))
+                .OnJson($"/api/v2/delete/air/uuid/{Fixtures.AirUuid}", """{"timestamp":"1"}""");
+
+        Run("Remove-TripItPlan", ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("Confirm", false));
+
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == $"/api/v2/delete/air/uuid/{Fixtures.AirUuid}");
+    }
+
+    // ── Remove-TripItTrip / Merge-TripItTrip: PowerShell's confirmation, the operation's name check ──
+
+    private const string OtherTripUuid = "11111111-aaaa-9000-0001-000000000009";
+    private static readonly string TripPath = $"/api/v2/get/trip/uuid/{Fixtures.TripUuid}/include_objects/true";
+    private static readonly string Renamed = Fixtures.TripWithObjects.Replace("Test Trip to Lisbon", "Lisbon (renamed)", StringComparison.Ordinal);
+
+    [Fact]
+    public void Remove_trip_deletes_the_trip_it_showed()
+    {
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects)
+                .OnJson($"/api/v2/delete/trip/uuid/{Fixtures.TripUuid}", """{"timestamp":"1"}""");
+
+        Run("Remove-TripItTrip", ("Uuid", Fixtures.TripUuid), ("Confirm", false));
+
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == $"/api/v2/delete/trip/uuid/{Fixtures.TripUuid}");
+    }
+
+    [Fact]
+    public void Remove_trip_refuses_a_trip_renamed_after_it_was_shown()
+    {
+        // The name shown at the prompt is the typed name the shared operation checks before deleting.
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects)
+                .OnJson(TripPath, Renamed)
+                .OnJson($"/api/v2/delete/trip/uuid/{Fixtures.TripUuid}", """{"timestamp":"1"}""");
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Remove-TripItTrip", ("Uuid", Fixtures.TripUuid), ("Confirm", false)));
+
+        Assert.Contains("('Test Trip to Lisbon') does not match. The trip is named 'Lisbon (renamed)'. Nothing was deleted.",
+            ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Remove_trip_with_WhatIf_deletes_nothing()
+    {
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects);
+
+        Run("Remove-TripItTrip", ("Uuid", Fixtures.TripUuid), ("WhatIf", null));
+
+        Assert.Contains(_handler.Requests, r => r.Uri.AbsolutePath == TripPath);
+        Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Merge_trips_merges_and_emits_the_merged_trip()
+    {
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects)
+                .OnJson($"/api/v2/get/trip/uuid/{OtherTripUuid}/include_objects/true", Fixtures.TripWithObjects.Replace(Fixtures.TripUuid, OtherTripUuid, StringComparison.Ordinal))
+                .OnJson("/api/v2/merge/trip", """{"timestamp":"1"}""");
+
+        var merged = Assert.IsType<TripDetail>(Assert.Single(Run("Merge-TripItTrip",
+            ("SourceUuid", Fixtures.TripUuid), ("DestinationUuid", OtherTripUuid), ("Confirm", false))).BaseObject);
+
+        Assert.Equal(OtherTripUuid, merged.Trip.Uuid);
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v2/merge/trip");
+    }
+
+    [Fact]
+    public void Merge_trips_refuses_a_source_renamed_after_it_was_shown()
+    {
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects)
+                .OnJson(TripPath, Renamed)
+                .OnJson($"/api/v2/get/trip/uuid/{OtherTripUuid}/include_objects/true", Fixtures.TripWithObjects.Replace(Fixtures.TripUuid, OtherTripUuid, StringComparison.Ordinal))
+                .OnJson("/api/v2/merge/trip", """{"timestamp":"1"}""");
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Merge-TripItTrip",
+            ("SourceUuid", Fixtures.TripUuid), ("DestinationUuid", OtherTripUuid), ("Confirm", false)));
+
+        Assert.Contains("The trip is named 'Lisbon (renamed)'. Nothing was merged.", ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
+    // ── Other cmdlets gain the operations' checks ───────────────────────────────────────
+
+    [Fact]
+    public void Set_plan_segment_refuses_an_unknown_leg_field_before_any_request()
+    {
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Set-TripItPlan",
+            ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("SegmentUuid", Leg1),
+            ("Changes", new Hashtable { ["hotel_name"] = "x" }), ("Confirm", false)));
+
+        Assert.Contains("Unknown segment field(s): hotel_name", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(_handler.Requests);
+    }
+
+    [Fact]
+    public void Add_participant_refuses_a_malformed_address_before_emailing_anyone()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", Fixtures.TripWithObjects);
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Add-TripItParticipant",
+            ("TripUuid", Fixtures.TripUuid), ("Email", new[] { "friend@example.com", "not-an-address" }), ("Confirm", false)));
+
+        Assert.Contains("'not-an-address' is not an email address", ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Remove_participant_refuses_the_trip_owner()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", Fixtures.TripWithObjects);
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Remove-TripItParticipant",
+            ("TripUuid", Fixtures.TripUuid), ("ProfileRef", "p1"), ("Confirm", false)));
+
+        Assert.Contains("The trip owner cannot be removed", ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
+    // ── Reads still emit TripIt's objects ───────────────────────────────────────────────
+
+    [Fact]
+    public void Get_trip_by_uuid_emits_the_trip_with_its_plans()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}/include_objects/true", Fixtures.TripWithObjects);
+
+        var detail = Assert.IsType<TripDetail>(Assert.Single(Run("Get-TripItTrip", ("Uuid", Fixtures.TripUuid))).BaseObject);
+
+        Assert.Equal("Test Trip to Lisbon", detail.Trip.DisplayName);
+        Assert.Equal(2, detail.ObjectCount);
+    }
+
+    [Fact]
+    public void Get_itinerary_emits_each_leg_and_stay_tagged_with_its_trip()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}/include_objects/true", Fixtures.TripWithObjects);
+
+        var items = Run("Get-TripItItinerary", ("TripUuid", Fixtures.TripUuid));
+
+        Assert.Equal(3, items.Count);
+        Assert.All(items, i => Assert.Equal("Test Trip to Lisbon", i.Properties["TripName"].Value));
+        Assert.Equal(["seg-1", "seg-2"], items.Select(i => ((ItineraryItem)i.BaseObject).SegmentUuid).OfType<string>());
+    }
+
+    [Fact]
+    public void Get_object_lists_a_trips_plans_of_one_type()
+    {
+        _handler.OnJson("/api/v2/list/object", Fixtures.TripWithObjects);
+
+        var objects = Run("Get-TripItObject", ("TripUuid", Fixtures.TripUuid), ("Type", "lodging"));
+
+        var hotel = Assert.Single(objects);
+        Assert.Equal("lodging", hotel.Properties["ObjectType"].Value);
+        Assert.Equal("Hotel Example", hotel.Properties["supplier_name"].Value);
+    }
+
+    [Fact]
+    public void Invoke_raw_refuses_a_path_without_a_leading_slash()
+    {
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Invoke-TripItRaw", ("Path", "api/v2/get/profile")));
+
+        Assert.Contains("must start with '/'", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(_handler.Requests);
+    }
+}

@@ -21,4 +21,8 @@
     <None Include="TripIt.psd1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="TripIt.UnitTests" />
+  </ItemGroup>
+
 </Project>

@@ -28,16 +28,6 @@ public sealed class InvokeTripItRawCommand : TripItCmdletBase
 
     protected override void ProcessRecord()
     {
-        if (!Path.StartsWith('/'))
-        {
-            ThrowTerminatingError(new ErrorRecord(
-                new ArgumentException("Path must start with '/'."),
-                "InvalidPath",
-                ErrorCategory.InvalidArgument,
-                Path));
-            return;
-        }
-
         List<KeyValuePair<string, string?>>? q = null;
         if (Query is not null)
         {
@@ -50,8 +40,7 @@ public sealed class InvokeTripItRawCommand : TripItCmdletBase
             }
         }
 
-        var client = GetClient();
-        var json = RunSync(ct => client.SendRawAsync(Path, q, ct));
-        WriteObject(json);
+        // RawGetAsync refuses a path without a leading '/' before any request.
+        WriteObject(RunSync(ct => Operations.RawGetAsync(Path, q, ct)));
     }
 }
