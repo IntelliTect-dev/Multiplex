@@ -4,7 +4,10 @@ using Docs = Multiplex.Sites.Delta.DeltaDocs;
 
 namespace Multiplex.Sites.Delta.PowerShell;
 
-/// <summary>The commands' shared plumbing: one client per session, and the client's errors as PowerShell errors.</summary>
+/// <summary>
+/// The commands' shared plumbing: one client per session, and a failed call as a PowerShell error, in the words every
+/// Delta front end uses (<see cref="DeltaFailure"/>).
+/// </summary>
 public abstract class DeltaCmdlet : PSCmdlet
 {
     private static readonly Lazy<DeltaClient> SharedClient = new(() => new DeltaClient());
@@ -20,36 +23,34 @@ public abstract class DeltaCmdlet : PSCmdlet
     protected override void StopProcessing() => _stopping.Cancel();
 
     /// <summary>Runs one client call; a failure becomes an error record that says what happened.</summary>
-    protected T? Run<T>(Func<CancellationToken, Task<T>> call, object? target) where T : class
+    protected T? Run<T>(Func<CancellationToken, Task<T>> call, object? target) where T : class =>
+        Run(() => call(Cancellation).GetAwaiter().GetResult(), target);
+
+    /// <summary>Runs one Delta library call; a failure becomes an error record that says what happened.</summary>
+    protected T? Run<T>(Func<T> call, object? target) where T : class
     {
         try
         {
-            return call(Cancellation).GetAwaiter().GetResult();
-        }
-        catch (ArgumentException e)
-        {
-            WriteError(new ErrorRecord(e, "InvalidArgument", ErrorCategory.InvalidArgument, target));
-        }
-        catch (DeltaValidationException e)
-        {
-            WriteError(new ErrorRecord(e, "DeltaInvalidRequest", ErrorCategory.InvalidData, target)
-            {
-                ErrorDetails = new ErrorDetails("Nothing was sent to Delta. " + string.Join(" ", e.Problems)),
-            });
-        }
-        catch (DeltaServiceException e)
-        {
-            WriteError(new ErrorRecord(e, $"Delta{e.Step}Failed", e.MayHaveBeenFiled ? ErrorCategory.OperationTimeout : ErrorCategory.InvalidResult, target));
-        }
-        catch (DeltaException e)
-        {
-            WriteError(new ErrorRecord(e, e.GetType().Name, ErrorCategory.ReadError, target));
+            return call();
         }
         catch (OperationCanceledException) when (Cancellation.IsCancellationRequested)
         {
         }
+        catch (Exception e) when (DeltaFailure.From(e) is { } failure)
+        {
+            WriteError(new ErrorRecord(e, failure.Id, CategoryOf(failure.Kind), target) { ErrorDetails = new ErrorDetails(failure.Message) });
+        }
         return null;
     }
+
+    private static ErrorCategory CategoryOf(DeltaFailureKind kind) => kind switch
+    {
+        DeltaFailureKind.InvalidArgument => ErrorCategory.InvalidArgument,
+        DeltaFailureKind.InvalidRequest => ErrorCategory.InvalidData,
+        DeltaFailureKind.MayHaveBeenFiled => ErrorCategory.OperationTimeout,
+        DeltaFailureKind.ServiceFailed => ErrorCategory.InvalidResult,
+        _ => ErrorCategory.ReadError,
+    };
 }
 
 [Cmdlet(VerbsCommon.Find, "DeltaTrip")]
@@ -174,20 +175,10 @@ public sealed class RequestDeltaReimbursementCommand : DeltaCmdlet
             new DisruptedFlight(ConfirmationNumber, DateOnly.FromDateTime(FlightDate), Origin, Destination, FlightNumber, Airline, TicketNumber),
             Expense,
             PassengersAffected);
-        var problems = ReimbursementRules.Check(request);
-        if (problems.Count > 0)
-        {
-            var e = new DeltaValidationException(problems);
-            WriteError(new ErrorRecord(e, "DeltaInvalidRequest", ErrorCategory.InvalidData, ConfirmationNumber)
-            {
-                ErrorDetails = new ErrorDetails("Nothing was sent to Delta. " + string.Join(" ", problems)),
-            });
-            return;
-        }
-        var total = string.Join(", ", Expense.GroupBy(x => x.Currency.ToUpperInvariant()).Select(g => $"{g.Sum(x => x.Amount):0.##} {g.Key}"));
-        var what = $"{Expense.Length} expense(s) totalling {total} for {Airline.ToUpperInvariant()} {DeltaClient.FlightNumberOf(FlightNumber)} " +
-                   $"{Origin.ToUpperInvariant()}-{Destination.ToUpperInvariant()} on {FlightDate:yyyy-MM-dd}, confirmation {ConfirmationNumber.ToUpperInvariant()}; Delta writes to {Email}";
-        if (!ShouldProcess(what, "File a reimbursement request with Delta")) return;
+        var preview = Run(() => ReimbursementPreview.For(request), ConfirmationNumber);
+        if (preview is null) return;
+        // -WhatIf prints the preview; the confirm prompt shows it and asks.
+        if (!ShouldProcess(preview, preview + Environment.NewLine + "File it with Delta?", "File a reimbursement request with Delta")) return;
         var filed = Run(ct => Client.SubmitReimbursementAsync(request, ct: ct), ConfirmationNumber);
         if (filed is not null) WriteObject(filed);
     }

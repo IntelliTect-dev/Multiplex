@@ -77,7 +77,7 @@ Describe 'Request-DeltaReimbursement' {
         $expense = New-DeltaExpense Hotel 189 -Path $receipt
         Request-DeltaReimbursement @request -Expense $expense -Country CA -State 'Washington' -Confirm:$false -ErrorVariable err -ErrorAction SilentlyContinue
         $err[0].FullyQualifiedErrorId | Should -BeLike 'DeltaInvalidRequest*'
-        $err[0].ErrorDetails.Message | Should -BeLike 'Nothing was sent to Delta.*two-letter code*'
+        $err[0].ErrorDetails.Message | Should -BeLike '*two-letter code*Nothing was sent to Delta*'
     }
 
     It 'with -Confirm:$false tries to file, and reports that nothing was filed when Delta cannot be reached' {

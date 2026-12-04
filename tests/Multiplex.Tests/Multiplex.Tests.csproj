@@ -36,6 +36,8 @@
     <!-- Installed providers under test (#186): built first, never referenced; their output is copied below. -->
     <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" ReferenceOutputAssembly="false" />
+    <!-- Delta's PowerShell module, run in pwsh to show both Delta front ends agree (#235); its output is copied below. -->
+    <ProjectReference Include="..\..\services\Delta\src\Delta.PowerShell\Delta.PowerShell.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!--
@@ -54,12 +56,17 @@
     <MSBuild Projects="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" PropertyName="_BadProviderDll" />
     </MSBuild>
+    <MSBuild Projects="..\..\services\Delta\src\Delta.PowerShell\Delta.PowerShell.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" PropertyName="_DeltaModuleDll" />
+    </MSBuild>
     <ItemGroup>
       <_FakeProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_FakeProviderDll)))/**/*" />
       <_BadProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_BadProviderDll)))/**/*" />
+      <_DeltaModuleFile Include="$([System.IO.Path]::GetDirectoryName($(_DeltaModuleDll)))/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(_FakeProviderFile)" DestinationFiles="@(_FakeProviderFile->'$(OutDir)test-providers/good/fake/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_BadProviderFile)" DestinationFiles="@(_BadProviderFile->'$(OutDir)test-providers/bad/bad/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_DeltaModuleFile)" DestinationFiles="@(_DeltaModuleFile->'$(OutDir)powershell/Delta/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(NuGetPackageRoot)modelcontextprotocol/1.2.0/lib/net10.0/ModelContextProtocol.dll" DestinationFolder="$(OutDir)test-providers/old/old-mcp" SkipUnchangedFiles="true" />
     <WriteLinesToFile File="$(OutDir)test-providers/old/old-mcp/ModelContextProtocol.deps.json" Lines="{}" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
