@@ -103,7 +103,7 @@ public static class ConnectHtml
               </div>
               <div id="toast" class="toast" role="alert" hidden></div>
             </div>
-            <div id="stage" class="stage"><div id="shot" class="shot"><img id="screen" alt="Live view of the {E(site.DisplayName)} sign-in page" draggable="false"><form id="fields" autocomplete="on" novalidate></form></div><span class="loading">Loading {E(site.DisplayName)}…</span></div>
+            <div id="stage" class="stage"><div id="shot" class="shot"><img id="screen" alt="Live view of the {E(site.DisplayName)} sign-in page" draggable="false"><form id="fields" method="post" autocomplete="on" novalidate></form></div><span class="loading">Loading {E(site.DisplayName)}…</span></div>
             <div id="end" class="card" hidden>
               <p id="end-msg"></p>
               <a id="end-return" class="button" hidden>Return to the app</a>
@@ -506,7 +506,12 @@ public static class ConnectHtml
             boxes.forEach(function (b, i) {
               var el = els[i];
               if (!el) { el = document.createElement('input'); form.appendChild(el); wire(el); }
-              el.dataset.i = String(i); el.dataset.g = String(gen); el.dataset.k = b.k;
+              // Another of the page's boxes in this place (a sign-in's next step puts its password box
+              // where the email box was): what this box held was for the one before, and goes with it.
+              if (el !== active && el.dataset.k && (el.dataset.k !== b.k || el.dataset.l !== (b.l || ''))) {
+                el.value = ''; el.sent = ''; el.sentAt = 0;
+              }
+              el.dataset.i = String(i); el.dataset.g = String(gen); el.dataset.k = b.k; el.dataset.l = b.l || '';
               if (el !== active) {
                 if (el.type !== b.t) el.type = b.t;
                 if (!dirty(el) && !catchingUp(el, b)) { el.value = shown(el, b); el.sent = el.value; }

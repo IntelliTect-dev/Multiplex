@@ -307,6 +307,53 @@ public sealed class LiveTypingTests
         await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(30));
     }
 
+    [ChromiumFact]
+    public async Task A_focus_from_a_list_the_page_has_changed_since_goes_to_that_box_where_it_is_now_or_is_lost()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        Task<string> ValueOfAsync(string id) => page.EvaluateFunctionAsync<string>("id => document.getElementById(id).value", id);
+        await page.EvaluateExpressionAsync("document.getElementById('email').value = 'keep@example.test'; 0");
+        var seen = (await WaitForFieldsAsync(mirror, m => Boxes(m) is [var e, _] && Str(e, "v") == "keep@example.test", "the email box filled in")).GetProperty("g").GetInt32();
+
+        // An error above the form pushes it down a box: the email box is where the password box was
+        // when the phone tapped it. The tap still goes to the password box, where it is now.
+        await page.EvaluateExpressionAsync("""
+            (() => {
+              const shift = document.getElementById('password').getBoundingClientRect().top - document.getElementById('email').getBoundingClientRect().top;
+              document.body.insertAdjacentHTML('afterbegin', `<div style="height:${shift}px;margin:0">Wrong password</div>`);
+            })(); 0
+            """);
+        var moved = (await WaitForFieldsAsync(mirror, m => m.GetProperty("g").GetInt32() > seen, "the boxes moved")).GetProperty("g").GetInt32();
+        await mirror.SendAsync(new { t = "focus", g = seen, i = 1 });
+        await mirror.SendAsync(new { t = "value", v = "pw-1" });
+        await PingAsync(mirror);
+        Assert.Equal(("keep@example.test", "pw-1"), (await ValueOfAsync("email"), await ValueOfAsync("password")));
+
+        // The next step swaps the password box for a code box in the same place: a tap on the password
+        // box it replaced is lost, and the code box is neither cleared nor typed into.
+        await page.EvaluateExpressionAsync("""
+            (() => {
+              const code = Object.assign(document.createElement('input'), { id: 'code', value: '123', placeholder: 'Code' });
+              code.setAttribute('autocomplete', 'one-time-code');
+              document.getElementById('password').replaceWith(code);
+            })(); 0
+            """);
+        await WaitForFieldsAsync(mirror, m => m.GetProperty("g").GetInt32() > moved, "the code box");
+        var losts = mirror.Messages.Count(m => m.GetProperty("t").GetString() == "lost");
+        await mirror.SendAsync(new { t = "focus", g = moved, i = 1 });
+        await mirror.SendAsync(new { t = "value", v = "pw-2" });
+        await PingAsync(mirror);
+        Assert.Equal(losts + 1, mirror.Messages.Count(m => m.GetProperty("t").GetString() == "lost"));
+        Assert.Equal(("keep@example.test", "123"), (await ValueOfAsync("email"), await ValueOfAsync("code")));
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static async Task<LiveSignInAttempt> StartAsync(SignInTestHost host, ConnectClient client)
