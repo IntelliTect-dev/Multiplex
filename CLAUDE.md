@@ -98,12 +98,21 @@ that did not write it.** That is the requirement. GitHub Copilot review is *one
 way of satisfying* it -- not the requirement itself, and not the only transport.
 
 **Substitution rule.** Run the review with a **different model than the authoring
-model** (e.g. Opus authored -> Sonnet reviews) whenever either is true:
+model** whenever either is true:
 
 1. **Copilot review is not available** for the repository or organization, or
 2. **The dev loop is running inside Claude Code** -- always, because an
    independent reviewer is available immediately by spawning a review subagent
    on a different model, with no dependency on a GitHub-side feature.
+
+**Which model reviews.** It follows from the authoring model:
+
+- Opus authored -> the **latest Fable** reviews.
+- Fable authored -> the **latest Opus** reviews.
+- Any other author -> the **latest Fable** reviews.
+
+If that model is not offered, the strongest available model other than the
+author reviews; record which one did.
 
 **Enforce the difference mechanically -- do not assume it.** A subagent spawned
 without an explicit model override **inherits the authoring model**, which would
@@ -288,6 +297,17 @@ the default over accumulating an option) and wait for confirmation before writin
 option, its parsing, help text, or tests. This applies even in autopilot / autonomous
 mode. See the canonical **Adding Command-Line Options -- Prompt First** section in
 [`.github/copilot-instructions.md`](./.github/copilot-instructions.md) for the full rule.
+
+## Non-Interactive Runs -- Never Block on Input
+
+A command-line tool or script must never wait for input it cannot get. When it is
+not interactive -- stdin redirected or piped, `-NonInteractive`, CI, a scheduled
+task or service, a host that cannot prompt -- it takes a non-interactive path or
+fails fast, naming the flag or command to use instead. Guard every prompt, pass
+native tools their non-interactive flags, give every picker or confirmation a
+documented non-interactive equivalent, and test that path with input redirected.
+See the canonical **Non-Interactive Runs -- Never Block on Input** section in
+[`.github/copilot-instructions.md`](./.github/copilot-instructions.md).
 
 ## Surfacing Assumptions -- Report What You Decided Without Me
 
