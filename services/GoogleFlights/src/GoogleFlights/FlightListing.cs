@@ -31,8 +31,7 @@ public sealed class FlightListing
     public static FlightListing Of(FlightSearchResult result, int? mostFlights = null)
     {
         ArgumentNullException.ThrowIfNull(result);
-        if (mostFlights is < 1)
-            throw new ArgumentOutOfRangeException(nameof(mostFlights), mostFlights, "List at least one flight.");
+        CheckMost(mostFlights);
 
         var inGooglesOrder = result.Request.Sort == FlightSort.Best;
         var others = inGooglesOrder
@@ -42,6 +41,13 @@ public sealed class FlightListing
             .Concat(others.Select(f => new ListedFlight(f, Best: false)))
             .ToArray();
         return new FlightListing(result, mostFlights is { } most ? all.Take(most).ToArray() : all, all.Length, inGooglesOrder);
+    }
+
+    /// <summary>Refuses a cap that would list no flights; the operations call it before asking Google.</summary>
+    internal static void CheckMost(int? mostFlights)
+    {
+        if (mostFlights is < 1)
+            throw new ArgumentOutOfRangeException(nameof(mostFlights), mostFlights, "List at least one flight.");
     }
 
     /// <summary>The search answer the flights come from: its request, leg, link, and when Google answered.</summary>

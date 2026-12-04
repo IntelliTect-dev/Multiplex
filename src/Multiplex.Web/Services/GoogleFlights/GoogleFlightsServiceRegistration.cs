@@ -23,7 +23,8 @@ public static class GoogleFlightsServiceRegistration
 {
     /// <summary>
     /// Registers the one <see cref="GoogleFlightsClient"/> every request shares, so its cache, pacing and refusal
-    /// cool-down cover the whole server, and the <see cref="GoogleFlightsOperations"/> over it that the tools call. Its provider (<c>Services/BuiltInProviders.cs</c>) calls it; its tools are served
+    /// cool-down cover the whole server, and the <see cref="GoogleFlightsOperations"/> over it that the tools call. Its
+    /// provider (<c>Services/BuiltInProviders.cs</c>) calls it; its tools are served
     /// at <c>/google-flights/mcp</c>, which the provider puts behind Multiplex's sign-in with
     /// <c>NeedsSiteAccount = false</c>: it acts for no one's site account, so it needs a
     /// token from anywhere but the machine Multiplex runs on, and connecting it is a consent page.

@@ -19,6 +19,9 @@ public sealed class GoogleFlightsFrontEndTests : IDisposable
     private readonly GoogleFlightsClient _commandsClient;
     private readonly Func<GoogleFlightsClient> _sessionClient = GoogleFlightsCmdlet.ClientFactory;
 
+    /// <summary>A hosted PowerShell sends Microsoft usage telemetry unless told not to; the tests send nothing anywhere.</summary>
+    static GoogleFlightsFrontEndTests() => Environment.SetEnvironmentVariable("POWERSHELL_TELEMETRY_OPTOUT", "1");
+
     public GoogleFlightsFrontEndTests()
     {
         _commandsClient = new GoogleFlightsClient(
@@ -86,6 +89,39 @@ public sealed class GoogleFlightsFrontEndTests : IDisposable
         Assert.Equal(ErrorCategory.ResourceBusy, error.CategoryInfo.Category);
         Assert.StartsWith("GoogleFlightsRefused", error.FullyQualifiedErrorId, StringComparison.Ordinal);
         Assert.Contains("Try again after", error.ErrorDetails.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bad_request_and_an_unavailable_trip_are_reported_alike_by_the_tool_and_by_Find_Flight()
+    {
+        // A request to fix and a trip that is not available: tool errors with the library's message, and PowerShell
+        // errors whose category and id scripts can match on. Neither front end sends anything to Google.
+        var mcp = _app.Mcp();
+        var (badIsError, badText) = await mcp.CallAsync("search_flights", new { origin = "Seattle", destination = "DEN", departure_date = "2026-12-15" });
+        var (multiIsError, multiText) = await mcp.CallAsync("search_flights", new { legs = new[] { "SEA-DEN-2026-12-15", "DEN-LAX-2026-12-20" } });
+        var (badOutput, badErrors) = Run("Find-Flight", new() { ["Origin"] = "Seattle", ["Destination"] = "DEN", ["DepartureDate"] = new DateTime(2026, 12, 15) });
+        var (multiOutput, multiErrors) = Run("Find-Flight", new() { ["Leg"] = new[] { "SEA-DEN-2026-12-15", "DEN-LAX-2026-12-20" } });
+
+        Assert.True(badIsError);
+        Assert.Contains("three-letter IATA airport code", badText, StringComparison.Ordinal);
+        Assert.Empty(badOutput);
+        var bad = Assert.Single(badErrors);
+        Assert.Equal(ErrorCategory.InvalidArgument, bad.CategoryInfo.Category);
+        Assert.StartsWith("InvalidArgument", bad.FullyQualifiedErrorId, StringComparison.Ordinal);
+        Assert.Contains("three-letter IATA airport code", bad.Exception.Message, StringComparison.Ordinal);
+        Assert.Null(bad.ErrorDetails);
+
+        Assert.True(multiIsError);
+        Assert.Contains("Multi-city trips are not available", multiText, StringComparison.Ordinal);
+        Assert.Empty(multiOutput);
+        var multi = Assert.Single(multiErrors);
+        Assert.Equal(ErrorCategory.ReadError, multi.CategoryInfo.Category);
+        Assert.StartsWith(nameof(GoogleFlightsUnavailableException), multi.FullyQualifiedErrorId, StringComparison.Ordinal);
+        Assert.IsType<GoogleFlightsUnavailableException>(multi.Exception);
+        Assert.Null(multi.ErrorDetails);
+
+        Assert.Empty(_app.Google.SentInnerRequests);
+        Assert.Empty(_commandsGoogle.SentInnerRequests);
     }
 
     /// <summary>The tool's flights as (selection, best, flight numbers), in the order listed.</summary>

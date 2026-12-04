@@ -32,8 +32,9 @@ public sealed record GoogleFlightsFailure(GoogleFlightsFailureKind Kind, Excepti
     public string Message => Exception.Message;
 
     /// <summary>
-    /// The failure <paramref name="exception"/> means, or <c>null</c> when it is not one a Google Flights call reports
-    /// (a cancellation or a bug), which a front end lets through.
+    /// The failure <paramref name="exception"/> means, or <c>null</c> for one that is neither an argument error nor a
+    /// Google Flights error (a cancellation, or a fault such as <see cref="InvalidOperationException"/>), which a front end
+    /// lets through. Every <see cref="ArgumentException"/> is an invalid request, as both front ends always treated it.
     /// </summary>
     public static GoogleFlightsFailure? Of(Exception exception) => exception switch
     {
