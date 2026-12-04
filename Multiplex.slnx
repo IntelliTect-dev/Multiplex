@@ -23,9 +23,12 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <Project Path="src/Multiplex.Server/Multiplex.Server.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Multiplex.Server.SampleHost/Multiplex.Server.SampleHost.csproj" />
+    <Project Path="tests/Multiplex.Server.Tests/Multiplex.Server.Tests.csproj" />
     <Project Path="tests/Multiplex.Tests/Multiplex.Tests.csproj" />
   </Folder>
 </Solution>

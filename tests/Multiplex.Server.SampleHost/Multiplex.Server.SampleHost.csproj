@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The smallest app that hosts Multiplex.Server (#231): one service with one tool class, and one page.
+    It references the package and nothing else from Multiplex, so it shows what another app (codi's server)
+    has to write. Multiplex.Server.Tests drives it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Multiplex.Server\Multiplex.Server.csproj" />
+  </ItemGroup>
+
+</Project>
