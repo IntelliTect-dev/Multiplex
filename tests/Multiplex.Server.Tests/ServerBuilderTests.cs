@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Hosting;
@@ -69,6 +70,50 @@ public sealed class ServerBuilderTests
         Assert.Equal(["/sample/mcp"], provider.GetRequiredService<ServedServices>().EndpointPaths);
         var registrations = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<Auth.AuthenticatedEndpointOptions>>();
         Mcp.McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(provider.GetRequiredService<ServedServices>().All, registrations);
+    }
+
+    [Fact]
+    public void A_sign_in_definition_for_another_site_stops_the_app_at_startup()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.AddMultiplexServer().AddService(Sample with { SignIn = typeof(OtherSiteSignIn) }, typeof(SampleTools));
+        var app = builder.Build();
+
+        var error = Assert.Throws<InvalidOperationException>(() => app.MapMultiplexServer());
+
+        Assert.Contains("service 'sample': its sign-in definition signs in to 'other', not 'sample'", error.Message);
+    }
+
+    [Fact]
+    public void An_icon_file_that_is_missing_or_not_a_png_is_refused()
+    {
+        var server = Server().AddService(Sample, typeof(SampleTools));
+        var notPng = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(notPng, "not a picture");
+
+            Assert.Contains("is not a PNG", Assert.Throws<ArgumentException>(() => server.UseIconFile("sample", notPng)).Message);
+            Assert.Contains("does not exist", Assert.Throws<ArgumentException>(() => server.UseIconFile("sample", notPng + ".missing")).Message);
+        }
+        finally
+        {
+            File.Delete(notPng);
+        }
+    }
+
+    /// <summary>The sample site's sign-in, but for a site called "other".</summary>
+    private sealed class OtherSiteSignIn : ISiteSignInDefinition
+    {
+        private readonly SampleSignIn _sample = new();
+        public string Slug => "other";
+        public string DisplayName => "Other";
+        public Uri SignInStartUrl => _sample.SignInStartUrl;
+        public IReadOnlyCollection<string> AllowedNavigationHosts => _sample.AllowedNavigationHosts;
+        public Uri RefreshUrl => _sample.RefreshUrl;
+        public Task<SiteAccount?> TryGetSignedInAccountAsync(PuppeteerSharp.IPage page, CancellationToken ct) => _sample.TryGetSignedInAccountAsync(page, ct);
+        public Task<string> CaptureSnapshotAsync(PuppeteerSharp.IPage page, CancellationToken ct) => _sample.CaptureSnapshotAsync(page, ct);
+        public Task<bool> IsSignedOutAsync(PuppeteerSharp.IPage page) => _sample.IsSignedOutAsync(page);
     }
 
     [ModelContextProtocol.Server.McpServerToolType]

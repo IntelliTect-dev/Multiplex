@@ -38,7 +38,7 @@ builder.Services.AddSingleton<PolarstepsClient>(); // what the tools need
 
 var app = builder.Build();
 app.UseExceptionHandler("/error");
-app.MapMultiplexServer();                       // middleware and endpoints; every page below needs sign-in
+app.MapMultiplexServer();                       // middleware and endpoints; the pages below are behind the access gate
 
 app.MapGet("/", async (HttpContext context, SiteAccountIndex accounts) =>
 {
@@ -63,9 +63,25 @@ app.Run();
 | `MultiplexServerBuilder.Services`, `.Configuration`, `.Mcp` | The app's services and configuration, and the MCP server for anything `AddService` does not cover |
 | `app.MapMultiplexServer()` | Adds WebSockets, routing, the sign-in cookie, rate limits, the access gate and authorization, then maps `/healthz`, the OAuth endpoints, sign-out, each `/{slug}/mcp`, the icons, the connect pages and the hand-over pages. Call it after the app's exception handler and before its own pages |
 | `MultiplexIdentity.PersonOf(user)` | The person signed in on a web request (`MultiplexPerson`: `Owner`, the stable user ID, and `Email`), or null |
-| `SiteAccountIndex.ListAsync(user, site, ct)` | The site accounts that person has connected on one of the app's services; none when no one is signed in. `ListAsync(owner, site, ct)` and `FindAsync` take the user ID |
+| `SiteAccountIndex.ListAsync(user, site, ct)` | On a web request: the site accounts the signed-in person has connected on one of the app's services; none when no one is signed in. A tool call's user is its token, not a web sign-in, so a tool or a background job passes the owner (a tool call's `SiteClaims.Owner` claim) to `ListAsync(owner, site, ct)`; `FindAsync` takes it too |
 | `ServedServices` | The services served, their MCP paths and their icon files |
 | `ServiceRules.ProblemsOf(service)` | Everything wrong with a `MultiplexService` on its own, the rules `AddService` enforces |
+
+## Who gets in
+
+`MapMultiplexServer` puts one access gate in front of every request, the app's own pages included:
+
+- **Open to anyone:** `/healthz`, `/.well-known/*`, `/oauth/register`, `/oauth/token`, `/oauth/revoke`, the
+  Microsoft callback `/signin-microsoft`, `/signout`, and the service icons under `/icons`.
+- **Every `/{slug}/mcp`** needs a bearer token for that endpoint, issued to a person still on the allowlist.
+- **Every other path,** the app's own pages included, needs a person signed in with Microsoft; a browser is sent to
+  sign in.
+- **A request from the same machine is exempt** for pages, and for a service that acts for no one
+  (`NeedsSiteAccount = false`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
+  header, a loopback `Host`, and no `Origin` other than a loopback one. That is what lets a person use Multiplex on
+  their own PC without signing in. So **a reverse proxy or tunnel on the same machine must add `X-Forwarded-For`**:
+  without it, every request it forwards looks local and gets in. Connecting a service, and calling one that acts on
+  a site account, always need sign-in.
 
 A tool reaches the person and account it acts for, and their session, through `Multiplex.Hosting`:
 `SiteClaims.AccountOf(user)`, `ISiteSessionStore` and `ISiteSessionRefresher`. `ConfirmTokens` is registered too.
@@ -75,7 +91,7 @@ A tool reaches the person and account it acts for, and their session, through `M
 | Key | Description |
 |---|---|
 | `Multiplex:PublicBaseUrl` | The public origin clients reach the app at, such as `https://codi.tailnet.ts.net`. It is the OAuth issuer and the prefix of every resource. Required outside Development |
-| `Multiplex:DataPath` | Folder for the encrypted stores and the key ring (in `keys`). Default `%LOCALAPPDATA%\Multiplex\data` |
+| `Multiplex:DataPath` | Folder for the encrypted stores and the key ring (in `keys`). Default `Multiplex/data` in the user's local application data folder, the same folder Multiplex itself uses: an app on a machine that also runs Multiplex sets its own, or the two share sign-ins, sessions and keys |
 | `Multiplex:Identity:Microsoft:ClientId`, `ClientSecret` | The Microsoft Entra app registration. Register `<PublicBaseUrl>/signin-microsoft` as its redirect URI |
 | `Multiplex:Identity:AllowedEmails` | Who may sign in, separated by `;`. Empty lets no one in |
 | `Multiplex:Identity:SignInLifetime`, `Multiplex:Auth:*` | Sign-in and connector lifetimes and rate limits |
@@ -87,7 +103,8 @@ Multiplex's README, "Signing in to Multiplex", covers the app registration and t
 ## What it never does
 
 - **It serves no service without sign-in.** A `/{slug}/mcp` that `AddService` did not add is refused (404), and a
-  service served without a token registration stops the app at startup.
+  service served without a token registration, or whose sign-in definition signs in to another site, stops the app
+  at startup.
 - **It never authorizes an MCP call with a web sign-in.** MCP calls need a bearer token for that endpoint, issued to a
   person still on the allowlist.
 - **It keeps no per-session state.** A tool call works on any instance.

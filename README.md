@@ -243,7 +243,7 @@ builder.AddMultiplexServer()
         typeof(SampleTools));
 
 var app = builder.Build();
-app.MapMultiplexServer();   // the sign-in, OAuth, /healthz and /sample/mcp; every page below needs sign-in
+app.MapMultiplexServer();   // the sign-in, OAuth, /healthz and /sample/mcp; the access gate covers the pages below
 app.MapGet("/", async (HttpContext context, SiteAccountIndex accounts) =>
     Results.Text($"{(await accounts.ListAsync(context.User, "sample", context.RequestAborted)).Count} account(s)"));
 app.Run();
@@ -254,7 +254,12 @@ record a provider declares, and the tool classes marked
 `[McpEndpoint("<slug>")]`. `SiteAccountIndex.ListAsync` gives the signed-in
 person's accounts on the app's own sites. The app is configured as Multiplex
 is (see [Signing in to Multiplex](#signing-in-to-multiplex)), with its own
-`Multiplex:PublicBaseUrl` and `Multiplex:DataPath`. The package's
+`Multiplex:PublicBaseUrl` and `Multiplex:DataPath`; the default data folder is
+Multiplex's own, so an app on a machine that also runs Multiplex sets its own.
+Its pages get Multiplex's access rule: sign-in from anywhere but this machine.
+A reverse proxy or tunnel on the same machine must therefore add
+`X-Forwarded-For`, or every request it forwards looks local and needs no
+sign-in; the package README's "Who gets in" has the whole rule. The package's
 [README](src/Multiplex.Server/README.md) lists its whole public surface, and
 `tests/Multiplex.Server.SampleHost` is a complete host: one tool class and one
 page, referencing the package and nothing else.

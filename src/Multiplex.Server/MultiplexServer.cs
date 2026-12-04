@@ -71,9 +71,11 @@ public static class MultiplexServerExtensions
     /// routing, the sign-in cookie, rate limits, the access gate (<see cref="AccessGate"/>) and authorization. The
     /// endpoints are <see cref="HealthPath"/>, the OAuth endpoints and metadata, sign-out, each service's
     /// <c>/{slug}/mcp</c>, the service icons, the connect pages and the hand-over pages. Call it after the app's own
-    /// exception handler and HTTPS redirection, and before mapping its own pages; every page is then behind the
-    /// sign-in. Fails at startup when a service is served without sign-in, or, outside Development, when
-    /// <c>Multiplex:PublicBaseUrl</c> is not set.
+    /// exception handler and HTTPS redirection, and before mapping its own pages, which are then behind the access
+    /// gate: a page needs a person signed in, except from this machine. A request counts as from this machine when it
+    /// comes over loopback with no <c>X-Forwarded-For</c> or <c>Forwarded</c> header, so a reverse proxy on the same
+    /// machine must add one. Fails at startup when a service is served without sign-in or its sign-in definition
+    /// signs in to another site, or, outside Development, when <c>Multiplex:PublicBaseUrl</c> is not set.
     /// </summary>
     public static WebApplication MapMultiplexServer(this WebApplication app)
     {
@@ -81,6 +83,7 @@ public static class MultiplexServerExtensions
             ?? throw new InvalidOperationException("Call builder.AddMultiplexServer() before app.MapMultiplexServer().");
         McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(served.All,
             app.Services.GetRequiredService<IOptions<AuthenticatedEndpointOptions>>());
+        EnsureEverySignInIsForItsService(served.All, app.Services.GetServices<ISiteSignInDefinition>());
 
         app.UseWebSockets();
         app.UseRouting();
@@ -95,6 +98,25 @@ public static class MultiplexServerExtensions
         app.MapConnectPages();
         app.MapSiteHandOverPages();
         return app;
+    }
+
+    /// <summary>
+    /// Fails when a served service's own sign-in definition signs in to another site: connecting the service would
+    /// find no sign-in for it. A definition the host put in place of the service's own is not checked.
+    /// </summary>
+    private static void EnsureEverySignInIsForItsService(IEnumerable<MultiplexService> services, IEnumerable<ISiteSignInDefinition> definitions)
+    {
+        var created = definitions.ToList();
+        var problems = services
+            .Where(s => s.SignIn is not null)
+            .Select(s => (Service: s, Definition: created.FirstOrDefault(d => d.GetType() == s.SignIn)))
+            .Where(p => p.Definition is not null && !string.Equals(p.Definition.Slug, p.Service.Slug, StringComparison.Ordinal))
+            .Select(p => $"service '{p.Service.Slug}': its sign-in definition signs in to '{p.Definition!.Slug}', not '{p.Service.Slug}'")
+            .ToList();
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"The server cannot start: {string.Join("; ", problems)}.");
+        }
     }
 }
 
@@ -122,10 +144,10 @@ public sealed class MultiplexServerBuilder
     public IConfiguration Configuration { get; }
 
     /// <summary>The OAuth registrations. <see cref="AddService"/> makes each service's; nothing else needs to.</summary>
-    public MultiplexAuthBuilder Auth { get; }
+    internal MultiplexAuthBuilder Auth { get; }
 
     /// <summary>The site sign-in definitions. <see cref="AddService"/> adds each service's; nothing else needs to.</summary>
-    public SiteSignInBuilder SignIn { get; }
+    internal SiteSignInBuilder SignIn { get; }
 
     /// <summary>The MCP server, for what <see cref="AddService"/> does not cover.</summary>
     public IMcpServerBuilder Mcp { get; }
@@ -135,7 +157,8 @@ public sealed class MultiplexServerBuilder
     /// signs in to its site with its <see cref="MultiplexService.SignIn"/> definition (or shows a consent page, for a
     /// service that acts for no one), and its tools are <paramref name="toolTypes"/>. Each tool class carries
     /// <c>[McpServerToolType]</c> and <c>[McpEndpoint("&lt;slug&gt;")]</c> naming this service. Its icon is
-    /// <c>wwwroot/icons/{slug}.png</c> unless <see cref="UseIconFile"/> names another file.
+    /// <c>wwwroot/icons/{slug}.png</c> unless <see cref="UseIconFile"/> names another file;
+    /// <see cref="MultiplexService.IconFile"/> is read only by Multiplex's provider loader, not here.
     /// </summary>
     /// <exception cref="ArgumentException">The service, or a tool class, does not fit; the message names every problem.</exception>
     /// <exception cref="InvalidOperationException">A service with this slug is already served.</exception>
@@ -152,7 +175,9 @@ public sealed class MultiplexServerBuilder
         _served.Add(service);
         Auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning);
         if (service.SignIn is { } definition) SignIn.AddSite(definition);
-        if (tools.Count > 0) Mcp.WithTools(tools);
+        // As IEnumerable<Type>: a List<Type> would bind to the SDK's WithTools<T>(T target) and register the list itself,
+        // which has no tools.
+        if (tools.Count > 0) Mcp.WithTools((IEnumerable<Type>)tools);
         return this;
     }
 
@@ -161,10 +186,23 @@ public sealed class MultiplexServerBuilder
     /// service at <paramref name="slug"/>, at <c>/icons/{slug}.png</c> and in its <c>serverInfo</c>, instead of
     /// <c>wwwroot/icons/{slug}.png</c>. Add the service first.
     /// </summary>
+    /// <exception cref="ArgumentException">The file does not exist or is not a PNG.</exception>
+    /// <exception cref="InvalidOperationException">No service with this slug is served.</exception>
     public MultiplexServerBuilder UseIconFile(string slug, string file)
     {
-        _served.AddIconFile(slug, Path.GetFullPath(file));
+        var path = Path.GetFullPath(file);
+        if (!File.Exists(path)) throw new ArgumentException($"The icon '{path}' for '{slug}' does not exist.", nameof(file));
+        if (!IsPng(path)) throw new ArgumentException($"The icon '{path}' for '{slug}' is not a PNG.", nameof(file));
+        _served.AddIconFile(slug, path);
         return this;
+    }
+
+    private static bool IsPng(string file)
+    {
+        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        Span<byte> header = stackalloc byte[8];
+        using var stream = File.OpenRead(file);
+        return stream.ReadAtLeast(header, 8, throwOnEndOfStream: false) == 8 && header.SequenceEqual(signature);
     }
 
     private static IEnumerable<string> ToolProblems(MultiplexService service, Type type) =>
