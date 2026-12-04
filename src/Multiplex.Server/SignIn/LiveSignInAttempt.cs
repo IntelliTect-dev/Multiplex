@@ -1070,7 +1070,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// typed next would be added to it, into a box that may no longer have the focus. The box is let
     /// go, and the phone told which it was, so it empties its own and a tap starts it again. A box
     /// whose element is gone from <paramref name="fields"/> is let go too, without a word: the phone,
-    /// told the boxes, lets go of its own. Null, with nothing let go, when no replay has started since
+    /// told the boxes, lets go of its own. Null, with nothing let go, unless no replay has started since
     /// the read began: one may have typed what the read missed, or be about to.
     /// </summary>
     private string? LetGoOfEmptiedBox(IReadOnlyList<PhoneField> fields, long replays)
