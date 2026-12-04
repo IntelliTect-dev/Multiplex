@@ -353,4 +353,20 @@ public sealed class SharedOperationsTests
         Assert.Contains("2 plans", preview, StringComparison.Ordinal);
         Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Post);
     }
+
+    [Fact]
+    public async Task Delete_trip_refuses_an_empty_confirm_name_for_a_trip_with_no_name()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        var unnamed = Fixtures.TripWithObjects.Replace("\"display_name\":\"Test Trip to Lisbon\",", "", StringComparison.Ordinal);
+        Assert.NotEqual(Fixtures.TripWithObjects, unnamed);
+        handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}/include_objects/true", unnamed)
+               .OnJson($"/api/v2/delete/trip/uuid/{Fixtures.TripUuid}", """{"timestamp":"1"}""");
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(
+            () => new TripItOperations(client).DeleteTripAsync(Fixtures.TripUuid, "", default));
+
+        Assert.Contains("Nothing was deleted", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Post);
+    }
 }

@@ -247,8 +247,9 @@ public sealed partial class TripItOperations(TripItClient client)
     {
         // Read "who am I" first: a failure after the create would invite a duplicate on retry.
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-        var trip = await CreateTripAsync(new NewTrip(destination, startDate, endDate, name, description,
-            shareWithInnerCircle, purpose, iAmTraveling), ct).ConfigureAwait(false);
+        var trip = await CreateTripAsync(new NewTrip(Destination: destination, StartDate: startDate, EndDate: endDate,
+            Name: name, Description: description, ShareWithInnerCircle: shareWithInnerCircle, Purpose: purpose,
+            IAmTraveling: iAmTraveling), ct).ConfigureAwait(false);
         return ToJson(new { created = Summarize(trip, me) });
     }
 
@@ -257,8 +258,9 @@ public sealed partial class TripItOperations(TripItClient client)
         CancellationToken ct)
     {
         var me = await client.GetMyProfileRefAsync(ct).ConfigureAwait(false);
-        var trip = await UpdateTripAsync(tripUuid, new TripChanges(name, destination, startDate, endDate, description,
-            shareWithInnerCircle, purpose, iAmTraveling), ct).ConfigureAwait(false);
+        var trip = await UpdateTripAsync(tripUuid, new TripChanges(Destination: destination, StartDate: startDate,
+            EndDate: endDate, Name: name, Description: description, ShareWithInnerCircle: shareWithInnerCircle,
+            Purpose: purpose, IAmTraveling: iAmTraveling), ct).ConfigureAwait(false);
         return ToJson(new { updated = Summarize(trip, me) });
     }
 
@@ -309,7 +311,7 @@ public sealed partial class TripItOperations(TripItClient client)
            $"trip '{into.Trip.DisplayName}' ({Dates(into.Trip)}), then delete trip '{source.Trip.DisplayName}'.";
 
     /// <summary>Deletes the trip only if it is still named <paramref name="name"/>.</summary>
-    private async Task<TripDetail> DeleteNamedTripAsync(string tripUuid, string name, string parameter, CancellationToken ct)
+    private async Task<TripDetail> DeleteNamedTripAsync(string tripUuid, string? name, string parameter, CancellationToken ct)
     {
         var current = await TripNamedAsync(tripUuid, name, parameter, "deleted", ct).ConfigureAwait(false);
         await client.Trips.DeleteAsync(tripUuid, ct).ConfigureAwait(false);
@@ -318,7 +320,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     /// <summary>Merges the source trip only if it is still named <paramref name="sourceName"/>.</summary>
     private async Task<(TripDetail Source, TripDetail Merged)> MergeNamedTripAsync(string sourceTripUuid,
-        string destinationTripUuid, string sourceName, string parameter, CancellationToken ct)
+        string destinationTripUuid, string? sourceName, string parameter, CancellationToken ct)
     {
         var source = await TripNamedAsync(sourceTripUuid, sourceName, parameter, "merged", ct).ConfigureAwait(false);
         var merged = await client.Trips.MergeAsync(sourceTripUuid, destinationTripUuid, ct).ConfigureAwait(false);
@@ -329,11 +331,11 @@ public sealed partial class TripItOperations(TripItClient client)
     /// Reads the trip and refuses unless its name is <paramref name="confirmName"/>: a typed name for
     /// an MCP caller, the name shown at the prompt for a PowerShell caller.
     /// </summary>
-    private async Task<TripDetail> TripNamedAsync(string tripUuid, string confirmName, string parameter, string verb,
+    private async Task<TripDetail> TripNamedAsync(string tripUuid, string? confirmName, string parameter, string verb,
         CancellationToken ct)
     {
         var current = await client.Trips.GetAsync(tripUuid, includeObjects: true, ct).ConfigureAwait(false);
-        if (!string.Equals(current.Trip.DisplayName ?? "", confirmName, StringComparison.Ordinal))
+        if (!string.Equals(current.Trip.DisplayName, confirmName, StringComparison.Ordinal))
         {
             throw new ArgumentException(
                 $"{parameter} does not match. The trip is named '{current.Trip.DisplayName}'. Nothing was {verb}.");

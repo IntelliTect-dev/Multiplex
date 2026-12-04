@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.ObjectModel;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
+using System.Text.Json.Nodes;
 using TripIt.Models;
 using TripIt.PowerShell;
 using TripIt.Tools;
@@ -14,9 +15,9 @@ namespace TripIt.UnitTests;
 /// only through <see cref="TripItOperations"/>, the same checks the MCP tools run.
 /// </summary>
 /// <remarks>
-/// The operations seam is static, so every cmdlet test lives in this one class, whose tests run
-/// one at a time.
+/// The operations seam is static, so the cmdlet tests run in a collection that runs alone.
 /// </remarks>
+[Collection(CmdletCollection.Name)]
 public sealed class CmdletTests : IDisposable
 {
     private const string Leg1 = "44444444-dddd-9000-0005-000000000001";
@@ -86,6 +87,22 @@ public sealed class CmdletTests : IDisposable
 
         Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post);
         Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == $"/api/v2/delete/segment/uuid/{Leg1}");
+    }
+
+    [Fact]
+    public void Remove_plan_segment_refuses_a_leg_that_left_the_plan_after_it_was_shown()
+    {
+        // The leg is in the plan when the prompt is shown, and gone from it when the delete runs.
+        _handler.OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg1, Leg2))
+                .OnJson($"/api/v2/get/air/uuid/{Fixtures.AirUuid}", AirWithLegs(Leg2))
+                .OnJson($"/api/v2/delete/segment/uuid/{Leg1}", """{"timestamp":"1"}""");
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Remove-TripItPlan",
+            ("Type", "air"), ("Uuid", Fixtures.AirUuid), ("SegmentUuid", Leg1), ("Confirm", false)));
+
+        Assert.Contains($"Segment {Leg1} is not a leg of air {Fixtures.AirUuid}", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, _handler.Requests.Count(r => r.Uri.AbsolutePath == $"/api/v2/get/air/uuid/{Fixtures.AirUuid}"));
+        Assert.False(AnyPost);
     }
 
     [Fact]
@@ -192,6 +209,18 @@ public sealed class CmdletTests : IDisposable
         Assert.False(AnyPost);
     }
 
+    [Fact]
+    public void Merge_trips_with_WhatIf_merges_nothing()
+    {
+        _handler.OnJson(TripPath, Fixtures.TripWithObjects)
+                .OnJson($"/api/v2/get/trip/uuid/{OtherTripUuid}/include_objects/true", Fixtures.TripWithObjects.Replace(Fixtures.TripUuid, OtherTripUuid, StringComparison.Ordinal));
+
+        Run("Merge-TripItTrip", ("SourceUuid", Fixtures.TripUuid), ("DestinationUuid", OtherTripUuid), ("WhatIf", null));
+
+        Assert.Contains(_handler.Requests, r => r.Uri.AbsolutePath == TripPath);
+        Assert.False(AnyPost);
+    }
+
     // ── Other cmdlets gain the operations' checks ───────────────────────────────────────
 
     [Fact]
@@ -215,6 +244,23 @@ public sealed class CmdletTests : IDisposable
 
         Assert.Contains("'not-an-address' is not an email address", ex.Message, StringComparison.Ordinal);
         Assert.False(AnyPost);
+    }
+
+    [Fact]
+    public void Add_participant_invites_every_address_in_one_request()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", Fixtures.TripWithObjects)
+                .OnJson("/api/v2/invite", """{"timestamp":"1"}""");
+
+        Run("Add-TripItParticipant", ("TripUuid", Fixtures.TripUuid),
+            ("Email", new[] { "friend@example.com", "other@example.com" }), ("Confirm", false));
+
+        var invite = Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/api/v2/invite");
+        var invitation = JsonNode.Parse(invite.Body!)!["Invitation"]!;
+        Assert.Equal(["friend@example.com", "other@example.com"],
+            invitation["EmailAddresses"]!["email_address"]!.AsArray().Select(e => e!.GetValue<string>()));
+        Assert.Equal(Fixtures.TripUuid, invitation["TripShare"]!["trip_uuid"]!.GetValue<string>());
+        Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post);
     }
 
     [Fact]
@@ -274,4 +320,11 @@ public sealed class CmdletTests : IDisposable
         Assert.Contains("must start with '/'", ex.Message, StringComparison.Ordinal);
         Assert.Empty(_handler.Requests);
     }
+}
+
+/// <summary>The cmdlet tests swap a static seam, so nothing else may run beside them.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CmdletCollection
+{
+    public const string Name = "TripIt cmdlets";
 }
