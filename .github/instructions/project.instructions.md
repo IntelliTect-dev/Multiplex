@@ -18,17 +18,30 @@ with the catalog of services, is `spec/product.md`.
 
 ## Architecture
 
-- `src/Multiplex.Web/Program.cs` -- composition root. Razor Pages, health check
-  at `/healthz`, and the MCP server over **stateless** Streamable HTTP (no
-  `Mcp-Session-Id`, so it runs behind a load balancer without sticky sessions).
+- `src/Multiplex.Web/Program.cs` -- composition root: Razor Pages, the
+  providers, and `Multiplex.Server` (`AddMultiplexServer`, then
+  `MapMultiplexServer`). It holds no host machinery of its own.
+- `src/Multiplex.Server/` (#231) -- the host machinery, as a package another
+  ASP.NET Core app can host (codi's server is the first): `Auth/` (the OAuth 2.1
+  server), `Identity/` (Microsoft sign-in, the allowlist and `AccessGate`),
+  `SignIn/` (mirrored live site sign-in, the encrypted sessions and the public
+  `SiteAccountIndex`), `Mcp/` (per-slug routing and `serverInfo`), `HtmlSites/`
+  (the hand-over pages), the health check at `/healthz`, and the MCP server over
+  **stateless** Streamable HTTP (no `Mcp-Session-Id`, so it runs behind a load
+  balancer without sticky sessions). Entry points: `AddMultiplexServer`,
+  `MultiplexServerBuilder.AddService` and `MapMultiplexServer`
+  (`MultiplexServer.cs`); its README lists the public surface.
+  `tests/Multiplex.Server.SampleHost` is a host built on it alone, driven by
+  `tests/Multiplex.Server.Tests`.
 - **Providers (#186).** Every service comes from a provider: an
   `IMultiplexProvider` named by `[assembly: MultiplexProvider(typeof(...))]`.
   The built-in ones are in `Services/BuiltInProviders.cs`; installed ones are
   the subfolders of `Multiplex:Providers:Path` (each one `dotnet publish`
   output), built in other repositories. `Providers/ProviderCatalog.cs` loads
-  both kinds, checks them (`Providers/ProviderRules.cs`) and registers each
-  service's sign-in, its sign-in definition, the provider's own services and its
-  tools. `Providers/ProviderAssemblies.cs` loads an installed provider into the
+  both kinds, checks them (`Providers/ProviderRules.cs`, and
+  `Multiplex.Server`'s `ServiceRules` for each service) and registers each
+  service with `MultiplexServerBuilder.AddService` (its sign-in and sign-in
+  definition), then the provider's own services and its tools. `Providers/ProviderAssemblies.cs` loads an installed provider into the
   default load context with one resolver per folder, so the host's copy of a
   shared library always wins. `--check-providers` loads and checks them all and
   exits; the scripts and deploys run it before changing the running server.
@@ -39,7 +52,7 @@ with the catalog of services, is `spec/product.md`.
   `ISiteSessionRefresher`, `SiteClaims`, `ConfirmTokens`, `ServiceStage`. Its
   assembly version is what the version rule compares: raise the minor version
   when the contracts gain something, the major one for a breaking change.
-- `Mcp/McpEndpointRouting.cs` -- every service in the catalog is mapped to
+- `src/Multiplex.Server/Mcp/McpEndpointRouting.cs` -- every service added is mapped to
   `/<slug>/mcp`, and each request's tool list is scoped to the tools whose
   `[McpEndpoint("<slug>")]` is the endpoint it arrived on.
   `Mcp/ServiceIdentity.cs` gives each endpoint its own `serverInfo`: title,
@@ -147,7 +160,7 @@ The exceptions still apply. **Stop and ask only when:**
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
   shared pieces (`SiteGate`, `RobotsRules`, `CircuitBreaker`, the site errors and the
   hand-over contracts) are in `src/Multiplex.Hosting/`; the hand-over pages are in
-  `src/Multiplex.Web/HtmlSites/`; `services/Amazon/` is the example.
+  `src/Multiplex.Server/HtmlSites/`; `services/Amazon/` is the example.
 - **New service = new folder, from a provider.** A static class with
   `[McpServerToolType]` and `[McpEndpoint("<slug>")]` in
   its own project, `services/<Name>/src/<Name>.Multiplex/`, with a README there,
@@ -173,7 +186,7 @@ The exceptions still apply. **Stop and ask only when:**
   PNG of at most 10 KB (#138). Never draw one or take another site's. Save it
   as `src/Multiplex.Web/wwwroot/icons/<slug>.png` and write its source URL in
   the service's README under **Icon**. The service then names its title,
-  website and icon in its `serverInfo` (`Mcp/ServiceIdentity.cs`), which a
+  website and icon in its `serverInfo` (`src/Multiplex.Server/Mcp/ServiceIdentity.cs`), which a
   client that reads it shows instead of a placeholder; `ServiceIdentityTests`
   fails for a service without them, or with an icon ChatGPT could not take.
   **ChatGPT does not take the icon from `serverInfo`** for an existing app

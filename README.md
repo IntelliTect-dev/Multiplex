@@ -227,6 +227,42 @@ does not fit is refused with the reason, for example:
 `dotnet Multiplex.Web.dll --check-providers` prints what is loaded: each
 built-in provider, each installed one and each one removed.
 
+## Hosting Multiplex.Server in your own app
+
+A provider can add only MCP tools. An app that needs more, such as its own
+pages or a scheduler, hosts the server itself instead: it references
+`src/Multiplex.Server` and gets everything Multiplex's own host machinery does.
+That is the OAuth server Claude and ChatGPT connect through, the Microsoft
+sign-in with its allowlist, the mirrored live site sign-in, and one MCP
+endpoint per service. codi's server is the first such app (#231).
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.AddMultiplexServer()
+    .AddService(new MultiplexService("sample", "Sample", "https://www.example.com/") { SignIn = typeof(SampleSignIn) },
+        typeof(SampleTools));
+
+var app = builder.Build();
+app.MapMultiplexServer();   // the sign-in, OAuth, /healthz and /sample/mcp; every page below needs sign-in
+app.MapGet("/", async (HttpContext context, SiteAccountIndex accounts) =>
+    Results.Text($"{(await accounts.ListAsync(context.User, "sample", context.RequestAborted)).Count} account(s)"));
+app.Run();
+```
+
+`AddService` takes a `MultiplexService` from `Multiplex.Hosting`, the same
+record a provider declares, and the tool classes marked
+`[McpEndpoint("<slug>")]`. `SiteAccountIndex.ListAsync` gives the signed-in
+person's accounts on the app's own sites. The app is configured as Multiplex
+is (see [Signing in to Multiplex](#signing-in-to-multiplex)), with its own
+`Multiplex:PublicBaseUrl` and `Multiplex:DataPath`. The package's
+[README](src/Multiplex.Server/README.md) lists its whole public surface, and
+`tests/Multiplex.Server.SampleHost` is a complete host: one tool class and one
+page, referencing the package and nothing else.
+
+`Multiplex.Web` is the same package plus the built-in services and the
+provider loader: its `Program.cs` loads the providers, adds each service with
+`AddService`, and calls `MapMultiplexServer`.
+
 ## Development and Testing
 
 ```powershell
