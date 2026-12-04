@@ -23,11 +23,20 @@ namespace Multiplex.Server.SignIn;
 /// <b>Never read:</b> a password's value. Its length is read (whether the box holds something) and
 /// nothing more. Any other box's value is what the box shows on screen, which the picture shows anyway.
 /// </para>
+/// <para>
+/// <b>Told apart by element:</b> each box carries an id that stays with its element for as long as the
+/// element lives, and that no other element is ever given (#230). The server and the phone match
+/// boxes by it, never by place or label: pages move boxes, relabel them, and swap one for another
+/// that looks the same.
+/// </para>
 /// </summary>
 public static class MirrorFields
 {
     public const int MaxFields = 40;
     public const int MaxLabel = 60;
+
+    /// <summary>The longest box id the page's script makes, and so the longest the phone may name.</summary>
+    public const int MaxBoxId = 40;
 
     /// <summary>How long one child frame may take to answer; one that does not is left out this time.</summary>
     private static readonly TimeSpan s_frameTimeout = TimeSpan.FromMilliseconds(1500);
@@ -54,12 +63,28 @@ public static class MirrorFields
     /// phone or name box beside a password or on a sign-in address); <c>email</c> (an email box on its
     /// own); <c>tel</c>, <c>number</c>, <c>text</c>.
     /// </para>
+    /// <para>
+    /// Each box's <c>id</c>: kept for its element in a WeakMap on the frame's window, under a random
+    /// token per document, so an element keeps its id from one read to the next, and a box in another
+    /// frame, or after a navigation, never has the id of one before it.
+    /// </para>
     /// </summary>
     internal const string CollectScript = """
         (args) => {
           const TEXT_TYPES = ['', 'text', 'email', 'password', 'tel', 'number', 'search', 'url'];
           const INPUT_MODES = ['text', 'numeric', 'decimal', 'tel', 'email', 'url', 'search'];
           const signInPath = new RegExp(args.signInPath, 'i').test(location.pathname);
+          let ids = window.__multiplexBoxIds;
+          if (!ids) {
+            const token = Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('');
+            ids = { elements: new WeakMap(), token, next: 0 };
+            try { Object.defineProperty(window, '__multiplexBoxIds', { value: ids }); } catch (_) { }
+          }
+          const idOf = (el) => {
+            let id = ids.elements.get(el);
+            if (!id) { id = ids.token + '-' + (++ids.next).toString(36); ids.elements.set(el, id); }
+            return id;
+          };
           const vw = window.innerWidth;
           const vh = window.innerHeight;
           const roots = [document];
@@ -119,18 +144,22 @@ public static class MirrorFields
             const kind = kindOf(el);
             const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') ||
               (el.labels && el.labels[0] && el.labels[0].textContent) || '').replace(/\s+/g, ' ').trim();
+            // A number box holding what is not a number yet ("-", "1e") reports no value, as if it were
+            // empty, which it is not: it holds something the page cannot read out.
+            const unread = !!(el.validity && el.validity.badInput);
             const box = {
+              id: idOf(el),
               x: r.left, y: r.top, w: r.width, h: r.height,
               kind,
               type: typeOf(el) || 'text',
-              length: el.value.length,
+              length: unread ? -1 : el.value.length,
               maxLength: el.maxLength > 0 ? Math.min(el.maxLength, args.maxValue) : args.maxValue,
               label: label.slice(0, args.maxLabel),
             };
             if (INPUT_MODES.includes(el.inputMode)) box.inputmode = el.inputMode;
             if (tokens(el).includes('new-password')) box.newPassword = true;
             // NEVER a password's value: only whether it holds something.
-            if (kind !== 'password') box.value = el.value.slice(0, args.maxValue);
+            if (kind !== 'password' && !unread) box.value = el.value.slice(0, args.maxValue);
             boxes.push(box);
           }
           let active = document.activeElement;
@@ -287,12 +316,15 @@ public static class MirrorFields
         foreach (var f in read.Boxes)
         {
             if (fields.Count == MaxFields) break;
+            // Without its element's id, a box could not be told from another: the phone is not shown it.
+            if (f.Id is not { Length: > 0 and <= MaxBoxId }) continue;
             if (!double.IsFinite(f.X) || !double.IsFinite(f.Y) || !double.IsFinite(f.W) || !double.IsFinite(f.H) || !(f.W > 0) || !(f.H > 0))
                 continue;
             var kind = s_kinds.Contains(f.Kind) ? f.Kind : "text";
             fields.Add(new PhoneField
             {
                 I = fields.Count,
+                Id = f.Id,
                 X = Fraction(f.X / vw),
                 Y = Fraction(f.Y / vh),
                 W = Fraction(f.W / vw),
@@ -301,7 +333,7 @@ public static class MirrorFields
                 T = kind == "password" ? "password" : s_phoneTypes.Contains(f.Type) ? f.Type : "text",
                 Ac = AutocompleteFor(kind, f.NewPassword),
                 V = kind == "password" || f.Value is null ? null : Truncate(f.Value, MirrorProtocol.MaxTextLength),
-                N = Math.Max(0, f.Length),
+                N = f.Length < 0 ? -1 : f.Length,
                 Ml = f.MaxLength > 0 ? Math.Min(f.MaxLength, MirrorProtocol.MaxTextLength) : MirrorProtocol.MaxTextLength,
                 L = Truncate(f.Label ?? "", MaxLabel),
                 Im = f.Inputmode is { } mode && s_inputModes.Contains(mode) ? mode
@@ -361,6 +393,8 @@ public sealed record FieldRead(double ViewportWidth, double ViewportHeight, IRea
 /// <summary>One text box on the page, as the page's script reported it.</summary>
 public sealed record PageBox
 {
+    /// <summary>Its element's id: the same for as long as the element lives, and never another's.</summary>
+    [JsonPropertyName("id")] public string? Id { get; init; }
     [JsonPropertyName("x")] public double X { get; init; }
     [JsonPropertyName("y")] public double Y { get; init; }
     [JsonPropertyName("w")] public double W { get; init; }
@@ -370,6 +404,8 @@ public sealed record PageBox
 
     /// <summary>What the box shows; never set for a password.</summary>
     [JsonPropertyName("value")] public string? Value { get; init; }
+
+    /// <summary>How many characters it holds; -1 when it holds what the page cannot read out (a number box's "-").</summary>
     [JsonPropertyName("length")] public int Length { get; init; }
     [JsonPropertyName("maxLength")] public int MaxLength { get; init; }
     [JsonPropertyName("label")] public string? Label { get; init; } = "";
@@ -378,13 +414,15 @@ public sealed record PageBox
 }
 
 /// <summary>
-/// One of the page's text boxes as the phone is told it. Position and size are fractions of the
-/// picture; <c>k</c> is what it is for, <c>t</c> and <c>ac</c> the phone box's type and
-/// autocomplete, <c>v</c> what it shows (never for a password), <c>n</c> how many characters it
-/// holds, <c>ml</c> its maximum length, <c>l</c> its label, <c>im</c> its input mode.
+/// One of the page's text boxes as the phone is told it. <c>id</c> is its element's, which the phone
+/// names it by; <c>i</c> its place in the list. Position and size are fractions of the picture;
+/// <c>k</c> is what it is for, <c>t</c> and <c>ac</c> the phone box's type and autocomplete, <c>v</c>
+/// what it shows (never for a password), <c>n</c> how many characters it holds (-1: something the page
+/// cannot read out), <c>ml</c> its maximum length, <c>l</c> its label, <c>im</c> its input mode.
 /// </summary>
 public sealed class PhoneField
 {
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
     [JsonPropertyName("i")] public int I { get; init; }
     [JsonPropertyName("x")] public double X { get; init; }
     [JsonPropertyName("y")] public double Y { get; init; }

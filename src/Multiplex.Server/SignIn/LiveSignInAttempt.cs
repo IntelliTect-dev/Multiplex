@@ -49,13 +49,6 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// <summary>The longest one read of the boxes may take before the phone keeps the list it has.</summary>
     private static readonly TimeSpan s_fieldReadTimeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// Lists of boxes a focus may still name: a tap on a list that changed a moment ago still means
-    /// that box, found again in the latest list. A generation is the boxes (how many, where, what for), not their values: typing
-    /// changes a value with every key, and must not age out the box being typed in.
-    /// </summary>
-    private const int FieldGenerations = 16;
-
     private readonly LiveSignInServices _services;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Lock _stateLock = new();
@@ -72,12 +65,17 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// <summary>One input replayed at a time, even across a connection and the one that replaced it: two would type over each other.</summary>
     private readonly SemaphoreSlim _inputGate = new(1, 1);
     private readonly Lock _fieldsLock = new();
-    private readonly Dictionary<int, IReadOnlyList<PhoneField>> _generations = [];
+
+    /// <summary>The boxes as the page was last read: where each element is now, and whether it is there at all.</summary>
+    private IReadOnlyList<PhoneField> _latestFields = [];
     private string? _fieldsKey;
-    private string? _layoutKey;
-    private int _fieldGeneration;
     private string? _lastFields;
     private Task<FieldRead>? _pendingFieldRead;
+
+    // The box the page was last seen to empty, and how many such boxes the phone has been told of: a
+    // focus on that box from a phone that had not heard yet is from a box still holding the old text (#230).
+    private string? _lastEmptiedId;
+    private int _emptiedCount;
 
     /// <summary>
     /// The box being typed into from the phone, or last typed into if the phone left it and has tapped
@@ -170,6 +168,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
     /// <summary>The page being mirrored; for tests and diagnostics.</summary>
     internal IPage? ActivePage => _activePage;
+
+    /// <summary>Reads the page's text boxes; a test puts something between a read and its use (#230).</summary>
+    internal Func<IPage, Task<FieldRead>> FieldReader { get; set; } = MirrorFields.ReadAsync;
 
     /// <summary>Completes when the attempt's browser work has finished and its resources are released.</summary>
     internal Task Completion => _run;
@@ -850,20 +851,23 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         page.Keyboard.TypeAsync(text, new TypeOptions { Delay = (int)KeystrokePause.TotalMilliseconds });
 
     /// <summary>
-    /// The phone focused its box over one of the page's: tap the page's box and clear it, whatever it
-    /// held. The phone sends its box's whole text next, so the page's box ends up exactly what the
-    /// phone shows, not what a list read before the last keystroke said it held.
+    /// The phone focused its box over one of the page's: tap the page's box, where its element is now,
+    /// and clear it, whatever it held. The phone sends its box's whole text next, so the page's box
+    /// ends up exactly what the phone shows, not what a list read before the last keystroke said it held.
     /// </summary>
     private async Task FocusBoxAsync(IPage page, FocusInput focus)
     {
         _typedBox = null;
-        PhoneField? box;
-        int generation;
-        lock (_fieldsLock)
+        if (focus.BoxId == _lastEmptiedId && focus.EmptiedHeard < _emptiedCount)
         {
-            box = _generations.TryGetValue(focus.Generation, out var seen) && focus.Index < seen.Count ? SameBoxNow(seen[focus.Index], focus.Generation) : null;
-            generation = _fieldGeneration;
+            // The page emptied this box and the phone had not heard so when it tapped it: the phone's box
+            // still holds what was typed before, which it sends next. Told again, it empties its box,
+            // and a tap after that starts it (#230): a phone back on a new connection, or quick to tap.
+            if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, MirrorProtocol.Emptied(focus.BoxId, _emptiedCount));
+            return;
         }
+        PhoneField? box;
+        lock (_fieldsLock) box = _latestFields.FirstOrDefault(b => b.Id == focus.BoxId);
         if (box is null)
         {
             await LoseFocusAsync();
@@ -890,31 +894,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             return;
         }
         await ClearBoxAsync(page);
-        _typedBox = new TypedBox(box, generation);
+        _typedBox = new TypedBox(box.Id, box.K);
     }
 
-    /// <summary>
-    /// The box the phone tapped, where it is now. A focus names the list the phone saw, which the page
-    /// may have changed since: an error that pushes the form down moves the box, and a step that swaps
-    /// it for another puts a different box in its place. From the latest list it is that box; from an
-    /// older one, the only box in the latest list of the same kind, type and label. None when there is
-    /// none, or more than one to choose from: with several boxes alike, the one at the same place in
-    /// the list may be its neighbour (#226). Call holding <c>_fieldsLock</c>.
-    /// </summary>
-    private PhoneField? SameBoxNow(PhoneField seen, int generation) =>
-        generation == _fieldGeneration ? seen : OnlyOneLike(_generations[_fieldGeneration], seen);
-
-    /// <summary>Whether two listed boxes are the same box, as far as a list can tell: what it is for, its type and its label.</summary>
-    private static bool Alike(PhoneField a, PhoneField b) => a.K == b.K && a.T == b.T && a.L == b.L;
-
-    /// <summary>The one box in <paramref name="list"/> like <paramref name="box"/>; null when there is none, or more than one.</summary>
-    private static PhoneField? OnlyOneLike(IReadOnlyList<PhoneField> list, PhoneField box)
-    {
-        var like = list.Where(b => Alike(b, box)).Take(2).ToList();
-        return like.Count == 1 ? like[0] : null;
-    }
-
-    /// <summary>The phone's box no longer names one on the page: say so, and hold back the next Enter until a tap.</summary>
+    /// <summary>The phone's box names an element no longer on the page: say so, and hold back the next Enter until a tap.</summary>
     private async Task LoseFocusAsync()
     {
         _focusLost = true;
@@ -940,6 +923,13 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private async Task TypeValueAsync(IPage page, string value)
     {
         if (_typedBox is not { Left: false } box) return;
+        if (!Listed(box.Id))
+        {
+            // Its element left the page, or another took its place: the keys would go to whatever has
+            // the focus now (#230). The phone, told the boxes without it, leaves its own.
+            _typedBox = null;
+            return;
+        }
         var (clear, left, back, insert) = EditKeys(box.Value, value);
         box.Value = value;
         if (clear) await ClearBoxAsync(page);
@@ -1006,6 +996,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         lock (_fieldsLock) return _lastFields;
     }
 
+    /// <summary>Whether the element with this id was there when the page was last read.</summary>
+    private bool Listed(string boxId)
+    {
+        lock (_fieldsLock) return _latestFields.Any(b => b.Id == boxId);
+    }
+
     /// <summary>Reads the page's text boxes while a phone is connected, and tells it when they change.</summary>
     private async Task WatchFieldsAsync(CancellationToken ct)
     {
@@ -1035,7 +1031,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         FieldRead read;
         try
         {
-            var call = MirrorFields.ReadAsync(page);
+            var call = FieldReader(page);
             _pendingFieldRead = call;
             read = await call.WaitAsync(s_fieldReadTimeout);
         }
@@ -1049,34 +1045,21 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         var fields = MirrorFields.ForPhone(read);
         var focusedKind = MirrorFields.FocusedKind(read);
         string? message = null;
-        int generation;
         lock (_fieldsLock)
         {
+            _latestFields = fields;
             var key = JsonSerializer.Serialize(fields) + "|" + focusedKind;
             if (key != _fieldsKey)
             {
                 _fieldsKey = key;
-                // A new generation only when the boxes moved or changed kind; a value that changed is the same
-                // generation, sent again. Positions to a thousandth of the picture: sub-pixel layout jitter is
-                // not a new set of boxes.
-                var layout = string.Join(";", fields.Select(f => FormattableString.Invariant(
-                    $"{Math.Round(f.X * 1000)},{Math.Round(f.Y * 1000)},{Math.Round(f.W * 1000)},{Math.Round(f.H * 1000)},{f.K},{f.T}")));
-                if (layout != _layoutKey)
-                {
-                    _layoutKey = layout;
-                    _fieldGeneration++;
-                }
-                _generations[_fieldGeneration] = fields;
-                while (_generations.Count > FieldGenerations) _generations.Remove(_generations.Keys.Min());
-                message = MirrorProtocol.Fields(_fieldGeneration, fields, focusedKind);
+                message = MirrorProtocol.Fields(fields, focusedKind);
                 _lastFields = message;
             }
-            generation = _fieldGeneration;
         }
         if (message is not null && _client is { State: WebSocketState.Open } client) await SendTextAsync(client, message);
         // Looked at on every read, changed or not: one a replay overlapped is not looked at, and the
         // next read may find the list as it was.
-        if (quiet && LetGoOfEmptiedBox(fields, generation, replays) is { } emptied && _client is { State: WebSocketState.Open } told)
+        if (quiet && LetGoOfEmptiedBox(fields, replays) is { } emptied && _client is { State: WebSocketState.Open } told)
             await SendTextAsync(told, emptied);
     }
 
@@ -1086,19 +1069,22 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// own button, tapped on the picture). The phone's box still holds what was typed, and what is
     /// typed next would be added to it, into a box that may no longer have the focus. The box is let
     /// go, and the phone told which it was, so it empties its own and a tap starts it again. A box
-    /// swapped for another in its place, once typed into, is one the page emptied too. Null, with
-    /// nothing let go, unless the typed box is in <paramref name="fields"/> and empty there, and no
-    /// replay has started since the read began: one may have typed what the read missed, or be about to.
+    /// whose element is gone from <paramref name="fields"/> is let go too, without a word: the phone,
+    /// told the boxes, lets go of its own. Null, with nothing let go, when no replay has started since
+    /// the read began: one may have typed what the read missed, or be about to.
     /// </summary>
-    private string? LetGoOfEmptiedBox(IReadOnlyList<PhoneField> fields, int generation, long replays)
+    private string? LetGoOfEmptiedBox(IReadOnlyList<PhoneField> fields, long replays)
     {
         if (_typedBox is null || !_inputGate.Wait(0)) return null;
         try
         {
-            if (Interlocked.Read(ref _replaysStarted) != replays || _typedBox is not { HoldsText: true } typed) return null;
-            if (typed.FindIn(fields, generation) is not { N: 0 } box) return null;
+            if (Interlocked.Read(ref _replaysStarted) != replays || _typedBox is not { } typed) return null;
+            var box = fields.FirstOrDefault(b => b.Id == typed.Id);
+            if (box is null) _typedBox = null;
+            if (box is not { N: 0 } || !typed.HoldsText) return null;
             _typedBox = null;
-            return MirrorProtocol.Emptied(generation, box.I);
+            _lastEmptiedId = box.Id;
+            return MirrorProtocol.Emptied(box.Id, ++_emptiedCount);
         }
         finally
         {
@@ -1106,13 +1092,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         }
     }
 
-    /// <summary>The page's box typed into from the phone: the box as the latest list it was found in shows it, and that list's generation.</summary>
-    private sealed class TypedBox(PhoneField box, int generation)
+    /// <summary>The page's box typed into from the phone: its element's id, and what it is for.</summary>
+    private sealed class TypedBox(string id, string kind)
     {
-        private PhoneField _box = box;
-        private int _generation = generation;
+        public string Id { get; } = id;
 
-        public string Kind => _box.K;
+        public string Kind { get; } = kind;
 
         /// <summary>What the page's box holds, as far as this has typed it.</summary>
         public string Value { get; set; } = "";
@@ -1138,22 +1123,6 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             _leftHolding = Value.Length > 0;
             Value = "";
             Left = true;
-        }
-
-        /// <summary>
-        /// This box in <paramref name="fields"/>, the list of <paramref name="generation"/>. In a list of
-        /// its own generation, the box at its place: the generation's boxes are in the same places, of
-        /// the same kinds and types, and a label is no sign of another box, as pages change them (a
-        /// placeholder cleared on focus). In a later list, the only box like it. Null when it is gone,
-        /// or cannot be told from another.
-        /// </summary>
-        public PhoneField? FindIn(IReadOnlyList<PhoneField> fields, int generation)
-        {
-            var found = generation != _generation ? OnlyOneLike(fields, _box)
-                : _box.I < fields.Count ? fields[_box.I]
-                : null;
-            if (found is not null) (_box, _generation) = (found, generation);
-            return found;
         }
     }
 

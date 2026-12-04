@@ -9,10 +9,14 @@ namespace Multiplex.Tests.SignIn;
 /// </summary>
 public sealed class MirrorFieldsTests
 {
+    private static int s_ids;
+
     private static PageBox Box(string kind, string type = "text", string? value = null, double x = 20, double y = 100,
-        double w = 350, double h = 50, int length = 0, int maxLength = 512, string label = "", string? inputmode = null, bool newPassword = false) =>
+        double w = 350, double h = 50, int length = 0, int maxLength = 512, string label = "", string? inputmode = null, bool newPassword = false,
+        string? id = null) =>
         new()
         {
+            Id = id ?? $"t0k3n-{Interlocked.Increment(ref s_ids)}",
             X = x,
             Y = y,
             W = w,
@@ -41,7 +45,30 @@ public sealed class MirrorFieldsTests
         Assert.Equal("me@example.test", phone[0].V);
         Assert.Null(phone[1].V);
         Assert.Equal(8, phone[1].N);
-        Assert.DoesNotContain("hunter22", MirrorProtocol.Fields(1, phone, null));
+        Assert.DoesNotContain("hunter22", MirrorProtocol.Fields(phone, null));
+    }
+
+    [Fact]
+    public void Each_box_is_named_by_its_element_id_and_one_without_an_id_is_not_shown()
+    {
+        var phone = ForPhone(
+            Box("username", id: "k3x9-1"),
+            Box("text", id: ""),
+            Box("text", id: new string('k', MirrorFields.MaxBoxId + 1)),
+            Box("password", "password", id: "k3x9-2"));
+
+        Assert.Equal(["k3x9-1", "k3x9-2"], phone.Select(b => b.Id));
+        Assert.Equal([0, 1], phone.Select(b => b.I));
+    }
+
+    [Fact]
+    public void A_box_holding_what_the_page_cannot_read_out_is_not_said_to_be_empty()
+    {
+        // A number box holding "-": the page reports no value, and a length it cannot give.
+        var box = Assert.Single(ForPhone(Box("number", "number", value: null, length: -1)));
+
+        Assert.Equal(-1, box.N);
+        Assert.Null(box.V);
     }
 
     [Fact]

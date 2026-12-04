@@ -315,7 +315,7 @@ public static class ConnectHtml
               else if (m.t === 'url') { hostEl.textContent = (m.secure ? '' : 'Not secure: ') + m.host; hostEl.classList.toggle('insecure', !m.secure); }
               else if (m.t === 'viewport') shot.style.width = m.w + 'px';
               else if (m.t === 'blocked') toast('Blocked a link to ' + m.host + '. Only ' + cfg.site + ' sign-in pages open here.');
-              else if (m.t === 'fields') { gen = m.g; boxes = m.f || []; render(); followFocus(m.fk || null); }
+              else if (m.t === 'fields') { boxes = m.f || []; render(); followFocus(m.fk || null); }
               else if (m.t === 'lost') { toast(m.msg); if (active) leave(active); }
               else if (m.t === 'emptied') emptied(m);
             };
@@ -459,7 +459,12 @@ public static class ConnectHtml
           }
 
           // ---- THE PAGE'S OWN TEXT BOXES, as real ones over the picture (#224).
-          var boxes = [], gen = 0, active = null, focusSent = false, sendTimer = null, lastSent = null, enterAt = 0, caughtUpTimer = null;
+          // One phone box for each of the page's elements, by the id the server gives it (#230): an element
+          // keeps its phone box wherever it moves in the list and whatever its label says, and another
+          // element, even in the same place, gets a new one.
+          var boxes = [], active = null, focusSent = false, sendTimer = null, lastSent = null, enterAt = 0, caughtUpTimer = null;
+          // How many "emptied" messages have been heard; a focus says so (#230).
+          var emptiedHeard = 0;
           function pct(v) { return (v * 100).toFixed(3) + '%'; }
           // The phone box's whole text, when it changed; the server types only the difference.
           function sendValue() {
@@ -474,14 +479,17 @@ public static class ConnectHtml
           // Stops typing into a box without telling the page: it already knows.
           function leave(el) {
             active = null; el.blur();
-            var b = boxes[el.dataset.i];
+            var b = boxFor(el);
             if (b) place(el, b);
           }
+          function boxFor(el) { return boxes.filter(function (b) { return b.id === el.dataset.id; })[0] || null; }
+          function elFor(id) { return Array.prototype.filter.call(form.elements, function (el) { return el.dataset.id === id; })[0] || null; }
           // The page emptied a box typed into from here (a failed sign-in empties its password box):
           // this one empties too, or what is typed next would be added to what was there. It is left,
           // as the page's box may no longer have the focus, and a tap starts it again (#226).
           function emptied(m) {
-            var el = m.g === gen ? form.elements[m.i] : null;
+            emptiedHeard = Math.max(emptiedHeard, m.n || 0);
+            var el = elFor(m.id);
             if (!el) return;
             toast(m.msg);
             if (el === active) leave(el);
@@ -490,7 +498,7 @@ public static class ConnectHtml
           // The page's box is cleared on focus; this box's whole text follows.
           function focusBox(el) {
             lastSent = '';
-            focusSent = send({ t: 'focus', g: Number(el.dataset.g), i: Number(el.dataset.i) });
+            focusSent = send({ t: 'focus', id: el.dataset.id, e: emptiedHeard });
             if (focusSent) sendValue();
           }
           // A box whose text the page has not been sent: one a password manager filled while another
@@ -501,6 +509,8 @@ public static class ConnectHtml
           // What the page's box holds, as far as the phone can know: its text, or for a password, what
           // this box sent while the page's holds that many characters (a password never comes back).
           function shown(el, b) {
+            // Holding what the page cannot read out (a number box's "-"): what was sent, as far as is known.
+            if (b.n < 0) return el.sent || '';
             if (b.k !== 'password') return b.v || '';
             return el.sent && el.sent.length === b.n ? el.sent : '';
           }
@@ -511,32 +521,34 @@ public static class ConnectHtml
             if (active) active.blur();
           }
           function next(el) {
-            var all = Array.prototype.slice.call(form.elements), i = all.indexOf(el);
-            return i >= 0 ? all[i + 1] : null;
+            var i = boxes.indexOf(boxFor(el));
+            return i >= 0 && boxes[i + 1] ? elFor(boxes[i + 1].id) : null;
           }
           function place(el, b) {
             el.style.left = pct(b.x); el.style.top = pct(b.y);
             el.style.width = pct(b.w); el.style.height = pct(b.h);
           }
           function render() {
-            // The box being typed in stays as it is (replacing it would close the keyboard), unless the
-            // page's box under it went away or changed kind. Not for another label alone: pages change
-            // labels on the same box (a placeholder cleared on focus). A box swapped for another in its
-            // place, once typed into, is one the page emptied, and the server says so (#226).
-            var els = Array.prototype.slice.call(form.elements);
-            if (active && (!boxes[active.dataset.i] || boxes[active.dataset.i].k !== active.dataset.k)) active.blur();
+            var listed = {};
+            boxes.forEach(function (b) { listed[b.id] = true; });
+            // A box whose element left the page goes with it, the one being typed in too: what it held was
+            // for that element (a sign-in's next step puts its password box where the email box was).
+            // Left without a word: the server, which read the page, lets go of it too.
+            Array.prototype.slice.call(form.elements).forEach(function (el) {
+              if (listed[el.dataset.id]) return;
+              if (el === active) leave(el);
+              form.removeChild(el);
+            });
             boxes.forEach(function (b, i) {
-              var el = els[i];
-              if (!el) { el = document.createElement('input'); form.appendChild(el); wire(el); }
-              // Another of the page's boxes in this place (a sign-in's next step puts its password box
-              // where the email box was): what this box held was for the one before, and goes with it.
-              if (el !== active && el.dataset.k && (el.dataset.k !== b.k || el.dataset.l !== (b.l || ''))) {
-                el.value = ''; el.sent = ''; el.sentAt = 0;
-              }
-              el.dataset.i = String(i); el.dataset.g = String(gen); el.dataset.k = b.k; el.dataset.l = b.l || '';
+              var el = elFor(b.id);
+              if (!el) { el = document.createElement('input'); el.dataset.id = b.id; form.appendChild(el); wire(el); }
               if (el !== active) {
                 if (el.type !== b.t) el.type = b.t;
                 if (!dirty(el) && !catchingUp(el, b)) { el.value = shown(el, b); el.sent = el.value; }
+              } else if (b.t === 'password' && el.type !== 'password') {
+                // The box being typed in stays as it is (replacing it would close the keyboard), but one
+                // the page now takes for a password shows dots from here on.
+                el.type = 'password';
               }
               el.setAttribute('autocomplete', b.ac);
               el.name = { password: 'password', username: 'username', otp: 'one-time-code', email: 'email' }[b.k] || ('field' + i);
@@ -550,13 +562,17 @@ public static class ConnectHtml
                 : (b.k === 'password' || b.k === 'otp' || b.k === 'username') ? 'go' : 'enter';
               if (el !== active) place(el, b);
             });
-            for (var j = els.length - 1; j >= boxes.length; j--) { if (els[j] === active) active.blur(); form.removeChild(els[j]); }
+            // In the list's order, for the phone keyboard's own next and previous: all but the box being
+            // typed in, which moving would close the keyboard.
+            var order = boxes.map(function (b) { return elFor(b.id); }).filter(function (el) { return el !== active; });
+            var now = Array.prototype.filter.call(form.elements, function (el) { return el !== active; });
+            if (order.some(function (el, k) { return now[k] !== el; })) order.forEach(function (el) { form.appendChild(el); });
           }
           function wire(el) {
             el.addEventListener('focus', function () {
               active = el;
               // Wide enough to see what is typed, and inside the picture.
-              var b = boxes[el.dataset.i];
+              var b = boxFor(el);
               if (b) { var w = Math.max(b.w, 0.6); el.style.width = pct(w); el.style.left = pct(Math.min(b.x, 1 - w)); }
               focusBox(el);
             });
@@ -570,7 +586,7 @@ public static class ConnectHtml
               sendValue();
               active = null;
               send({ t: 'blur' });
-              var b = boxes[el.dataset.i];
+              var b = boxFor(el);
               if (b) place(el, b);
             });
             el.addEventListener('keydown', function (e) {
