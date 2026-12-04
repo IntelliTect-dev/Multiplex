@@ -429,6 +429,8 @@ public sealed class LiveTypingTests
         await mirror.SendAsync(new { t = "value", v = "wrong-2" });
         await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "wrong-2", TimeSpan.FromSeconds(20));
         await mirror.SendAsync(new { t = "blur" });
+        // Left twice over (a blur repeated without a focus between) is still left with text in it.
+        await mirror.SendAsync(new { t = "blur" });
         await PingAsync(mirror);
         await page.EvaluateExpressionAsync("document.getElementById('password').value = ''; 0");
         await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Emptieds() > before), TimeSpan.FromSeconds(20));

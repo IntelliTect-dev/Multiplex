@@ -1134,6 +1134,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         /// </summary>
         public void Leave()
         {
+            if (Left) return;
             _leftHolding = Value.Length > 0;
             Value = "";
             Left = true;
