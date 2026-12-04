@@ -159,8 +159,8 @@ public sealed class PhoneBrowserTests
                 Assert.Equal("pw", await remote.EvaluateExpressionAsync<string>("document.getElementById('next').value"));
             }
 
-            // Another password box in its place, for another purpose: the phone's box, though it is
-            // the one being typed in, is left and starts empty (#226).
+            // Another element in its place: the phone's box, though it is the one being typed in, goes
+            // with the element it stood for, and the new element's box starts empty (#230).
             step("the page swaps the password box for one with another label");
             await remote.EvaluateExpressionAsync("""
                 (() => {
@@ -214,6 +214,185 @@ public sealed class PhoneBrowserTests
                 "The phone's box was left, though only the page's label for it changed.");
             await page.Keyboard.TypeAsync("def");
             await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "abcdef", TimeSpan.FromSeconds(10));
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_box_the_phone_has_left_keeps_what_was_typed_into_it_when_the_page_changes_its_label()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            Task<string> PhonePasswordAsync() => page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=password]').value");
+
+            step("the email");
+            await TapAsync(page, "#fields input[name=username]");
+            await page.Keyboard.TypeAsync(StubLoginSite.Email);
+
+            // A box the page adds above it, while it is typed in, is put before it in the phone's
+            // list too, but the box being typed in is not moved: Enter on it still goes to the box
+            // after it in the page's order.
+            step("a box added above, then Enter to the password box");
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  const nick = Object.assign(document.createElement('input'), { id: 'nick', placeholder: 'Nickname' });
+                  document.querySelector('form').prepend(nick);
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 3,
+                TimeSpan.FromSeconds(10));
+            await page.Keyboard.PressAsync("Enter");
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await page.EvaluateExpressionAsync<bool>("document.activeElement === document.querySelector('#fields input[name=password]')"));
+            await page.Keyboard.TypeAsync("abc");
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.getElementById('password').value") == "abc",
+                TimeSpan.FromSeconds(10));
+
+            step("leaving the password box");
+            await TapAsync(page, "#fields input[name=username]");
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<string>("document.activeElement.id") == "email",
+                TimeSpan.FromSeconds(10));
+
+            // The same element with another label is the same box: what it was sent stays (#230).
+            step("the page changes the label of the box the phone left");
+            await remote.EvaluateExpressionAsync("document.getElementById('password').placeholder = 'Your password'; 0");
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=password]').getAttribute('aria-label')") == "Your password",
+                TimeSpan.FromSeconds(10));
+            Assert.Equal("abc", await PhonePasswordAsync());
+
+            step("the box, caught up");
+            await Task.Delay(TimeSpan.FromSeconds(3.5));
+            Assert.Equal("abc", await PhonePasswordAsync());
+            Assert.Equal("abc", await remote.EvaluateExpressionAsync<string>("document.getElementById('password').value"));
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_box_whose_element_the_page_replaces_with_one_just_like_it_is_left_and_a_tap_types_into_the_new_one()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            Task<string> PasswordAsync() => remote.EvaluateExpressionAsync<string>("document.getElementById('password').value");
+
+            step("typing into the password box");
+            await TapAsync(page, "#fields input[name=password]");
+            var before = await page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=password]').dataset.id");
+            await page.Keyboard.TypeAsync("ab");
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "ab", TimeSpan.FromSeconds(10));
+
+            // Same kind, label and place, and focused: only the element is new (#230).
+            step("the page replaces the box with one just like it");
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  const old = document.getElementById('password');
+                  const twin = old.cloneNode();
+                  twin.value = '';
+                  old.replaceWith(twin);
+                  twin.focus();
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>($$"""
+                (() => {
+                  const b = document.querySelector('#fields input[name=password]');
+                  return document.querySelectorAll('#fields input').length === 2 && !!b && b.dataset.id !== '{{before}}'
+                    && document.activeElement !== b && b.value === '';
+                })()
+                """), TimeSpan.FromSeconds(10));
+
+            step("typing into the new box");
+            await TapAsync(page, "#fields input[name=password]");
+            await page.Keyboard.TypeAsync("x");
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "x", TimeSpan.FromSeconds(10));
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_number_box_holding_what_is_not_a_number_yet_keeps_it_on_the_phone_once_left()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  const amount = Object.assign(document.createElement('input'), { id: 'amount', type: 'number' });
+                  amount.setAttribute('aria-label', 'Amount');
+                  document.body.appendChild(amount);
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 3,
+                TimeSpan.FromSeconds(10));
+
+            // A minus sign, the start of a negative number: the page's box cannot say what it holds.
+            step("a minus sign in the number box");
+            await TapAsync(page, "#fields input[aria-label=Amount]");
+            await page.Keyboard.TypeAsync("-");
+            await LiveMirrorTests.WaitForAsync(async () => await remote.EvaluateExpressionAsync<bool>("document.getElementById('amount').validity.badInput"),
+                TimeSpan.FromSeconds(10));
+
+            step("leaving the number box");
+            await TapAsync(page, "#fields input[name=username]");
+            await Task.Delay(TimeSpan.FromSeconds(3.5));
+            Assert.Equal("-", await page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[aria-label=Amount]').value"));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("document.getElementById('toast').hidden"), "The page did not empty the box.");
+        });
+    }
+
+    [ChromiumFact]
+    public async Task A_box_the_page_turns_into_a_password_box_while_it_is_typed_in_hides_its_text_and_takes_the_rest()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Settings = { [DebugSignInLog] = "Debug" } });
+        await using var phone = await Phone.OpenAsync(host);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            await remote.EvaluateExpressionAsync("""
+                (() => {
+                  const later = Object.assign(document.createElement('input'), { id: 'later', placeholder: 'Nickname' });
+                  document.body.appendChild(later);
+                })(); 0
+                """);
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 3,
+                TimeSpan.FromSeconds(10));
+            const string Nickname = "document.querySelector('#fields input[aria-label=Nickname]')";
+            Task<string> LaterAsync() => remote.EvaluateExpressionAsync<string>("document.getElementById('later').value");
+
+            step("typing into a text box");
+            await TapAsync(page, "#fields input[aria-label=Nickname]");
+            Assert.Equal("text", await page.EvaluateExpressionAsync<string>(Nickname + ".type"));
+            await page.Keyboard.TypeAsync("ab");
+            await LiveMirrorTests.WaitForAsync(async () => await LaterAsync() == "ab", TimeSpan.FromSeconds(10));
+
+            // Some pages make a box a password box once something is typed into it.
+            step("the page makes it a password box");
+            await remote.EvaluateExpressionAsync("document.getElementById('later').type = 'password'; 0");
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<string>(Nickname + ".type") == "password",
+                TimeSpan.FromSeconds(10));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("document.activeElement === " + Nickname),
+                "The phone's box was left, though it is the same element of the page.");
+
+            step("typing on");
+            await page.Keyboard.TypeAsync("cd");
+            await LiveMirrorTests.WaitForAsync(async () => await LaterAsync() == "abcd", TimeSpan.FromSeconds(10));
         });
     }
 
@@ -277,29 +456,40 @@ public sealed class PhoneBrowserTests
             await TapAsync(page, "#fields input[name=password]");
             await page.Keyboard.TypeAsync("wrong-pass-1");
 
-            // Signed in with the page's own button, on the picture: the phone's box is left first, and
-            // the page empties its password box within moments of the last of it being sent.
+            Task<string> PasswordBoxIdAsync() => page.EvaluateExpressionAsync<string>("document.querySelector('#fields input[name=password]').dataset.id");
+
+            // Signed in with the page's own button, on the picture: the phone's box is left first. The
+            // site answers with a new page, whose password box is another element: its box starts empty.
             step("a failed sign-in from the page's button");
             var before = Logins();
+            var typedInto = await PasswordBoxIdAsync();
             await TapMirrorAsync(page, attempt, "#submit");
             await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
+            await LiveMirrorTests.WaitForAsync(async () => await PasswordBoxIdAsync() != typedInto && await PasswordBoxLeftEmptyAsync(),
+                TimeSpan.FromSeconds(10));
+
+            // Go on the phone's keyboard, while its box is still the one being typed in. This time the
+            // page itself empties its password box, as a site that checks without leaving the page does.
+            step("a failed sign-in with Go");
+            await attempt.ActivePage!.EvaluateExpressionAsync("""
+                document.querySelector('form').addEventListener('submit', e => {
+                  e.preventDefault();
+                  document.getElementById('password').value = '';
+                }, { once: true }); 0
+                """);
+            await TapAsync(page, "#fields input[name=password]");
+            typedInto = await PasswordBoxIdAsync();
+            await page.Keyboard.TypeAsync("wrong-pass-2");
+            await LiveMirrorTests.WaitForAsync(async () =>
+                await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('password').value") == "wrong-pass-2",
+                TimeSpan.FromSeconds(10));
+            await page.Keyboard.PressAsync("Enter");
             // Told so by the server, not only caught up with the page 3 s after the last send: a tap
             // straight after the failure would otherwise bring the old password back.
             await LiveMirrorTests.WaitForAsync(async () => await PasswordBoxLeftEmptyAsync() && await page.EvaluateExpressionAsync<bool>(
                 "(() => { const t = document.getElementById('toast'); return !t.hidden && t.textContent.includes('emptied that box'); })()"),
                 TimeSpan.FromSeconds(10));
-
-            // Go on the phone's keyboard, while its box is still the one being typed in.
-            step("a failed sign-in with Go");
-            await TapAsync(page, "#fields input[name=password]");
-            await page.Keyboard.TypeAsync("wrong-pass-2");
-            await LiveMirrorTests.WaitForAsync(async () =>
-                await attempt.ActivePage!.EvaluateExpressionAsync<string>("document.getElementById('password').value") == "wrong-pass-2",
-                TimeSpan.FromSeconds(10));
-            before = Logins();
-            await page.Keyboard.PressAsync("Enter");
-            await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Logins() > before), TimeSpan.FromSeconds(20));
-            await LiveMirrorTests.WaitForAsync(PasswordBoxLeftEmptyAsync, TimeSpan.FromSeconds(10));
+            Assert.Equal(typedInto, await PasswordBoxIdAsync());
 
             step("the right password");
             await TapAsync(page, "#fields input[name=password]");
@@ -385,6 +575,18 @@ public sealed class PhoneBrowserTests
     // ---------------------------------------------------------------- helpers
 
     private static Task<string> TypeOfFallbackAsync(IPage page) => page.EvaluateExpressionAsync<string>("document.getElementById('txt').type");
+
+    /// <summary>Starts the sign-in from the connect page and waits for the login page's two boxes; returns the remote page.</summary>
+    private static async Task<IPage> StartLiveAsync(Phone phone, SignInTestHost host)
+    {
+        var page = phone.Page;
+        await page.GoToAsync(new Uri(phone.BaseUrl, "/connect/stub?p=p1").AbsoluteUri);
+        await Task.WhenAll(page.WaitForNavigationAsync(), TapAsync(page, "main form[action^='/connect/stub/start'] button[type=submit]"));
+        var attempt = host.Get<LiveSignInRegistry>().FindForPending("p1")!;
+        await WaitForFrameAsync(page);
+        await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("document.querySelectorAll('#fields input').length") == 2);
+        return attempt.ActivePage!;
+    }
 
     private static Task WaitForFrameAsync(IPage page) => LiveMirrorTests.WaitForAsync(async () =>
         await page.EvaluateExpressionAsync<bool>("document.getElementById('stage').classList.contains('has-frame')"));

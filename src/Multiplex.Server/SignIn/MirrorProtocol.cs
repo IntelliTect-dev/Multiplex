@@ -21,10 +21,12 @@ public sealed record ReloadInput : MirrorInput;
 public sealed record ViewportInput(int Width, int Height) : MirrorInput;
 
 /// <summary>
-/// The phone focused its box over one of the page's text boxes: box <paramref name="Index"/> of the
-/// list the server sent as <paramref name="Generation"/>. The page's box is tapped and cleared.
+/// The phone focused its box over one of the page's text boxes, the one whose element has the id
+/// <paramref name="BoxId"/>: the page's box is tapped and cleared. <paramref name="EmptiedHeard"/>
+/// is how many <c>emptied</c> messages the phone had heard: a box the page emptied after that is one
+/// its phone box still holds the old text for (#230).
 /// </summary>
-public sealed record FocusInput(int Generation, int Index) : MirrorInput;
+public sealed record FocusInput(string BoxId, int EmptiedHeard) : MirrorInput;
 
 /// <summary>The whole text of the phone's focused box; only the difference is typed into the page's box.</summary>
 public sealed record ValueInput(string Value) : MirrorInput;
@@ -79,7 +81,9 @@ public static class MirrorProtocol
                 "back" => new BackInput(),
                 "reload" => new ReloadInput(),
                 "viewport" when Int(root, "w") is { } w && Int(root, "h") is { } h => new ViewportInput(w, h),
-                "focus" when Int(root, "g") is { } g && g >= 0 && Int(root, "i") is { } i && i >= 0 => new FocusInput(g, i),
+                "focus" when root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                             && id.GetString() is { Length: > 0 and <= MirrorFields.MaxBoxId } boxId
+                             && (root.TryGetProperty("e", out _) ? Int(root, "e") : 0) is { } heard && heard >= 0 => new FocusInput(boxId, heard),
                 // Empty is a value too: everything in the phone's box was deleted.
                 "value" when root.TryGetProperty("v", out var v) && v.ValueKind == JsonValueKind.String
                              && v.GetString() is { Length: <= MaxTextLength } whole => new ValueInput(WithoutControlCharacters(whole)),
@@ -128,11 +132,10 @@ public static class MirrorProtocol
 
     /// <summary>
     /// The page's text boxes, for the phone to lay its own over (<see cref="MirrorFields"/>), and the
-    /// kind of box that has the page's focus. <paramref name="generation"/> changes only when the
-    /// boxes move or change kind; a focus names a box by it.
+    /// kind of box that has the page's focus. A focus names a box by its element's id.
     /// </summary>
-    public static string Fields(int generation, IReadOnlyList<PhoneField> fields, string? focusedKind) =>
-        JsonSerializer.Serialize(new { t = "fields", g = generation, f = fields, fk = focusedKind });
+    public static string Fields(IReadOnlyList<PhoneField> fields, string? focusedKind) =>
+        JsonSerializer.Serialize(new { t = "fields", f = fields, fk = focusedKind });
 
     /// <summary>The box the phone focused is gone from the page's list.</summary>
     public static string Lost() =>
@@ -140,11 +143,12 @@ public static class MirrorProtocol
 
     /// <summary>
     /// The page emptied the box the phone was typing into, as a failed sign-in does to its password
-    /// box: the phone's box at <paramref name="index"/> in the list of <paramref name="generation"/>
-    /// empties too, and a tap starts it again (#226).
+    /// box: the phone's box for the element <paramref name="boxId"/> empties too, and a tap starts it
+    /// again (#226). <paramref name="count"/> numbers it among those sent, for the phone's focus to say
+    /// which it had heard (#230).
     /// </summary>
-    public static string Emptied(int generation, int index) =>
-        JsonSerializer.Serialize(new { t = "emptied", g = generation, i = index, msg = "The page emptied that box. Tap it to type again." });
+    public static string Emptied(string boxId, int count) =>
+        JsonSerializer.Serialize(new { t = "emptied", id = boxId, n = count, msg = "The page emptied that box. Tap it to type again." });
 
     public static string Pong() => JsonSerializer.Serialize(new { t = "pong" });
 }

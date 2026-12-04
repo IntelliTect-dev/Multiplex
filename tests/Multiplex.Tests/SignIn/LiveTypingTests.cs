@@ -39,11 +39,12 @@ public sealed class LiveTypingTests
         AssertCentredOn(emailAt, email);
         AssertCentredOn(passwordAt, password);
 
-        // The page moves the focus itself (as a site does after "Next"): the phone hears it, and the
-        // boxes keep their generation, because they have not moved.
+        // The page moves the focus itself (as a site does after "Next"): the phone hears it, and each
+        // box keeps its element's id, one of its own.
         await attempt.ActivePage!.EvaluateExpressionAsync("document.getElementById('email').focus(); 0");
         var refocused = await WaitForFieldsAsync(mirror, m => FocusedKind(m) == "username", "the email box focused");
-        Assert.Equal(fields.GetProperty("g").GetInt32(), refocused.GetProperty("g").GetInt32());
+        Assert.Equal(Boxes(fields).Select(Id), Boxes(refocused).Select(Id));
+        Assert.Equal(2, Boxes(fields).Select(Id).Distinct().Count());
         Assert.DoesNotContain("never-sent-1", string.Join("\n", mirror.Messages.Select(m => m.GetRawText())));
 
         // A phone that connects again is told the boxes straight away, and can check it is heard, even
@@ -80,7 +81,7 @@ public sealed class LiveTypingTests
         Assert.InRange(code.GetProperty("h").GetDouble(), (40 / size[1]) - 0.002, (40 / size[1]) + 0.002);
 
         // Straight away, as the frame has just loaded: a click then can go to the page around the frame.
-        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = code.GetProperty("i").GetInt32() });
+        await mirror.SendAsync(new { t = "focus", id = Id(code) });
         await mirror.SendAsync(new { t = "value", v = "123456" });
 
         var frame = page.Frames.Single(f => f.Url.EndsWith("/frame-form", StringComparison.Ordinal));
@@ -102,7 +103,7 @@ public sealed class LiveTypingTests
         await page.GoToAsync(new Uri(site.BaseUrl, "/shy-box").AbsoluteUri);
         var fields = await WaitForFieldsAsync(mirror, m => Boxes(m) is [var b] && Str(b, "l") == "Name", "the shy box");
 
-        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 0 });
+        await mirror.SendAsync(new { t = "focus", id = Id(Boxes(fields)[0]) });
         await mirror.SendAsync(new { t = "value", v = "Ada" });
 
         await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<string>("document.getElementById('shy').value") == "Ada",
@@ -125,7 +126,7 @@ public sealed class LiveTypingTests
         var fields = await WaitForFieldsAsync(mirror, m => Boxes(m) is [var b] && Str(b, "l") == "Plain", "the plain box");
         async Task<string> ValueAsync() => await page.EvaluateExpressionAsync<string>("document.getElementById('plain').value");
 
-        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 0 });
+        await mirror.SendAsync(new { t = "focus", id = Id(Boxes(fields)[0]) });
         await mirror.SendAsync(new { t = "value", v = "René" });
         await LiveMirrorTests.WaitForAsync(async () => await ValueAsync() == "René", TimeSpan.FromSeconds(20));
 
@@ -150,7 +151,7 @@ public sealed class LiveTypingTests
         var fields = await WaitForFieldsAsync(mirror, m => Boxes(m) is [_, var b] && Str(b, "l") == "Stubborn", "the two boxes");
 
         // The click on the stubborn box leaves the other box focused: that one is not the box asked for.
-        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 1 });
+        await mirror.SendAsync(new { t = "focus", id = Id(Boxes(fields)[1]) });
         await mirror.SendAsync(new { t = "value", v = "typed" });
         await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "lost", TimeSpan.FromSeconds(20), "the box lost");
         await PingAsync(mirror);
@@ -242,7 +243,7 @@ public sealed class LiveTypingTests
 
         // Focus clears what the page's box held; the phone's whole text follows, a key press per character, at a typing pace.
         const string typo = "tester@exmple.test";
-        await mirror.SendAsync(new { t = "focus", g = fields.GetProperty("g").GetInt32(), i = 0 });
+        await mirror.SendAsync(new { t = "focus", id = Id(Boxes(fields)[0]) });
         await mirror.SendAsync(new { t = "value", v = typo });
         await LiveMirrorTests.WaitForAsync(async () => await EmailAsync() == typo, TimeSpan.FromSeconds(20));
         Assert.Equal(typo.Select(c => c.ToString()), (await KeysAsync())[^typo.Length..]);
@@ -291,9 +292,9 @@ public sealed class LiveTypingTests
         int Logins() => site.Requests.Count(r => r == "/login");
         var before = Logins();
 
-        // The phone typed into a box from a list the page has since replaced: the person is told,
+        // The phone typed into a box whose element the page has since dropped: the person is told,
         // and an Enter would submit the form without what they typed.
-        await mirror.SendAsync(new { t = "focus", g = 9999, i = 0 });
+        await mirror.SendAsync(new { t = "focus", id = "gone-1" });
         var lost = await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "lost", TimeSpan.FromSeconds(20), "the box lost");
         Assert.False(string.IsNullOrWhiteSpace(lost.GetProperty("msg").GetString()));
         await mirror.SendAsync(new { t = "key", k = "Enter" });
@@ -308,7 +309,7 @@ public sealed class LiveTypingTests
     }
 
     [ChromiumFact]
-    public async Task A_focus_from_a_list_the_page_has_changed_since_goes_to_that_box_where_it_is_now_or_is_lost()
+    public async Task A_focus_goes_to_its_box_where_it_is_now_or_is_lost_once_another_box_took_its_place()
     {
         await using var site = await StubLoginSite.StartAsync();
         await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
@@ -320,7 +321,8 @@ public sealed class LiveTypingTests
         var page = attempt.ActivePage!;
         Task<string> ValueOfAsync(string id) => page.EvaluateFunctionAsync<string>("id => document.getElementById(id).value", id);
         await page.EvaluateExpressionAsync("document.getElementById('email').value = 'keep@example.test'; 0");
-        var seen = (await WaitForFieldsAsync(mirror, m => Boxes(m) is [var e, _] && Str(e, "v") == "keep@example.test", "the email box filled in")).GetProperty("g").GetInt32();
+        var seen = await WaitForFieldsAsync(mirror, m => Boxes(m) is [var e, _] && Str(e, "v") == "keep@example.test", "the email box filled in");
+        var (password, emailY) = (Id(Boxes(seen)[1]), Boxes(seen)[0].GetProperty("y").GetDouble());
 
         // An error above the form pushes it down a box: the email box is where the password box was
         // when the phone tapped it. The tap still goes to the password box, where it is now.
@@ -330,8 +332,8 @@ public sealed class LiveTypingTests
               document.body.insertAdjacentHTML('afterbegin', `<div style="height:${shift}px;margin:0">Wrong password</div>`);
             })(); 0
             """);
-        var moved = (await WaitForFieldsAsync(mirror, m => m.GetProperty("g").GetInt32() > seen, "the boxes moved")).GetProperty("g").GetInt32();
-        await mirror.SendAsync(new { t = "focus", g = seen, i = 1 });
+        await WaitForFieldsAsync(mirror, m => Boxes(m) is [var e, _] && e.GetProperty("y").GetDouble() > emailY + 0.01, "the boxes moved");
+        await mirror.SendAsync(new { t = "focus", id = password });
         await mirror.SendAsync(new { t = "value", v = "pw-1" });
         await PingAsync(mirror);
         Assert.Equal(("keep@example.test", "pw-1"), (await ValueOfAsync("email"), await ValueOfAsync("password")));
@@ -345,9 +347,9 @@ public sealed class LiveTypingTests
               document.getElementById('password').replaceWith(code);
             })(); 0
             """);
-        await WaitForFieldsAsync(mirror, m => m.GetProperty("g").GetInt32() > moved, "the code box");
+        await WaitForFieldsAsync(mirror, m => Boxes(m).Any(b => Str(b, "k") == "otp"), "the code box");
         var losts = mirror.Messages.Count(m => m.GetProperty("t").GetString() == "lost");
-        await mirror.SendAsync(new { t = "focus", g = moved, i = 1 });
+        await mirror.SendAsync(new { t = "focus", id = password });
         await mirror.SendAsync(new { t = "value", v = "pw-2" });
         await PingAsync(mirror);
         Assert.Equal(losts + 1, mirror.Messages.Count(m => m.GetProperty("t").GetString() == "lost"));
@@ -355,7 +357,7 @@ public sealed class LiveTypingTests
     }
 
     [ChromiumFact]
-    public async Task A_focus_from_an_older_list_on_one_of_several_boxes_alike_is_lost_not_guessed()
+    public async Task One_of_several_boxes_alike_is_still_the_box_tapped_after_others_like_it_appear_above_it()
     {
         await using var site = await StubLoginSite.StartAsync();
         await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
@@ -365,21 +367,29 @@ public sealed class LiveTypingTests
         await mirror.WaitForStatusAsync("live", s_long);
         await LiveMirrorTests.CenterOfAsync(attempt, "#email");
         var page = attempt.ActivePage!;
+        Task<string[]> ValuesAsync() => page.EvaluateExpressionAsync<string[]>("[...document.querySelectorAll('form input')].map(i => i.id + '=' + i.value)");
         // Boxes nothing tells apart: no type, name or label, as split code boxes often are.
         await page.EvaluateExpressionAsync("document.querySelector('form').innerHTML = '<input id=\"a\"><input id=\"b\">'; 0");
-        var seen = (await WaitForFieldsAsync(mirror, m => Boxes(m) is [var a, var b] && Str(a, "l") == "" && Str(b, "l") == "", "two boxes alike"))
-            .GetProperty("g").GetInt32();
+        var seen = await WaitForFieldsAsync(mirror, m => Boxes(m) is [var a, var b] && Str(a, "l") == "" && Str(b, "l") == "", "two boxes alike");
+        var tapped = Id(Boxes(seen)[1]);
 
-        // Another box like them appears above them: where the box the phone tapped was is now the box above it.
+        // Another box like them appears above them: where the box the phone tapped was is now the box
+        // above it. The tap still goes to the box it was on (#230).
         await page.EvaluateExpressionAsync("document.querySelector('form').insertAdjacentHTML('afterbegin', '<input id=\"c\">'); 0");
         await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 3, "the third box");
-        await mirror.SendAsync(new { t = "focus", g = seen, i = 1 });
-        await mirror.SendAsync(new { t = "value", v = "typed" });
-
-        await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "lost", TimeSpan.FromSeconds(20), "the box lost");
+        await mirror.SendAsync(new { t = "focus", id = tapped });
+        await mirror.SendAsync(new { t = "value", v = "123" });
         await PingAsync(mirror);
-        string[] empty = ["", "", ""];
-        Assert.Equal(empty, await page.EvaluateExpressionAsync<string[]>("['a', 'b', 'c'].map(id => document.getElementById(id).value)"));
+        string[] typed = ["c=", "a=", "b=123"];
+        Assert.Equal(typed, await ValuesAsync());
+        Assert.DoesNotContain(mirror.Messages, m => m.GetProperty("t").GetString() == "lost");
+
+        // The page empties it, and puts yet another box alike above them as it does: the phone is told
+        // it was that box.
+        await page.EvaluateExpressionAsync(
+            "document.getElementById('b').value = ''; document.querySelector('form').insertAdjacentHTML('afterbegin', '<input id=\"d\">'); 0");
+        var emptied = await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "emptied", TimeSpan.FromSeconds(20), "the box emptied");
+        Assert.Equal(tapped, Str(emptied, "id"));
     }
 
     [ChromiumFact]
@@ -394,8 +404,8 @@ public sealed class LiveTypingTests
         await LiveMirrorTests.CenterOfAsync(attempt, "#email");
         var page = attempt.ActivePage!;
         async Task<string> PasswordAsync() => await page.EvaluateExpressionAsync<string>("document.getElementById('password').value");
-        var seen = (await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes")).GetProperty("g").GetInt32();
-        await mirror.SendAsync(new { t = "focus", g = seen, i = 1 });
+        var password = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1]);
+        await mirror.SendAsync(new { t = "focus", id = password, e = 0 });
         await mirror.SendAsync(new { t = "value", v = "wrong-1" });
         await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "wrong-1", TimeSpan.FromSeconds(20));
 
@@ -408,12 +418,11 @@ public sealed class LiveTypingTests
             })(); 0
             """);
 
-        // The phone is told which of its boxes that was, in the list that shows it empty.
+        // The phone is told which of its boxes that was, after the list that shows it empty: the first
+        // box the page emptied.
         var emptied = await mirror.WaitForAsync(m => m.GetProperty("t").GetString() == "emptied", TimeSpan.FromSeconds(20), "the box emptied");
-        var (g, i) = (emptied.GetProperty("g").GetInt32(), emptied.GetProperty("i").GetInt32());
-        Assert.True(g > seen, $"The list the page changed is generation {g}; the phone tapped generation {seen}.");
-        Assert.Equal(1, i);
-        Assert.Contains(mirror.Messages, m => IsFields(m) && m.GetProperty("g").GetInt32() == g && Boxes(m)[1].GetProperty("n").GetInt32() == 0);
+        Assert.Equal((password, 1), (Str(emptied, "id"), emptied.GetProperty("n").GetInt32()));
+        Assert.Contains(mirror.Messages, m => IsFields(m) && Boxes(m).Any(b => Id(b) == password && b.GetProperty("n").GetInt32() == 0));
         Assert.False(string.IsNullOrWhiteSpace(emptied.GetProperty("msg").GetString()));
 
         // What the phone sends before it hears is not added to the page's box: it is let go until a tap.
@@ -425,7 +434,7 @@ public sealed class LiveTypingTests
         // picture, fails the same way once the phone's box has been left.
         int Emptieds() => mirror.Messages.Count(m => m.GetProperty("t").GetString() == "emptied");
         var before = Emptieds();
-        await mirror.SendAsync(new { t = "focus", g, i = 1 });
+        await mirror.SendAsync(new { t = "focus", id = password, e = 1 });
         await mirror.SendAsync(new { t = "value", v = "wrong-2" });
         await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "wrong-2", TimeSpan.FromSeconds(20));
         await mirror.SendAsync(new { t = "blur" });
@@ -434,6 +443,251 @@ public sealed class LiveTypingTests
         await PingAsync(mirror);
         await page.EvaluateExpressionAsync("document.getElementById('password').value = ''; 0");
         await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Emptieds() > before), TimeSpan.FromSeconds(20));
+    }
+
+    [ChromiumFact]
+    public async Task A_tap_on_a_box_the_page_emptied_from_a_phone_that_had_not_heard_so_types_nothing_and_it_is_told_again()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        async Task<string> PasswordAsync() => await page.EvaluateExpressionAsync<string>("document.getElementById('password').value");
+        var password = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1]);
+        int TellsOn(MirrorClient c) => c.Messages.Count(m => m.GetProperty("t").GetString() == "emptied" && Str(m, "id") == password);
+        await mirror.SendAsync(new { t = "focus", id = password, e = 0 });
+        await mirror.SendAsync(new { t = "value", v = "old-pass" });
+        await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "old-pass", TimeSpan.FromSeconds(20));
+        await mirror.SendAsync(new { t = "blur" });
+        await PingAsync(mirror);
+        await page.EvaluateExpressionAsync("document.getElementById('password').value = ''; 0");
+        await LiveMirrorTests.WaitForAsync(() => Task.FromResult(TellsOn(mirror) == 1), TimeSpan.FromSeconds(20));
+
+        // Tapped again before the phone heard (its focus says it has heard of none): its box still
+        // holds the old password, which it sends next. Nothing is typed, and it is told again (#230).
+        await mirror.SendAsync(new { t = "focus", id = password, e = 0 });
+        await mirror.SendAsync(new { t = "value", v = "old-pass" });
+        await PingAsync(mirror);
+        Assert.Equal(2, TellsOn(mirror));
+        Assert.Equal("", await PasswordAsync());
+
+        // Back on a new connection, the word having gone with the old one: the phone starts its box
+        // again, as it does on reconnecting. Nothing is typed, and it is told on the new connection.
+        await using var again = await client.OpenMirrorAsync(attempt.Id);
+        await again.WaitForStatusAsync("live", TimeSpan.FromSeconds(10));
+        await again.SendAsync(new { t = "focus", id = password, e = 0 });
+        await again.SendAsync(new { t = "value", v = "old-pass" });
+        await PingAsync(again);
+        Assert.Equal(1, TellsOn(again));
+        Assert.Equal("", await PasswordAsync());
+
+        // Once it has heard, a tap starts the box.
+        await again.SendAsync(new { t = "focus", id = password, e = 1 });
+        await again.SendAsync(new { t = "value", v = "new-pass" });
+        await LiveMirrorTests.WaitForAsync(async () => await PasswordAsync() == "new-pass", TimeSpan.FromSeconds(20));
+    }
+
+    [ChromiumFact]
+    public async Task A_box_whose_element_the_page_replaces_with_one_just_like_it_is_typed_into_no_more()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        var seen = Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1];
+        await mirror.SendAsync(new { t = "focus", id = Id(seen) });
+        await PingAsync(mirror);
+
+        // Before anything is typed, the page puts another box just like it in its place, and focuses
+        // that one: what the phone sends now would land in a box it never tapped (#230).
+        await page.EvaluateExpressionAsync("""
+            (() => {
+              const twin = Object.assign(document.createElement('input'), { id: 'twin', name: 'password', type: 'password', placeholder: 'Password' });
+              document.getElementById('password').replaceWith(twin);
+              twin.focus();
+            })(); 0
+            """);
+        var twin = Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m) is [_, var b] && Id(b) != Id(seen), "the box in its place"))[1];
+        Assert.Equal(
+            (Str(seen, "k"), Str(seen, "t"), Str(seen, "l"), seen.GetProperty("x").GetDouble(), seen.GetProperty("y").GetDouble()),
+            (Str(twin, "k"), Str(twin, "t"), Str(twin, "l"), twin.GetProperty("x").GetDouble(), twin.GetProperty("y").GetDouble()));
+        await mirror.SendAsync(new { t = "value", v = "typed" });
+        await PingAsync(mirror);
+
+        Assert.Equal("", await page.EvaluateExpressionAsync<string>("document.getElementById('twin').value"));
+    }
+
+    [ChromiumFact]
+    public async Task A_box_whose_element_left_the_page_is_typed_into_no_more_even_when_the_read_that_found_it_gone_was_overlapped()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        var seen = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1]);
+        await mirror.SendAsync(new { t = "focus", id = seen });
+        await PingAsync(mirror);
+
+        // The read that first finds the box gone is overlapped by typing, so it lets go of nothing; the
+        // reads after it are held back, as a slow page holds them, so none does either.
+        var reads = 0;
+        var overlapped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        attempt.FieldReader = async p =>
+        {
+            if (overlapped.Task.IsCompleted) await held.Task;
+            var read = await MirrorFields.ReadAsync(p);
+            Interlocked.Increment(ref reads);
+            if (!overlapped.Task.IsCompleted && MirrorFields.ForPhone(read).All(b => b.Id != seen))
+            {
+                await attempt.HandleInputAsync(new ValueInput(""));
+                overlapped.TrySetResult();
+            }
+            return read;
+        };
+        try
+        {
+            await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Volatile.Read(ref reads) >= 1), TimeSpan.FromSeconds(20));
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const twin = Object.assign(document.createElement('input'), { id: 'twin', name: 'password', type: 'password', placeholder: 'Password' });
+                  document.getElementById('password').replaceWith(twin);
+                  twin.focus();
+                })(); 0
+                """);
+            await overlapped.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+            // Sent before the phone heard: the box is no longer on the page, so nothing is typed (#230).
+            await mirror.SendAsync(new { t = "value", v = "typed" });
+            await PingAsync(mirror);
+            Assert.Equal("", await page.EvaluateExpressionAsync<string>("document.getElementById('twin').value"));
+        }
+        finally
+        {
+            held.TrySetResult();
+        }
+    }
+
+    [ChromiumFact]
+    public async Task A_box_whose_element_left_the_page_and_came_back_empty_is_not_said_to_be_emptied()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        var password = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1]);
+        await mirror.SendAsync(new { t = "focus", id = password });
+        await mirror.SendAsync(new { t = "value", v = "ab" });
+        await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<string>("document.getElementById('password').value") == "ab",
+            TimeSpan.FromSeconds(20));
+        await PingAsync(mirror);
+
+        // The page takes the box away, so the phone, told the boxes without it, leaves its own, and
+        // later puts the same element back, empty (#230).
+        await page.EvaluateExpressionAsync("window.__kept = document.getElementById('password'); window.__kept.remove(); 0");
+        await WaitForFieldsAsync(mirror, m => Boxes(m).All(b => Id(b) != password), "the boxes without it");
+        await page.EvaluateExpressionAsync("window.__kept.value = ''; document.getElementById('submit').before(window.__kept); 0");
+        await WaitForFieldsAsync(mirror, m => Boxes(m).Any(b => Id(b) == password), "the box back");
+
+        // The phone's box for it is a new, empty one: it is not told the page emptied it.
+        var reads = 0;
+        attempt.FieldReader = async p =>
+        {
+            Interlocked.Increment(ref reads);
+            return await MirrorFields.ReadAsync(p);
+        };
+        await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Volatile.Read(ref reads) >= 3), TimeSpan.FromSeconds(20));
+        Assert.DoesNotContain(mirror.Messages, m => m.GetProperty("t").GetString() == "emptied");
+    }
+
+    [ChromiumFact]
+    public async Task A_number_box_holding_what_is_not_a_number_yet_is_not_taken_for_one_the_page_emptied()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        await page.EvaluateExpressionAsync("document.querySelector('form').insertAdjacentHTML('afterbegin', '<input id=\"amount\" type=\"number\" placeholder=\"Amount\">'); 0");
+        var amount = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Any(b => Str(b, "l") == "Amount"), "the number box")).Single(b => Str(b, "l") == "Amount"));
+
+        // A minus sign, the start of a negative number: the page's box reads as holding no number at all.
+        await mirror.SendAsync(new { t = "focus", id = amount });
+        await mirror.SendAsync(new { t = "value", v = "-" });
+        await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<bool>("document.getElementById('amount').validity.badInput"),
+            TimeSpan.FromSeconds(20));
+        await mirror.SendAsync(new { t = "blur" });
+
+        // Which is not an empty box: the phone is told it holds something, and nothing is said emptied (#230).
+        var shown = await WaitForFieldsAsync(mirror, m => Boxes(m).Any(b => Id(b) == amount && b.GetProperty("n").GetInt32() == -1), "the box holding something");
+        Assert.False(Boxes(shown).Single(b => Id(b) == amount).TryGetProperty("v", out _));
+        var reads = 0;
+        attempt.FieldReader = async p =>
+        {
+            Interlocked.Increment(ref reads);
+            return await MirrorFields.ReadAsync(p);
+        };
+        await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Volatile.Read(ref reads) >= 3), TimeSpan.FromSeconds(20));
+        Assert.DoesNotContain(mirror.Messages, m => m.GetProperty("t").GetString() == "emptied");
+    }
+
+    [ChromiumFact]
+    public async Task A_read_of_the_boxes_that_typing_overlapped_never_says_the_box_was_emptied()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var client = host.NewClient();
+        var attempt = await StartAsync(host, client);
+        await using var mirror = await client.OpenMirrorAsync(attempt.Id);
+        await mirror.WaitForStatusAsync("live", s_long);
+        await LiveMirrorTests.CenterOfAsync(attempt, "#email");
+        var page = attempt.ActivePage!;
+        var password = Id(Boxes(await WaitForFieldsAsync(mirror, m => Boxes(m).Length == 2, "the two boxes"))[1]);
+        await mirror.SendAsync(new { t = "focus", id = password });
+        await PingAsync(mirror);
+
+        // A read that finds the box empty, as the tap left it, and the phone's text typed while that
+        // read is on its way: what it found is older than what was typed (#230).
+        var overlapped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var after = 0;
+        attempt.FieldReader = async p =>
+        {
+            var read = await MirrorFields.ReadAsync(p);
+            if (!overlapped.Task.IsCompleted)
+            {
+                await attempt.HandleInputAsync(new ValueInput("secret"));
+                overlapped.TrySetResult();
+            }
+            else
+            {
+                Interlocked.Increment(ref after);
+            }
+            return read;
+        };
+        await overlapped.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await LiveMirrorTests.WaitForAsync(() => Task.FromResult(Volatile.Read(ref after) >= 2), TimeSpan.FromSeconds(20));
+
+        Assert.DoesNotContain(mirror.Messages, m => m.GetProperty("t").GetString() == "emptied");
+        Assert.Equal("secret", await page.EvaluateExpressionAsync<string>("document.getElementById('password').value"));
     }
 
     // ---------------------------------------------------------------- helpers
@@ -462,6 +716,9 @@ public sealed class LiveTypingTests
     private static string? FocusedKind(JsonElement m) => m.GetProperty("fk").GetString();
 
     private static string? Str(JsonElement box, string name) => box.TryGetProperty(name, out var v) ? v.GetString() : null;
+
+    /// <summary>The id of the box's element, which a focus names it by.</summary>
+    private static string Id(JsonElement box) => box.GetProperty("id").GetString()!;
 
     private static Task<JsonElement> WaitForFieldsAsync(MirrorClient mirror, Func<JsonElement, bool> what, string description) =>
         mirror.WaitForAsync(m => IsFields(m) && what(m), s_long, description);
