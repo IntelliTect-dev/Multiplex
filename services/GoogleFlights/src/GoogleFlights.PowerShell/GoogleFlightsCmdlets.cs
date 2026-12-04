@@ -20,7 +20,7 @@ public abstract class GoogleFlightsCmdlet : PSCmdlet
 
     protected static GoogleFlightsClient Client => ClientFactory();
 
-    /// <summary>What the commands do with the client; flights come listed in the library's one order.</summary>
+    /// <summary>What the commands do with the client; flights come listed in the library's one order. Stateless, so one per call.</summary>
     protected static GoogleFlightsOperations Operations => new(Client);
 
     protected CancellationToken Cancellation => _stopping.Token;

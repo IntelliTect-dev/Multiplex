@@ -93,16 +93,43 @@ public class GoogleFlightsOperationsTests
         // A nonstop return comes before every one-stop return Google ranked ahead of it on price.
         Assert.Equal(returns.Flights.Skip(4).OrderBy(f => f.Flight.Stops).ThenBy(f => f.Flight.Price!.Amount).ThenBy(f => f.Flight.DepartsLocal),
             returns.Flights.Skip(4));
+        // Google listed two Frontier one-stops ahead of the Alaska AS317 nonstop on price.
+        var order = returns.Flights.Select(f => string.Join(' ', f.Flight.Flights)).ToList();
+        Assert.True(order.IndexOf("AS317") < order.IndexOf("F91765 F94203"), string.Join(", ", order));
         Assert.False(FlightListing.Of(returns.Result with { Leg = 0 }).IsLastLeg);
     }
 
     [Fact]
-    public async Task A_listing_of_no_flights_is_refused()
+    public async Task A_listing_of_no_flights_is_refused_before_anything_is_sent()
+    {
+        // A page is 2-8 MB against a throttled allowance: a bad cap is the caller's mistake, caught before Google is asked.
+        using var client = Client();
+        var operations = new GoogleFlightsOperations(client);
+        var outbound = new FlightSelection(RoundTrip.Normalize("USD", "US"), [[new("SEA", Dec15, "DEN", "DL", "2759")]], "token");
+
+        var search = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => operations.SearchFlightsAsync(OneWay, mostFlights: 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => operations.GetReturnFlightsAsync(outbound, mostFlights: -1));
+
+        Assert.Empty(_google.Sent);
+        Assert.Equal(GoogleFlightsFailureKind.InvalidRequest, GoogleFlightsFailure.Of(search)!.Kind);
+    }
+
+    [Fact]
+    public async Task A_flight_without_a_price_comes_last_among_those_with_as_many_stops()
     {
         _google.AnswerPage(SearchPages.Load("one-way-full-2026-11-24"));
         using var client = Client();
+        var result = (await new GoogleFlightsOperations(client).SearchFlightsAsync(OneWay)).Result;
+        // The first nonstop after Google's best, as if Google had listed it without a price.
+        var unpriced = result.OtherFlights.First(f => f.Stops == 0);
+        var others = result.OtherFlights.Select(f => ReferenceEquals(f, unpriced) ? f with { Price = null } : f).ToArray();
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => new GoogleFlightsOperations(client).SearchFlightsAsync(OneWay, mostFlights: 0));
+        var listed = FlightListing.Of(result with { OtherFlights = others }).Flights.Skip(4).Select(f => f.Flight).ToList();
+
+        var at = listed.FindIndex(f => f.Price is null);
+        Assert.Equal(unpriced.Flights, listed[at].Flights);
+        Assert.All(listed.Take(at), f => Assert.Equal(0, f.Stops));
+        Assert.Equal(1, listed[at + 1].Stops);
     }
 
     [Fact]
