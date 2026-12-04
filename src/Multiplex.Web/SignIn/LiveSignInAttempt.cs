@@ -101,9 +101,11 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private Task _clientServed = Task.CompletedTask;
 
     // Inputs being replayed or waiting their turn, and when the last one ended: whether a replaced
-    // connection still has some to replay.
+    // connection still has some to replay. And how many have started: whether one overlapped a read
+    // of the page's boxes, which may then show part of what it typed (#226).
     private int _replaying;
     private long _lastReplayEnded;
+    private long _replaysStarted;
     private byte[]? _lastFrame;
     private string? _currentHost;
     private bool _currentSecure;
@@ -749,6 +751,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     internal async Task HandleInputAsync(MirrorInput input)
     {
         Interlocked.Increment(ref _replaying);
+        Interlocked.Increment(ref _replaysStarted);
         try
         {
             await _inputGate.WaitAsync();
@@ -849,8 +852,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     {
         _typedBox = null;
         PhoneField? box;
+        int generation;
         lock (_fieldsLock)
-            box = _generations.TryGetValue(focus.Generation, out var seen) && focus.Index < seen.Count ? SameBoxNow(seen[focus.Index], focus.Index) : null;
+        {
+            box = _generations.TryGetValue(focus.Generation, out var seen) && focus.Index < seen.Count ? SameBoxNow(seen[focus.Index], focus.Generation) : null;
+            generation = _fieldGeneration;
+        }
         if (box is null)
         {
             await LoseFocusAsync();
@@ -877,23 +884,28 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             return;
         }
         await ClearBoxAsync(page);
-        _typedBox = new TypedBox(box.K);
+        _typedBox = new TypedBox(box, generation);
     }
 
     /// <summary>
     /// The box the phone tapped, where it is now. A focus names the list the phone saw, which the page
     /// may have changed since: an error that pushes the form down moves the box, and a step that swaps
-    /// it for another puts a different box in its place. It is the box of the same kind and label in
-    /// the latest list (the one at the same place in the list, else the only one), or none.
-    /// Call holding <c>_fieldsLock</c>.
+    /// it for another puts a different box in its place. From the latest list it is that box; from an
+    /// older one, the only box in the latest list of the same kind, type and label. None when there is
+    /// none, or more than one to choose from: with several boxes alike, the one at the same place in
+    /// the list may be its neighbour (#226). Call holding <c>_fieldsLock</c>.
     /// </summary>
-    private PhoneField? SameBoxNow(PhoneField seen, int index)
+    private PhoneField? SameBoxNow(PhoneField seen, int generation) =>
+        generation == _fieldGeneration ? seen : OnlyOneLike(_generations[_fieldGeneration], seen);
+
+    /// <summary>Whether two listed boxes are the same box, as far as a list can tell: what it is for, its type and its label.</summary>
+    private static bool Alike(PhoneField a, PhoneField b) => a.K == b.K && a.T == b.T && a.L == b.L;
+
+    /// <summary>The one box in <paramref name="list"/> like <paramref name="box"/>; null when there is none, or more than one.</summary>
+    private static PhoneField? OnlyOneLike(IReadOnlyList<PhoneField> list, PhoneField box)
     {
-        var now = _generations[_fieldGeneration];
-        bool Same(PhoneField box) => box.K == seen.K && box.T == seen.T && box.L == seen.L;
-        if (index < now.Count && Same(now[index])) return now[index];
-        var same = now.Where(Same).Take(2).ToList();
-        return same.Count == 1 ? same[0] : null;
+        var like = list.Where(b => Alike(b, box)).Take(2).ToList();
+        return like.Count == 1 ? like[0] : null;
     }
 
     /// <summary>The phone's box no longer names one on the page: say so, and hold back the next Enter until a tap.</summary>
@@ -1009,6 +1021,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     {
         // A read the page has not answered, even one past its deadline, is not joined by another: they would pile up.
         if (_pendingFieldRead is { IsCompleted: false }) return;
+        // Whether a replay overlaps this read: one may be part way through typing what it was sent.
+        var quiet = Volatile.Read(ref _replaying) == 0;
+        var replays = Interlocked.Read(ref _replaysStarted);
         FieldRead read;
         try
         {
@@ -1025,40 +1040,89 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
         var fields = MirrorFields.ForPhone(read);
         var focusedKind = MirrorFields.FocusedKind(read);
-        string message;
+        string? message = null;
+        int generation;
         lock (_fieldsLock)
         {
             var key = JsonSerializer.Serialize(fields) + "|" + focusedKind;
-            if (key == _fieldsKey) return;
-            _fieldsKey = key;
-            // A new generation only when the boxes moved or changed kind; a value that changed is the same
-            // generation, sent again. Positions to a thousandth of the picture: sub-pixel layout jitter is
-            // not a new set of boxes.
-            var layout = string.Join(";", fields.Select(f => FormattableString.Invariant(
-                $"{Math.Round(f.X * 1000)},{Math.Round(f.Y * 1000)},{Math.Round(f.W * 1000)},{Math.Round(f.H * 1000)},{f.K},{f.T}")));
-            if (layout != _layoutKey)
+            if (key != _fieldsKey)
             {
-                _layoutKey = layout;
-                _fieldGeneration++;
+                _fieldsKey = key;
+                // A new generation only when the boxes moved or changed kind; a value that changed is the same
+                // generation, sent again. Positions to a thousandth of the picture: sub-pixel layout jitter is
+                // not a new set of boxes.
+                var layout = string.Join(";", fields.Select(f => FormattableString.Invariant(
+                    $"{Math.Round(f.X * 1000)},{Math.Round(f.Y * 1000)},{Math.Round(f.W * 1000)},{Math.Round(f.H * 1000)},{f.K},{f.T}")));
+                if (layout != _layoutKey)
+                {
+                    _layoutKey = layout;
+                    _fieldGeneration++;
+                }
+                _generations[_fieldGeneration] = fields;
+                while (_generations.Count > FieldGenerations) _generations.Remove(_generations.Keys.Min());
+                message = MirrorProtocol.Fields(_fieldGeneration, fields, focusedKind);
+                _lastFields = message;
             }
-            _generations[_fieldGeneration] = fields;
-            while (_generations.Count > FieldGenerations) _generations.Remove(_generations.Keys.Min());
-            message = MirrorProtocol.Fields(_fieldGeneration, fields, focusedKind);
-            _lastFields = message;
+            generation = _fieldGeneration;
         }
-        if (_client is { State: WebSocketState.Open } client) await SendTextAsync(client, message);
+        if (message is not null && _client is { State: WebSocketState.Open } client) await SendTextAsync(client, message);
+        // Looked at on every read, changed or not: one a replay overlapped is not looked at, and the
+        // next read may find the list as it was.
+        if (quiet && LetGoOfEmptiedBox(fields, generation, replays) is { } emptied && _client is { State: WebSocketState.Open } told)
+            await SendTextAsync(told, emptied);
     }
 
-    /// <summary>The page's box being typed into from the phone.</summary>
-    private sealed class TypedBox(string kind)
+    /// <summary>
+    /// The page emptied the box being typed into from the phone, as a failed sign-in does to its
+    /// password box (#226). The phone's box still holds what was typed, and what is typed next would
+    /// be added to it, into a box that may no longer have the focus. The box is let go, and the phone
+    /// told which it was, so it empties its own and a tap starts it again. Null, with nothing let go,
+    /// unless the box being typed into is in <paramref name="fields"/> and empty there, and no replay
+    /// has started since the read began: one may have typed what the read missed, or be about to.
+    /// </summary>
+    private string? LetGoOfEmptiedBox(IReadOnlyList<PhoneField> fields, int generation, long replays)
     {
-        public string Kind { get; } = kind;
+        if (_typedBox is null || !_inputGate.Wait(0)) return null;
+        try
+        {
+            if (Interlocked.Read(ref _replaysStarted) != replays || _typedBox is not { Value.Length: > 0 } typed) return null;
+            if (typed.FindIn(fields, generation) is not { N: 0 } box) return null;
+            _typedBox = null;
+            return MirrorProtocol.Emptied(generation, box.I);
+        }
+        finally
+        {
+            _inputGate.Release();
+        }
+    }
+
+    /// <summary>The page's box being typed into from the phone: the box as the list it was tapped in shows it, and that list's generation.</summary>
+    private sealed class TypedBox(PhoneField box, int generation)
+    {
+        private PhoneField _box = box;
+        private int _generation = generation;
+
+        public string Kind => _box.K;
 
         /// <summary>What the page's box holds, as far as this has typed it.</summary>
         public string Value { get; set; } = "";
 
         /// <summary>Whether typing into it has been logged (once per focus).</summary>
         public bool Logged { get; set; }
+
+        /// <summary>
+        /// This box in <paramref name="fields"/>, the list of <paramref name="generation"/>: at its place
+        /// in a list of its own generation, if the box there is still like it, else the only box like it
+        /// in a later list. Null when it is gone, or cannot be told from another.
+        /// </summary>
+        public PhoneField? FindIn(IReadOnlyList<PhoneField> fields, int generation)
+        {
+            var found = generation != _generation ? OnlyOneLike(fields, _box)
+                : _box.I < fields.Count && Alike(fields[_box.I], _box) ? fields[_box.I]
+                : null;
+            if (found is not null) (_box, _generation) = (found, generation);
+            return found;
+        }
     }
 
     /// <summary>Matches the mirrored page's viewport to the phone's mirror area, within sane bounds.</summary>
