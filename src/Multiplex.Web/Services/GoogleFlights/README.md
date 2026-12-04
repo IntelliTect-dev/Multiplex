@@ -7,16 +7,21 @@ The MCP tools at `/google-flights/mcp`: `search_flights`, `get_return_flights`,
 the protocol field maps, the references and the tests. Start with
 [its README](../../../../services/GoogleFlights/README.md).
 
-- `GoogleFlightsTools.cs`: the tools. Parameters go through the client's
-  `SearchParameters` and descriptions come from its `GoogleFlightsDocs`, so the
-  PowerShell commands take the same inputs and say the same things. A flight
-  list holds at most 30 flights, with `total_flights` and, when there are more,
-  `more_flights` saying how to narrow the search (owner's decisions, #134: a
-  busy route's full list is past an AI's limit for one tool answer). In
-  Google's own order the list is Google's best flights, then the rest by fewest
-  stops, price and departure time, since Google lists the rest by price alone;
-  a sort asked for is kept as the page gives it. The PowerShell commands return
-  every flight, in Google's order. `get_booking_options` and
+- `GoogleFlightsTools.cs`: the tools, thin adapters that map arguments in and
+  JSON out. Parameters go through the client's `SearchParameters` and
+  descriptions come from its `GoogleFlightsDocs`, so the PowerShell commands
+  take the same inputs and say the same things. Flights come from the
+  library's `GoogleFlightsOperations` as a `FlightListing`, in the one order
+  the PowerShell commands use too (#232), and failures are classified there
+  (`GoogleFlightsFailure`). In Google's own order the list is Google's best
+  flights, then the rest by fewest stops, price and departure time, since
+  Google lists the rest by price alone; a sort asked for is kept as the page
+  gives it. A tool's flight list holds at most 30 flights
+  (`FlightListing.MostInOneAnswer`), with `total_flights` and, when there are
+  more, `more_flights` saying how to narrow the search (owner's decisions,
+  #134: a busy route's full list is past an AI's limit for one tool answer).
+  The PowerShell commands return every flight, in the same order.
+  `get_booking_options` and
   `get_price_calendar` answer normally with `available: false`, a reason, the
   Google Flights link and the next step, not with a tool error, which Claude
   shows as a failed step (#140). They never return an empty `options` or

@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="GoogleFlights.Tests" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
   </ItemGroup>
 
 </Project>

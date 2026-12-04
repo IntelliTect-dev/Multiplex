@@ -76,9 +76,12 @@ a tool error. The PowerShell commands keep writing the exception as an error.
 - **Google's own order ranks the rest by price alone.** After its best
   flights, a page in Google's order lists everything else by price, then
   departure time, whatever the stops or duration: SEA-DEN's $184 nonstop came
-  58th, behind 41 one-stops at $168 (H7). So in that order the MCP tools list
-  the rest by fewest stops, then price, then departure time before keeping 30
-  (owner's decision, #134). A sort asked for is kept as the page gives it.
+  58th, behind 41 one-stops at $168 (H7). So in that order the library's
+  `FlightListing` lists the rest by fewest stops, then price, then departure
+  time (owner's decision, #134), and the MCP tools keep the first 30. The MCP
+  tools and the PowerShell commands both list through it, so they never
+  disagree about the order (#232). A sort asked for is kept as the page gives
+  it.
 - **Test fixtures are the pages' own data blocks** (`references/pages/`),
   verbatim except the page's one-time script nonce. The rest of a page is not
   kept: it is megabytes of scripts, and nothing the client reads.
