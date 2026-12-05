@@ -822,5 +822,31 @@ const LONG_RESPONSE = JSON.stringify({ blob: 'y'.repeat(200000) });
     assert.ok(ignored, '22.a: a staging folder left beside an input in the repository is not ignored by git');
 }
 
+// --- 23. A WebSocket's frames are searchable and survive into the reference (#262). ---
+//
+// A socket's handshake URL rarely names what it carries; the frames do. So
+// `--match` reads frame data as it reads a body, and the entry it selects keeps
+// its `_webSocketMessages`.
+{
+    const dir = makeProject('websocket');
+    const socket = entry({
+        request: { method: 'GET', url: 'wss://example.invalid/freews' },
+        response: { status: 101, statusText: 'Switching Protocols', content: { size: 0, mimeType: 'x-unknown' } },
+    });
+    socket._resourceType = 'websocket';
+    socket._webSocketMessages = [
+        { type: 'send', time: 1767225600, opcode: 1, data: '{"action":"submit_ot","text":"Their is"}' },
+        { type: 'receive', time: 1767225601, opcode: 1, data: '{"action":"alert","replacements":["There"]}' },
+    ];
+    const raw = writeRaw(dir, [entry({ request: { url: 'https://example.invalid/other' } }), socket]);
+    const out = path.join(dir, 'ref.har');
+    const r = runNode(extract, ['--in', raw, '--match', 'submit_ot', '--out', out], dir);
+    assert.strictEqual(r.code, 0, '23.a: a match found only in a frame must select its socket: ' + r.stderr);
+    const ref = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.strictEqual(ref.log.entries.length, 1, '23.b: only the socket matched');
+    assert.deepStrictEqual(ref.log.entries[0]._webSocketMessages.map((m) => m.type), ['send', 'receive'],
+        '23.c: the reference lost the frames');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('All har-reference tests passed');

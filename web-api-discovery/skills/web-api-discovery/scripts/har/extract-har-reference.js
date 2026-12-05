@@ -154,6 +154,10 @@ function entryText(entry) {
     const parts = [entry.request && entry.request.url];
     if (entry.request && entry.request.postData) parts.push(entry.request.postData.text);
     if (entry.response && entry.response.content) parts.push(entry.response.content.text);
+    // A socket's URL rarely names what it carries; its frames do (#262).
+    if (Array.isArray(entry._webSocketMessages)) {
+        for (const m of entry._webSocketMessages) if (m) parts.push(m.data);
+    }
     return parts.filter((p) => typeof p === 'string').join('\n');
 }
 
