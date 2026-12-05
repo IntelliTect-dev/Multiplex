@@ -292,6 +292,48 @@ const SITE = 'https://api.example.com/api/search';
     console.log('PASS: a value that is the time of its own call is never baked in, even on an endpoint captured once.');
 }
 
+// ---- Nonce: a timestamp of the call EMBEDDED in a longer value (issue #267) ----
+{
+    // A protobuf-in-query value carrying the client's ISO time, and a session
+    // value of `<session>.<epoch ms>.1`: baking either in re-sends a stale time.
+    const iso = new Date(STARTED_MS - 3000).toISOString();         // ...Z
+    const isoOffset = '2026-11-17T23:29:50.187-08:00';               // the same instant, written with an offset
+    const ms = String(STARTED_MS - 2500);
+    const seconds = String(Math.floor(STARTED_MS / 1000) - 5);
+    const q = byWireName(parametersOf([{
+        url: SITE + '?pb=' + encodeURIComponent('!1m2!1sabc!3s' + iso + '!4e1') +
+            '&pz=' + encodeURIComponent('!7m1!3s' + isoOffset) +
+            '&psi=AbCdEf123.' + ms + '.1' +
+            '&ver=x' + seconds + 'y' +
+            '&ref=' + encodeURIComponent('!3s2020-01-01T00:00:00.000Z') +
+            '&cat=prod.1794000000000.1' +
+            '&id=item-1234567890123',
+        started: STARTED,
+    }]));
+    assert.strictEqual(q.pb.kind, 'nonce', 'an ISO time of the call inside a pb value is never baked in');
+    assert.strictEqual(q.pb.defaults, null);
+    assert.strictEqual(q.pb.reason, 'embedded-timestamp');
+    assert.strictEqual(q.pz.kind, 'nonce', 'an ISO time with an offset is the same instant');
+    assert.strictEqual(q.psi.kind, 'nonce', 'an epoch-ms run inside a session value is its call time');
+    assert.strictEqual(q.ver.kind, 'nonce', 'an epoch-seconds run inside a value is its call time');
+    // Negative: times far from the call, and ids that merely contain digits.
+    assert.strictEqual(q.ref.kind, 'single', 'an ISO date years from the call is data, not a nonce');
+    assert.strictEqual(q.cat.kind, 'single', 'a 13-digit run far from the call is an id');
+    assert.strictEqual(q.id.kind, 'single', 'a plain id is a value');
+
+    // With no call time to compare with, an embedded time proves nothing.
+    const untimed = byWireName(parametersOf([SITE + '?psi=AbCdEf123.' + ms + '.1']));
+    assert.strictEqual(untimed.psi.kind, 'single');
+
+    // Over several calls, the call that embeds its own time is enough.
+    const many = byWireName(parametersOf([0, 700].map((offset) => ({
+        url: SITE + '?pb=' + encodeURIComponent('!3s' + new Date(STARTED_MS + offset - 50).toISOString()),
+        started: new Date(STARTED_MS + offset).toISOString(),
+    }))));
+    assert.strictEqual(many.pb.kind, 'nonce');
+    console.log('PASS: a timestamp of the call embedded in a longer value is never baked in; distant times and ids are.');
+}
+
 // ---- Nonce: a conventional cache-buster name, when the capture has no times ----
 {
     const q = byWireName(parametersOf([SITE + '?alias=aps&_=1794986993187&nocache=0.4821937465021&t=12']));
