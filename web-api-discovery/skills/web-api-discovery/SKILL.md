@@ -1818,6 +1818,23 @@ incidental:
   downgrade this finding, because the name is the evidence. Known gap: a code
   that appears ONLY in a file name, under no booking field anywhere in the
   capture, has no evidence and survives.
+- **A Google account's avatar and id are matched by shape, and they gate
+  (#251).** Google's guarded positional JSON (`)]}'` then keyless arrays)
+  carries a list owner and every review author as `[name, avatar URL, account
+  id]` with no key name to read, so two shape kinds cover it, defined once in
+  `har-shapes.js` and consumed by the scrub: `account-avatar` -- the token of
+  an `lh<digit>.googleusercontent.com/a/<token>` or `/a-/<token>` URL (either
+  slash spelling, `/` or `\/`), replaced by `fakeavatar-` plus 24 lowercase hex
+  so the host, path and size suffix (`=s64-c`) stay; place and user-content
+  photos on the same hosts (`/gps-cs-s/`, `/grass-cs/`, `/ogw/`, ...) are never
+  matched -- and `google-account-id` -- a whole 21-digit run starting `1`, not
+  part of a longer run or a decimal number, replaced by 21 digits starting `9`
+  (same width; outside the pattern, so never re-detected). 19- and 20-digit
+  runs are other ids and are left alone. Known gaps: the person's display name
+  beside them has no shape and survives (only an operator literal reaches it);
+  an id written as a bare JSON NUMBER is not faked (numbers are left as they
+  are); the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`
+  sentinel string instead, recorded under `log._blunted`.
 - **Personal data found by key alone is harvested, and it gates (#197).** A
   birth date split into `{day, month, year}`, a passport or known-traveler
   number, a ticket number, a card's last four or expiry, a voucher code, a

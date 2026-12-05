@@ -124,6 +124,8 @@
       "mac-address": "advise",
       "device-id": "advise",
       "booking-reference": "gate",
+      "account-avatar": "gate",
+      "google-account-id": "gate",
       "harvest-field": "gate"
     }
   },

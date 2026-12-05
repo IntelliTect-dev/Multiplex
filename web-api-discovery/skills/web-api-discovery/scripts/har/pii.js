@@ -50,7 +50,8 @@ const PII_TYPES = [
     'email', 'phone', 'person-name', 'street-address',
     'city', 'region', 'postal-code', 'country',
     'dob', 'ssn', 'credit-card', 'ip-address', 'geo-coordinates',
-    'iban', 'mac-address', 'device-id', 'booking-reference'
+    'iban', 'mac-address', 'device-id', 'booking-reference',
+    'account-avatar', 'google-account-id'
 ];
 
 // --- minimal embedded word lists (no external dependencies) ---
@@ -163,6 +164,12 @@ function gateSlot(name) {
 // has always ignored `4242...` for exactly this reason, and taking the test
 // from it keeps the two from disagreeing about what a fake is either.
 const GATE_CARD = gateSlot('credit-card');
+
+// The Google account identity slots (#251), taken whole from the gate for the
+// card slot's reason: the gate fails on what these patterns match, so the scrub
+// replaces exactly that, and recognises its own fakes by the gate's markers.
+const GATE_AVATAR = gateSlot('account-avatar');
+const GATE_ACCOUNT_ID = gateSlot('google-account-id');
 
 // The booking-reference value check (#195), CONSUMED from the gate that owns
 // it: the gate reports what it accepts at a booking field, and this pass
@@ -418,6 +425,20 @@ function fakeFor(type, original) {
             for (let i = 0; i < 3; i++) octets.push(h.slice(i * 2, i * 2 + 2).toUpperCase());
             return `06:F0:0D:${octets.join(':')}`;
         }
+        case 'account-avatar':
+            // The TOKEN of an account avatar URL; the host and size suffix
+            // around it are left alone. Token characters only, so the URL
+            // stays a URL, and exactly the gate's `isFake` shape, so neither
+            // the gate nor a re-scrub reports it again.
+            return `fakeavatar-${h.slice(0, 24)}`;
+        case 'google-account-id': {
+            // 21 digits, the original's width, so a JSON string keeps its
+            // length -- beginning `9`, which the id pattern (a leading `1`)
+            // can never match, so a re-scrub leaves it alone.
+            let digits = '9';
+            for (let i = 0; i < 20; i++) digits += (intFromHex(h, i * 2, 2) % 10).toString();
+            return digits;
+        }
         case 'booking-reference':
             // Recognisably a fake, and built to FAIL the value check that
             // enrols one: a hyphen and lowercase hex. So the gate never reports
@@ -579,6 +600,14 @@ function detectInString(str, entryIndex, loc, out, policy, fieldKey) {
         if (GATE_CARD.isFake(m)) return;
         pushDetection(out, 'credit-card', m, { entryIndex, ...loc }, atId('credit-card'));
     });
+    // Google account identity (#251) -- the GATE's patterns, so the scrub
+    // replaces what the gate would fail on, and skips the scrubber's own fakes.
+    for (const [type, slot] of [['account-avatar', GATE_AVATAR], ['google-account-id', GATE_ACCOUNT_ID]]) {
+        (str.match(slot.re) || []).forEach(m => {
+            if (slot.isFake(m)) return;
+            pushDetection(out, type, m, { entryIndex, ...loc }, atId(type));
+        });
+    }
     // iban -- shape AND checksum, which is what licenses a context-free match
     (str.match(RE.iban) || []).forEach(m => {
         if (!ibanChecksumOk(m) || isFakeIban(m)) return;
@@ -2344,9 +2373,13 @@ function indexFor(replacements) {
         // one character (pinned in pii-field-only-digit-edge.test.js).
         const fieldOnly = FIELD_ONLY_KINDS.has(r.type);
         if (fieldOnly && v.length < 2) continue;
+        // A Google account id (#251) takes `FIELD_EDGE` as well: detected only
+        // as a whole 21-digit run, so it is replaced only as one. Unbounded, it
+        // matched the first 21 digits of a longer run elsewhere and rewrote
+        // part of a number that was never an id.
         const boundary = r.type === 'booking-reference'
             ? (/^[A-Z]+$/.test(v) ? CODE_EDGE : false)
-            : fieldOnly && /\d/.test(v) ? FIELD_EDGE
+            : (fieldOnly || r.type === 'google-account-id') && /\d/.test(v) ? FIELD_EDGE
                 : /^[A-Za-z]+( [A-Za-z]+)*$/.test(v);
         addNeedle(root, v, r.replacement, boundary, priority++, fieldOnly);
 
