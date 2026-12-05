@@ -39,6 +39,7 @@
 
 const path = require('path');
 const harBlunt = require(path.join(__dirname, 'har-blunt.js'));
+const wsFrames = require(path.join(__dirname, 'websocket-frames.js'));
 
 // Where the JSON sits in a body's text is json-pieces.js's answer, consumed
 // whole: the bare-number guard protects exactly these regions, so the two
@@ -129,15 +130,9 @@ function responsePieces(entry, out, parsed, own) {
 
 // WebSocket TEXT frames (#262) are bodies too: each one's pieces sit under its
 // own side, `frame#<index>`, so a scrub that breaks a frame is refused as one
-// that breaks a body is. A binary frame (opcode 2) is base64 and not read.
+// that breaks a body is. Which frames are text is websocket-frames.js's answer.
 function textFrameIndexes(entry) {
-    const messages = entry && entry._webSocketMessages;
-    if (!Array.isArray(messages)) return [];
-    const out = [];
-    messages.forEach((m, i) => {
-        if (m && typeof m.data === 'string' && (m.opcode === undefined || m.opcode === 1)) out.push(i);
-    });
-    return out;
+    return wsFrames.textFrames(entry).map((f) => f.index);
 }
 
 function framePieces(entry, out, parsed, own) {
@@ -189,7 +184,7 @@ function snapshot(entry) {
 
 /** The HAR string a piece was cut from, in `entry`. */
 function containingLeaf(entry, where) {
-    const frame = /^frame#(d+):/.exec(where);
+    const frame = /^frame#(\d+):/.exec(where);
     if (frame) {
         const m = entry && Array.isArray(entry._webSocketMessages) && entry._webSocketMessages[Number(frame[1])];
         return m ? m.data : undefined;

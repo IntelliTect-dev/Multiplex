@@ -748,6 +748,28 @@ test('the digest counts the frames of a socket and records their shapes, not the
     assert.ok(!('frames' in plain.groups[0]), 'an HTTP group carries no frame counts');
 });
 
+test('a socket written when it closed does not hide a pause between requests (#262)', () => {
+    // A socket's entry is written when it closes, carrying the time it OPENED
+    // and spanning everything after: measured as the previous entry, it ate
+    // the real pause between the requests either side of it.
+    const digest = capture.buildDigest(har([
+        { startedDateTime: '2026-01-01T12:00:00Z', time: 5, request: { method: 'GET', url: 'https://api.example.com/a' }, response: { status: 200, content: {} } },
+        { startedDateTime: '2026-01-01T12:00:01Z', time: 120000, _resourceType: 'websocket', _webSocketMessages: [],
+            request: { method: 'GET', url: 'wss://api.example.com/ws' }, response: { status: 101, content: {} } },
+        { startedDateTime: '2026-01-01T12:01:00Z', time: 5, request: { method: 'POST', url: 'https://api.example.com/c' }, response: { status: 201, content: {} } }
+    ]));
+    assert.deepStrictEqual(digest.gaps.map((g) => [g.beforeIndex, g.afterIndex]), [[0, 2]]);
+});
+
+test('the shapes of a socket are capped, so id-keyed frames cannot grow them without end (#262)', () => {
+    const messages = [];
+    for (let i = 0; i < 500; i++) messages.push({ type: 'receive', time: i, opcode: 1, data: JSON.stringify({ [`doc${i}`]: 1 }) });
+    const digest = capture.buildDigest(har([{ startedDateTime: '2026-01-01T12:00:00Z', time: 1, _resourceType: 'websocket',
+        _webSocketMessages: messages, request: { method: 'GET', url: 'wss://api.example.com/ws' }, response: { status: 101, content: {} } }]));
+    assert.ok(digest.groups[0].responseShape.length <= 50, `${digest.groups[0].responseShape.length} keys`);
+    assert.strictEqual(digest.groups[0].frames.received, 500);
+});
+
 test('the digest records content types and payload shapes, not payloads', () => {
     // A digest that embedded bodies would be as big as the capture, and would
     // carry the credentials the confinement rule exists to contain.

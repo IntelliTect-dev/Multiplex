@@ -5,10 +5,11 @@
 // A socket's frames are where some sites carry what a person typed and what
 // came back (a grammar checker sends the text, and receives its suggestions,
 // as frames). The recorder now keeps them in `_webSocketMessages`, so the scrub
-// must treat a frame's data as it treats a request or response body: the
-// structural passes -- typed PII by key, the harvest, parse parity -- read only
-// `postData.text` and `content.text`, and a value they would have replaced in
-// a body stood untouched in a frame.
+// must treat a frame's data as it treats a request or response body. Most
+// passes already walk every string in an entry; three did not -- typed PII by
+// key, the bare-number rewrite and parse parity read only `postData.text` and
+// `content.text` -- and a value they would have replaced in a body stood
+// untouched in a frame. A binary frame's base64 hid its text from all of them.
 //
 // THE PROPERTY: the same JSON payload, scrubbed once as a response body and
 // once as a received frame (and once as a sent one), leaves the SAME of its
@@ -17,6 +18,11 @@
 // FALSIFIERS (fail before #262, pass after):
 //   F1  every payload below loses as much in a frame as in a body
 //   F5  the parse-parity guard reports a frame whose JSON the scrub broke
+//   F6  a binary (opcode 2) frame carrying UTF-8 text loses what a text frame
+//       loses
+//   F7  an identifier as a bare JSON number in a frame is scrubbed, as in a
+//       body, rather than refusing the scrub (exit 6)
+//   F8  a multi-line frame replaced whole is not reported as broken
 //
 // GUARDS (held before #262 too, and must keep holding): the generic walk and
 // the gate already read every string in an entry.
@@ -78,24 +84,24 @@ function httpEntry(url, resText) {
     };
 }
 
-function socketEntry(messages) {
+function socketEntry(messages, opcode = 1) {
     const e = httpEntry('wss://capi.a.test/freews', '');
     e.response.status = 101;
     e.response.content = { size: 0, mimeType: 'x-unknown' };
     e._resourceType = 'websocket';
-    e._webSocketMessages = messages.map(([type, data], i) => ({ type, time: 1767225600 + i, opcode: 1, data }));
+    e._webSocketMessages = messages.map(([type, data], i) => ({ type, time: 1767225600 + i, opcode, data: opcode === 2 ? Buffer.from(data, 'utf8').toString('base64') : data }));
     return e;
 }
 
-function project() {
+function project(literals = {}) {
     const root = makeTempRepo('ws-scrub-');
     fs.appendFileSync(path.join(root, '.gitignore'), '.har-remembered.json\n');
-    fs.writeFileSync(path.join(root, '.har-profile.json'), JSON.stringify({ salt: 'ws-scrub-salt', literals: {} }));
+    fs.writeFileSync(path.join(root, '.har-profile.json'), JSON.stringify({ salt: 'ws-scrub-salt', literals }));
     return root;
 }
 
-function scrub(entries) {
-    const root = project();
+function scrub(entries, literals) {
+    const root = project(literals);
     try {
         const dir = path.join(root, '.har-captures', 'www.a.test', 's1');
         fs.mkdirSync(dir, { recursive: true });
@@ -185,4 +191,39 @@ test('F5: the parse-parity guard reports a frame whose JSON the scrub broke', ()
     assert.deepStrictEqual(jsonParity.brokenPieces(snap, intact), []);
 });
 
-console.log(`${passed}/5 passed`);
+test('F6: a binary frame carrying UTF-8 text is scrubbed as a text frame is', () => {
+    // A site that sends its JSON as an ArrayBuffer gets opcode 2 and base64:
+    // read as opaque, it passed through every scrub and the gate untouched.
+    const gaps = [];
+    for (const [name, payload] of Object.entries(PAYLOADS)) {
+        const text = JSON.stringify(payload);
+        const values = leaves(payload);
+        const asText = scrub([socketEntry([['receive', text]])]);
+        const textLeft = survivors(asText.log.entries[0]._webSocketMessages[0].data, values);
+        const asBinary = scrub([socketEntry([['receive', text]], 2)]);
+        const m = asBinary.log.entries[0]._webSocketMessages[0];
+        const shown = m.opcode === 2 && /^[A-Za-z0-9+/]+=*$/.test(m.data) ? Buffer.from(m.data, 'base64').toString('utf8') : m.data;
+        const extra = survivors(shown, values).filter((v) => !textLeft.includes(v));
+        if (extra.length) gaps.push(`${name}: ${extra.length} value(s) a text frame would have lost`);
+    }
+    assert.deepStrictEqual(gaps, []);
+});
+
+test('F7: an identifier standing as a bare JSON number in a frame is scrubbed, not refused', () => {
+    const literals = { '100012345678': '<UserId>' };
+    const out = scrub([socketEntry([['send', '{"userID":100012345678,"k":"x"}']])], literals);
+    const data = out.log.entries[0]._webSocketMessages[0].data;
+    assert.ok(!data.includes('100012345678'), 'the identifier survived');
+    assert.doesNotThrow(() => JSON.parse(data));
+});
+
+test('F8: a multi-line frame replaced whole by a fake is a redaction, not a break', () => {
+    const jsonParity = require(path.join(__dirname, 'json-parity.js'));
+    const before = socketEntry([['receive', '{"a":1}\n{"b":2}']]);
+    const snap = jsonParity.snapshot(before);
+    const after = JSON.parse(JSON.stringify(before));
+    after._webSocketMessages[0].data = 'redacted-fake-0001';
+    assert.deepStrictEqual(jsonParity.brokenPieces(snap, after, { isReplacement: (t) => t === 'redacted-fake-0001' }), []);
+});
+
+console.log(`${passed}/8 passed`);
