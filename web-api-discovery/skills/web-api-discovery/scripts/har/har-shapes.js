@@ -202,6 +202,53 @@ const LEAK_PATTERNS = [
         re: /(?<!\d\.)\b\d{13,19}\b(?!\.\d)/g,
         isFake: (m) => /^4242/.test(m),
         precheck: (m, policy) => hasAssignedIin(m, policy) && luhnValid(m)
+    },
+    {
+        // A Google ACCOUNT avatar's token (issue #251). Google's positional
+        // JSON (`)]}'`-guarded keyless arrays) carries a list owner and every
+        // review author as `[name, avatar URL, account id]`, with no key name
+        // for the name or harvest controls to read -- so the avatar has to be
+        // recognised by what it looks like, and the URL is precise evidence:
+        // `lh<digit>.googleusercontent.com/a/<token>` and `/a-/<token>` are
+        // ACCOUNT pictures. Place and user-content photos on the same hosts
+        // (`/gps-cs-s/`, `/grass-cs/`, `/ogw/`, ...) are not people and are
+        // never matched -- the `/a/` or `/a-/` segment is the whole test.
+        //
+        // The match is the TOKEN alone (the lookbehind carries the host), so
+        // the scrub's literal replacement leaves the host, the path and any
+        // size suffix (`=s64-c`, `=s64-c`) in place and the URL stays a
+        // URL. Both slash spellings are matched: a guarded body is scanned as
+        // raw text, where JSON may write `/` as `\/`.
+        //
+        // Consumed, not copied, by pii.js (`gateSlot('account-avatar')`).
+        name: 'account-avatar',
+        class: 'identity',
+        re: /(?<=\blh\d\.googleusercontent\.com(?:\/|\\\/)a-?(?:\/|\\\/))[A-Za-z0-9_-]{20,}/g,
+        // The scrubber's fake: `fakeavatar-` and 24 lowercase hex. Anchored and
+        // exact, so a real token would have to be spelled that way in full to
+        // fall into the exemption.
+        isFake: (m) => /^fakeavatar-[0-9a-f]{24}$/.test(m)
+    },
+    {
+        // A Google account (Gaia) id (issue #251): 21 decimal digits starting
+        // with `1`, as measured in every 21-digit run of the real captures.
+        // 20-digit runs (feature ids, uint64s) and 19-digit place ids are other
+        // things and are excluded by the exact width.
+        //
+        // The lookarounds are the credit-card slot's, for the card's reason
+        // (#292): a run that is part of a DECIMAL NUMBER is not an id.
+        //   (?<!\d\.)  drops a fractional part:      123.[100000000000000000001]
+        //   (?!\.\d)   drops a float's integer part: [100000000000000000001].5
+        // `\b` on both sides keeps it off a longer digit run.
+        //
+        // Consumed, not copied, by pii.js (`gateSlot('google-account-id')`).
+        name: 'google-account-id',
+        class: 'identity',
+        re: /(?<!\d\.)\b1\d{20}\b(?!\.\d)/g,
+        // The scrubber's fake is 21 digits beginning `9` -- the same width, so a
+        // JSON string keeps its length, but outside this pattern, so it is
+        // never matched and needs no exemption a real id could fall into.
+        isFake: () => false
     }
 ];
 
