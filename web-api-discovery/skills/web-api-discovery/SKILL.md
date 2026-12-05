@@ -3126,6 +3126,7 @@ Run the heuristic on the scrubbed HAR:
 |---|---|
 | `Set-Cookie` only, no Authorization header | `cookie` |
 | Cookie + `X-CSRF-Token` (or `X-Requested-With`) | `cookie+csrf` |
+| Cookie + a CSRF field in a urlencoded form body: `at` (Google `batchexecute`), `authenticity_token`, `csrfmiddlewaretoken`, `_csrf`, `csrf_token` -- whole field names only; evidence names the field | `cookie+csrf` |
 | `Authorization: Bearer ...` with no IdP redirect | `bearer` |
 | Redirect chain through `accounts.google.com` -> bearer | `sso-google` |
 | Redirect chain through `login.microsoftonline.com` -> bearer | `sso-microsoft` |
