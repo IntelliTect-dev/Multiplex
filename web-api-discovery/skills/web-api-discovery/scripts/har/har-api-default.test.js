@@ -414,6 +414,13 @@ section('11', () => {
             { mimeType: 'application/binary', text: opaque }),
         logPost('https://example.invalid/log',
             { mimeType: 'application/x-www-form-urlencoded', text: 'event=open&n=1' }),
+        // Declared binary, but READABLE: it documents something, so it stays.
+        logPost('https://readable.example.invalid/log',
+            { mimeType: 'application/binary', text: '[[1,null],123]' }),
+        // Unreadable, but NOT declared binary: the content-type signal is
+        // missing, so it stays.
+        logPost('https://text.example.invalid/log',
+            { mimeType: 'text/plain;charset=UTF-8', text: opaque }),
     ]);
     const refDir = path.join(dir, 'reference');
     fs.mkdirSync(refDir);
@@ -428,7 +435,9 @@ section('11', () => {
         'https://example.invalid/api/places',
         'https://example.invalid/api/upload',
         'https://example.invalid/log',
-    ], '11.c: the wrong entries survived -- only the opaque log POSTs may be dropped: ' + urls.join(', '));
+        'https://readable.example.invalid/log',
+        'https://text.example.invalid/log',
+    ].sort(), '11.c: the wrong entries survived -- only the opaque log POSTs may be dropped: ' + urls.join(', '));
     assert.ok(/dropped\s+2\s+telemetry \/ beacon/.test(r.stdout),
         '11.d: the opaque log POSTs are not counted as telemetry:\n' + r.stdout);
 

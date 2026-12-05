@@ -3063,6 +3063,20 @@ payload, so most real beacons **carry a body**; keeping every one of them would
 have quietly gutted the command that exists to shrink beacon-heavy captures.
 A beacon with a body is still dropped, and that case is pinned by a test.
 
+**An opaque log POST is a beacon too, on two signals together.** A logging
+endpoint can ship a gzip+base64 batch over `xhr`, so no `ping` label marks it,
+and the request-body rule would keep it -- after which the reference gate
+rejects it, because no gate can read what it carries. So an entry is dropped as
+telemetry, reported as `opaque log posts`, when its body is declared
+`application/binary` or `application/octet-stream` **and** the gate's own
+grammar check (`bodyCarriesPayloadStructure`) cannot read it, **and** the last
+segment of its URL path names logging (`log`, `logs`, `logging`, `telemetry`,
+`beacon`, `beacons`). Either signal alone keeps the entry: an opaque upload to
+another path is kept (and the gate reports it), and a readable body to `/log` is
+kept. The trade-off, stated: a genuine log-ingestion API that takes an opaque
+binary body at such a path is dropped as well -- counted, under its own kind, so
+the report shows it.
+
 #### 5. The two defects that motivated the tooling
 
 Both are the kind of thing that passes review:
