@@ -1957,6 +1957,25 @@ switch ($exit) {
             'your phone, and you sign in there.')
         exit 8
     }
+    4 {
+        # AN EMPTY CAPTURE IS NOT A LOST ONE (#176). Exit 4 is every capture
+        # with nothing in it; under -AI with Claude in Chrome the agent loads
+        # the start page itself, and when it never did, the recorder's report
+        # says so. Anything else with exit 4 is what `default` says.
+        $empty = $null
+        foreach ($line in @($recorderStdout)) {
+            if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
+            try { $report = $line | ConvertFrom-Json } catch { continue }
+            if ($report.PSObject.Properties['agentNeverReachedSite'] -and $report.agentNeverReachedSite) { $empty = $report }
+        }
+        if ($empty) {
+            Write-Warning ('the -AI agent never reached the site, so nothing was recorded -- an empty capture, not a ' +
+                "lost one. The recorder said why above; the agent's step log is in $($empty.sessionDir).")
+            return
+        }
+        Write-Error "capture-har exited $exit -- no catalogue was produced."
+        return
+    }
     default {
         Write-Error "capture-har exited $exit -- no catalogue was produced."
         return

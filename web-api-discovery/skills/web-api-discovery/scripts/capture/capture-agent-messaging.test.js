@@ -586,6 +586,97 @@ test('G15: the flag is kept in session.json and reported by status (#265 I2)', (
     capture.noteAgentExit(clean, { status: 0 }, { reason: 'agent-finished', warning: null, noPageAction: false });
     assert.ok(!('agentNoPageAction' in clean));
 });
+// ---------------------------------------------------------------------------
+// #176 review I2 -- the recorder signing in while the agent drives
+// ---------------------------------------------------------------------------
+
+/** A hold on the drive's control, as `start` wires it: the agent may be told, and nothing else holds the browser. */
+function holdFor(control, over) {
+    return capture.createSignInHold(Object.assign({
+        control, settleMs: 30, canTell: () => true, say: () => {}
+    }, over || {}));
+}
+
+test('G16: the recorder\'s fill finishes before the agent ends its turn -- told to wait, then to carry on (#176 I2)', async () => {
+    const fake = fakeAgent();
+    const { control, done } = drive('g16', fake);
+    await tick();
+    const hold = holdFor(control);
+    hold.step('www.example.com');
+    assert.strictEqual(fake.texts().length, 2, 'told before the recorder starts on the form');
+    assert.match(fake.texts()[1], /signing in/i);
+    assert.match(fake.texts()[1], /end your turn and wait/i);
+    hold.settled('filled');
+    await tick(80);
+    assert.strictEqual(fake.texts().length, 3, 'and when the step has settled, told to carry on');
+    assert.match(fake.texts()[2], /signed in/i);
+    assert.match(fake.texts()[2], /reload/i);
+    // It carries on and finishes: the drive ends then, not before.
+    fake.text('STEP: reloaded; signed in');
+    fake.result();
+    const result = await done;
+    assert.strictEqual(result.finishedWork, true);
+});
+
+test('G16b: the agent ends its turn first, then the fill finishes -- that turn is a yield, not the end (#176 I2)', async () => {
+    const fake = fakeAgent();
+    const { control, done } = drive('g16b', fake);
+    let resolved = false;
+    done.then(() => { resolved = true; });
+    await tick();
+    const hold = holdFor(control);
+    hold.step('www.example.com');
+    // A multi-step sign-in: the next step begins before the last one's settle
+    // time runs out, and the agent is not told twice.
+    hold.settled('filled');
+    hold.step('www.example.com');
+    await tick(10);
+    fake.text('STEP: waiting, as told');
+    fake.result();
+    await tick(80);
+    assert.strictEqual(resolved, false, 'a turn that ends while the recorder signs in does not end the drive');
+    assert.strictEqual(fake.state.stdinEnded, false);
+    assert.strictEqual(fake.texts().length, 2, 'one wait, however many steps');
+    hold.settled('filled');
+    await tick(80);
+    assert.strictEqual(fake.texts().length, 3, 'told to carry on once it settled');
+    fake.result();
+    assert.strictEqual((await done).finishedWork, true);
+});
+
+test('G16c: a sign-in handed to a person, or nothing to tell, leaves the agent to that (#176 I2)', async () => {
+    // HANDED OVER: the hand-over tells the agent itself; no "carry on" here.
+    const fake = fakeAgent();
+    const { control, done } = drive('g16c', fake);
+    await tick();
+    const hold = holdFor(control);
+    hold.step('www.example.com');
+    hold.settled('handed-over');
+    await tick(80);
+    assert.strictEqual(fake.texts().length, 2, 'no carry-on over a hand-over');
+    // NOT FILLED: told at once that it was not, and what that means.
+    const fake2 = fakeAgent();
+    const d2 = drive('g16c2', fake2);
+    await tick();
+    const hold2 = holdFor(d2.control);
+    hold2.step('www.example.com');
+    hold2.settled('not-filled');
+    await tick(10);
+    assert.strictEqual(fake2.texts().length, 3);
+    assert.match(fake2.texts()[2], /could not sign in/i);
+    // NOBODY TO TELL (the agent is not driving, or something else holds the browser): nothing sent.
+    const fake3 = fakeAgent();
+    const d3 = drive('g16c3', fake3);
+    await tick();
+    const hold3 = holdFor(d3.control, { canTell: () => false });
+    hold3.step('www.example.com');
+    hold3.settled('filled');
+    await tick(80);
+    assert.strictEqual(fake3.texts().length, 1, 'only the prompt');
+    for (const c of [control, d2.control, d3.control]) c.end('bye');
+    await Promise.all([done, d2.done, d3.done]);
+});
+
 (async () => {
     let passed = 0;
     const failures = [];

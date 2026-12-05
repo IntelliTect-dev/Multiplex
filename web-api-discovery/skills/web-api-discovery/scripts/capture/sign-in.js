@@ -597,59 +597,72 @@ function createSignInWatcher(context, opts) {
             gaveUp = true;
             return;
         }
-        if (!credsPromise) credsPromise = opts.resolve(startHost);
-        const resolved = await credsPromise;
-        if (resolved.source === 'none') {
-            gaveUp = true;
-            noTerminal = resolved.code === 'no-terminal';
-            if (opts.handToPerson && (resolved.code === 'no-terminal' || resolved.code === 'no-prompt')) {
-                // The baseline a saved session must beat, taken BEFORE the
-                // person types: a sign-in rotates the session cookie.
-                const before = context
-                    ? new Map((await context.cookies().catch(() => [])).map((c) => [cookieKey(c), c.value]))
-                    : null;
-                let taken = false;
-                try { taken = !!(await opts.handToPerson(host, page)); } catch (e) { void e; }
-                if (taken) {
-                    withPerson = true;
-                    cookiesBefore = before;
-                    handedUrl = page.url();
+        // AN -AI AGENT IS TOLD BEFORE THE RECORDER STARTS ON THE FORM (#176
+        // review I2), and when that step has settled -- filled, handed to a
+        // person, or left alone. The agent's rules stop it at a login wall, so
+        // a fill it was not told about races its hand-back. Told before the
+        // credentials are looked up: a vault or a prompt can take a while.
+        if (opts.onSignInStep) opts.onSignInStep(host);
+        let outcome = 'not-filled';
+        try {
+            if (!credsPromise) credsPromise = opts.resolve(startHost);
+            const resolved = await credsPromise;
+            if (resolved.source === 'none') {
+                gaveUp = true;
+                noTerminal = resolved.code === 'no-terminal';
+                if (opts.handToPerson && (resolved.code === 'no-terminal' || resolved.code === 'no-prompt')) {
+                    // The baseline a saved session must beat, taken BEFORE the
+                    // person types: a sign-in rotates the session cookie.
+                    const before = context
+                        ? new Map((await context.cookies().catch(() => [])).map((c) => [cookieKey(c), c.value]))
+                        : null;
+                    let taken = false;
+                    try { taken = !!(await opts.handToPerson(host, page)); } catch (e) { void e; }
+                    if (taken) {
+                        outcome = 'handed-over';
+                        withPerson = true;
+                        cookiesBefore = before;
+                        handedUrl = page.url();
+                        return;
+                    }
+                }
+                if (noTerminal && !sawOtherPage && opts.onUnattended) {
+                    opts.onUnattended(host);
                     return;
                 }
-            }
-            if (noTerminal && !sawOtherPage && opts.onUnattended) {
-                opts.onUnattended(host);
+                opts.say([`capture-har: not signing in automatically (${resolved.reason}).`,
+                    '  Sign in in the browser; the recording carries on.']);
                 return;
             }
-            opts.say([`capture-har: not signing in automatically (${resolved.reason}).`,
-                '  Sign in in the browser; the recording carries on.']);
-            return;
+            creds = resolved;
+            // Checked AFTER resolving, because a Bitwarden item can widen where its
+            // credential belongs beyond the start host (its own saved URIs) -- and
+            // checked against the page's CURRENT address, which may have moved on
+            // while the vault was unlocked or the prompt answered.
+            if (!allowedUrl(page.url())) return;
+            // What the site had already set before the password went in, so a
+            // save can insist on something NEW -- a session cookie -- rather than
+            // trusting that a page without a form means "signed in".
+            if (step === 'password' && !cookiesBefore && context) {
+                // Key -> value, in memory only: a sign-in very often ROTATES the
+                // anonymous session cookie the first page view set (same name,
+                // new value) rather than adding one.
+                cookiesBefore = new Map((await context.cookies().catch(() => [])).map((c) => [cookieKey(c), c.value]));
+            }
+            const done = await fillStep(page, creds, step, () => allowedUrl(page.url()), opts.pace || null);
+            if (!done) {
+                if (step === 'otp') otpDeclined = true;
+                return;
+            }
+            // Marked only once something was really filled, so a step this run
+            // could not fill is not later mistaken for one the site refused.
+            attempted.add(key);
+            filledHosts.add(host);
+            if (step === 'password') passwordFilled = true;
+            outcome = 'filled';
+        } finally {
+            if (opts.onSignInSettled) opts.onSignInSettled(outcome);
         }
-        creds = resolved;
-        // Checked AFTER resolving, because a Bitwarden item can widen where its
-        // credential belongs beyond the start host (its own saved URIs) -- and
-        // checked against the page's CURRENT address, which may have moved on
-        // while the vault was unlocked or the prompt answered.
-        if (!allowedUrl(page.url())) return;
-        // What the site had already set before the password went in, so a
-        // save can insist on something NEW -- a session cookie -- rather than
-        // trusting that a page without a form means "signed in".
-        if (step === 'password' && !cookiesBefore && context) {
-            // Key -> value, in memory only: a sign-in very often ROTATES the
-            // anonymous session cookie the first page view set (same name,
-            // new value) rather than adding one.
-            cookiesBefore = new Map((await context.cookies().catch(() => [])).map((c) => [cookieKey(c), c.value]));
-        }
-        const done = await fillStep(page, creds, step, () => allowedUrl(page.url()), opts.pace || null);
-        if (!done) {
-            if (step === 'otp') otpDeclined = true;
-            return;
-        }
-        // Marked only once something was really filled, so a step this run
-        // could not fill is not later mistaken for one the site refused.
-        attempted.add(key);
-        filledHosts.add(host);
-        if (step === 'password') passwordFilled = true;
     }
 
     // One check at a time. Two load events racing would otherwise resolve the

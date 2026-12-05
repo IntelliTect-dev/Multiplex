@@ -617,8 +617,10 @@ const CLAUDE_EXTENSION_STORE_URL =
 const DEVICE_ID_STORAGE_KEY = 'bridgeDeviceId';
 // How long the recorder waits for the extension's service worker to show up in
 // the capture browser before it says the device ID is unknown. The worker
-// starts with the browser, so by the time the start page has loaded it is
-// normally there already; this covers an attach that has not caught up yet.
+// starts with the browser. The read comes BEFORE the start page (#176: who
+// loads that page depends on it), right after the browser is attached, so on
+// a browser that has only just started this wait is what lets the worker
+// catch up; an idle worker is woken first (wakeExtensionWorker).
 const EXTENSION_WORKER_WAIT_MS = 10000;
 // What a device ID may look like before it is put into the prompt: the
 // extension's are UUIDs. Anything else -- markup, a line break -- is refused,
@@ -3363,11 +3365,19 @@ function promptSafe(text, max) {
  */
 function startPageLines(session) {
     if (session.startPageBy === 'agent') {
+        // WORDED FOR EITHER DRIVER (review M4): with a known device ID the agent
+        // may still drive through Playwright MCP, when the extension's tools
+        // turn out to be missing.
         return [
-            '- **Start page:** not loaded yet. Once you have selected the capture browser, your first',
-            '  page action is one navigation to the **Site** above, in the tab you drive (`navigate` with no',
-            '  tab opens the extension\'s own tab for it). That is the start page\'s only load: do every',
-            '  later step in that same tab, and open no second tab for the site.'
+            '- **Start page:** not loaded yet. Your first page action is one navigation to the **Site**',
+            '  above, in the tab you drive. That is the start page\'s only load: do every later step in',
+            '  that same tab, and open no second tab for the site.',
+            ...(session.attached
+                // ATTACHED: the browser's other tabs are the person's own.
+                ? ['  This browser was already open, and its tabs are the person\'s own: never navigate a tab',
+                    '  that was already open in it. Load the Site in a new tab of your own; if your tools cannot',
+                    '  give you one, do not navigate at all -- hand back.']
+                : [])
         ];
     }
     return [
@@ -3885,8 +3895,10 @@ function noPageActionWarning(session) {
     const lines = [
         'capture-har: the agent finished having taken no page action -- no navigate, click or read -- so this',
         s.startPageBy === 'agent'
-            // THE AGENT WAS TO LOAD THE START PAGE ITSELF (#176), and did not.
-            ? '  recording holds nothing from the site. Read the agent\'s last message in its step log.'
+            // THE AGENT WAS TO LOAD THE START PAGE ITSELF (#176), and did not
+            // succeed: "may", because a navigate that failed can still have
+            // sent the page's first request.
+            ? '  recording may hold nothing from the site. Read the agent\'s last message in its step log.'
             : '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message in its step log.'
     ];
     if (s.chromeExtension === false) {
@@ -3905,6 +3917,22 @@ function noPageActionWarning(session) {
                 : '  then record again -- or leave that capture browser open and record again with -Attach <its CDP endpoint>.');
     }
     return lines.join('\n');
+}
+
+/**
+ * What the operator is told when the agent was to load the start page (#176)
+ * and the recording ended with nothing in it: an EMPTY capture, not a lost
+ * one -- with the agent's own advice repeated when it took no page action.
+ */
+function emptyAgentCaptureLines(session, reason) {
+    const s = session || {};
+    const lines = [
+        'capture-har: the agent never reached the site, so nothing was recorded -- an empty capture, not a lost one.',
+        `  With Claude in Chrome the agent loads the start page itself, and it had not when the recording ended (${reason}).`
+    ];
+    if (s.agentNoPageAction) lines.push(...noPageActionWarning(s).split('\n').slice(2));
+    if (s.agentLogPath) lines.push(`  The agent's step log: ${s.agentLogPath}`);
+    return lines;
 }
 
 /**
@@ -3962,6 +3990,50 @@ function agentExitEnding(result, recordingEndedBy, ctx = {}) {
 function noteAgentExit(session, result, ending) {
     session.agentExitCode = result.status;
     if (ending && ending.noPageAction) session.agentNoPageAction = true;
+}
+
+// After the recorder filled a sign-in step, how long it waits for the next one
+// (identifier first, then the password, on the next page) before it tells the
+// agent to carry on. A step that starts in time keeps the one wait going.
+const SIGN_IN_SETTLE_MS = 5000;
+
+/**
+ * THE AGENT WAITS WHILE THE RECORDER SIGNS IN (#176 review I2). The agent's
+ * rules stop it at a login wall; the recorder's sign-in watcher fills one. So
+ * the agent is told to wait as the watcher starts on a step (`step`), and told
+ * to carry on once the step has settled (`settled`): after `settleMs` when it
+ * was filled, at once when it could not be, and not at all when it was handed
+ * to a person -- the hand-over tells the agent itself. While told to wait, a
+ * turn the agent ends is a yield, not the end of the drive (driveWithAgent).
+ *
+ * `canTell()` says whether the agent is the driver and nothing else holds the
+ * browser (a pause, a hand-over, an ending): only then is it told anything.
+ */
+function createSignInHold({ control, canTell, settleMs = SIGN_IN_SETTLE_MS, say = () => {} }) {
+    let holding = false;
+    let timer = null;
+    const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const release = (filled) => {
+        clear();
+        if (!holding) return;
+        holding = false;
+        if (canTell() && control.carryOn) control.carryOn(agentStream.agentMessages.signInDone({ filled }));
+    };
+    return {
+        step() {
+            clear();
+            if (holding || !control.wait || !canTell()) return;
+            holding = !!control.wait(agentStream.agentMessages.signingIn());
+            if (!holding) say('capture-har: the agent could not be told to wait while the recorder signs in.');
+        },
+        settled(outcome) {
+            if (!holding) return;
+            if (outcome === 'handed-over') { clear(); holding = false; return; }
+            if (outcome !== 'filled') { release(false); return; }
+            clear();
+            timer = setTimeout(() => release(true), settleMs);
+        }
+    };
 }
 /**
  * May the agent still be started? Asked immediately before it would be.
@@ -6353,6 +6425,13 @@ async function start(args) {
     }
     // Why a sign-in could not be handed to a phone, for the line that ends the run.
     let signInNoLink = null;
+    // THE AGENT WAITS WHILE THE RECORDER SIGNS IN (#176 review I2): a fill it
+    // was not told about races its own stop at the login wall.
+    const signInHold = createSignInHold({
+        control: agentControl,
+        canTell: () => !reason && !handOver && !pauses.active() && driverNow() === 'agent',
+        say: (line) => log.warn(line)
+    });
     const signInWatcher = signIn.createSignInWatcher(context, {
         uri: args.uri,
         inScope: scope ? (p) => scope.owns(p) : null,
@@ -6396,6 +6475,8 @@ async function start(args) {
             });
             return true;
         },
+        onSignInStep: () => signInHold.step(),
+        onSignInSettled: (outcome) => signInHold.settled(outcome),
         onSignedIn: async ({ cookiesBefore } = {}) => {
             // On the session AS IT HAPPENS, not only at the end: a `stop` that
             // post-processes after this driver died must still be able to see
@@ -6709,6 +6790,19 @@ async function start(args) {
     if (signInResult.source) session.signIn = signInResult;
     writeSessionWhole(session);
 
+    if (!summary.exists && session.startPageBy === 'agent') {
+        // THE AGENT WAS TO LOAD THE START PAGE, AND NEVER DID (#176): nothing
+        // was lost -- there was nothing from the site to record. The exit code
+        // is the one every capture with nothing in it has (4), so a caller's
+        // "no HAR" branch is unchanged; the words, and the report on stdout
+        // that Invoke-HarCapture reads, say which case this is.
+        log.warn(emptyAgentCaptureLines(session, reason).join('\n'));
+        process.stdout.write(JSON.stringify({
+            capture: 'empty', sessionDir: paths.sessionDir, endedBy: reason, agentNeverReachedSite: true,
+            agentNoPageAction: !!session.agentNoPageAction
+        }) + '\n');
+        return 4;
+    }
     if (!summary.exists) {
         process.stderr.write(
             `capture-har: nothing was recorded for ${paths.sessionDir}.\n` +
@@ -7584,6 +7678,7 @@ module.exports = {
     agentStillDrivingLines,
     agentExitEnding,
     noteAgentExit,
+    createSignInHold,
     agentStartRefusal,
     agentDriving,
     terminalLineMeans,

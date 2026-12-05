@@ -204,6 +204,17 @@ async function driveTheRecording(prompt) {
     const session = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
     step(`read ${path.basename(sessionFile)}; endpoint ${session.cdpEndpoint}`);
 
+    // THE AGENT THAT HANDS BACK BEFORE IT TOUCHES A PAGE, on request (#176):
+    // with Claude in Chrome it was to load the start page itself, so nothing
+    // from the site is in the recording. It reads the prompt and stops -- no
+    // browser, no driver.
+    if (process.env.HAR_STUB_AGENT_MODE === 'hand-back') {
+        step(/\*\*Start page:\*\* not loaded yet/.test(prompt)
+            ? 'the prompt says I load the start page' : 'the prompt says the start page is loaded');
+        say('SUMMARY: handed back before any page action.');
+        return 0;
+    }
+
     // THE RECORDER'S OWN MODULE RESOLUTION, not a bare require. A bare
     // `require('playwright')` searches upward from THIS file and never reaches
     // npm's global root -- which is where the install usually is, and the exact

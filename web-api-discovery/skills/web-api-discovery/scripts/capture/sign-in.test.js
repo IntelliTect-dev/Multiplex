@@ -436,6 +436,59 @@ function recordingPage(events, fields) {
     };
 }
 
+// ---------------------------------------------------------------------------
+// W -- the recorder signing in while an -AI agent drives (#176 review I2).
+// The agent is told to stop at a login wall; the recorder must tell it to wait
+// BEFORE it starts on the form and say when it is through -- so the watcher
+// says both.
+// ---------------------------------------------------------------------------
+
+/** A context with nothing in it: the watcher is driven by check() alone. */
+const emptyContext = () => ({ pages: () => [], on() {}, cookies: async () => [] });
+/** recordingPage, with what checkNow asks of a page besides its locators. */
+function watchedPage(events, fields) {
+    return Object.assign(recordingPage(events, fields), {
+        isClosed: () => false,
+        waitForLoadState: async () => {},
+        waitForTimeout: async () => {}
+    });
+}
+
+test('W1: the watcher says when it starts on a sign-in and when that step settled, around the fill', async () => {
+    const events = [];
+    const page = watchedPage(events, { user: 'autocomplete~=username', password: 'type=password' });
+    const w = signIn.createSignInWatcher(emptyContext(), {
+        uri: 'https://www.example.com/rentals',
+        resolve: async () => { events.push('resolve'); return { source: 'prompt', username: USER, password: PASSWORD, hosts: ['www.example.com'] }; },
+        say: () => {},
+        onSignInStep: (host) => events.push(`step ${host}`),
+        onSignInSettled: (outcome) => events.push(`settled ${outcome}`)
+    });
+    await w.check(page);
+    assert.deepStrictEqual(events, ['step www.example.com', 'resolve', 'fill user', 'fill password',
+        'press Enter in password', 'settled filled'],
+    'told BEFORE the credentials are looked up (a vault or prompt can take a while), settled after the submit');
+});
+
+test('W2: a sign-in the recorder does not fill settles too -- handed to a person, or left to the browser', async () => {
+    for (const [taken, outcome] of [[true, 'handed-over'], [false, 'not-filled']]) {
+        const events = [];
+        const page = watchedPage(events, { password: 'type=password' });
+        const w = signIn.createSignInWatcher(emptyContext(), {
+            uri: 'https://www.example.com/rentals',
+            resolve: async () => ({ source: 'none', code: 'no-terminal', reason: 'nobody at the terminal' }),
+            say: () => {},
+            handToPerson: () => taken,
+            onUnattended: () => events.push('unattended'),
+            onSignInStep: () => events.push('step'),
+            onSignInSettled: (o) => events.push(`settled ${o}`)
+        });
+        await w.check(page);
+        assert.deepStrictEqual(events.filter((e) => e !== 'unattended'), ['step', `settled ${outcome}`], outcome);
+        assert.ok(!events.some((e) => e.startsWith('fill')), 'nothing filled');
+    }
+});
+
 test('H1: sign-in steps are paced, and each wait comes BEFORE the check that vets the step', async () => {
     const events = [];
     const page = recordingPage(events, { user: 'autocomplete~=username', password: 'type=password' });
