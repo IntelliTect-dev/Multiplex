@@ -9,6 +9,9 @@ re-run `render-har-catalogue.js`. Prose outside the markers is hand-written
 and is never touched by the generator -- put provenance notes, the naming
 convention and the re-capture recipe here.
 
+Every `.har` here is leak-gated on every pull request by `verify-har-reference.js`
+(`.github/workflows/har-references.yml`).
+
 <!-- BEGIN GENERATED CATALOGUE -- edit catalogue.json, not this table -->
 
 | File | Operation | Entries | Request bodies | Captured | Related |

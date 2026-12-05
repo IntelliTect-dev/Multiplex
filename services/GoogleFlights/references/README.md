@@ -14,6 +14,9 @@ is generated, never hand-edited: run `generate-api-document.js --dir google-flig
 after changing a reference. CI fails when it is stale
 (`.github/workflows/api-documents.yml`).
 
+Every `.har` here is leak-gated on every pull request by `verify-har-reference.js`
+(`.github/workflows/har-references.yml`).
+
 <!-- BEGIN GENERATED CATALOGUE -- edit catalogue.json, not this table -->
 
 | File | Operation | Entries | Request bodies | Captured | Related |
