@@ -71,7 +71,8 @@
  *             `api.json` is written beside them. The walk is NOT recursive: a
  *             host folder holds one directory per provider, and each gets its
  *             own document. A capture's session directory (it holds
- *             `session.json`, `raw.*`, `scrubbed.har` or a rejected scrub) is
+ *             `session.json`, `raw.*`, `scrubbed.har`, a rejected scrub or a
+ *             substitution table) is
  *             refused before anything is read: its references are one level
  *             down, in the provider subfolder (#252).
  *   --check   Write nothing. Fail when the committed `api.json` is missing,
