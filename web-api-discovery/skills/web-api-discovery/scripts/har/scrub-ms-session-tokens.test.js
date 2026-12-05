@@ -51,9 +51,16 @@ const DIR_URL = 'https://example.test/maps/preview/directions?authuser=0' +
 // The token echoed in prose, where no position marks it: only the sweep of
 // a value already replaced at a token position reaches it.
 const ECHO_TEXT = `)]}'\n[[null,"saved with ${TOK_A} ok"]]`;
+// A 13-digit run that does not start with `1` is not a millisecond time
+// between 2001 and 2286 (#296 review M4).
+const NOT_MS = 'LongIdentifierValue_0123456789:2733400000000';
+// A token-shaped run that more id characters follow, inside a pb field.
+const PB_RUN_ON = 'LongIdentifierValue_0123456789:1733400000009abc';
 const NEG_URL = `https://example.test/maps/timeline?start=${BARE_MS}&id=${encodeURIComponent(SHORT_ID_MS)}` +
-    `&pb=!1m1!9s${wire(SHORT_ID_MS)}!2i5`;
-const NEG_TEXT = JSON.stringify({ t: BARE_MS, s: SHORT_ID_MS, w: LONG_ID_14, p: `note ${PROSE_TOKEN} here` });
+    `&k=${wire(NOT_MS)}&pb=!1m1!9s${wire(SHORT_ID_MS)}!3s${wire(PB_RUN_ON)}!2i5`;
+const NEG_TEXT = JSON.stringify({
+    t: BARE_MS, s: SHORT_ID_MS, w: LONG_ID_14, p: `note ${PROSE_TOKEN} here`, m: NOT_MS,
+});
 
 function runNode(script, args, cwd) {
     try {
@@ -199,6 +206,8 @@ test('values near the shape that are not session tokens are left alone', () => {
     const { har } = scrub('negatives', negativesHar());
     const e = har.log.entries[0];
     assert.strictEqual(e.request.url, NEG_URL, 'a bare ms timestamp or a short id + timestamp in a URL was rewritten');
+    assert.deepStrictEqual(e.request.queryString, negativesHar().log.entries[0].request.queryString,
+        'a decoded query value near the shape was rewritten');
     assert.deepStrictEqual(JSON.parse(e.response.content.text), JSON.parse(NEG_TEXT),
         'a bare ms, a short id + ms, a 14-digit suffix or an unpositioned token in prose was rewritten');
 });
@@ -223,6 +232,113 @@ test('the token rule reads a huge quoted run without overflowing', () => {
     assert.doesNotThrow(() => { n = [...body.matchAll(gate.re)].length; },
         'a 24 MB quoted run overflowed the token rule');
     assert.strictEqual(n, 0);
+});
+
+// --- #296 review: more token positions (I1, M1, M3, M5) ---------------------
+//
+// Each probe carries its own invented token. The scrub must leave no part of
+// it, and the gate's own walk (`findLeaksInHar`, what both verifiers call)
+// must report it in the raw capture.
+const BS = '\\';
+const probeToken = (i) => `SynthProbeToken${String(i).padStart(2, '0')}_abcdefghijKLMNOP:17334000000${String(i).padStart(2, '0')}`;
+const lower = (t) => t.replace(':', '%3a');
+function withRequest(url, mutate) {
+    const e = entry(url, 'application/json', '[]');
+    if (mutate) mutate(e);
+    return e;
+}
+const PROBES = {
+    'a header value that is exactly a token': (t) => withRequest('https://example.test/h',
+        (e) => { e.request.headers.push({ name: 'x-goog-thing', value: t }); }),
+    'a ?name= query value, in the URL and the decoded queryString': (t) =>
+        withRequest(`https://example.test/q?tk=${wire(t)}&z=1`),
+    'a urlencoded form value, in the body text and params': (t) => withRequest('https://example.test/f', (e) => {
+        e.request.method = 'POST';
+        e.request.postData = { mimeType: 'application/x-www-form-urlencoded', text: `a=1&tk=${wire(t)}`,
+            params: [{ name: 'a', value: '1' }, { name: 'tk', value: t }] };
+    }),
+    'a pb !50s token followed by a comma in JSON': (t) => entry('https://example.test/j', 'application/json',
+        JSON.stringify({ u: `/maps?pb=!1m2!50s${wire(t)},next` })),
+    'a pb !50s token followed by ) in HTML': (t) => entry('https://example.test/p', 'text/html',
+        `<script>f(/maps?pb=!1m2!50s${wire(t)});</script>`),
+    'a pb !50s token followed by %23frag': (t) => withRequest(`https://example.test/u?u=x&pb=!1m2!50s${wire(t)}%23frag`),
+    'a *-delimited data= pb token': (t) => withRequest(`https://example.test/maps/place/x/data=!4m2!3m1*50s${wire(t)}*2b1`),
+    'a pb token with a lowercase %3a separator': (t) => withRequest(`https://example.test/l?pb=!1m2!50s${lower(t)}!2b1`),
+    'a pb double-encoded inside another parameter': (t) => withRequest('https://example.test/c?continue=' +
+        encodeURIComponent(`https://e.test/?pb=!1m2!50s${wire(t)}!2b1`)),
+    'a token quoted with &quot;': (t) => entry('https://example.test/a', 'text/html',
+        `<div data-o="[&quot;${t}&quot;]"></div>`),
+    'a token quoted with \\x22': (t) => entry('https://example.test/x', 'text/html',
+        `<script>var s='[${BS}x22${t}${BS}x22]';</script>`),
+    'a token quoted with \\u0022': (t) => entry('https://example.test/w', 'text/html',
+        `<script>var s="[${BS}u0022${t}${BS}u0022]";</script>`),
+    'a token in a backtick string': (t) => entry('https://example.test/b', 'text/html',
+        `<script>var o=\`${t}\`;</script>`),
+};
+const probeEntries = Object.values(PROBES).map((mk, i) => mk(probeToken(i + 1)));
+let probesRun;
+const probes = () => (probesRun = probesRun || scrub('probes', makeHar(probeEntries)));
+
+Object.keys(PROBES).forEach((name, i) => {
+    const t = probeToken(i + 1);
+    const part = t.split(':')[0];
+    test(`I1/M1/M3/M5: ${name} is replaced by the scrub`, () => {
+        assert.ok(!probes().text.includes(part), 'the token survived the scrub');
+    });
+    test(`I1/M1/M3/M5: ${name} is reported by the gate`, () => {
+        const shapes = require(path.join(__dirname, 'har-shapes.js'));
+        const leaks = shapes.findLeaksInHar(makeHar([PROBES[name](t)]), null)
+            .filter((l) => l.class === 'secret' && l.gating);
+        assert.ok(leaks.length > 0, 'the gate passed a raw capture carrying the token');
+    });
+});
+
+test('verify-scrub passes the scrubbed probes', () => {
+    const r = runNode(verify, ['--in', probes().output]);
+    assert.strictEqual(r.code, 0, `verify-scrub flagged the scrubber's own fakes: ${r.stderr || r.stdout}`);
+});
+
+// --- #296 review M2: echoes in every spelling, and the token part alone ------
+test('M2: echoes in %3a, %253A, \\u003a and the bare token part are swept to the same fake', () => {
+    const T = 'SynthEchoTokenAA_abcdefghijKLMNOP';
+    const MS = '1733400000042';
+    const echoes = {
+        lowerSep: `x ${T}%3a${MS} y`,
+        doubleSep: `x ${T}%253A${MS} y`,
+        tokenPart: `x ${T} y`,
+    };
+    const har = makeHar([
+        entry('https://example.test/p', 'text/html', `<script>o=["${T}:${MS}"]</script>`),
+        entry('https://example.test/e', 'application/json', JSON.stringify(echoes)),
+        entry('https://example.test/u', 'application/json', `{"a":"x ${T}${BS}u003a${MS} y"}`),
+    ]);
+    const { text, har: out } = scrub('echoes', har);
+    assert.ok(!text.includes(T), 'an echo of the token part survived');
+    const fake = /o=\["([A-Za-z0-9_-]+):\d{13}"\]/.exec(out.log.entries[0].response.content.text)[1];
+    const swept = JSON.parse(out.log.entries[1].response.content.text);
+    // An encoded run is decoded, replaced and re-encoded whole by the nested
+    // descent, which writes its escapes upper-case; either case is the fake.
+    assert.match(swept.lowerSep, new RegExp(`^x ${fake}%3[Aa]${MS} y$`), 'the %3a echo got a different fake');
+    assert.match(swept.doubleSep, new RegExp(`^x ${fake}%253[Aa]${MS} y$`), 'the %253A echo got a different fake');
+    assert.strictEqual(swept.tokenPart, `x ${fake} y`, 'the bare token part got a different fake');
+    assert.ok(out.log.entries[2].response.content.text.includes(`x ${fake}${BS}u003a${MS} y`),
+        'the \\u003a echo got a different fake');
+});
+
+// --- #296 review M5: the fake is recognised in every spelling --------------
+test('M5: isMsSessionTokenFake recognises the fake in every separator spelling, and no live token', () => {
+    const m = require(path.join(__dirname, 'ms-session-tokens.js'));
+    const fake = m.msSessionTokenFake(TOK_A, 'unit-salt');
+    const [ft, ms] = fake.split(':');
+    for (const sep of [':', '%3A', '%3a', '%253A', '%253a']) {
+        assert.strictEqual(m.isMsSessionTokenFake(`${ft}${sep}${ms}`), true, `the fake spelled with ${sep} is not recognised`);
+        assert.strictEqual(m.isMsSessionTokenFake(`${TOK_A.split(':')[0]}${sep}${ms}`), false,
+            `a live token spelled with ${sep} was taken for a fake`);
+    }
+    assert.strictEqual(m.msSessionTokenFake(wire(TOK_A), 'unit-salt'), `${ft}%3A${ms}`,
+        'the wire spelling got a different fake from the page spelling');
+    assert.strictEqual(m.msSessionTokenFake(lower(TOK_A), 'unit-salt'), `${ft}%3a${ms}`,
+        'the lowercase wire spelling got a different fake');
 });
 
 test('verify-scrub fails on an unscrubbed session token, without printing it, and passes the scrubbed file', () => {
