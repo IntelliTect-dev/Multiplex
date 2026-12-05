@@ -37,6 +37,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const wsFrames = require('./websocket-frames.js');
 
 // The recorder's key for an unretained-request-body descriptor (#442),
 // IMPORTED rather than spelled again. A second copy of a node name is how the
@@ -1852,24 +1853,12 @@ function textContent(content) {
     return content.encoding === 'base64' ? null : content.text;
 }
 
-/**
- * An entry's WebSocket TEXT frames (#262), each with the path a finding names.
- *
- * A frame is a body in every sense this pass cares about -- what a person
- * typed, what came back -- so detection and replacement walk the same list,
- * for the reason the cookie arrays below are paired. A binary frame (opcode 2)
- * is base64 and is skipped exactly as a base64 body is (`textContent`).
- */
+// WebSocket text frames (#262), as websocket-frames.js defines them -- each one
+// a body, walked by detection and replacement alike, for the reason the cookie
+// arrays below are paired.
 function textFrames(entry) {
-    const messages = entry && entry._webSocketMessages;
-    if (!Array.isArray(messages)) return [];
-    const out = [];
-    messages.forEach((message, i) => {
-        if (!message || typeof message.data !== 'string' || message.data === '') return;
-        if (message.opcode !== undefined && message.opcode !== 1) return;
-        out.push({ message, at: `_webSocketMessages[${i}].data` });
-    });
-    return out;
+    return wsFrames.textFrames(entry).map(({ message, index }) =>
+        ({ message, at: `_webSocketMessages[${index}].data` }));
 }
 
 function applyReplacementsToEntry(entry, replacements, policy) {

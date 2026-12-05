@@ -2762,23 +2762,21 @@ function attachRecorder(context, recorder, scope, opts = {}) {
  * (websocket-recorder.js). A socket is written when it closes, and one still
  * open is written as the recorder stops, before its last flush.
  *
- * `scope` as in attachRecorder: where it is given, a socket is kept only if its
- * page is already in scope when the socket is written. `owns` is the right
- * question and a synchronous one: a page has loaded a document -- a request
- * `admits` has already ruled on -- before it can open a socket.
+ * `scope` as in attachRecorder: where it is given, a socket is held only if its
+ * page is in scope as the socket opens. `owns` is the right question and a
+ * synchronous one: a page has loaded a document -- a request `admits` has
+ * already ruled on -- before it can open a socket.
  *
- * Never fatal. A page whose session cannot be opened (it closed, or it is not
- * Chromium) loses its sockets and nothing else; the HTTP recording is untouched.
+ * Never fatal, and NEVER HELD UP. A page whose session cannot be opened (it
+ * closed, it is not Chromium) loses its sockets and nothing else. In an
+ * attached browser every tab of the operator's is in the context, and a stuck
+ * or debugger-held one may never answer -- so the start, which waits on this,
+ * waits at most `deadlineMs`; a session that answers later is still used.
+ * Returns the trackers, for tests.
  */
-async function attachWebSocketRecorder(context, recorder, scope) {
+async function attachWebSocketRecorder(context, recorder, scope, opts = {}) {
+    const deadlineMs = opts.deadlineMs === undefined ? WEBSOCKET_ATTACH_DEADLINE_MS : opts.deadlineMs;
     const trackers = new Set();
-    const keep = (page) => (entry) => {
-        if (scope && !scope.owns(page)) {
-            recorder.excluded = (recorder.excluded || 0) + 1;
-            return;
-        }
-        recorder.add(entry);
-    };
     const watch = async (page) => {
         let cdp;
         try {
@@ -2787,8 +2785,13 @@ async function attachWebSocketRecorder(context, recorder, scope) {
             log.verbose(`capture-har: WebSockets of one page will not be recorded: ${e.message}`);
             return;
         }
-        const tracker = webSocketRecorder.createWebSocketTracker({ buildEntry, add: keep(page) });
+        const tracker = webSocketRecorder.createWebSocketTracker({
+            buildEntry,
+            add: (entry) => recorder.add(entry),
+            admit: () => !scope || scope.owns(page)
+        });
         trackers.add(tracker);
+        if (typeof page.on === 'function') page.on('close', () => tracker.flushOpen(false));
         for (const event of webSocketRecorder.CDP_EVENTS) {
             cdp.on(event, (params) => {
                 try { tracker.handle(event, params); } catch (e) {
@@ -2802,8 +2805,18 @@ async function attachWebSocketRecorder(context, recorder, scope) {
     };
     recorder.onStop(() => { for (const t of trackers) t.flushOpen(); });
     context.on('page', (page) => { void watch(page); });
-    await Promise.all(context.pages().map((page) => watch(page)));
+    let timer = null;
+    await Promise.race([
+        Promise.all(context.pages().map((page) => watch(page))),
+        new Promise((resolve) => { timer = setTimeout(resolve, deadlineMs); })
+    ]);
+    clearTimeout(timer);
+    return trackers;
 }
+
+// How long the start waits for the pages' DevTools sessions (#262). A page's
+// session normally answers in milliseconds; this bounds a stuck tab.
+const WEBSOCKET_ATTACH_DEADLINE_MS = 5000;
 
 /**
  * Assemble the append-only log into raw.har.
@@ -2940,6 +2953,9 @@ const pathTemplate = harCatalogue.pathTemplate;
  * carry the very credentials the containment rule exists to keep out of the
  * output path.
  */
+// The most keys a socket's frames add to one digest group's shape (#262).
+const MAX_FRAME_SHAPE_KEYS = 50;
+
 function payloadShape(text) {
     if (!text) return [];
     try {
@@ -2974,6 +2990,8 @@ function buildDigest(har, meta = {}) {
     const entries = harDocument.entriesOf(har, 'the capture being digested');
     const groups = new Map();
     const gaps = [];
+    // The last entry that was a request rather than a socket (#262).
+    let lastRequest = null;
 
     entries.forEach((entry, index) => {
         let url;
@@ -3032,20 +3050,32 @@ function buildDigest(har, meta = {}) {
                 group.frames[sent ? 'sent' : 'received']++;
                 if (m.opcode !== undefined && m.opcode !== 1) continue;
                 const shape = sent ? group.requestShape : group.responseShape;
-                for (const k of payloadShape(m.data)) if (!shape.includes(k)) shape.push(k);
+                // CAPPED: a socket whose frames are keyed by id would otherwise
+                // grow the shape with every frame, and the digest is committable.
+                for (const k of payloadShape(m.data)) {
+                    if (shape.length >= MAX_FRAME_SHAPE_KEYS) break;
+                    if (!shape.includes(k)) shape.push(k);
+                }
             }
         }
 
         // A pause between two requests is the only evidence in the traffic
         // that the human moved on to a different action.
-        if (index > 0) {
-            const prev = entries[index - 1];
+        //
+        // NOT A SOCKET (#262). Its entry is written when it closes, carrying
+        // the moment it opened and a time spanning everything since, so it says
+        // nothing about when the person paused -- measured from, it would hide
+        // the pause either side of it; measured to, invent one.
+        if (Array.isArray(entry._webSocketMessages)) return;
+        if (lastRequest !== null) {
+            const prev = entries[lastRequest];
             const prevEnd = Date.parse(prev.startedDateTime) + (prev.time > 0 ? prev.time : 0);
             const seconds = (Date.parse(entry.startedDateTime) - prevEnd) / 1000;
             if (seconds >= ACTION_GAP_SECONDS) {
-                gaps.push({ beforeIndex: index - 1, afterIndex: index, seconds: Math.round(seconds * 100) / 100 });
+                gaps.push({ beforeIndex: lastRequest, afterIndex: index, seconds: Math.round(seconds * 100) / 100 });
             }
         }
+        lastRequest = index;
     });
 
     return {

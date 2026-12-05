@@ -722,9 +722,17 @@ holds live sessions this must not disturb -- and records every request. Pass
 with `_resourceType: "websocket"`: its handshake as the request and response,
 and every sent and received frame in `_webSocketMessages` (`type`, `time`,
 `opcode`, `data` -- the Chrome DevTools convention). A socket still open when
-the recording ends is written then. The scrub treats each text frame as a
-body, the digest counts a socket's frames, and `--match` reads frame data. A
-socket opened inside an out-of-process iframe or a worker is not seen.
+the recording ends, or whose tab closes, is written then. The scrub treats
+each text frame as a body; a binary frame whose bytes are UTF-8 text is decoded
+first (and kept as text, marked `_decodedBase64`), while one that is not --
+protobuf, say -- stays base64 and opaque, as a base64 body does. The digest
+counts a socket's frames and records their keys, `--match` reads frame data,
+and `--max-response-bytes` caps response bodies only, never frames.
+
+What is not seen: a socket opened inside an out-of-process iframe or a worker,
+and one already open before its tab was watched (a tab of an attached browser).
+A socket's frames are held in memory until it is written, so a recorder that is
+killed outright loses the frames of a socket still open.
 
 | Parameter | Notes |
 |---|---|
