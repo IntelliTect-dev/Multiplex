@@ -1,0 +1,102 @@
+# Google Maps service
+
+`/googlemaps/mcp` -- place search, place details, reviews and directions from Google Maps, signed out, over plain
+HTTPS with no browser and no cookies. **Beta.** Part 1 of [#283](https://github.com/IntelliTect-dev/Multiplex/issues/283);
+part 2 (saved lists, signed in with the person's own Google session) is not built yet.
+
+It calls the same endpoints Google Maps' own page calls on `www.google.com`, found with the `web-api-discovery`
+skill (captures of 2026-12-04 and 2026-12-05) and then checked request by request from a plain HTTP client without
+cookies on 2026-12-05.
+
+## Tools
+
+| Tool | What it returns |
+|---|---|
+| `googlemaps_search` | Up to 20 places for a query (around a latitude/longitude if given, otherwise across the US): placeId, name, address, categories, rating and review count, phone, website, neighborhood, coordinates, open now, hours by day, time zone and a Google Maps link |
+| `googlemaps_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
+| `googlemaps_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
+| `googlemaps_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
+
+Every tool is read-only.
+
+## What does not work signed out
+
+- **Review paging.** Signed out, `qv9Egd` answers 5 reviews per sort order and no continuation token, whatever the
+  page size asked for, with or without an anonymous page load's `kEI` and `NID` cookie (tried 2026-12-05). The tool
+  says so in its `note`; asking with another sort gives other reviews. Paging (10 a page, token at payload `[1]`)
+  needs the Google sign-in that part 2 brings.
+- **Autocomplete.** `/s?tbm=map&suggest=p` answers signed out, but only with query suggestions, never places, so it is
+  left out: `googlemaps_search` covers looking a place up.
+- **Price band.** Not in the signed-out answers seen so far.
+- **Alternative routes with several stops.** Google gives one route when there are more than two stops.
+
+## Requests
+
+All on `https://www.google.com`, with `authuser=0&hl=en&gl=us`. No request carries anything tied to a page load: no
+`psi`, no `kEI` session block (`!22m` / `!14m` / `!15m`), no `at` token and no `!50s<token>:<ms>`. Google answered every
+shape below without them.
+
+| Call | Request |
+|---|---|
+| Search | `GET /search?tbm=map&q=<query>&pb=!4m12!1m3!1d<span m>!2d<lng>!3d<lat>!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list (constant, `GoogleMapsRequests.SearchFields`) |
+| Place | `GET /maps/preview/place?pb=!1m1!1s<feature id>` |
+| Reviews | `POST /maps/_/MapsWizUi/data/batchexecute?rpcids=qv9Egd&source-path=%2Fmaps&hl=en&rt=c`, `f.req` only, header `x-same-domain: 1`; sort is the inner request's last element (`[1]` relevant, `[2]` newest, `[3]` highest, `[4]` lowest) |
+| Directions | `GET /maps/preview/directions?pb=` one `!1m1!1s<stop>` per stop, then `!6m<n>` holding `!2m<k>!1b1!2b1` (avoid highways, tolls), `!19m3!1e<0 depart / 1 arrive>!2e2!3j<seconds>` and `!20m2!1e<mode>!2e3` |
+
+- **`!2e3` is required** in the directions mode block: without it Google answered "no route" (status 4) for a route it
+  otherwise found.
+- **Times are local clock times.** `!3j` is the clock time where the trip starts (or ends) written as if it were UTC:
+  09:00 is sent as 09:00Z's epoch seconds. Checked: a transit request for 17:00 that way departed at 5:02 PM local.
+- **Text inside `pb`** escapes `*` as `*2A` and `!` as `*21`, as the Maps page does.
+- **Travel mode** `0` driving, `1` bicycling, `2` walking, `3` transit.
+
+## Answers
+
+Every answer starts with `)]}'` and is positional JSON; the service reads it with safe positional accessors, so a
+moved field reads as missing rather than failing. Google writes times with narrow no-break spaces; they are returned
+as plain spaces.
+
+- **Place** (search `[64][i][1]`, or `[0][1][i][14]` when the search finds one place; place details `[6]`): `[10]`
+  feature id, `[11]` name, `[39]` address, `[13]` categories, `[4][7]` rating, `[4][8]` review count, `[178][0][0]`
+  phone, `[7][0]` website, `[14]` neighborhood, `[9][2]`/`[9][3]` latitude/longitude, `[203][1][4][0]` open now,
+  `[203][0][d]` hours (`[0]` day, `[3][0][0]` text), `[30]` time zone, `[78]` Google place id (for the link).
+- **Reviews**: a `wrb.fr` frame whose third element is the payload; `[2][i][0]` a review: `[0]` id, `[1][4][5][0]`
+  author, `[1][2]` time in microseconds, `[1][6]` relative time, `[2][0][0]` stars, `[2][15][0][0]` text.
+- **Directions** `[0]`: `[0][w][0][0]` stops (`[0]` name, `[1]` feature id, `[2][2]`/`[2][3]` coordinates), `[1][r]`
+  routes, `[3]` status (0 found, 4 no route), `[11]` the `/dir/...` path of the share link. Route `[0]`: `[0]` mode,
+  `[1]` via, `[2]` `[metres, text]`, `[3]` `[seconds, text]`, `[5][0]`/`[5][1]` transit departure/arrival
+  (`[2]` text), `[10][0][0]` seconds in traffic, `[10][4][2]` range; route `[1][l][0]` a leg (`[2]` distance,
+  `[3]` duration).
+
+## Pacing and blocks
+
+Every request goes through one `SiteGate` for the whole host: one at a time, 3 to 5 seconds apart, at most 60 an hour
+and 300 a day. A redirect to Google's `/sorry/` check, a page that says "unusual traffic", HTTP 429 or HTTP 403 pauses
+every call for 15 minutes, doubling with each refusal in a row up to 6 hours (`CircuitBreaker`); nothing is retried at
+once. The user agent is Chrome's form with `(compatible; Multiplex-GoogleMaps/<version>; +<this folder>)`, as the
+Google Flights service sends.
+
+## Tests
+
+- `tests/Multiplex.Tests/Services/GoogleMaps/`: request shapes (`GoogleMapsRequestsTests`), answer parsing against the
+  fixtures (`GoogleMapsResponsesTests`), and every tool over `/googlemaps/mcp` on the real host with a fake Google
+  behind it, including the pause after a block (`GoogleMapsMcpTests`).
+- `GoogleMapsLiveTests` (`[GoogleMapsLiveFact]`): every tool against the real Google Maps, four paced requests. Opt in
+  with `MULTIPLEX_LIVE_TESTS=1`:
+
+  ```powershell
+  $env:MULTIPLEX_LIVE_TESTS = '1'; dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsLiveTests"
+  ```
+
+### Test fixtures
+
+`tests/Multiplex.Tests/Services/GoogleMaps/Fixtures/` holds answers this service's own request shapes got from Google,
+fetched without cookies or sign-in on 2026-12-05 (not taken from the discovery captures, so they carry no session
+value or account data). In `reviews-rockwood.txt` the reviewers' names, profile ids and photo links are replaced with
+`Reviewer N` placeholders.
+
+## Icon
+
+`src/Multiplex.Web/wwwroot/icons/googlemaps.png` is a plain map-pin drawing made for this service (256x256, 6 KB). It
+carries no Google logo or branding, by the requester's decision for #283; the repository's usual rule takes the
+site's own icon.
