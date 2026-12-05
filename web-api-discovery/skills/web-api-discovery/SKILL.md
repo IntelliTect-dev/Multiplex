@@ -3956,6 +3956,24 @@ Require every capture-derived probe to:
     list lives once, in `scripts/har/csrf-form-fields.js`, which
     `detect-auth.js` also reads for `cookie+csrf` (#268, #280). A project
     may veto one in `notSecretFields`; the veto is reported like any other.
+  - **Google `<token>:<ms>` session tokens** (secret kind
+    `ms-session-token`, #292): 20+ base64url characters, `:` (`%3A` on the
+    wire) and a 13-digit millisecond timestamp -- the Maps list-write tokens
+    in the `/maps` page's `APP_OPTIONS` array, sent back in `entitylist/*`
+    `pb` as `!9s` / `!6s` / `!4s` / `!3s`, and the directions token in `!50s`.
+    The shape alone is not evidence, so it is a token only at a token
+    POSITION: the whole value of a `pb` `!<n>s` field, or the whole content of
+    a quoted string. A bare timestamp, a short id followed by one
+    (`abc123:<ms>`), a digit run that is not exactly 13 long, and a
+    token-shaped run in prose that no token position held are left alone.
+    Each is replaced by a same-shape fake (`redactedMsToken<hex>:<ms>`, the
+    original's length and timestamp) keyed on the decoded spelling, so the
+    page's `:` and the request's `%3A` get one fake and the page-to-request
+    link survives; the substitution sweep replaces any other echo of a
+    replaced token, in either spelling, with the same fake. The scrub's shape
+    pass and the gates' `LEAK_PATTERNS` carry the same RegExp object from
+    `scripts/har/ms-session-tokens.js`, which also owns the fake and its
+    exemption, so the two cannot drift.
   - **Headers:** platform request-signing headers such as `x-fb-lsd`,
     `x-asbd-id`, `x-ig-app-id`, and upload-parameter headers that embed an
     id (`x-instagram-rupload-params` and equivalents).

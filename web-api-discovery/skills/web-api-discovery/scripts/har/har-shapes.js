@@ -26,6 +26,8 @@ const harPolicy = require('./har-policy.js');
 const { replaceMultipartSecretFields, splitSetCookie } = require('./har-secrets.js');
 // Which kind a field name denotes -- the scrub's own matcher, not a copy (#195).
 const { fieldTypeFor } = require('./pii-fields.js');
+// Google's `<token>:<ms>` session tokens (#292) -- one rule, shared with the scrub.
+const msSessionTokens = require('./ms-session-tokens.js');
 
 // The fake values emitted by sanitize-har.js (jwt) start with `eyJ` followed
 // by 18 hex chars + `.` + 40 hex + `.` + 43 hex. Real JWTs contain base64url
@@ -125,6 +127,19 @@ const LEAK_PATTERNS = [
         // disagree, the scrubber emits a value this gate reports forever, and
         // no scrubbed capture carrying an envelope can ever pass.
         isFake: (m) => /^#PWD_REDACTED:0:0:[0-9a-f]{24}$/.test(m)
+    },
+    {
+        // Google's `<20+ base64url>:<13-digit ms>` session tokens (issue
+        // #292): Maps list-write tokens in `APP_OPTIONS` and `pb` `!9s`-style
+        // fields, the directions token in `!50s`. The shape needs a token
+        // POSITION -- a pb string field or a whole quoted string -- because an
+        // id followed by a timestamp alone is no evidence. The rule and the
+        // fake's exemption live once, in ms-session-tokens.js, and the
+        // scrubber's shape pass uses the SAME RegExp object.
+        name: msSessionTokens.KIND,
+        class: 'secret',
+        re: msSessionTokens.MS_SESSION_TOKEN_RE,
+        isFake: (m) => msSessionTokens.isMsSessionTokenFake(m)
     },
     {
         name: 'email',
