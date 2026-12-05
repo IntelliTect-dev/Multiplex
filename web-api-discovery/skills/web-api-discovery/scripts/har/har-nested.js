@@ -161,12 +161,34 @@ function encodedRuns(text) {
         let start = m.index;
         const floor = runs.length ? runs[runs.length - 1][1] : 0;
         while (start > floor && ENCODED_RUN_CHAR.test(text[start - 1])) start--;
+        // A run never begins inside a JSON escape (review of #249): Google
+        // spells `=` as `=`, and a run taking `u003d` handed its letters
+        // to a fake, leaving `\us...` -- no escape at all. A `\` cannot be in
+        // a run, so an escape can only stand at its left edge.
+        start = pastEscape(text, start);
+        if (start > m.index) {
+            escape.lastIndex = m.index + 1;
+            continue;
+        }
         let end = m.index + 3;
         while (end < text.length && ENCODED_RUN_CHAR.test(text[end])) end++;
         runs.push([start, end]);
         escape.lastIndex = end;
     }
     return runs;
+}
+
+/**
+ * `start`, moved past the body of a JSON escape whose backslash stands just
+ * before it: `u` and four hex digits, or one character. A backslash that is
+ * itself escaped (an even run of them) opens nothing.
+ */
+function pastEscape(text, start) {
+    let slashes = 0;
+    while (start - slashes - 1 >= 0 && text[start - slashes - 1] === '\\') slashes++;
+    if (slashes % 2 === 0) return start;
+    if (text[start] === 'u' && /^[0-9A-Fa-f]{4}$/.test(text.slice(start + 1, start + 5))) return start + 5;
+    return start + 1;
 }
 
 /** `text` as leading whitespace, the payload, and trailing whitespace. */
