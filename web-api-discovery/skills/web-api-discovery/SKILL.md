@@ -2869,6 +2869,11 @@ node generate-api-document.js --dir <provider-dir>            # write it
 node generate-api-document.js --dir <provider-dir> --check    # gate it
 ```
 
+`--dir` is the **provider subfolder**, never the capture's session folder above
+it: pointed at a folder holding `session.json`, `raw.*`, `scrubbed.har`, a
+rejected scrub or a substitution table, it refuses before reading anything and
+names those files (#252).
+
 It describes the **server**, not a client design: endpoints (host, method, path
 template), observed statuses, request and response field names with how often
 each was seen, persisted operation ids, and the credentials a request must
