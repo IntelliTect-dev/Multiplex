@@ -76,6 +76,35 @@ test('an encoded run inside literal text is rewritten alone, the text around it 
     assert.strictEqual(out, body.replace(encodeURIComponent(`x ${MARK}@y`), encodeURIComponent('x FAKE@y')));
 });
 
+// Review of #249: Google spells `=` as `=` inside its JSON strings, so a
+// run widened left over letters and digits began INSIDE the escape, and a
+// fake written over it left `\us...` -- not a JSON escape, and the body broke.
+test('an encoded run never begins inside a JSON escape', () => {
+    // A visitor that replaces the WHOLE decoded value it is handed, as a shape
+    // match taking the escape's letters would.
+    const replaceWhole = ({ value }) => (typeof value === 'string' && value.includes(MARK) ? 'FAKE' : value);
+    for (const esc of ['\\u003d', '\\u003D', '\\n', '\\t', '\\/']) {
+        const body = `)]}'\n[["Email${esc}${encodeURIComponent(`${MARK}@y`)}","ok"]]`;
+        const out = nested.transformNested(body, replaceWhole);
+        assert.ok(out.includes(`Email${esc}`), `the escape ${esc} was rewritten`);
+        assert.ok(parses(out.split('\n')[1]), `line 2 no longer parses after ${esc}`);
+        assert.ok(!out.includes(MARK), `the value after ${esc} was not reached`);
+    }
+    // An escaped backslash ends its escape: the run starts right after it.
+    const body = `["a\\\\u003d${encodeURIComponent(MARK)}"]`;
+    const out = nested.transformNested(body, replaceWhole);
+    assert.ok(parses(out) && !out.includes(MARK), 'a run after an escaped backslash was mishandled');
+});
+
+test('a guarded body with an address behind a \\u003d escape is scrubbed and still parses', () => {
+    const r = scrub([entry(`)]}'\n[["Email\\u003d${encodeURIComponent(ADDRESS)}","ok"]]`)]);
+    assert.strictEqual(r.status, 0, `sanitize-har exited ${r.status}`);
+    const text = r.entries[0].response.content.text;
+    assert.ok(text.includes('Email\\u003d'), 'the escape was rewritten');
+    assert.ok(parses(text.split('\n')[1]), 'the JSON line no longer parses');
+    assert.ok(!text.includes(encodeURIComponent(ADDRESS)), 'the encoded address survived');
+});
+
 // --- 2. A genuinely encoded payload keeps its reach --------------------------
 test('a wholly percent-encoded payload is still decoded, rewritten and re-encoded', () => {
     const inner = `prefix ${MARK} suffix`;

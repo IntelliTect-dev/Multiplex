@@ -1466,10 +1466,13 @@ function main() {
             `${subsSurvivors.describeCollision(c)}`);
     }
     reportBlunting(blunting);
-    // Hit counts per sentinel across every piece, in the profile's order.
+    // Hit counts per sentinel across every piece, in the profile's order --
+    // once per sentinel: several spellings of one value share it, and
+    // `literalCounts` already sums them.
+    const reported = new Set();
     const literalPass = {
         hits: harLiterals.byDescendingLength(profile.literals)
-            .filter(({ sentinel }) => literalCounts.has(sentinel))
+            .filter(({ sentinel }) => literalCounts.has(sentinel) && !reported.has(sentinel) && reported.add(sentinel))
             .map(({ sentinel }) => ({ sentinel, count: literalCounts.get(sentinel) })),
     };
 
