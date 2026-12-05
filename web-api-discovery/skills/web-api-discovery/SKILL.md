@@ -1823,17 +1823,24 @@ incidental:
   carries a list owner and every review author as `[name, avatar URL, account
   id]` with no key name to read, so two shape kinds cover it, defined once in
   `har-shapes.js` and consumed by the scrub: `account-avatar` -- the token of
-  an `lh<digit>.googleusercontent.com/a/<token>` or `/a-/<token>` URL (either
-  slash spelling, `/` or `\/`), replaced by `fakeavatar-` plus 24 lowercase hex
-  so the host, path and size suffix (`=s64-c`) stay; place and user-content
-  photos on the same hosts (`/gps-cs-s/`, `/grass-cs/`, `/ogw/`, ...) are never
+  an `lh<digit>.googleusercontent.com/a/<token>`, `/a-/<token>` or
+  `/ogw/<token>` URL (`/ogw/` is the signed-in owner's own picture in the One
+  Google bar; either slash spelling, `/` or `\/`), replaced by `fakeavatar-`
+  plus 24 lowercase hex so the host, path and size suffix (`=s64-c`,
+  `=s32-c-mo`) stay; place and user-content photos on the same hosts
+  (`/gps-cs-s/`, `/gpms-cs-s/`, `/grass-cs/`, `/grass-proxy/`) are never
   matched -- and `google-account-id` -- a whole 21-digit run starting `1`, not
   part of a longer run or a decimal number, replaced by 21 digits starting `9`
   (same width; outside the pattern, so never re-detected). 19- and 20-digit
-  runs are other ids and are left alone. Known gaps: the person's display name
-  beside them has no shape and survives (only an operator literal reaches it);
-  an id written as a bare JSON NUMBER is not faked (numbers are left as they
-  are); the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`
+  runs are other ids and are left alone. Both kinds are exempt from the
+  `identifierFields` rule (`identifierFieldExempt` on the pattern): at
+  `authorId`, `author.id` or `photoId` the key corroborates a person, so the
+  value is still replaced and a survivor still blocks. Known gaps: the
+  person's display name beside them has no shape and survives (only an
+  operator literal reaches it); a slash written as a `/` escape is not
+  matched in raw text (only where the scrub reads the parsed string); an id
+  written as a bare JSON NUMBER is not faked (numbers are left as they are);
+  the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`
   sentinel string instead, recorded under `log._blunted`.
 - **Personal data found by key alone is harvested, and it gates (#197).** A
   birth date split into `{day, month, year}`, a passport or known-traveler

@@ -209,21 +209,32 @@ const LEAK_PATTERNS = [
         // review author as `[name, avatar URL, account id]`, with no key name
         // for the name or harvest controls to read -- so the avatar has to be
         // recognised by what it looks like, and the URL is precise evidence:
-        // `lh<digit>.googleusercontent.com/a/<token>` and `/a-/<token>` are
-        // ACCOUNT pictures. Place and user-content photos on the same hosts
-        // (`/gps-cs-s/`, `/grass-cs/`, `/ogw/`, ...) are not people and are
-        // never matched -- the `/a/` or `/a-/` segment is the whole test.
+        // `lh<digit>.googleusercontent.com/a/<token>`, `/a-/<token>` and
+        // `/ogw/<token>` are ACCOUNT pictures -- `/ogw/` is the One Google
+        // bar's picture of the signed-in owner, measured beside the owner's
+        // name in a real capture. Place and user-content photos on the same
+        // hosts (`/gps-cs-s/`, `/gpms-cs-s/`, `/grass-cs/`, `/grass-proxy/`,
+        // ...) are not people and are never matched -- the `/a/`, `/a-/` or
+        // `/ogw/` segment is the whole test.
         //
         // The match is the TOKEN alone (the lookbehind carries the host), so
         // the scrub's literal replacement leaves the host, the path and any
-        // size suffix (`=s64-c`, `=s64-c`) in place and the URL stays a
-        // URL. Both slash spellings are matched: a guarded body is scanned as
-        // raw text, where JSON may write `/` as `\/`.
+        // size suffix (`=s64-c`, `=s120-c-rp-mo-br100`) in place and the URL
+        // stays a URL. Both slash spellings are matched: a guarded body is
+        // scanned as raw text, where JSON may write `/` as `\/`. A slash
+        // written as a `/` escape is NOT matched by this raw-text
+        // pattern; the scrub still reaches it wherever it reads the parsed
+        // string.
+        //
+        // `identifierFieldExempt`: the account URL is the evidence, so an
+        // avatar under an `*id` key (`photoId`) is still a person's picture
+        // and the `identifierFields` downgrade (#360) does not apply to it.
         //
         // Consumed, not copied, by pii.js (`gateSlot('account-avatar')`).
         name: 'account-avatar',
         class: 'identity',
-        re: /(?<=\blh\d\.googleusercontent\.com(?:\/|\\\/)a-?(?:\/|\\\/))[A-Za-z0-9_-]{20,}/g,
+        re: /(?<=\blh\d\.googleusercontent\.com(?:\/|\\\/)(?:a-?|ogw)(?:\/|\\\/))[A-Za-z0-9_-]{20,}/g,
+        identifierFieldExempt: true,
         // The scrubber's fake: `fakeavatar-` and 24 lowercase hex. Anchored and
         // exact, so a real token would have to be spelled that way in full to
         // fall into the exemption.
@@ -241,10 +252,17 @@ const LEAK_PATTERNS = [
         //   (?!\.\d)   drops a float's integer part: [100000000000000000001].5
         // `\b` on both sides keeps it off a longer digit run.
         //
+        // `identifierFieldExempt`: an `*id` key (`authorId`, `author.id`) is
+        // CORROBORATION that this is an account id, not evidence that it is an
+        // object id, so the `identifierFields` downgrade (#360) does not apply.
+        // Without it the scrub kept a keyed id and, because that decision is
+        // per value over the run, declined the same id everywhere else too.
+        //
         // Consumed, not copied, by pii.js (`gateSlot('google-account-id')`).
         name: 'google-account-id',
         class: 'identity',
         re: /(?<!\d\.)\b1\d{20}\b(?!\.\d)/g,
+        identifierFieldExempt: true,
         // The scrubber's fake is 21 digits beginning `9` -- the same width, so a
         // JSON string keeps its length, but outside this pattern, so it is
         // never matched and needs no exemption a real id could fall into.
@@ -1480,8 +1498,16 @@ function harvestPairs(entry, harvestKey, visit, onName) {
  *     plainly matters more than the comment reading well: the difference is
  *     whether the next caller thinks it has to do anything.
  */
+// The kinds whose shape is evidence of a PERSON whatever key holds them
+// (#251), read from the patterns' own `identifierFieldExempt` mark. Both
+// engines ask `isIdentifierShaped`, so this one set governs the gate's
+// downgrade and the scrub's decline alike.
+const IDENTIFIER_FIELD_EXEMPT = new Set(
+    LEAK_PATTERNS.filter((p) => p.identifierFieldExempt).map((p) => p.name));
+
 function isIdentifierShaped(leak, field, policy) {
     if (!policy || leak.class !== 'identity') return false;
+    if (IDENTIFIER_FIELD_EXEMPT.has(leak.kind)) return false;
     return typeof field === 'string' && field !== ''
         && harPolicy.isIdentifierField(policy, field);
 }

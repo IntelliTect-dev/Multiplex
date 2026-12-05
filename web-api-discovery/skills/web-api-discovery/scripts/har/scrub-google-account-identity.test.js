@@ -289,4 +289,62 @@ test('the fakes are recognised as fakes and deterministic', () => {
         'the gate reports the scrubber\'s own account id fake');
 });
 
+// --- 5. A field name is corroboration, not counter-evidence (review of #251) --
+// `identifierFields` (#360) downgrades an identity value at an `*id` key as an
+// object id. An account id or avatar at `authorId` is still a person, so both
+// kinds opt out of that rule, on the scrub and the gate alike.
+const KEYED_ID = '104455667788990011223';
+const KEYED_ID_2 = '118877665544332211009';
+const KEYED_ID_3 = '120000111122223333444';
+const MIXED_ID = '131313131313131313131';
+const OGW_TOKEN = 'AInventedOneGoogleBarOwnerToken0123456789abcdefXYZ';
+const OGW_AVATAR = `https://lh3.googleusercontent.com/ogw/${OGW_TOKEN}=s32-c-mo`;
+const KEYED_AVATAR_TOKEN = 'ACg8ocKeyedAvatarTokenInvented1357924680abcdEFGH';
+const keyedBody = () => JSON.stringify({ id: KEYED_ID, authorId: KEYED_ID_2, author: { id: KEYED_ID_3 },
+    photoId: `https://lh3.googleusercontent.com/a/${KEYED_AVATAR_TOKEN}=s64-c`, ogw: OGW_AVATAR });
+const keyedRun = scrub(harOf([
+    entry(keyedBody()),
+    entry(`)]}'\n[["${MIXED_ID}"]]`),
+    entry(JSON.stringify({ userId: MIXED_ID })),
+])).first;
+
+test('an account id or avatar at an *id key is faked, not kept as an object id', () => {
+    assert.strictEqual(keyedRun.status, 0, `sanitize-har exited ${keyedRun.status}`);
+    const body = JSON.parse(keyedRun.entries[0].response.content.text);
+    for (const [label, v] of [['id', body.id], ['authorId', body.authorId], ['author.id', body.author.id]]) {
+        assert.ok(/^9\d{20}$/.test(v), `the account id at ${label} was not faked`);
+    }
+    assert.ok(body.photoId.startsWith('https://lh3.googleusercontent.com/a/fakeavatar-') && body.photoId.endsWith('=s64-c'),
+        'the avatar at photoId was not faked in place');
+    assert.ok(!keyedRun.text.includes(KEYED_AVATAR_TOKEN), 'the keyed avatar token survived');
+    assert.strictEqual(keyedRun.verify.status, 0, 'the gate refused the scrubbed output');
+});
+
+test('the same id positionally and keyed is faked in both places, not blunted', () => {
+    const positional = JSON.parse(keyedRun.entries[1].response.content.text.split('\n')[1])[0][0];
+    const keyed = JSON.parse(keyedRun.entries[2].response.content.text).userId;
+    assert.ok(/^9\d{20}$/.test(positional), 'the positional copy was not faked');
+    assert.strictEqual(keyed, positional, 'the keyed copy did not get the same fake');
+    assert.ok(!keyedRun.text.includes('BLUNTED'), 'an account id fell through to the blunting floor');
+});
+
+test('an unscrubbed keyed account id or avatar blocks the gate', () => {
+    const id = verifyRaw(harOf([entry(JSON.stringify({ authorId: KEYED_ID_2 }))]));
+    assert.notStrictEqual(id.status, 0, 'the gate passed an account id at authorId');
+    assert.ok(/google-account-id/.test(id.out) && !/identifier-shaped/.test(id.out),
+        'the keyed account id was downgraded as identifier-shaped');
+    const avatar = verifyRaw(harOf([entry(JSON.stringify({ photoId: `https://lh3.googleusercontent.com/a/${KEYED_AVATAR_TOKEN}=s64-c` }))]));
+    assert.notStrictEqual(avatar.status, 0, 'the gate passed an avatar at photoId');
+});
+
+// The signed-in owner's own picture in the One Google bar is an /ogw/ URL.
+test('an /ogw/ account avatar is reported and faked with its suffix kept', () => {
+    assert.ok(kindsIn(JSON.stringify([OGW_AVATAR])).has('account-avatar'), 'the gate missed an /ogw/ avatar');
+    assert.ok(kindsIn(OGW_AVATAR.replace(/\//g, '\\/')).has('account-avatar'), 'the gate missed an escaped /ogw/ avatar');
+    const v = JSON.parse(keyedRun.entries[0].response.content.text).ogw;
+    assert.ok(v.startsWith('https://lh3.googleusercontent.com/ogw/fakeavatar-') && v.endsWith('=s32-c-mo'),
+        'the /ogw/ avatar was not faked in place');
+    assert.ok(!keyedRun.text.includes(OGW_TOKEN), 'the /ogw/ token survived');
+});
+
 console.log(`scrub-google-account-identity.test.js: ${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
