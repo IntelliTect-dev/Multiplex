@@ -1052,9 +1052,10 @@ ENTER or `Stop-HarRecording` came first -- nothing from the site was recorded:
 the recorder says the agent **never reached the site**, that this is an empty
 capture and not a lost one, and repeats the agent's no-page-action advice. The
 exit code is **4**, the code every capture with nothing in it has, and
-`Invoke-HarCapture` turns it into that warning rather than an error. A
-`Stop-HarRecording` that finds the recorder already gone reports it as
-`recorder-gone`, as for any capture with nothing in it.
+`Invoke-HarCapture` turns it into that warning rather than an error.
+`Stop-HarRecording`, finding such a session already ended, says the same and
+exits 4. Only a recording with no entries at all gets that wording: one whose
+entries were recorded but did not reach the HAR is still reported as lost.
 
 **A capture browser not listed yet is waited for (#265).** The extension in a
 Chrome that has just started can connect to the Claude account well after the
@@ -1411,7 +1412,12 @@ reloading the page -- once the step has settled: about 5 s after a step it
 filled (so a username page followed by a password page is one wait), at once
 when it could not fill it, and not by the recorder at all when the sign-in was
 handed to you (the hand-over tells the agent). While it waits, a turn the agent
-ends is not the end of the drive (#176).
+ends is not the end of the drive (#176), and a pause or hand-back that ends
+during the sign-in leaves the agent waiting until the sign-in has settled.
+There is no upper bound on that wait while the recorder is still getting the
+credentials -- from the vault, or from you at the terminal -- so a prompt left
+unanswered keeps the agent waiting; `Stop-HarRecording` still ends the
+recording.
 
 | Situation | What happens |
 |---|---|

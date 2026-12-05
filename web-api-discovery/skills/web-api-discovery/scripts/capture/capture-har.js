@@ -3920,6 +3920,16 @@ function noPageActionWarning(session) {
 }
 
 /**
+ * Did the agent never reach the site (#176)? It was to load the start page
+ * itself, and NOTHING was recorded -- not a request written, pending or even
+ * half-written (review M8). Anything at all recorded and then not readable is
+ * a lost recording, and is said as one.
+ */
+function agentNeverReachedSite(session, recordedCount) {
+    return !!session && session.startPageBy === 'agent' && recordedCount === 0;
+}
+
+/**
  * What the operator is told when the agent was to load the start page (#176)
  * and the recording ended with nothing in it: an EMPTY capture, not a lost
  * one -- with the agent's own advice repeated when it took no page action.
@@ -4032,7 +4042,11 @@ function createSignInHold({ control, canTell, settleMs = SIGN_IN_SETTLE_MS, say 
             if (outcome !== 'filled') { release(false); return; }
             clear();
             timer = setTimeout(() => release(true), settleMs);
-        }
+            // Never what keeps the recorder alive (review M12).
+            if (typeof timer.unref === 'function') timer.unref();
+        },
+        /** Is the agent waiting on this hold? A pause or hand-back that ends meanwhile leaves it waiting. */
+        active: () => holding
     };
 }
 /**
@@ -6193,7 +6207,10 @@ async function start(args) {
             if (reason) return;
             const tell = record.driver === 'agent' && driverNow() === 'agent';
             log.lines(pacing.resumeLines(tell ? record : untoldRecord(record)));
-            if (tell && !agentControl.carryOn(agentStream.agentMessages.resume({ pausedMs: record.pausedMs }))) {
+            // A SIGN-IN STILL UNDER WAY keeps the agent waiting: the hold tells
+            // it to carry on when that settles (review M9).
+            if (tell && !signInHold.active() &&
+                !agentControl.carryOn(agentStream.agentMessages.resume({ pausedMs: record.pausedMs }))) {
                 log.warn('capture-har: the agent could not be told to carry on: its input has closed.');
             }
             syncPauses();
@@ -6206,6 +6223,14 @@ async function start(args) {
     // they use first wins: ENTER here ends the recording, `continue` + ENTER
     // hands back; the phone's two buttons do the same.
     let handOver = null;
+    // THE AGENT WAITS WHILE THE RECORDER SIGNS IN (#176 review I2): a fill it
+    // was not told about races its own stop at the login wall. Made here, before
+    // the pause and hand-back below can tell the agent to carry on (review M9).
+    const signInHold = createSignInHold({
+        control: agentControl,
+        canTell: () => !reason && !handOver && !pauses.active() && driverNow() === 'agent',
+        say: (line) => log.warn(line)
+    });
     // Phone views still closing. Closing is when what the person typed last
     // becomes final for the scrub, so the ending waits for them (bounded)
     // before it reads the sign-in values.
@@ -6236,7 +6261,7 @@ async function start(args) {
         if (session.handOver) session.handOver.resolved = `handed-back-${by}`;
         const tell = h.who === 'agent' && driverNow() === 'agent';
         if (record) log.lines(pacing.resumeLines(tell ? record : untoldRecord(record)));
-        if (tell && !agentControl.carryOn(agentStream.agentMessages.handBack())) {
+        if (tell && !signInHold.active() && !agentControl.carryOn(agentStream.agentMessages.handBack())) {
             log.warn('capture-har: the agent could not be told to carry on: its input has closed.');
         }
         syncPauses();
@@ -6425,13 +6450,6 @@ async function start(args) {
     }
     // Why a sign-in could not be handed to a phone, for the line that ends the run.
     let signInNoLink = null;
-    // THE AGENT WAITS WHILE THE RECORDER SIGNS IN (#176 review I2): a fill it
-    // was not told about races its own stop at the login wall.
-    const signInHold = createSignInHold({
-        control: agentControl,
-        canTell: () => !reason && !handOver && !pauses.active() && driverNow() === 'agent',
-        say: (line) => log.warn(line)
-    });
     const signInWatcher = signIn.createSignInWatcher(context, {
         uri: args.uri,
         inScope: scope ? (p) => scope.owns(p) : null,
@@ -6790,7 +6808,7 @@ async function start(args) {
     if (signInResult.source) session.signIn = signInResult;
     writeSessionWhole(session);
 
-    if (!summary.exists && session.startPageBy === 'agent') {
+    if (!summary.exists && agentNeverReachedSite(session, recorder.written + recorder.pending.length)) {
         // THE AGENT WAS TO LOAD THE START PAGE, AND NEVER DID (#176): nothing
         // was lost -- there was nothing from the site to record. The exit code
         // is the one every capture with nothing in it has (4), so a caller's
@@ -7204,6 +7222,12 @@ async function stop(args, deps = {}) {
         summary = summarize(session.harPath);
     }
 
+    if (!summary.exists && agentNeverReachedSite(session, (({ entries, dropped }) => entries.length + dropped)(
+        readLogEntries(session.recordLog)))) {
+        // THE SAME EMPTY CAPTURE `start` names (#176 review M7), seen from here.
+        log.warn(emptyAgentCaptureLines(session, session.endedBy || 'stopped').join('\n'));
+        return result(4);
+    }
     if (!summary.exists) {
         process.stderr.write(
             `capture-har: nothing was recorded for ${sessionDir}.\n` +
