@@ -66,8 +66,8 @@ with the catalog of services, is `spec/product.md`.
   tests, and its host piece as its own project, `services/<Name>/src/<Name>.Multiplex/`:
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
-  `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn and
-  Amazon are laid out this way; Multiplex.Web references their projects and names
+  `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
+  Amazon and Google Maps are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights and Delta have their
   libraries here and their host pieces still in the web app.
@@ -225,6 +225,10 @@ The exceptions still apply. **Stop and ask only when:**
   no credentials, direct HTTPS) for `/google-flights/mcp`. Google can refuse a
   whole network for hours: keep the client's pacing and refusal cool-down, and run
   its live tests sparingly (`services/GoogleFlights/NOTES.md`).
+- Google Maps' own web endpoints on `www.google.com` (place search, place details, the
+  reviews RPC and directions; public, signed out, no cookies, direct HTTPS) for
+  `/googlemaps/mcp`. Pause on any refusal, as for Google Flights
+  (`services/GoogleMaps/src/GoogleMaps.Multiplex/README.md`).
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its
