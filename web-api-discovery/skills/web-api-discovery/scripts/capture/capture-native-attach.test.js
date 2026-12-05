@@ -993,6 +993,129 @@ test('I1: a native capture records a local page and LEAVES THE BROWSER RUNNING',
     }
 });
 
+/**
+ * A WebSocket endpoint on an http.Server, enough for one text exchange (#262).
+ * Zero-dep: Node ships a WebSocket client but no server. Unfragmented frames of
+ * under 126 bytes only -- which is all the fixture sends.
+ */
+function acceptWebSockets(server, onText) {
+    const crypto = require('crypto');
+    server.on('upgrade', (req, socket) => {
+        const accept = crypto.createHash('sha1')
+            .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+        const send = (text) => {
+            const body = Buffer.from(text, 'utf8');
+            socket.write(Buffer.concat([Buffer.from([0x81, body.length]), body]));
+        };
+        socket.on('data', (buf) => {
+            const opcode = buf[0] & 0x0f;
+            if (opcode === 8) { socket.end(Buffer.from([0x88, 0])); return; }
+            const len = buf[1] & 0x7f;
+            const mask = buf.subarray(2, 6);
+            const data = Buffer.from(buf.subarray(6, 6 + len).map((b, i) => b ^ mask[i % 4]));
+            if (opcode === 1) onText(data.toString('utf8'), send);
+        });
+        socket.on('error', () => {});
+    });
+}
+
+// THE MODE THAT HAD NO WEBSOCKETS AT ALL. A native browser has no recordHar,
+// so raw.har is assembled from the incremental log -- which heard only
+// request events -- and a page that talks over a socket left nothing of it.
+test('I3: a native capture records a page\'s WebSocket handshake and frames both ways (#262)', async () => {
+    const repo = makeRepo('native-ws');
+    plantOperatorProfile(repo);
+    if (blockedOrSkipped('I3', integrationBlocker(repo))) return;
+
+    const received = [];
+    const server = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<html><body>websocket fixture<script>' +
+            'const s = new WebSocket(location.origin.replace("http", "ws") + "/socket?client=fixture");' +
+            's.onopen = () => s.send(JSON.stringify({ action: "submit", text: "Their is a typo." }));' +
+            '</script></body></html>');
+    });
+    acceptWebSockets(server, (text, send) => {
+        received.push(text);
+        send(JSON.stringify({ action: 'alert', replacement: 'There' }));
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const uri = `http://127.0.0.1:${server.address().port}/`;
+
+    const profileDir = path.join(repo, '.chrome-profile');
+    let recorder = null;
+    let browserPid = null;
+    try {
+        recorder = spawn(process.execPath, [
+            '-r', HEADLESS_PRELOAD, captureJs, 'start',
+            '--uri', uri,
+            '--describe', 'native mode: a page that talks over a WebSocket',
+            '--browser', 'native',
+            '--profile', profileDir,
+            '--snapshot-seconds', '1',
+            '--no-wait'
+        ], { cwd: repo, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: driverEnv() });
+        let recorderErr = '';
+        recorder.stderr.on('data', (d) => { recorderErr += d; });
+        recorder.stdout.on('data', () => {});
+
+        const deadline = Date.now() + 90000;
+        let sessionDir = null;
+        let session = null;
+        while (Date.now() < deadline && !session) {
+            const found = findSessions(path.join(repo, '.har-captures'));
+            if (found.length) {
+                sessionDir = found[0];
+                const doc = readJson(path.join(sessionDir, 'session.json'));
+                if (doc && doc.startedUtc) session = doc;
+            }
+            if (!session) {
+                assert.ok(recorder.exitCode === null,
+                    `the recorder exited (${recorder.exitCode}) before it recorded anything:\n${recorderErr}`);
+                await sleep(250);
+            }
+        }
+        assert.ok(session, `no capture session appeared under ${repo}\n${recorderErr}`);
+        browserPid = session.browserPid;
+
+        const trafficDeadline = Date.now() + 60000;
+        while (Date.now() < trafficDeadline && !received.length) await sleep(250);
+        assert.ok(received.length, 'the page never sent its frame');
+        // The reply's frame reaches the browser just after the server sends it.
+        await sleep(1500);
+
+        // Ended with the socket STILL OPEN: the page never closes it, so the
+        // entry exists only because stopping writes the open sockets.
+        runCapture(repo, ['stop', '--session', sessionDir], { env: driverEnv() });
+        await waitFor(() => recorder.exitCode !== null, 60000);
+
+        const har = readJson(path.join(sessionDir, 'raw.har'));
+        const sockets = har.log.entries.filter((e) => e._resourceType === 'websocket');
+        assert.strictEqual(sockets.length, 1,
+            `expected one websocket entry, found ${sockets.length}:\n${recorderErr}`);
+        const socket = sockets[0];
+        assert.ok(/^ws:\/\/127\.0\.0\.1:\d+\/socket\?client=fixture$/.test(socket.request.url), socket.request.url);
+        assert.strictEqual(socket.response.status, 101, 'the handshake response is recorded');
+        assert.ok(socket.request.headers.some((h) => /^sec-websocket-key$/i.test(h.name)),
+            'the handshake request headers are recorded');
+        const messages = socket._webSocketMessages || [];
+        assert.deepStrictEqual(messages.filter((m) => m.type === 'send').map((m) => JSON.parse(m.data)),
+            [{ action: 'submit', text: 'Their is a typo.' }]);
+        assert.deepStrictEqual(messages.filter((m) => m.type === 'receive').map((m) => JSON.parse(m.data)),
+            [{ action: 'alert', replacement: 'There' }]);
+        for (const m of messages) {
+            assert.strictEqual(m.opcode, 1);
+            assert.ok(Math.abs(m.time - Date.now() / 1000) < 600, `frame time ${m.time} is not wall-clock seconds`);
+        }
+    } finally {
+        server.close();
+        if (browserPid) killTree(browserPid);
+        if (recorder && recorder.exitCode === null) recorder.kill();
+    }
+});
+
 test('I2: attaching records in the operator\'s browser and closes none of its tabs', async () => {
     const repo = makeRepo('attach-e2e');
     plantOperatorProfile(repo);
