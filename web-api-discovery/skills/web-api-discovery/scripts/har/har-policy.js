@@ -52,6 +52,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { findUpward } = require('./har-profile.js');
+const { CSRF_FORM_FIELD_NAMES } = require('./csrf-form-fields.js');
 
 const POLICY_FILENAME = '.har-policy.project.json';
 const DEFAULT_POLICY_FILENAME = 'har-policy.default.json';
@@ -885,6 +886,11 @@ function loadPolicy(opts = {}) {
     const baseDoc = stripComments(readJson(defaultPath, 'default'));
     const vocabulary = buildVocabulary(baseDoc, defaultPath);
     validateDocument(baseDoc, defaultPath, vocabulary);
+    // The form-body CSRF field names are a shipped table shared with
+    // detect-auth.js (#280), so they join the default's secretFields here
+    // rather than living in a second copy in the JSON. They count as upstream
+    // names: a project that vetoes one in `notSecretFields` is reported.
+    baseDoc.secretFields = appendNames(baseDoc.secretFields, CSRF_FORM_FIELD_NAMES);
 
     const projectPath = resolveProjectPath(opts);
 

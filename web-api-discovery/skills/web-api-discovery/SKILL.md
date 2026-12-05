@@ -3858,6 +3858,16 @@ Require every capture-derived probe to:
     `__rev`-shaped fields -- these are short and don't match a hex/UUID
     pattern, so they need field-name-based scrubbing, not just
     pattern-based.
+  - **Form-body CSRF fields:** `at` (Google `batchexecute`'s XSRF token,
+    `<token>%3A<ms>`), `authenticity_token`, `csrfmiddlewaretoken`, `_csrf`
+    and `csrf_token` -- in a urlencoded `postData.text` and in
+    `postData.params[]`. Whole field names only, case-insensitive, so
+    `attr` or `format` is never touched. The list lives once, in
+    `scripts/har/csrf-form-fields.js`; `har-policy.js` appends it to the
+    shipped `secretFields`, so the scrub and both gates (`verify-scrub.js`,
+    `verify-har-reference.js`) act on it (#280). They are the names
+    `detect-auth.js` recognises for `cookie+csrf` (#268), which should
+    import this list rather than keep its own.
   - **Headers:** platform request-signing headers such as `x-fb-lsd`,
     `x-asbd-id`, `x-ig-app-id`, and upload-parameter headers that embed an
     id (`x-instagram-rupload-params` and equivalents).
