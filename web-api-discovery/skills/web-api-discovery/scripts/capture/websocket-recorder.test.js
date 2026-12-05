@@ -24,6 +24,9 @@
 //       scope does not admit
 //   A2  stopping the recorder writes a socket that is still open
 //   A3  a page whose DevTools session cannot be opened costs nothing else
+//   A4  one whose session never answers cannot hold the recording's start up
+//   A5  a tab closed mid-recording writes its sockets as it closes
+//   A6  a socket of a tab out of scope is never buffered
 
 'use strict';
 
@@ -150,10 +153,11 @@ class FakePage extends EventEmitter {
 }
 
 class FakeContext extends EventEmitter {
-    constructor(pages) { super(); this._pages = pages; this.cdps = new Map(); this.failFor = new Set(); }
+    constructor(pages) { super(); this._pages = pages; this.cdps = new Map(); this.failFor = new Set(); this.hangFor = new Set(); }
     pages() { return this._pages; }
     async newCDPSession(page) {
         if (this.failFor.has(page)) throw new Error('Target closed');
+        if (this.hangFor.has(page)) return new Promise(() => {});
         const c = new FakeCdp();
         this.cdps.set(page, c);
         return c;
@@ -232,6 +236,62 @@ test('A3: a page whose DevTools session cannot open costs the others nothing', a
         context.cdps.get(good).emit('Network.webSocketClosed', { requestId: 'g', timestamp: 3 });
         recorder.stop();
         assert.strictEqual(capture.readLogEntries(recorder.logPath).entries.length, 1);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('A4: a tab whose DevTools session never answers cannot hold the recording up', async () => {
+    // In an attached browser every tab of the operator's is in the context,
+    // and a stuck or debugger-held one may never answer. Capture start waits
+    // on this attach, so it must return regardless.
+    const stuck = new FakePage('stuck');
+    const good = new FakePage('good');
+    const context = new FakeContext([stuck, good]);
+    context.hangFor.add(stuck);
+    const { dir, recorder } = recorderAt();
+    try {
+        const started = Date.now();
+        await capture.attachWebSocketRecorder(context, recorder, null, { deadlineMs: 200 });
+        assert.ok(Date.now() - started < 2000, 'the attach waited on the stuck tab');
+        emitSocket(context.cdps.get(good), 'g');
+        context.cdps.get(good).emit('Network.webSocketClosed', { requestId: 'g', timestamp: 3 });
+        recorder.stop();
+        assert.strictEqual(capture.readLogEntries(recorder.logPath).entries.length, 1);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('A5: a tab closed mid-recording writes its sockets then, not as open at the end', async () => {
+    const page = new FakePage('p');
+    const context = new FakeContext([page]);
+    const { dir, recorder } = recorderAt();
+    try {
+        await capture.attachWebSocketRecorder(context, recorder, null);
+        emitSocket(context.cdps.get(page), 'c1');
+        page.emit('close', page);
+        recorder.flush();
+        const logged = capture.readLogEntries(recorder.logPath).entries;
+        assert.strictEqual(logged.length, 1, 'the socket was not written when its tab closed');
+        assert.ok(!logged[0]._webSocketOpenAtEnd);
+        recorder.stop();
+        assert.strictEqual(capture.readLogEntries(recorder.logPath).entries.length, 1, 'written twice');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('A6: a socket of an out-of-scope tab is never held, not merely dropped at the end', async () => {
+    const out = new FakePage('out');
+    const context = new FakeContext([out]);
+    const { dir, recorder } = recorderAt();
+    try {
+        const trackers = await capture.attachWebSocketRecorder(context, recorder, { owns: () => false });
+        emitSocket(context.cdps.get(out), 'x');
+        assert.strictEqual([...trackers].reduce((n, t) => n + t.openCount, 0), 0,
+            'another account\'s traffic was buffered in memory');
+        recorder.stop();
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

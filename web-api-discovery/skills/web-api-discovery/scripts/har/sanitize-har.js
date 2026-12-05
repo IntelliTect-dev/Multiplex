@@ -92,6 +92,8 @@ const jsonParity = require(path.join(__dirname, 'json-parity.js'));
 // -- replaced at its key path and swept from the rest of the capture (#197).
 const harvest = require(path.join(__dirname, 'har-harvest.js'));
 const harRemembered = require(path.join(__dirname, 'har-remembered.js'));
+// Which WebSocket frames are text, and binary frames that carry text (#262).
+const wsFrames = require(path.join(__dirname, 'websocket-frames.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -1117,6 +1119,9 @@ function main() {
         for (const [node, k] of keys.before) walkKey(node, k, ctx);
         let index = 0;
         for (const entry of capture.entries()) {
+            // A binary frame carrying text becomes text before any pass reads
+            // it (#262), in both walks, so both see the same values.
+            wsFrames.decodeTextBinaryFrames(entry);
             harvestRun.harvestEntry(entry);
             walk(entry, ctx);
             pii.detectPiiInEntry(entry, index, policy, detections);
@@ -1296,6 +1301,7 @@ function main() {
     function* rewritten() {
         let index = 0;
         for (const entry of capture.entries()) {
+            wsFrames.decodeTextBinaryFrames(entry);
             const snap = jsonParity.snapshot(entry);
             if (snap) parity.parsedBefore += snap.pieces.size;
             // The harvest first, structurally, and then the key-name and shape

@@ -26,9 +26,11 @@
  * to another DevTools target and is not seen here.
  *
  * WHEN AN ENTRY IS WRITTEN: when the socket closes, and for a socket still
- * open, when the recorder stops. Each socket is written once. A process killed
- * outright loses the frames of a socket still open at that moment; the HTTP
- * entries recorded before it are unaffected.
+ * open, when its tab closes or the recorder stops. Each socket is written once.
+ * Until then its frames are held in memory, so a process killed outright loses
+ * the frames of a socket still open at that moment (the HTTP entries recorded
+ * before it are unaffected), and a socket already open before its page was
+ * watched -- in a tab of an attached browser, say -- is not seen at all.
  */
 
 /** The CDP events the tracker reads; the adapter subscribes to exactly these. */
@@ -48,9 +50,11 @@ const CDP_EVENTS = [
  *
  * `buildEntry` is the recorder's own (capture-har.js), so a handshake is
  * written with exactly the header, cookie and query-string rules every other
- * entry gets. `nowMs` is for tests.
+ * entry gets. `admit()` is asked as each socket opens: one it declines is never
+ * held at all -- in an attached browser that is another tab's traffic, which
+ * has no business in this process's memory. `nowMs` is for tests.
  */
-function createWebSocketTracker({ buildEntry, add, nowMs = () => Date.now() }) {
+function createWebSocketTracker({ buildEntry, add, admit = () => true, nowMs = () => Date.now() }) {
     const sockets = new Map();
 
     // CDP's frame timestamps are MONOTONIC seconds. The handshake carries a
@@ -108,7 +112,7 @@ function createWebSocketTracker({ buildEntry, add, nowMs = () => Date.now() }) {
         const s = sockets.get(id);
         switch (method) {
             case 'Network.webSocketCreated':
-                if (s || !params.url) return;
+                if (s || !params.url || !admit()) return;
                 sockets.set(id, {
                     url: params.url, startedMs: nowMs(), offset: null,
                     requestHeaders: {}, response: null, error: null, messages: []
@@ -154,9 +158,13 @@ function createWebSocketTracker({ buildEntry, add, nowMs = () => Date.now() }) {
 
     return {
         handle,
-        /** Write every socket still open, once. Called as the recorder stops. */
-        flushOpen() {
-            for (const id of [...sockets.keys()]) finish(id, true);
+        /**
+         * Write every socket still open, once: as the recorder stops (open at
+         * the end), or as the tab that held them closes (`openAtEnd` false --
+         * a closed tab's sockets closed with it, and no close event follows).
+         */
+        flushOpen(openAtEnd = true) {
+            for (const id of [...sockets.keys()]) finish(id, openAtEnd);
         },
         get openCount() { return sockets.size; }
     };
