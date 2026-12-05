@@ -1837,7 +1837,7 @@ incidental:
   `authorId`, `author.id` or `photoId` the key corroborates a person, so the
   value is still replaced and a survivor still blocks. Known gaps: the
   person's display name beside them has no shape and survives (only an
-  operator literal reaches it); a slash written as a `/` escape is not
+  operator literal reaches it); a slash written as a backslash-u `\u002f` escape is not
   matched in raw text (only where the scrub reads the parsed string); an id
   written as a bare JSON NUMBER is not faked (numbers are left as they are);
   the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`

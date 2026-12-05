@@ -222,7 +222,7 @@ const LEAK_PATTERNS = [
         // size suffix (`=s64-c`, `=s120-c-rp-mo-br100`) in place and the URL
         // stays a URL. Both slash spellings are matched: a guarded body is
         // scanned as raw text, where JSON may write `/` as `\/`. A slash
-        // written as a `/` escape is NOT matched by this raw-text
+        // written as a backslash-u `\u002f` escape is NOT matched by this raw-text
         // pattern; the scrub still reaches it wherever it reads the parsed
         // string.
         //
