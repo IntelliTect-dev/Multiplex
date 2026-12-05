@@ -39,10 +39,13 @@ jobs:
         with:
           node-version: "20"
 
-      # Every folder holding a tracked *.har, from git, so a new provider is
-      # covered without editing this file. The skill's own test fixtures plant
-      # secrets on purpose and are excluded by that one path, nothing wider.
-      # Every folder is gated and every failure reported before the step fails.
+      # Every folder holding a tracked *.har -- or a tracked substitution table,
+      # which the gate fails on even with no reference beside it -- from git, so
+      # a new provider is covered without editing this file. `.har` is matched
+      # without regard to case, as the gate matches it. The skill's own test
+      # fixtures plant secrets on purpose and are excluded by that one path,
+      # nothing wider. Every folder is gated and every failure reported before
+      # the step fails.
       #
       # The listing is a plain assignment under pipefail, not a process
       # substitution, so a git failure fails the step instead of reading as
@@ -51,7 +54,9 @@ jobs:
         run: |
           set -euo pipefail
           gate=web-api-discovery/skills/web-api-discovery/scripts/har/verify-har-reference.js
-          list=$(git ls-files -z -- ':(glob)**/*.har' ':(exclude,glob)web-api-discovery/tests/fixtures/**' \
+          list=$(git ls-files -z -- ':(glob,icase)**/*.har' \
+              ':(glob)**/.substitutions.json' ':(glob)**/.har-substitutions.json' \
+              ':(exclude,glob,icase)web-api-discovery/tests/fixtures/**' \
             | tr '\0' '\n' | sed 's|/[^/]*$||; t; s|.*|.|' | sort -u)
           mapfile -t dirs <<< "$list"
           [ -n "$list" ] || dirs=()
@@ -65,7 +70,7 @@ jobs:
             rc=0
             node "$gate" --dir "$dir" || rc=$?
             if [ "$rc" -eq 3 ]; then
-              echo "::error::$dir: a committed HAR reference failed the leak gate; see the violations above"
+              echo "::error::$dir: a committed file failed the leak gate; see the violations above"
               failed=1
             elif [ "$rc" -ne 0 ]; then
               echo "::error::$dir: the leak gate could not check this folder (exit $rc); see its message above"
