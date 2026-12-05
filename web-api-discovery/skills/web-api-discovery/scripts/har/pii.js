@@ -234,7 +234,7 @@ function atIdentifierField(type, fieldKey, policy) {
     // that is not identity; a secret kind must fail BOTH, because a caller
     // cannot forget a check it never makes.
     if (SECRET_KINDS.has(type)) return false;
-    return isIdentifierShaped({ class: piiClassFor(type) }, fieldKey, policy);
+    return isIdentifierShaped({ kind: type, class: piiClassFor(type) }, fieldKey, policy);
 }
 
 /**
