@@ -1028,19 +1028,33 @@ recorder's tab is never in that group. So when the agent can select the capture
 browser through the extension (it is in the profile, or attached, and its
 device ID was read), the recorder reads the device ID **before** the start
 page and does not load the start page itself. The prompt's **Start page** line
-tells the agent that its first page action, after selecting the browser, is one
-navigation to the **Site** it was given, in the tab it drives, and that every
-later step happens in that same tab. That load is recorded like any other: a tab
+tells the agent that its first page action is one navigation to the **Site**
+it was given, in the tab it drives, and that every later step happens in that
+same tab. That load is recorded like any other: a tab
 whose first page is on the URI's site is in scope (rule 3 above), and a block or
 sign-in there is handed over from that tab. `session.json` records who loaded the
 start page as `startPageBy` (`agent` or `recorder`). Every other run -- no
 `-AI`, Playwright MCP, or a device ID that could not be read -- has the recorder
 load the start page as before, and the prompt tells the agent it is already
-loaded and not to load it again. In the agent's case the recorder's own tab
-stays blank, and a sign-in or block on the start page meets a running agent,
-which is told to wait while a person takes over, rather than an agent not yet
-started. An agent that takes no page action then leaves nothing from the site in
-the recording, and its warning says so.
+loaded and not to load it again. The Start page line names no extension step,
+so it also fits an agent that ends up on Playwright MCP; under `-Attach` it adds
+that the browser's tabs are the person's own -- the agent loads the Site in a
+new tab of its own, and hands back rather than navigate one of theirs.
+
+In the agent's case the recorder's own tab stays blank -- under `-Attach` that
+is one stray `about:blank` tab left in your browser, which you can close. A
+block or bot check on the start page meets a running agent: it is told to wait
+and the browser is handed to a person, as mid-run. A sign-in form the recorder
+can fill is filled while the agent is told to wait, and the agent is told to
+carry on after (see **Signing in**). If the recording ends before the agent
+loaded anything -- it handed back, it never saw the capture browser listed, or
+ENTER or `Stop-HarRecording` came first -- nothing from the site was recorded:
+the recorder says the agent **never reached the site**, that this is an empty
+capture and not a lost one, and repeats the agent's no-page-action advice. The
+exit code is **4**, the code every capture with nothing in it has, and
+`Invoke-HarCapture` turns it into that warning rather than an error. A
+`Stop-HarRecording` that finds the recorder already gone reports it as
+`recorder-gone`, as for any capture with nothing in it.
 
 **A capture browser not listed yet is waited for (#265).** The extension in a
 Chrome that has just started can connect to the Claude account well after the
@@ -1391,7 +1405,13 @@ never a warm-up request or a retry.
 When a sign-in form appears in a capture tab, **the recorder fills it -- never
 the agent** (#115) -- or, when nobody is at the terminal, **hands it to you on
 your phone** (#155). There is no option to turn on; it happens only when a
-form is actually seen.
+form is actually seen. Under `-AI` the driving agent is **told to wait** as the
+recorder starts on a sign-in step, and told to carry on -- re-checking or
+reloading the page -- once the step has settled: about 5 s after a step it
+filled (so a username page followed by a password page is one wait), at once
+when it could not fill it, and not by the recorder at all when the sign-in was
+handed to you (the hand-over tells the agent). While it waits, a turn the agent
+ends is not the end of the drive (#176).
 
 | Situation | What happens |
 |---|---|
@@ -1400,7 +1420,7 @@ form is actually seen.
 | `bw` installed and locked | Your master password is asked for, masked, and the vault unlocked for this run only. |
 | `bw` installed but logged out | It says `bw login`, then prompts. |
 | `bw` not installed | It prints the install command (`winget install Bitwarden.CLI` on Windows), then asks for username, password (masked) and, if the site asks, a one-time code. A blank password means "I'll sign in in the browser". |
-| **Nobody at the terminal, `-AI`, and this PC on a Tailscale tailnet** (an AI session you drive from a laptop or phone started the run) | **Handed over to you**, as a bot check is -- on the start page or mid-run (a session that expired): the line says *the site asks you to sign in* and carries the phone link; the agent is told to wait -- or, on the start page, is not started until you hand back. **You sign in on your phone**, typing into the page's own boxes or filling them from your password manager. Nothing is read from the vault on this PC. One sign-in hand-over per run: a sign-in the site asks for again after you hand back is the agent's to stop at. |
+| **Nobody at the terminal, `-AI`, and this PC on a Tailscale tailnet** (an AI session you drive from a laptop or phone started the run) | **Handed over to you**, as a bot check is -- on the start page or mid-run (a session that expired): the line says *the site asks you to sign in* and carries the phone link; the agent is told to wait -- or, on a start page the recorder loaded, is not started until you hand back (with Claude in Chrome the agent loads the start page itself, #176, so it is already running and is told to wait, as mid-run). **You sign in on your phone**, typing into the page's own boxes or filling them from your password manager. Nothing is read from the vault on this PC. One sign-in hand-over per run: a sign-in the site asks for again after you hand back is the agent's to stop at. |
 | **Nobody at the terminal** otherwise (no tailnet, a schedule, a capture without `-AI`) | **Nothing is read from the vault, even an unlocked one.** If the *first* page is the login wall, the run ends at once with exit **8**, *sign-in needed*, keeping the raw and skipping post-processing; the line says why there was no phone link. A session that expires *mid-run* is a notice instead -- what was recorded is kept. |
 | A terminal nobody is reading (`--no-wait`) | No vault read and no prompt (there is no reader to answer one), and no exit 8 either. Sign in in the browser. |
 

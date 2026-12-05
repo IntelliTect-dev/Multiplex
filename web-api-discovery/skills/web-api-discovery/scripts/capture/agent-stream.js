@@ -77,6 +77,19 @@ const agentMessages = {
     ended() {
         return 'The capture has ended; stop. Don\'t use the browser again, and end your turn.';
     },
+    /** The recorder is filling a sign-in form itself (#176 review I2). */
+    signingIn() {
+        return 'The recorder is signing in to the site itself, in the browser. Don\'t use the browser and don\'t ' +
+            'hand back over the sign-in page; end your turn and wait. I\'ll tell you when it is done.';
+    },
+    /** The recorder's sign-in step settled: `filled` it, or could not. */
+    signInDone({ filled }) {
+        return filled
+            ? 'The recorder has signed in. Re-check the page -- reload it if it still shows the sign-in form -- ' +
+                'then continue where you left off.'
+            : 'The recorder could not sign in automatically. Re-check the page; if it still asks you to sign in, ' +
+                'stop and hand back as the rules say.';
+    },
     /**
      * The capture browser was not listed yet when the agent looked (#265): the
      * recorder waited, and asks it to look again.

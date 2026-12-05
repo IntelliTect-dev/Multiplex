@@ -1543,6 +1543,22 @@ test('A22: with Claude in Chrome selectable, the start page is loaded ONCE -- by
     assert.match(block, /one navigation/i, block);
     assert.match(block, /Site/, 'to the Site it was given');
     assert.match(block, /same tab/i, 'and every later step in that tab');
+    // FITS EITHER DRIVER (review M4): with a known ID the agent may still end up
+    // on Playwright MCP (the extension's tools missing), so the line names no
+    // extension step and no extension tool.
+    assert.ok(!/selected the capture browser/i.test(block) && !/`navigate`/.test(block), block);
+    assert.ok(!/someone's own|new tab of your own/i.test(block), 'a browser this run launched has no tab of anyone else\'s');
+
+    // ATTACHED (review M4): the browser's other tabs are the person's own.
+    const attachedBlock = (() => {
+        const p = capture.buildAgentPrompt(Object.assign({}, session, { attached: true }));
+        const l = p.slice(p.indexOf('## This capture')).split('\n').find((x) => /\*\*Start page:\*\*/.test(x));
+        return p.slice(p.indexOf(l), p.indexOf('- **Pace:**'));
+    })();
+    const flat = attachedBlock.replace(/\s+/g, ' ');
+    assert.match(flat, /never navigate a tab that was (already )?open/i, attachedBlock);
+    assert.match(flat, /new tab of your own/i, attachedBlock);
+    assert.match(flat, /hand back/i, 'and with no tab of its own to use, it hands back');
 });
 
 test('A22b: when the agent cannot drive through the extension, the recorder loads the start page as before (#176)', async () => {
@@ -1616,11 +1632,85 @@ test('A22e: an agent that loaded nothing is not said to have left the recorder\'
         { session: fakeSession({ chromeExtension: true, captureBrowserDeviceId: DEVICE_ID, startPageBy: 'agent' }) });
     assert.match(mine.warning, /no page action/i);
     assert.ok(!/start page the recorder loaded/.test(mine.warning), mine.warning);
-    assert.match(mine.warning, /nothing from the site/i, 'it says the recording holds nothing from the site');
+    // "MAY" (review M5): a navigate that failed can still have sent the page's first request.
+    assert.match(mine.warning, /may hold nothing from the site/i, 'it says the recording may hold nothing from the site');
     const theirs = capture.agentExitEnding(result, null,
         { session: fakeSession({ chromeExtension: false, startPageBy: 'recorder' }) });
     assert.match(theirs.warning, /only the start page the recorder loaded/, theirs.warning);
 });
+
+/**
+ * A real `start`, attached to a browser that is not there (#176): the fake-CDP
+ * preload answers as Playwright -- one blank tab, a Claude in Chrome worker
+ * holding `deviceId` -- and the stub agent answers as `claude`. Nothing is
+ * launched. Resolves what the recorder did.
+ */
+async function startAgainstFakeBrowser(name, { deviceId, agentMode }) {
+    const repo = makeRepo(name);
+    plantOperatorProfile(repo);
+    const server = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ Browser: 'Chrome/0.0 (fake-cdp)', webSocketDebuggerUrl: 'ws://127.0.0.1:1/x' }));
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const endpoint = `http://127.0.0.1:${server.address().port}`;
+    const fakeLog = path.join(repo, 'fake-cdp.log');
+    const env = driverEnv({
+        PATH: pathWithoutAgent(), HAR_FAKE_CDP_LOG: fakeLog, HAR_FAKE_CDP_DEVICE_ID: deviceId || '',
+        HAR_STUB_AGENT_MODE: agentMode
+    });
+    try {
+        const r = await new Promise((resolve) => {
+            const child = spawn(process.execPath, [
+                '-r', STUB_AGENT_PRELOAD, '-r', FAKE_CDP_PRELOAD, captureJs, 'start',
+                '--uri', 'https://www.example.com/rentals', '--describe', 'fake-cdp: who loads the start page',
+                '--ai', '--attach', endpoint, '--no-wait'
+            ], { cwd: repo, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
+            let stdout = '';
+            let stderr = '';
+            child.stdout.on('data', (d) => { stdout += d; });
+            child.stderr.on('data', (d) => { stderr += d; });
+            const timer = setTimeout(() => child.kill(), 120000);
+            child.on('close', (status) => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
+        });
+        const sessionDir = findSessions(path.join(repo, '.har-captures'))[0];
+        return Object.assign(r, {
+            session: sessionDir ? readJson(path.join(sessionDir, 'session.json')) : null,
+            fake: fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, 'utf8') : ''
+        });
+    } finally {
+        server.close();
+    }
+}
+
+test('A23: a real start with Claude in Chrome leaves the start page to the agent; an agent that never reaches the site ends an EMPTY capture, not a lost one (#176)',
+    async () => {
+        const r = await startAgainstFakeBrowser('fake-cdp-agent', { deviceId: DEVICE_ID, agentMode: 'hand-back' });
+        assert.ok(r.session, `the recorder wrote no session:\n${r.stderr}`);
+        assert.match(r.fake, /^connect /m, `the run attached to the fake browser:\n${r.stderr}`);
+        // START CALLS openStartPage, and it decided: the agent loads the page.
+        assert.strictEqual(r.session.captureBrowserDeviceId, DEVICE_ID, r.stderr);
+        assert.strictEqual(r.session.startPageBy, 'agent', r.stderr);
+        assert.ok(!/^goto /m.test(r.fake), `the recorder loaded nothing itself:\n${r.fake}`);
+        const prompt = fs.readFileSync(r.session.agentPromptPath, 'utf8');
+        assert.match(prompt, /\*\*Start page:\*\* not loaded yet/);
+        // NOTHING FROM THE SITE: an empty capture, said as such -- not the
+        // "recording was lost" a crashed recorder gets.
+        assert.strictEqual(r.session.endedBy, 'agent-finished', r.stderr);
+        assert.strictEqual(r.status, 4, `the code an empty capture already has:\n${r.stderr}`);
+        assert.ok(!/lost entirely/.test(r.stderr), `an agent that never reached the site lost nothing:\n${r.stderr}`);
+        assert.match(r.stderr, /the agent never reached the site/i, r.stderr);
+        const report = r.stdout.split('\n').filter((l) => l.trim().startsWith('{')).map((l) => JSON.parse(l));
+        assert.ok(report.some((j) => j.capture === 'empty' && j.agentNeverReachedSite === true),
+            `stdout reports the empty capture for Invoke-HarCapture: ${r.stdout}`);
+
+        // THE SAME RUN WITHOUT A DEVICE ID: the recorder loads the start page, once.
+        const own = await startAgainstFakeBrowser('fake-cdp-recorder', { deviceId: '', agentMode: 'hand-back' });
+        assert.ok(own.session, own.stderr);
+        assert.strictEqual(own.session.startPageBy, 'recorder', own.stderr);
+        assert.deepStrictEqual(own.fake.match(/^goto .*/gm), ['goto https://www.example.com/rentals'], own.fake);
+        assert.ok(!/the agent never reached the site/i.test(own.stderr), own.stderr);
+    });
 
 // ---------------------------------------------------------------------------
 // A13 -- "is the agent installed" means "can it be spawned"
@@ -1821,6 +1911,8 @@ async function cdpAnswers(endpoint) {
 const HEADLESS_PRELOAD = path.join(__dirname, 'capture-native-headless.test-support.js');
 // And the stub agent, which replaces the one `claude -p` spawn with itself.
 const STUB_AGENT_PRELOAD = path.join(__dirname, 'capture-ai-stub-agent.test-support.js');
+// A browser that is not there (#176): answers as Playwright, launches nothing.
+const FAKE_CDP_PRELOAD = path.join(__dirname, 'capture-fake-cdp.test-support.js');
 
 /**
  * The page the stub agent drives. Its button is the agent's one action:

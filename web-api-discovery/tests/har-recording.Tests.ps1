@@ -848,6 +848,38 @@ Describe 'Invoke-HarCapture.ps1' {
         $warn | Should -Match 'took no page action'
         $warn | Should -Match 'agentNoPageAction. in session\.json'
     }
+
+    It 'says an empty capture is empty, not lost, when the -AI agent never reached the site (#176)' {
+        # Exit 4 is every capture with nothing in it. When the agent was to load
+        # the start page itself and never did, nothing was LOST -- and the
+        # recorder's report on stdout says which case this is.
+        $stubDir = Join-Path $script:Tmp ('empty-stub-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stubDir -Force | Out-Null
+        $json = '{"capture":"empty","sessionDir":"x","endedBy":"agent-finished","agentNeverReachedSite":true,"agentNoPageAction":false}'
+        if ($IsWindows) {
+            Set-Content -LiteralPath (Join-Path $stubDir 'node.cmd') -Encoding ascii -Value @(
+                '@echo off', "echo $json", 'exit /b 4')
+        }
+        else {
+            $stub = Join-Path $stubDir 'node'
+            [System.IO.File]::WriteAllText($stub, "#!/bin/sh`necho '$json'`nexit 4`n", [System.Text.UTF8Encoding]::new($false))
+            & chmod +x $stub
+        }
+        $warnFile = Join-Path $stubDir 'warn.txt'
+        $errFile = Join-Path $stubDir 'err.txt'
+        $savedPath = $env:PATH
+        $env:PATH = $stubDir + [System.IO.Path]::PathSeparator + $savedPath
+        try {
+            & $script:InvokePs1 -Uri 'https://example.com' -Describe 'pester fixture' 3> $warnFile 6> $null 2> $errFile | Out-Null
+        }
+        finally {
+            $env:PATH = $savedPath
+        }
+        $warn = Get-Content -LiteralPath $warnFile -Raw
+        $warn | Should -Match 'never reached the site'
+        $warn | Should -Match 'empty capture, not a lost one'
+        (Get-Content -LiteralPath $errFile -Raw) | Should -Not -Match 'exited 4'
+    }
     It 'says which capture this was and which run it belongs to: <Name>' -ForEach @(
         @{
             Name   = 'both known'
