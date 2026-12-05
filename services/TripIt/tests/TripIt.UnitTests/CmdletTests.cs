@@ -313,6 +313,31 @@ public sealed class CmdletTests : IDisposable
     }
 
     [Fact]
+    public void Move_misfiled_plan_with_WhatIf_moves_nothing_and_reports_what_would_move()
+    {
+        var (ops, handler) = MisfiledPlanTests.OneMisfiledFlight();
+        TripItCmdletBase.OperationsFactory = _ => ops;
+
+        var result = (MisfiledPlanResult)Assert.Single(Run("Move-TripItMisfiledPlan", ("WhatIf", null))).BaseObject;
+
+        Assert.Empty(result.Moved);
+        Assert.Equal("2026-12: Abigail Falls City, WA", Assert.Single(result.NotMoved).To.Name);
+        Assert.DoesNotContain(handler.Requests, r => r.Method != HttpMethod.Get || r.Uri.AbsolutePath.Contains("/move/"));
+    }
+
+    [Fact]
+    public void Move_misfiled_plan_with_Confirm_false_moves_without_asking()
+    {
+        var (ops, handler) = MisfiledPlanTests.OneMisfiledFlight();
+        TripItCmdletBase.OperationsFactory = _ => ops;
+
+        var result = (MisfiledPlanResult)Assert.Single(Run("Move-TripItMisfiledPlan", ("Confirm", false))).BaseObject;
+
+        Assert.True(Assert.Single(result.Moved).CreatedTrip);
+        Assert.Contains(handler.Requests, r => r.Uri.AbsolutePath.Contains("/move/air/"));
+    }
+
+    [Fact]
     public void Invoke_raw_refuses_a_path_without_a_leading_slash()
     {
         var ex = Assert.ThrowsAny<RuntimeException>(() => Run("Invoke-TripItRaw", ("Path", "api/v2/get/profile")));

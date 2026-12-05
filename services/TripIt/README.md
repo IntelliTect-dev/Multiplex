@@ -60,6 +60,7 @@ confirmation numbers and type-specific details (seats, flight status, room type 
 | `tripit_lookup_flight` | `GET v2/flightInfo` | Scheduled route and local times |
 | `tripit_describe_plan_fields` | (local) | The writable fields of a type |
 | `tripit_session_status` | `GET v2/get/profile` | Is the session configured, refreshable, accepted? |
+| `tripit_find_misfiled_plans` | `GET v2/list/trip?include_objects=true`, `v2/autocompleteAddress` | Bookings in my trips that do not name me, and the trip each belongs in |
 
 `tripit_raw_get` (`GET /api/v2/…`, an escape hatch) is registered only with the write tools,
 because some TripIt GETs change data (`v2/move`); it rejects `..`, percent-encoding, `?` and
@@ -85,6 +86,7 @@ throwaway trip. Destructive tools carry the MCP `destructive` annotation.
 | `tripit_delete_plan` | `POST v2/delete/{type}/uuid/{uuid}` | Whole reservation |
 | `tripit_delete_segment` | `POST v2/delete/segment/uuid/{uuid}` | One leg; the rest stays |
 | `tripit_move_plan` | `GET v2/move/{type}/uuid/{uuid}?trip_uuid=` | To another trip, or Unfiled Items |
+| `tripit_move_misfiled_plans` | `create/trip` + `move/{type}` | Moves each misfiled plan to a not-travelling trip for its people, named `<YYYY>-<MM>: <names> <destination>` |
 | `tripit_merge_trips` | `POST v2/merge/trip` | Moves the source trip's plans into the destination and deletes the source; requires `confirm_source_name` |
 | `tripit_add_participants` | `POST v2/invite` | **Emails invitations**; role viewer / editor / traveler |
 | `tripit_change_participant_role` | `POST v2/changeTripInvitations` | |
@@ -225,6 +227,8 @@ New-TripItPlan lodging @{ supplier_name = 'Hotel Borg'; supplier_conf_num = 'ABC
 Get-TripItObject -TripUuid $trip.Uuid -Type lodging | Set-TripItPlan -Changes @{ room_type = 'Suite' }
 Get-TripItPlanSchema air                         # writable fields per type
 Move-TripItPlan note <uuid> -Unfiled
+Move-TripItMisfiledPlan -WhatIf                  # family members' flights filed in my trips, and where they would go
+Move-TripItMisfiledPlan -Confirm:$false          # move them (never prompts; for a scheduled job)
 Remove-TripItPlan lodging <uuid>
 Remove-TripItPlan air <plan-uuid> -SegmentUuid <leg-uuid>   # one leg; refused unless it is a leg of that plan
 Remove-TripItTrip $trip.Uuid

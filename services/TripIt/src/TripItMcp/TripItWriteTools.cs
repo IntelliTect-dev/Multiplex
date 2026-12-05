@@ -242,4 +242,12 @@ public sealed class TripItWriteTools(TripItClient client)
         [Description("Destination trip uuid; omit to move to Unfiled Items.")] string? tripUuid = null,
         CancellationToken ct = default)
         => _ops.MovePlanAsync(type, uuid, tripUuid, ct);
+
+    [McpServerTool(Name = "tripit_move_misfiled_plans", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description(
+        "Moves every misfiled plan (see tripit_find_misfiled_plans) into the trip it belongs in, creating that " +
+        "trip if needed: I plan it but do not travel on it, and it is shared with my Inner Circle. Returns what " +
+        "moved and what was skipped, with the reason. Run tripit_find_misfiled_plans first and show the person " +
+        "what will move.")]
+    public Task<string> MoveMisfiledPlans(CancellationToken ct = default) => _ops.MoveMisfiledPlansAsync(ct);
 }

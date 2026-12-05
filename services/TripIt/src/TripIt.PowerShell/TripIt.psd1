@@ -24,6 +24,7 @@
         'Set-TripItPlan',
         'Remove-TripItPlan',
         'Move-TripItPlan',
+        'Move-TripItMisfiledPlan',
         'Get-TripItPlanSchema',
         'Merge-TripItTrip',
         'Get-TripItParticipant',

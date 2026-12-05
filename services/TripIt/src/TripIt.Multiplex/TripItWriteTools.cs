@@ -277,6 +277,15 @@ public sealed class TripItWriteTools(TripItToolContext tripIt)
         CancellationToken ct = default)
         => tripIt.RunAsync("tripit_move_plan", ops => ops.MovePlanAsync(type, uuid, tripUuid, ct), ct);
 
+    [McpServerTool(Name = "tripit_move_misfiled_plans", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description(
+        "Moves every misfiled plan (see tripit_find_misfiled_plans) into the trip it belongs in, creating that " +
+        "trip if needed: I plan it but do not travel on it, and it is shared with my Inner Circle. Returns what " +
+        "moved and what was skipped, with the reason. Run tripit_find_misfiled_plans first and show the person " +
+        "what will move.")]
+    public Task<string> MoveMisfiledPlans(CancellationToken ct = default)
+        => tripIt.RunAsync("tripit_move_misfiled_plans", ops => ops.MoveMisfiledPlansAsync(ct), ct);
+
     /// <summary>The bound arguments of a confirm-step tool, after defaults, without the token.</summary>
     private static Dictionary<string, string?> Args(params (string Name, string? Value)[] arguments)
         => arguments.ToDictionary(a => a.Name, a => a.Value, StringComparer.Ordinal);
