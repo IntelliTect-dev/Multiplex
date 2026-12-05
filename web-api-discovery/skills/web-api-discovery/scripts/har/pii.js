@@ -888,6 +888,10 @@ function detectPiiInEntry(entry, entryIndex, policy, out) {
         if (entry.response && typeof textContent(entry.response.content) === 'string') {
             tryWalkJsonText(entry.response.content.text, entryIndex, 'response.content', out, policy);
         }
+        // WebSocket frames (#262): each text frame is a body, and is walked as one.
+        for (const { message, at } of textFrames(entry)) {
+            tryWalkJsonText(message.data, entryIndex, at, out, policy);
+        }
         // The unretained-request-body descriptor (#442). A `filename` IS
         // captured data -- `emily-watson-birthday-2019.jpg` carries a person,
         // a date and an occasion -- so the descriptor must be scrubbed like
@@ -1848,6 +1852,26 @@ function textContent(content) {
     return content.encoding === 'base64' ? null : content.text;
 }
 
+/**
+ * An entry's WebSocket TEXT frames (#262), each with the path a finding names.
+ *
+ * A frame is a body in every sense this pass cares about -- what a person
+ * typed, what came back -- so detection and replacement walk the same list,
+ * for the reason the cookie arrays below are paired. A binary frame (opcode 2)
+ * is base64 and is skipped exactly as a base64 body is (`textContent`).
+ */
+function textFrames(entry) {
+    const messages = entry && entry._webSocketMessages;
+    if (!Array.isArray(messages)) return [];
+    const out = [];
+    messages.forEach((message, i) => {
+        if (!message || typeof message.data !== 'string' || message.data === '') return;
+        if (message.opcode !== undefined && message.opcode !== 1) return;
+        out.push({ message, at: `_webSocketMessages[${i}].data` });
+    });
+    return out;
+}
+
 function applyReplacementsToEntry(entry, replacements, policy) {
     // headers
     for (const ctx of ['request', 'response']) {
@@ -1891,6 +1915,9 @@ function applyReplacementsToEntry(entry, replacements, policy) {
     }
     if (entry.response && typeof textContent(entry.response.content) === 'string') {
         entry.response.content.text = replaceJsonOrText(entry.response.content.text, replacements, policy);
+    }
+    for (const { message } of textFrames(entry)) {
+        message.data = replaceJsonOrText(message.data, replacements, policy);
     }
     // The unretained-request-body descriptor (#442). Paired with the walk in
     // `detectPii` for the reason stated on the cookie arrays above: detection
