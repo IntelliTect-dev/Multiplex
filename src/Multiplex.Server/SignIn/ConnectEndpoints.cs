@@ -7,10 +7,10 @@ namespace Multiplex.Server.SignIn;
 /// <summary>
 /// The connect pages, reached from <c>/oauth/authorize</c> as <c>/connect/{slug}?p={pendingId}</c>, after the
 /// person signed in to Multiplex there. Each pending authorization is one connection being added by that
-/// person, and only they may go on with it. For a service that acts on a site account: live sign-in to the
-/// site, then back to the client with a code bound to the account signed in to here; no account the server
-/// holds a session for is ever offered or selectable (#52). For a service that uses no site account: one
-/// "Allow" and back to the client.
+/// person, and only they may go on with it. For a service that acts on a site account: "Continue as" one of
+/// that person's own saved accounts, re-checked before it is used (#259), or a live sign-in to the site; then
+/// back to the client with a code bound to that account. Another person's saved accounts are never offered
+/// or accepted (#52). For a service that uses no site account: one "Allow" and back to the client.
 /// </summary>
 public static class ConnectEndpoints
 {
@@ -19,6 +19,7 @@ public static class ConnectEndpoints
         var group = endpoints.MapGroup("/connect/{slug}");
         group.MapGet("", ShowAsync);
         group.MapPost("/start", StartAsync);
+        group.MapPost("/continue", ContinueAsync);
         group.MapPost("/allow", AllowAsync);
         group.MapGet("/live", LiveAsync);
         group.MapGet("/done", DoneAsync);
@@ -34,9 +35,10 @@ public static class ConnectEndpoints
         // A Beta service warns here, before the one button that goes on (#172). Every later page of the connection
         // (the live sign-in, a check that the person is human) is reached only through this one.
         var notice = context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+        var saved = site is null ? [] : await SavedAccountsAsync(context.RequestServices, person.Owner, site, context.RequestAborted);
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
-            : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), notice));
+            : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/start?p=
@@ -51,6 +53,68 @@ public static class ConnectEndpoints
             return;
         }
         await StartLiveAsync(context, site, pending.Id, person.Owner);
+    }
+
+    // ---------------------------------------------------------------- POST /connect/{slug}/continue?p=
+
+    /// <summary>
+    /// "Continue as" one of the person's own saved accounts: the account must be one this person holds a usable
+    /// session for, and the session is re-checked on the site before the connection is bound to it. Signed out, or
+    /// a check that cannot tell: a live sign-in instead.
+    /// </summary>
+    private static async Task ContinueAsync(HttpContext context, string slug, string? p)
+    {
+        if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
+        if (!await ValidAntiforgeryAsync(context)) return;
+        if (site is null)
+        {
+            await WriteHtmlAsync(context, 404, nonce => ConnectHtml.Message(nonce, "Not found", "This service has no saved accounts."));
+            return;
+        }
+
+        var services = context.RequestServices;
+        var ct = context.RequestAborted;
+        var logger = Logger(context);
+        var accountId = (await context.Request.ReadFormAsync(ct))["account"].ToString();
+        var account = (await SavedAccountsAsync(services, person.Owner, site, ct)).FirstOrDefault(a => a.AccountId == accountId);
+        if (account is null)
+        {
+            logger.LogWarning("Continue refused for {Site}: the person holds no saved session for that account.", site.Slug);
+            await WriteHtmlAsync(context, 403, nonce => ConnectHtml.Message(nonce, "Account not found",
+                $"You have no saved {site.DisplayName} session for that account. Go back and sign in.",
+                $"/connect/{site.Slug}?p={Uri.EscapeDataString(pending.Id)}", "Back"));
+            return;
+        }
+
+        string? snapshot = null;
+        try
+        {
+            snapshot = await services.GetRequiredService<ISiteSessionRefresher>().RefreshAsync(person.Owner, site.Slug, account.AccountId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Could not confirm the saved {Site} session ({Error}); falling back to a live sign-in.", site.Slug, ex.GetType().Name);
+        }
+
+        if (snapshot is null)
+        {
+            await StartLiveAsync(context, site, pending.Id, person.Owner, signedOut: true);
+            return;
+        }
+
+        Uri redirect;
+        try
+        {
+            redirect = await services.GetRequiredService<IAuthorizationCompleter>().CompleteAsync(pending.Id, person.Owner, account, ct);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            logger.LogWarning("Could not complete the connection to {Site}: {Error}", slug, ex.GetType().Name);
+            await LinkExpiredAsync(context);
+            return;
+        }
+        logger.LogInformation("Connect for {Site} completed with a saved session.", site.Slug);
+        SeeOther(context, redirect.AbsoluteUri);
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/allow?p=
@@ -85,7 +149,7 @@ public static class ConnectEndpoints
 
     // ---------------------------------------------------------------- GET /connect/{slug}/live?a=  (page or WebSocket)
 
-    private static async Task LiveAsync(HttpContext context, string slug, string? a)
+    private static async Task LiveAsync(HttpContext context, string slug, string? a, string? n)
     {
         if (await FindAttemptAsync(context, slug, a) is not { } attempt) return;
 
@@ -105,7 +169,8 @@ public static class ConnectEndpoints
             return;
         }
 
-        await WriteHtmlAsync(context, 200, nonce => ConnectHtml.Live(nonce, attempt, Token(context)));
+        var notice = n == "signed-out" ? $"Your saved {attempt.Definition.DisplayName} session has ended. Please sign in again." : null;
+        await WriteHtmlAsync(context, 200, nonce => ConnectHtml.Live(nonce, attempt, Token(context), notice));
     }
 
     // ---------------------------------------------------------------- GET /connect/{slug}/done?a=
@@ -178,7 +243,7 @@ public static class ConnectEndpoints
     /// <summary>The person signed in to Multiplex on this request, by their sign-in cookie (the access gate admits no one else here).</summary>
     private static Identity.MultiplexPerson? PersonOf(HttpContext context) => Identity.MultiplexIdentity.PersonOf(context.User);
 
-    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, string pendingId, string owner)
+    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, string pendingId, string owner, bool signedOut = false)
     {
         var attempt = context.RequestServices.GetRequiredService<LiveSignInRegistry>().StartOrResume(site, pendingId, owner);
         if (attempt is null)
@@ -186,7 +251,17 @@ public static class ConnectEndpoints
             await WriteHtmlAsync(context, 503, nonce => ConnectHtml.Busy(nonce, site, pendingId, Token(context)));
             return;
         }
-        SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}");
+        SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}" + (signedOut ? "&n=signed-out" : ""));
+    }
+
+    /// <summary>The person's own accounts on the site with a usable saved session: a stored snapshot and a kept browser profile.</summary>
+    private static async Task<IReadOnlyList<SiteAccount>> SavedAccountsAsync(IServiceProvider services, string owner, ISiteSignInDefinition site, CancellationToken ct)
+    {
+        var store = services.GetRequiredService<SiteSessionStore>();
+        var paths = services.GetRequiredService<SignInPaths>();
+        var accounts = await services.GetRequiredService<SiteAccountIndex>().ListAsync(owner, site.Slug, ct);
+        return [.. accounts.Where(a => store.Exists(owner, site.Slug, a.AccountId)
+                                      && Directory.Exists(paths.AccountProfile(owner, site.Slug, a.AccountId)))];
     }
 
     /// <summary>

@@ -31,20 +31,36 @@ public static class ConnectHtml
     /// offered; every connection signs in as its own account.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
-        string? stageNotice = null) =>
-        Page(nonce, $"Connect to {site.DisplayName}", $"""
+        IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null)
+    {
+        var p = Uri.EscapeDataString(pending.Id);
+        var continueForm = savedAccounts.Count == 0 ? "" : $"""
+            <form method="post" action="/connect/{E(site.Slug)}/continue?p={p}" data-busy="Checking your {E(site.DisplayName)} session…">
+              {token.Html}
+              {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a))}</button>"""))}
+            </form>
+            """;
+        var signIn = savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account";
+        return Page(nonce, $"Connect to {site.DisplayName}", $"""
             <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
             <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
             {ReturnsTo(pending)}
             {StageWarning(stageNotice)}
-            <form method="post" action="/connect/{E(site.Slug)}/start?p={Uri.EscapeDataString(pending.Id)}" data-busy="Opening {E(site.DisplayName)}…">
+            {continueForm}
+            <form method="post" action="/connect/{E(site.Slug)}/start?p={p}" data-busy="Opening {E(site.DisplayName)}…">
               {token.Html}
-              <button type="submit">Sign in to {E(site.DisplayName)}</button>
+              <button type="submit" class="{(savedAccounts.Count == 0 ? "" : "secondary")}">{E(signIn)}</button>
             </form>
             <p class="muted">You sign in on {E(site.DisplayName)}'s own page, shown live here.</p>
             <p class="warning">What you type there, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it.</p>
             {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
             """, BusyScript);
+    }
+
+    /// <summary>What a saved account is called on its button: its name, else its first email, else its id.</summary>
+    private static string Label(SiteAccount account) =>
+        !string.IsNullOrWhiteSpace(account.DisplayName) ? account.DisplayName
+        : account.Emails.FirstOrDefault() ?? account.AccountId;
 
     /// <summary>For a service that uses no site account: allowing the app is all there is to connecting it.</summary>
     public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token, string? stageNotice = null) =>
@@ -67,7 +83,7 @@ public static class ConnectHtml
         ? $"<p>Afterwards you go back to <strong>{E(back)}</strong>. Continue only if that is the app you are connecting.</p>"
         : "";
 
-    public static string Live(string nonce, LiveSignInAttempt attempt, FormToken token)
+    public static string Live(string nonce, LiveSignInAttempt attempt, FormToken token, string? notice = null)
     {
         var site = attempt.Definition;
         var config = JsonSerializer.Serialize(new
@@ -83,6 +99,7 @@ public static class ConnectHtml
                 {CancelForm(site.Slug, token, "a", attempt.Id, "Cancel", "cancel-inline")}
               </div>
               <p id="status" class="status" role="status" aria-live="polite">{E(attempt.StatusMessage)}</p>
+              {(notice is null ? "" : $"""<p class="notice" role="status">{E(notice)}</p>""")}
               <div id="fallback" class="fallback" hidden>
                 <div class="row type">
                   <input id="txt" type="password" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Tap the picture, then type here" aria-label="Text to type into the {E(site.DisplayName)} page" aria-describedby="type-warning">
@@ -201,8 +218,8 @@ public static class ConnectHtml
     }
 
     private const string Css = """
-        :root{--bg:#f6f7f9;--fg:#14171a;--muted:#59626e;--card:#fff;--border:#d4d9e0;--accent:#1f5fd6;--accent-fg:#fff;--danger:#b42318}
-        @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e8eaed;--muted:#a0a8b3;--card:#191c22;--border:#2c313a;--accent:#5b95ff;--accent-fg:#0b0d10;--danger:#ff8a80}}
+        :root{--bg:#f6f7f9;--fg:#14171a;--muted:#59626e;--card:#fff;--border:#d4d9e0;--accent:#1f5fd6;--accent-fg:#fff;--danger:#b42318;--notice:#7a4b00}
+        @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e8eaed;--muted:#a0a8b3;--card:#191c22;--border:#2c313a;--accent:#5b95ff;--accent-fg:#0b0d10;--danger:#ff8a80;--notice:#f0c36d}}
         *{box-sizing:border-box}
         [hidden]{display:none!important}
         html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
@@ -219,6 +236,8 @@ public static class ConnectHtml
         button[disabled]{opacity:.6}
         .cancel{text-align:center}
         .error{color:var(--danger);font-weight:600}
+        button.secondary{background:transparent;color:var(--fg);border-color:var(--border)}
+        .notice{color:var(--notice);font-weight:600}
         .warning{border-left:3px solid var(--danger);padding:2px 0 2px 10px;font-size:14px}
         .warning.beta{font-size:15px;font-weight:600;margin:1rem 0}
         .bar .warning{margin:6px 2px 0;line-height:1.35}

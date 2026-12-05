@@ -58,7 +58,7 @@ public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPat
 
 /// <summary>
 /// The accounts the server holds a session for, per person and site: a record of whose sessions are on
-/// disk. The connect page never offers them (#52): every connection signs in as its own account.
+/// disk. The connect page offers a person only their own, as "Continue as" (#259); never another person's (#52).
 /// Encrypted like the sessions, at <c>DataPath\users\{owner}\sites\{slug}\accounts.bin</c>.
 /// A list that cannot be decrypted or parsed reads as empty; the next change moves it aside to
 /// <c>accounts.bin.unreadable-{timestamp}</c> before writing a new one, so it is never lost silently.

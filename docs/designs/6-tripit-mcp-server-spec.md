@@ -35,7 +35,7 @@ Two consequences shape everything below:
 |---|---|
 | Hosting | Runs on the owner's PC now, reachable over HTTPS through a tunnel; a real host later. Base URL is configuration, never derived from the request. |
 | Tunnel | Tailscale Funnel preferred (stable `https://<machine>.<tailnet>.ts.net`, already installed); Cloudflare quick tunnel for overnight testing because Funnel is not yet enabled on the tailnet. |
-| Who may connect | Since #80: a person signs in to Multiplex itself with Microsoft inside `/oauth/authorize`, and only an email on the owner's allowlist, verified by Microsoft, gets in (the shared owner passcode is retired). Every connection then proves its TripIt account by signing in live, and is bound to that person and that account. There is no list of site accounts and no account is offered from what the host holds (#52, which replaced the original allowlist and removed "Continue as"). |
+| Who may connect | Since #80: a person signs in to Multiplex itself with Microsoft inside `/oauth/authorize`, and only an email on the owner's allowlist, verified by Microsoft, gets in (the shared owner passcode is retired). Every connection then proves its TripIt account, by signing in live or by "Continue as" one of that person's own saved accounts (re-checked on TripIt first, #259), and is bound to that person and that account. There is no list of site accounts, and another person's saved accounts are never offered (#52, which replaced the original allowlist). |
 | TripIt sign-in UX | Live mirrored TripIt page in the connect flow. No Multiplex password form. TripIt password never stored. |
 | Tools | All read and write tools; deletes, merges, participant removal and invitations (which email people) need an explicit confirm step. |
 | Clients | Claude Desktop chat, claude.ai web and mobile, ChatGPT web and mobile. Claude Code also works (it reaches localhost directly). |
@@ -248,12 +248,16 @@ human (re-sign-in, a challenge), the person is sent to it.
   address to Microsoft's tenant ID plus object ID; after that the address admits only that
   account. Taking an address off the list shuts its person out at once (their sign-in cookie
   and their tokens stop working). The shared owner passcode is retired.
-- **Trust model (#52, #80).** Every grant and every saved site session belongs to the person
-  who made it. Every connection proves its TripIt account by signing in live with that
-  account's own credentials, and is bound to that person and that account. No account is
-  ever offered from what the host holds, and no request can name one: one person can never
-  reach another person's saved TripIt session, even for the same TripIt account. A new sign-in
-  replaces that person's session and profile for the account.
+- **Trust model (#52, #80, #259).** Every grant and every saved site session belongs to the person
+  who made it. Every connection is bound to that person and one TripIt account, proved either
+  by signing in live with that account's own credentials or by **Continue as** one of the
+  person's own saved accounts. Continue as re-checks the saved session on TripIt first; signed
+  out, or a check that cannot tell, falls back to a live sign-in. Only the person's own saved
+  accounts are offered or accepted: one person can never reach another person's saved TripIt
+  session, even for the same TripIt account. A new sign-in replaces that person's session and
+  profile for the account. The owner accepted (#259) that whoever controls a person's
+  Microsoft sign-in can add connections to that person's saved accounts without the TripIt
+  password; this lets a second MCP client (ChatGPT after Claude) connect without signing in again.
 - No account list (#52). A `Multiplex:Sites:{slug}:AllowedAccounts` left by an earlier
   install is ignored, with one log line when the server starts. Only addresses TripIt marks
   `is_confirmed` exactly true are kept on the account; a missing or odd flag does not count.
@@ -373,8 +377,8 @@ whether a server added on the web appears in the mobile apps. See section 12.
 - Live end to end (opt-in, owner's machine): the real server, the **test account's** already
   signed-in profile adopted as the account's session, MCP Inspector CLI or a scripted client
   doing the full OAuth flow, then real TripIt reads and a create-then-delete of a throwaway
-  trip on the test account. Since #52 an adopted profile is never offered to a new
-  connection, so this flow needs a person to sign in live on the connect page.
+  trip on the test account. Since #259 an adopted profile is offered as Continue as to the
+  person it was adopted for.
 - Through the public URL: metadata, registration and the 401 challenge.
 - Not automatable: typing a real TripIt password, and adding the connector in Claude/ChatGPT
   apps. Both are manual checks for the owner (section 11).
@@ -540,9 +544,11 @@ lock, timeouts and the refresher's signed-out path.
 - Only email addresses TripIt marks confirmed are kept on an account.
 - "Keep me signed in" must be ticked during the mirrored sign-in, or the session ends when
   the browser closes; the page says so.
-- **Continue as**, which let a reconnect skip retyping the TripIt password while the server's
-  session was still valid, was removed by #52: with no account list it would have offered
-  every account the host holds to anyone with the passcode. A reconnect signs in again.
+- **Continue as** lets a reconnect, or a second MCP client, skip retyping the TripIt password
+  while the person's saved session is still valid. #52 removed it, because with only a shared
+  passcode it would have offered every account the host holds to anyone with the passcode;
+  #259 brought it back once each person signs in with Microsoft, offering only that person's
+  own saved accounts.
 - The server listens on `localhost` (both 127.0.0.1 and ::1); listening only on 127.0.0.1
   cost every `localhost` request about 2 s, against Claude's ~10 s discovery limit.
 - Loopback redirect URIs match on any port (RFC 8252): Claude Code and `mcp-remote` register

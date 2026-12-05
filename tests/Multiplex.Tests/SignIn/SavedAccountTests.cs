@@ -6,9 +6,9 @@ using Multiplex.Server.Sites;
 namespace Multiplex.Tests.SignIn;
 
 /// <summary>
-/// The sessions the server holds are never a shortcut into a new connection: signing in to Multiplex
-/// only reaches the connect page, and every connection proves its account by signing in live. The
-/// refresher is faked, and no browser can start (a live sign-in fails at launch, unobserved).
+/// A person's own saved sessions are offered as "Continue as" when they add another connection (#259), so a
+/// second MCP client needs no second sign-in to the site; another person's sessions are never offered or
+/// accepted. The refresher is faked, and no browser can start (a live sign-in fails at launch, unobserved).
 /// </summary>
 public sealed class SavedAccountTests : IAsyncLifetime
 {
@@ -41,61 +41,156 @@ public sealed class SavedAccountTests : IAsyncLifetime
     private static readonly string s_owner = TestPeople.OwnerOf();
 
     /// <summary>What a finished earlier sign-in leaves behind: index entry, stored session, kept profile.</summary>
-    private async Task SeedSavedAccountAsync(SiteAccount account)
+    private async Task SeedSavedAccountAsync(SiteAccount account, string? owner = null)
     {
-        await _host.Get<SiteAccountIndex>().UpsertAsync(s_owner, account, CancellationToken.None);
-        await _host.Get<SiteSessionStore>().SetAsync(s_owner, account.Site, account.AccountId, """{"cookie":"old"}""", CancellationToken.None);
-        Directory.CreateDirectory(_host.Get<SignInPaths>().AccountProfile(s_owner, account.Site, account.AccountId));
+        owner ??= s_owner;
+        await _host.Get<SiteAccountIndex>().UpsertAsync(owner, account, CancellationToken.None);
+        await _host.Get<SiteSessionStore>().SetAsync(owner, account.Site, account.AccountId, """{"cookie":"old"}""", CancellationToken.None);
+        Directory.CreateDirectory(_host.Get<SignInPaths>().AccountProfile(owner, account.Site, account.AccountId));
     }
 
+    /// <summary>Another admitted person, whose saved sessions must never reach the owner's connect page.</summary>
+    private static readonly string s_friend = TestPeople.OwnerOf(TestPeople.Friend);
+
     [Fact]
-    public async Task No_saved_account_is_offered_to_the_signed_in_person()
+    public async Task The_person_is_offered_Continue_as_for_their_own_saved_accounts()
     {
         await SeedSavedAccountAsync(s_account);
-        await SeedSavedAccountAsync(s_otherAccount);
         _host.Completer.Add("p1", "stub");
         var client = _host.NewClient();
 
         await client.SignInAsync();
-        var (started, _) = await client.StartSignInAsync("p1");
         var (_, page) = await client.GetAsync("/connect/stub?p=p1");
 
-        // The connect page leads straight to a live sign-in; nothing the server holds is on offer.
-        Assert.Equal(HttpStatusCode.SeeOther, started.StatusCode);
-        Assert.StartsWith("/connect/stub/live?a=", started.Headers.Location!.OriginalString);
+        Assert.Contains($"Continue as {StubLoginSite.DisplayName}", page);
+        Assert.Contains($"value=\"{StubLoginSite.AccountId}\"", page);
+        Assert.Contains("/connect/stub/continue?p=p1", page);
+        Assert.Contains("Sign in with a different account", page);
+        Assert.Empty(_refresher.Calls);
+    }
+
+    [Fact]
+    public async Task Another_persons_saved_accounts_are_never_offered()
+    {
+        // The friend holds a session for the other account; the owner holds nothing.
+        await SeedSavedAccountAsync(s_otherAccount, s_friend);
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
         Assert.Contains("Sign in to Stub Site", page);
-        foreach (var held in new[] { s_account, s_otherAccount })
-        {
-            Assert.DoesNotContain(held.AccountId, page);
-            Assert.DoesNotContain(held.DisplayName, page);
-            Assert.DoesNotContain(held.Emails[0], page);
-        }
+        Assert.DoesNotContain(s_otherAccount.AccountId, page);
+        Assert.DoesNotContain(s_otherAccount.DisplayName, page);
+        Assert.DoesNotContain(s_otherAccount.Emails[0], page);
         Assert.DoesNotContain("name=\"account\"", page);
     }
 
     [Fact]
-    public async Task A_posted_account_id_never_binds_a_connection_to_a_saved_account()
+    public async Task A_saved_account_without_a_kept_profile_is_not_offered()
     {
-        // An account has a saved session on this server; the signed-in person names it.
-        await SeedSavedAccountAsync(s_otherAccount);
+        await SeedSavedAccountAsync(s_account);
+        Directory.Delete(_host.Get<SignInPaths>().AccountProfile(s_owner, s_account.Site, s_account.AccountId));
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        Assert.DoesNotContain("Continue as", page);
+        Assert.Contains("Sign in to Stub Site", page);
+    }
+
+    [Fact]
+    public async Task Continue_as_a_saved_account_rechecks_it_and_binds_the_connection_to_it()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_account.AccountId));
+
+        Assert.Equal(HttpStatusCode.SeeOther, continued.StatusCode);
+        Assert.StartsWith("https://client.example.test/callback?code=", continued.Headers.Location!.AbsoluteUri);
+        Assert.Equal((s_owner, "stub", s_account.AccountId), Assert.Single(_refresher.Calls));
+        var completed = Assert.Single(_host.Completer.Completed);
+        Assert.Equal(("p1", s_owner), (completed.PendingId, completed.Owner));
+        Assert.Equal(s_account.AccountId, completed.Account!.AccountId);
+    }
+
+    [Fact]
+    public async Task Continue_as_another_persons_account_is_refused_and_binds_nothing()
+    {
+        // The friend holds a session for the other account; the owner names it.
+        await SeedSavedAccountAsync(s_otherAccount, s_friend);
         _host.Completer.Add("p1", "stub");
         var client = _host.NewClient();
         await client.SignInAsync();
         var (_, page) = await client.GetAsync("/connect/stub?p=p1");
 
         var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_otherAccount.AccountId));
-        var (started, _) = await client.PostAsync("/connect/stub/start?p=p1", page, ("account", s_otherAccount.AccountId));
 
-        // There is no endpoint that takes an account: the old "Continue as" post goes nowhere.
-        Assert.False(continued.IsSuccessStatusCode);
-        Assert.Null(continued.Headers.Location);
-        Assert.StartsWith("/connect/stub/live?a=", started.Headers.Location!.OriginalString);
-        // No completion means no authorization code, so no token: the connection is bound to nothing yet.
+        Assert.Equal(HttpStatusCode.Forbidden, continued.StatusCode);
         Assert.Empty(_host.Completer.Completed);
         Assert.NotNull(await _host.Completer.FindAsync("p1", CancellationToken.None));
         Assert.Empty(_refresher.Calls);
         Assert.Equal("""{"cookie":"old"}""",
-            await _host.Get<ISiteSessionStore>().GetAsync(s_owner, "stub", s_otherAccount.AccountId, CancellationToken.None));
+            await _host.Get<ISiteSessionStore>().GetAsync(s_friend, "stub", s_otherAccount.AccountId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_saved_session_that_has_ended_falls_back_to_a_live_sign_in()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _refresher.Result = null; // the site shows its login page: signed out
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_account.AccountId));
+
+        Assert.Equal(HttpStatusCode.SeeOther, continued.StatusCode);
+        Assert.StartsWith("/connect/stub/live?a=", continued.Headers.Location!.OriginalString);
+        var (_, live) = await client.GetAsync(continued.Headers.Location!.OriginalString);
+        Assert.Contains("Your saved Stub Site session has ended. Please sign in again.", live);
+        Assert.Empty(_host.Completer.Completed);
+    }
+
+    [Fact]
+    public async Task A_saved_session_that_cannot_be_checked_falls_back_to_a_live_sign_in()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _refresher.Failure = new SiteRefreshException("blocked");
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_account.AccountId));
+
+        Assert.Equal(HttpStatusCode.SeeOther, continued.StatusCode);
+        Assert.StartsWith("/connect/stub/live?a=", continued.Headers.Location!.OriginalString);
+        Assert.Empty(_host.Completer.Completed);
+    }
+
+    [Fact]
+    public async Task Signing_in_with_a_different_account_still_starts_a_live_sign_in()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+
+        await client.SignInAsync();
+        var (started, _) = await client.StartSignInAsync("p1");
+
+        Assert.Equal(HttpStatusCode.SeeOther, started.StatusCode);
+        Assert.StartsWith("/connect/stub/live?a=", started.Headers.Location!.OriginalString);
+        Assert.Empty(_host.Completer.Completed);
+        Assert.Empty(_refresher.Calls);
     }
 
     [Fact]
