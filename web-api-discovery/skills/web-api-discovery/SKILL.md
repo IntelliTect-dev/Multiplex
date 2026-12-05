@@ -3962,15 +3962,21 @@ Require every capture-derived probe to:
     in the `/maps` page's `APP_OPTIONS` array, sent back in `entitylist/*`
     `pb` as `!9s` / `!6s` / `!4s` / `!3s`, and the directions token in `!50s`.
     The shape alone is not evidence, so it is a token only at a token
-    POSITION: the whole value of a `pb` `!<n>s` field, or the whole content of
-    a quoted string. A bare timestamp, a short id followed by one
-    (`abc123:<ms>`), a digit run that is not exactly 13 long, and a
-    token-shaped run in prose that no token position held are left alone.
-    Each is replaced by a same-shape fake (`redactedMsToken<hex>:<ms>`, the
-    original's length and timestamp) keyed on the decoded spelling, so the
-    page's `:` and the request's `%3A` get one fake and the page-to-request
-    link survives; the substitution sweep replaces any other echo of a
-    replaced token, in either spelling, with the same fake. The scrub's shape
+    POSITION: the whole value of a `pb` field (`!<n>s`, `%21<n>s`, or a place
+    URL's `*<n>s`, ended by any non-token character); the whole content of a
+    quoted string (`"`, `'`, backtick, `&quot;`, `\x22`, `"`, `%22`); a
+    `name=` query or form value up to `&`, `#` or the end; or a whole string
+    (a header value, a decoded query or form value, a percent-encoded run).
+    The 13 digits must start with `1` (a millisecond time from 2001 to 2286).
+    A bare timestamp, a short id followed by one (`abc123:<ms>`), a digit run
+    that is not 13 long or does not start with `1`, a token-shaped run that
+    more id characters follow, and a token-shaped run in plain prose that no
+    token position held are left alone. Each is replaced by a same-shape fake
+    (`redactedMsToken<hex>:<ms>`, the original's length and timestamp) keyed
+    on the decoded spelling, so the page's `:` and the request's `%3A` get one
+    fake and the page-to-request link survives; the substitution sweep
+    replaces any other echo of a replaced token -- separator `:`, `%3A`,
+    `%3a`, `%253A`, or the token part alone -- with the same fake. The scrub's shape
     pass and the gates' `LEAK_PATTERNS` carry the same RegExp object from
     `scripts/har/ms-session-tokens.js`, which also owns the fake and its
     exemption, so the two cannot drift.

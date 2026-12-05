@@ -664,14 +664,21 @@ function msSessionTokenFake(match, ctx) {
     const canonical = `${parts.token}:${parts.ms}`;
     const fake = ctx.subs[`${kind}:${canonical}`] || fakeFor(kind, canonical, ctx.salt);
     const fakeToken = msSessionTokens.splitMsSessionToken(fake).token;
-    for (const sep of new Set([':', '%3A', parts.sep])) {
-        const original = `${parts.token}${sep}${parts.ms}`;
-        const replacement = `${fakeToken}${sep}${parts.ms}`;
+    const record = (original, replacement) => {
         const key = `${kind}:${original}`;
         ctx.subs[key] = replacement;
         ctx.produced.add(replacement);
         recordOriginal(ctx, key, kind, null, original, replacement);
+    };
+    for (const sep of msSessionTokens.SEPARATOR_SPELLINGS) {
+        record(`${parts.token}${sep}${parts.ms}`, `${fakeToken}${sep}${parts.ms}`);
     }
+    // The token part alone (#296 review M2): an echo split from its `:<ms>`,
+    // or spelled with a separator no list above names (`:`), still
+    // carries the secret. 20+ mixed base64url characters, so the sweep cannot
+    // mistake it for prose; and the survivor guard refuses the run if one is
+    // left anywhere.
+    record(parts.token, fakeToken);
     return `${fakeToken}${parts.sep}${parts.ms}`;
 }
 

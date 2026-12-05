@@ -16,20 +16,28 @@
  * The shape alone is NOT the evidence -- an id followed by a timestamp is
  * common -- so a match needs a POSITION that marks it a token:
  *
- *   * the whole value of a `pb` string field: `!<n>s<token>` up to the next
- *     `!`, `&`, quote, whitespace or the end (`!` and `&` may be spelled
- *     `%21` / `%26`);
- *   * the whole content of a quoted string literal, `"<token>"` or
- *     `'<token>'` -- the `APP_OPTIONS` array elements, and any JSON string
- *     holding nothing but a token.
+ *   * the whole value of a `pb` string field: `!<n>s<token>` (or `%21<n>s`,
+ *     or a place URL's `*<n>s`), ended by any character that cannot continue
+ *     a token;
+ *   * the whole content of a quoted string, the quote spelled `"`, `'`, a
+ *     backtick, `&quot;`, `\x22`, `"` or `%22` -- the `APP_OPTIONS`
+ *     array elements, and any JSON string holding nothing but a token;
+ *   * a query or form value, `name=<token>` up to `&`, `#` or the end;
+ *   * a whole string: a header value, a decoded query or form value. The
+ *     scrub's nested descent also hands it each percent-encoded run on its
+ *     own, so `<token>%3A<ms>` standing alone in text is read as one value.
  *
- * An echo of a token already replaced at such a position -- in prose, a
- * header, a query parameter -- is reached by the scrub's substitution sweep,
- * which carries every original it replaced, in both separator spellings.
+ * And the 13 digits start with `1` (a millisecond time from 2001 to 2286).
+ *
+ * An echo of a token already replaced at such a position -- in prose, split
+ * from its `:<ms>`, or spelled `:` -- is reached by the scrub's
+ * substitution sweep, which carries every original it replaced: the token in
+ * every separator spelling, and the token part alone.
  *
  * Left alone: a bare millisecond timestamp, a short id followed by one
- * (`abc123:<ms>`), a digit run that is not exactly 13 long, and a token-shaped
- * run in prose that no token position ever held.
+ * (`abc123:<ms>`), a digit run that is not exactly 13 long or does not start
+ * with `1`, a token-shaped run that more id characters follow, and a
+ * token-shaped run in plain prose that no token position ever held.
  *
  * `sanitize-har.js` lists `MS_SESSION_TOKEN_RE` in its shape PATTERNS and
  * `har-shapes.js` in its LEAK_PATTERNS -- the same RegExp object, so the
@@ -45,22 +53,41 @@ const KIND = 'ms-session-token';
 // when no `:<ms>` follows, and a 24 MB quoted body overflowed the regex stack
 // (RangeError), which failed the scrub outright. Real tokens are ~34 chars.
 const MAX_TOKEN_CHARS = 256;
-const TOKEN = `[A-Za-z0-9_-]{20,${MAX_TOKEN_CHARS}}(?:%3[Aa]|:)\\d{13}`;
-const MS_SESSION_TOKEN_RE = new RegExp(
-    // A `pb` string field's whole value.
-    `(?<=(?:!|%21)\\d{1,4}s)${TOKEN}(?=$|[!&"'\\\\\\s]|%2[16])`
-    // A quoted string literal's whole content (the quote may be JSON-escaped).
-    + `|(?<=["'])${TOKEN}(?=\\\\*["'])`,
-    'g');
+// The 13 digits start with `1`: a millisecond time between 2001 and 2286
+// (#296 review M4), so `<id>:2733400000000` is not read as a token.
+const ID = '[A-Za-z0-9_-]';
+const TOKEN = String.raw`${ID}{20,${MAX_TOKEN_CHARS}}(?:%3[Aa]|:)1\d{12}`;
+// A quote, in every spelling a page or a body writes one (#296 review M3):
+// plain `"` `'` and backtick, HTML `&quot;`, JS `\x22` / `"`, URL `%22`.
+const OPEN_QUOTE = String.raw`(?<=["'` + '`' + String.raw`]|&quot;|\\x22|\\u0022|%22)`;
+const CLOSE_QUOTE = String.raw`(?=\\*["'` + '`' + String.raw`]|&quot;|\\+(?:x22|u0022)|%22)`;
+const MS_SESSION_TOKEN_RE = new RegExp([
+    // A `pb` string field's whole value: `!<n>s`, `%21<n>s`, or the `*<n>s`
+    // of a place URL's `data=`. It ends at any non-id character, so `,` `)`
+    // `;` `#` and every `%XX` escape end it (#296 review M1).
+    String.raw`(?<=(?:!|%21|\*)\d{1,4}s)${TOKEN}(?!${ID})`,
+    // A quoted string's whole content.
+    `${OPEN_QUOTE}${TOKEN}${CLOSE_QUOTE}`,
+    // A query or form value, `name=<token>`, up to `&`, `#` or the end.
+    String.raw`(?<=(?:^|[?&])[^=&?#\s"'<>]{1,64}=)${TOKEN}(?=$|[&#])`,
+    // A whole string: a header, a decoded query or form value (#296 review I1).
+    `^${TOKEN}$`,
+].join('|'), 'g');
 
 const SPLIT_RE = /^([A-Za-z0-9_-]+)(%3[Aa]|:)(\d{13})$/;
+
+// The separator spellings the scrub records a replaced token in, so the
+// substitution sweep reaches an echo in any of them (#296 review M2):
+// decoded, percent-encoded either case, and encoded twice.
+const SEPARATOR_SPELLINGS = Object.freeze([':', '%3A', '%3a', '%253A', '%253a']);
 
 // The fake's token part opens with this sentinel and runs on in lowercase hex
 // to the original's length, so the fake keeps the token's shape (and so still
 // matches the rule above -- hence the exemption) while no live token, which is
 // mixed-case base64url, is spelled that way.
 const FAKE_PREFIX = 'redactedMsToken';
-const FAKE_RE = /^redactedMsToken[0-9a-f]+(?:%3[Aa]|:)\d{13}$/;
+// Every separator spelling the sweep writes it in (#296 review M2).
+const FAKE_RE = /^redactedMsToken[0-9a-f]+(?:%(?:25)?3[Aa]|:)\d{13}$/;
 
 /** True for the scrubber's own fake. */
 function isMsSessionTokenFake(value) {
@@ -95,6 +122,7 @@ function msSessionTokenFake(original, salt) {
 module.exports = {
     KIND,
     MS_SESSION_TOKEN_RE,
+    SEPARATOR_SPELLINGS,
     isMsSessionTokenFake,
     msSessionTokenFake,
     splitMsSessionToken,
