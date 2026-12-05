@@ -52,7 +52,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { findUpward } = require('./har-profile.js');
-const { CSRF_FORM_FIELD_NAMES } = require('./csrf-form-fields.js');
+const { FORM_BODY_ONLY_FIELD_NAMES, GENERAL_CSRF_FIELD_NAMES } = require('./csrf-form-fields.js');
 
 const POLICY_FILENAME = '.har-policy.project.json';
 const DEFAULT_POLICY_FILENAME = 'har-policy.default.json';
@@ -772,6 +772,7 @@ function mergeDocuments(base, override) {
     // configuration in their API, not a credential.
     merged.secretFields = without(merged.secretFields, merged.notSecretFields);
     merged.secretHeaders = without(merged.secretHeaders, merged.notSecretFields);
+    merged.formSecretFields = without(base.formSecretFields || [], merged.notSecretFields);
 
     // ...but `named-credential` is the one secret class with no shape backup:
     // `sessionid`, `fb_dtsg`, `c_user` are caught by NAME or not at all. So a
@@ -789,7 +790,8 @@ function mergeDocuments(base, override) {
     // loosens nothing, and a report that cries wolf is the failure mode this
     // issue measured at 1134 findings.
     const upstream = new Set(
-        [...(base.secretFields || []), ...(base.secretHeaders || [])].map((n) => n.toLowerCase()));
+        [...(base.secretFields || []), ...(base.secretHeaders || []), ...(base.formSecretFields || [])]
+            .map((n) => n.toLowerCase()));
     merged.loosenedSecretNames = merged.notSecretFields
         .filter((name) => upstream.has(name.toLowerCase()));
 
@@ -887,10 +889,14 @@ function loadPolicy(opts = {}) {
     const vocabulary = buildVocabulary(baseDoc, defaultPath);
     validateDocument(baseDoc, defaultPath, vocabulary);
     // The form-body CSRF field names are a shipped table shared with
-    // detect-auth.js (#280), so they join the default's secretFields here
-    // rather than living in a second copy in the JSON. They count as upstream
-    // names: a project that vetoes one in `notSecretFields` is reported.
-    baseDoc.secretFields = appendNames(baseDoc.secretFields, CSRF_FORM_FIELD_NAMES);
+    // detect-auth.js (#280), so they join the default here rather than living
+    // in a second copy in the JSON. The general ones are ordinary secret
+    // names; a form-body-only name (`at`) is secret only as a field of a
+    // urlencoded request body, so it is carried apart as `formSecretFields`.
+    // Not a document key a project can write -- the vocabulary rejects it --
+    // but a project can veto one in `notSecretFields`, which is reported.
+    baseDoc.secretFields = appendNames(baseDoc.secretFields, GENERAL_CSRF_FIELD_NAMES);
+    baseDoc.formSecretFields = [...FORM_BODY_ONLY_FIELD_NAMES];
 
     const projectPath = resolveProjectPath(opts);
 
