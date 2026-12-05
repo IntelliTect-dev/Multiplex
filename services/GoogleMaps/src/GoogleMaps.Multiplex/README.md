@@ -97,6 +97,10 @@ value or account data). In `reviews-rockwood.txt` the reviewers' names, profile 
 
 ## Icon
 
-`src/Multiplex.Web/wwwroot/icons/googlemaps.png` is a plain map-pin drawing made for this service (256x256, 6 KB). It
-carries no Google logo or branding, by the requester's decision for #283; the repository's usual rule takes the
-site's own icon.
+`src/Multiplex.Web/wwwroot/icons/googlemaps.png` is Google Maps' own icon: the largest square PNG its web app
+manifest declares (`/maps/preview/pwa/manifest?source=ttpwa&hl=en`, named by the `/maps` page's
+`<link rel="manifest">`), the 512x512
+<https://www.gstatic.com/images/branding/productlogos/maps_2025_round/v1/web-512dp/logo_maps_2025_round_color_1x_web_512dp.png>,
+fitted to 256x256 and reduced to a 256-color palette (7 KB) so ChatGPT's upload takes it. The page's
+`<link rel="icon">` is a 32px `.ico` (`//www.google.com/images/branding/product/ico/web_maps_icon_32dp.ico`); it
+names no apple-touch-icon.
