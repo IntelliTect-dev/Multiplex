@@ -37,6 +37,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const wsFrames = require('./websocket-frames.js');
 
 // The recorder's key for an unretained-request-body descriptor (#442),
 // IMPORTED rather than spelled again. A second copy of a node name is how the
@@ -887,6 +888,10 @@ function detectPiiInEntry(entry, entryIndex, policy, out) {
         // response body -- never one stored as base64 (`textContent`, #82).
         if (entry.response && typeof textContent(entry.response.content) === 'string') {
             tryWalkJsonText(entry.response.content.text, entryIndex, 'response.content', out, policy);
+        }
+        // WebSocket frames (#262): each text frame is a body, and is walked as one.
+        for (const { message, at } of textFrames(entry)) {
+            tryWalkJsonText(message.data, entryIndex, at, out, policy);
         }
         // The unretained-request-body descriptor (#442). A `filename` IS
         // captured data -- `emily-watson-birthday-2019.jpg` carries a person,
@@ -1848,6 +1853,14 @@ function textContent(content) {
     return content.encoding === 'base64' ? null : content.text;
 }
 
+// WebSocket text frames (#262), as websocket-frames.js defines them -- each one
+// a body, walked by detection and replacement alike, for the reason the cookie
+// arrays below are paired.
+function textFrames(entry) {
+    return wsFrames.textFrames(entry).map(({ message, index }) =>
+        ({ message, at: `_webSocketMessages[${index}].data` }));
+}
+
 function applyReplacementsToEntry(entry, replacements, policy) {
     // headers
     for (const ctx of ['request', 'response']) {
@@ -1891,6 +1904,9 @@ function applyReplacementsToEntry(entry, replacements, policy) {
     }
     if (entry.response && typeof textContent(entry.response.content) === 'string') {
         entry.response.content.text = replaceJsonOrText(entry.response.content.text, replacements, policy);
+    }
+    for (const { message } of textFrames(entry)) {
+        message.data = replaceJsonOrText(message.data, replacements, policy);
     }
     // The unretained-request-body descriptor (#442). Paired with the walk in
     // `detectPii` for the reason stated on the cookie arrays above: detection

@@ -14,7 +14,7 @@ The recorder supplies these paths; read each one fresh.
 
 | Input | What it is |
 |---|---|
-| `digest.json` | Entries grouped by host / method / path template / status, with timing gaps, content types and payload shapes. **Segment from this, not from the raw HAR** -- a capture runs to hundreds of megabytes. |
+| `digest.json` | Entries grouped by host / method / path template / status, with timing gaps, content types and payload shapes. A WebSocket is one `GET` group whose `frames` counts what was sent and received over it, and whose request and response shapes are the keys of its sent and received frames. **Segment from this, not from the raw HAR** -- a capture runs to hundreds of megabytes. |
 | `catalogue.json` | The scaffold: one `Observed` row per group. You promote rows; you do not start from an empty file. |
 | The raw capture | Ground truth. Read it only for the entries you have already narrowed to. |
 | Operator intent | An optional hint (`-Describe`). It helps you segment. It is **never** the source of an action name. |

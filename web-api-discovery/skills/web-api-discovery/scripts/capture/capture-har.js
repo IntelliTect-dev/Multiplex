@@ -446,6 +446,8 @@ const captureRun = require(path.join(__dirname, 'capture-run.js'));
 // one (issue #423).
 const harDocument = require(path.join(__dirname, '..', 'har', 'har-document.js'));
 const bodyDescriptor = require(path.join(__dirname, 'request-body-descriptor.js'));
+// WebSocket handshakes and frames, which no request event reports (#262).
+const webSocketRecorder = require(path.join(__dirname, 'websocket-recorder.js'));
 // The ONE gitignore check in this subsystem (#318). It wraps `git check-ignore`
 // and already defends against a forged `.gitignore` containing `*` and against
 // `core.excludesFile` injection, so nothing here asks the question a second
@@ -2280,6 +2282,14 @@ class IncrementalRecorder {
             : options.warnAtBytes;
         this.onSizeWarning = options.onSizeWarning || ((text) => log.warn(text));
         this.sizeWarned = false;
+        // Run as the recorder stops and BEFORE its last flush, so whatever
+        // they add is written (#262: a WebSocket still open at the end).
+        this.stopHooks = [];
+    }
+
+    /** Run `fn` as the recorder stops, before its final flush. */
+    onStop(fn) {
+        this.stopHooks.push(fn);
     }
 
     start() {
@@ -2372,6 +2382,13 @@ class IncrementalRecorder {
 
     stop() {
         if (this.timer) clearInterval(this.timer);
+        // Each hook guarded on its own: one that throws must not cost the
+        // flush below, which holds everything buffered since the last one.
+        const hooks = this.stopHooks;
+        this.stopHooks = [];
+        for (const hook of hooks) {
+            try { hook(); } catch (e) { log.verbose(`capture-har: a stop hook failed: ${e.message}`); }
+        }
         this.flush();
     }
 }
@@ -2662,6 +2679,69 @@ function attachRecorder(context, recorder, scope, opts = {}) {
 }
 
 /**
+ * Record every WebSocket of the context's pages into the same log (#262).
+ *
+ * One DevTools session per page, existing and later, each with its own tracker
+ * (websocket-recorder.js). A socket is written when it closes, and one still
+ * open is written as the recorder stops, before its last flush.
+ *
+ * `scope` as in attachRecorder: where it is given, a socket is held only if its
+ * page is in scope as the socket opens. `owns` is the right question and a
+ * synchronous one: a page has loaded a document -- a request `admits` has
+ * already ruled on -- before it can open a socket.
+ *
+ * Never fatal, and NEVER HELD UP. A page whose session cannot be opened (it
+ * closed, it is not Chromium) loses its sockets and nothing else. In an
+ * attached browser every tab of the operator's is in the context, and a stuck
+ * or debugger-held one may never answer -- so the start, which waits on this,
+ * waits at most `deadlineMs`; a session that answers later is still used.
+ * Returns the trackers, for tests.
+ */
+async function attachWebSocketRecorder(context, recorder, scope, opts = {}) {
+    const deadlineMs = opts.deadlineMs === undefined ? WEBSOCKET_ATTACH_DEADLINE_MS : opts.deadlineMs;
+    const trackers = new Set();
+    const watch = async (page) => {
+        let cdp;
+        try {
+            cdp = await context.newCDPSession(page);
+        } catch (e) {
+            log.verbose(`capture-har: WebSockets of one page will not be recorded: ${e.message}`);
+            return;
+        }
+        const tracker = webSocketRecorder.createWebSocketTracker({
+            buildEntry,
+            add: (entry) => recorder.add(entry),
+            admit: () => !scope || scope.owns(page)
+        });
+        trackers.add(tracker);
+        if (typeof page.on === 'function') page.on('close', () => tracker.flushOpen(false));
+        for (const event of webSocketRecorder.CDP_EVENTS) {
+            cdp.on(event, (params) => {
+                try { tracker.handle(event, params); } catch (e) {
+                    log.verbose(`capture-har: a WebSocket event was skipped: ${e.message}`);
+                }
+            });
+        }
+        try { await cdp.send('Network.enable'); } catch (e) {
+            log.verbose(`capture-har: WebSockets of one page will not be recorded: ${e.message}`);
+        }
+    };
+    recorder.onStop(() => { for (const t of trackers) t.flushOpen(); });
+    context.on('page', (page) => { void watch(page); });
+    let timer = null;
+    await Promise.race([
+        Promise.all(context.pages().map((page) => watch(page))),
+        new Promise((resolve) => { timer = setTimeout(resolve, deadlineMs); })
+    ]);
+    clearTimeout(timer);
+    return trackers;
+}
+
+// How long the start waits for the pages' DevTools sessions (#262). A page's
+// session normally answers in milliseconds; this bounds a stuck tab.
+const WEBSOCKET_ATTACH_DEADLINE_MS = 5000;
+
+/**
  * Assemble the append-only log into raw.har.
  *
  * A truncated final line is expected after an abrupt ending and is dropped
@@ -2796,6 +2876,9 @@ const pathTemplate = harCatalogue.pathTemplate;
  * carry the very credentials the containment rule exists to keep out of the
  * output path.
  */
+// The most keys a socket's frames add to one digest group's shape (#262).
+const MAX_FRAME_SHAPE_KEYS = 50;
+
 function payloadShape(text) {
     if (!text) return [];
     try {
@@ -2830,6 +2913,8 @@ function buildDigest(har, meta = {}) {
     const entries = harDocument.entriesOf(har, 'the capture being digested');
     const groups = new Map();
     const gaps = [];
+    // The last entry that was a request rather than a socket (#262).
+    let lastRequest = null;
 
     entries.forEach((entry, index) => {
         let url;
@@ -2877,17 +2962,43 @@ function buildDigest(har, meta = {}) {
         for (const k of payloadShape(entry.response && entry.response.content && entry.response.content.text)) {
             if (!group.responseShape.includes(k)) group.responseShape.push(k);
         }
+        // A WebSocket's frames (#262): what was sent is its request shape and
+        // what came back its response shape -- keys only, as for a body -- and
+        // the counts say how much went over the one handshake.
+        if (Array.isArray(entry._webSocketMessages)) {
+            group.frames = group.frames || { sent: 0, received: 0 };
+            for (const m of entry._webSocketMessages) {
+                if (!m) continue;
+                const sent = m.type === 'send';
+                group.frames[sent ? 'sent' : 'received']++;
+                if (m.opcode !== undefined && m.opcode !== 1) continue;
+                const shape = sent ? group.requestShape : group.responseShape;
+                // CAPPED: a socket whose frames are keyed by id would otherwise
+                // grow the shape with every frame, and the digest is committable.
+                for (const k of payloadShape(m.data)) {
+                    if (shape.length >= MAX_FRAME_SHAPE_KEYS) break;
+                    if (!shape.includes(k)) shape.push(k);
+                }
+            }
+        }
 
         // A pause between two requests is the only evidence in the traffic
         // that the human moved on to a different action.
-        if (index > 0) {
-            const prev = entries[index - 1];
+        //
+        // NOT A SOCKET (#262). Its entry is written when it closes, carrying
+        // the moment it opened and a time spanning everything since, so it says
+        // nothing about when the person paused -- measured from, it would hide
+        // the pause either side of it; measured to, invent one.
+        if (Array.isArray(entry._webSocketMessages)) return;
+        if (lastRequest !== null) {
+            const prev = entries[lastRequest];
             const prevEnd = Date.parse(prev.startedDateTime) + (prev.time > 0 ? prev.time : 0);
             const seconds = (Date.parse(entry.startedDateTime) - prevEnd) / 1000;
             if (seconds >= ACTION_GAP_SECONDS) {
-                gaps.push({ beforeIndex: index - 1, afterIndex: index, seconds: Math.round(seconds * 100) / 100 });
+                gaps.push({ beforeIndex: lastRequest, afterIndex: index, seconds: Math.round(seconds * 100) / 100 });
             }
         }
+        lastRequest = index;
     });
 
     return {
@@ -6058,6 +6169,8 @@ async function start(args) {
             onThrottle(throttleMonitor.observe(signal), info);
         }
     });
+    // And the WebSockets, which no request event reports (#262).
+    await attachWebSocketRecorder(context, recorder, scope);
     recorder.start();
     context.on('close', () => settle(nativeBrowser ? 'browser-closed' : 'window-closed'));
     // THE DISCONNECT IS AN ENDING (#73). Over CDP, a browser the operator quits
@@ -7283,6 +7396,7 @@ module.exports = {
     openPhoneView,
     postProcessLines,
     buildEntry,
+    attachWebSocketRecorder,
     assembleFromLog,
     annotateUnretainedBodies,
     summarize,

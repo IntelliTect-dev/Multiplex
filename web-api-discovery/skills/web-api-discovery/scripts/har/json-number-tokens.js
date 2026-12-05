@@ -41,6 +41,7 @@ const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 // of its own (a line only when every line parsed, and never behind a prefix),
 // and the guard refused captures over exactly the lines it had not protected.
 const path = require('path');
+const wsFrames = require(path.join(__dirname, 'websocket-frames.js'));
 const { jsonCandidate: looksLikeJson, parses, bodyRegions } = require(path.join(__dirname, 'json-pieces.js'));
 
 /**
@@ -196,8 +197,8 @@ function rewriteUrl(url, needles, counts) {
 /**
  * Rewrite, in place, the numbers matching `needles` in one entry: the URL's
  * query and its `queryString[]` twins, the request body (as JSON, or as a form
- * whose fields carry JSON), its `params[]` twins, and the response body
- * unless it is base64.
+ * whose fields carry JSON), its `params[]` twins, the response body
+ * unless it is base64, and every WebSocket text frame.
  *
  * @param {Array<{needle: string, replacement: string}>} needles
  * @param {Map<string, number>} [counts] receives the replacements per needle
@@ -224,6 +225,11 @@ function rewriteEntryNumbers(entry, needles, counts) {
     const content = entry.response && entry.response.content;
     if (content && typeof content.text === 'string' && content.encoding !== 'base64') {
         content.text = rewriteJsonText(content.text, needles, counts);
+    }
+    // A WebSocket text frame is a body too (#262): an identifier stands there
+    // as a bare number at least as often as in a response.
+    for (const { message } of wsFrames.textFrames(entry)) {
+        message.data = rewriteJsonText(message.data, needles, counts);
     }
 }
 

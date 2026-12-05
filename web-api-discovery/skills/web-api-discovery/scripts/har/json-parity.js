@@ -39,6 +39,7 @@
 
 const path = require('path');
 const harBlunt = require(path.join(__dirname, 'har-blunt.js'));
+const wsFrames = require(path.join(__dirname, 'websocket-frames.js'));
 
 // Where the JSON sits in a body's text is json-pieces.js's answer, consumed
 // whole: the bare-number guard protects exactly these regions, so the two
@@ -127,6 +128,24 @@ function responsePieces(entry, out, parsed, own) {
     if (text !== null) collectPieces('response', text, null, out, parsed, own);
 }
 
+// WebSocket TEXT frames (#262) are bodies too: each one's pieces sit under its
+// own side, `frame#<index>`, so a scrub that breaks a frame is refused as one
+// that breaks a body is. Which frames are text is websocket-frames.js's answer.
+function textFrameIndexes(entry) {
+    return wsFrames.textFrames(entry).map((f) => f.index);
+}
+
+function framePieces(entry, out, parsed, own) {
+    for (const i of textFrameIndexes(entry)) {
+        collectPieces(`frame#${i}`, entry._webSocketMessages[i].data, null, out, parsed, own);
+    }
+}
+
+function frameLeaves(entry) {
+    const messages = entry && entry._webSocketMessages;
+    return Array.isArray(messages) ? messages.map((m) => m && m.data) : [];
+}
+
 // The strings the pieces of each side are cut from. When none of a side's
 // changed, none of its pieces did, and nothing on that side is parsed again.
 function requestLeaves(entry) {
@@ -154,16 +173,22 @@ function snapshot(entry) {
     const parsed = new Set();
     requestPieces(entry, all, parsed);
     responsePieces(entry, all, parsed);
+    framePieces(entry, all, parsed);
     const pieces = new Map();
     for (const [where, text] of all) {
         if (parsed.has(where) || parses(text)) pieces.set(where, text);
     }
     if (pieces.size === 0) return null;
-    return { pieces, request: requestLeaves(entry), response: responseLeaves(entry) };
+    return { pieces, request: requestLeaves(entry), response: responseLeaves(entry), frames: frameLeaves(entry) };
 }
 
 /** The HAR string a piece was cut from, in `entry`. */
 function containingLeaf(entry, where) {
+    const frame = /^frame#(\d+):/.exec(where);
+    if (frame) {
+        const m = entry && Array.isArray(entry._webSocketMessages) && entry._webSocketMessages[Number(frame[1])];
+        return m ? m.data : undefined;
+    }
     if (where.startsWith('response:')) {
         const c = entry && entry.response && entry.response.content;
         return c ? c.text : undefined;
@@ -208,7 +233,8 @@ function brokenPieces(snap, after, options) {
     if (!snap) return [];
     const reqSame = sameLeaves(snap.request, requestLeaves(after));
     const resSame = sameLeaves(snap.response, responseLeaves(after));
-    if (reqSame && resSame) return [];
+    const framesSame = sameLeaves(snap.frames || [], frameLeaves(after));
+    if (reqSame && resSame && framesSame) return [];
     const isReplacement = options && typeof options.isReplacement === 'function' ? options.isReplacement : null;
     const isWhole = (t) => {
         if (typeof t !== 'string' || t === '') return false;
@@ -221,9 +247,12 @@ function brokenPieces(snap, after, options) {
     const own = new Map();
     if (!reqSame) requestPieces(after, now, nowParsed, own);
     if (!resSame) responsePieces(after, now, nowParsed, own);
+    if (!framesSame) framePieces(after, now, nowParsed, own);
     const broken = [];
     for (const [where, text] of snap.pieces) {
-        if ((where.startsWith('request:') ? reqSame : resSame)) continue;
+        const sideSame = where.startsWith('request:') ? reqSame
+            : where.startsWith('frame#') ? framesSame : resSame;
+        if (sideSame) continue;
         const twin = now.get(where);
         if (twin === text) continue;
         if (twin !== undefined && (nowParsed.has(where) || parses(twin))) continue;
