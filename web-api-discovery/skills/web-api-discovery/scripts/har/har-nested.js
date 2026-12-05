@@ -119,11 +119,26 @@ function isNamedLayer(text) {
     return looksFormEncoded(text) || decodeNestedJson(text) !== null;
 }
 
-/** A string that is ONE percent-encoded payload rather than `k=v` pairs. */
+// Characters every percent-encoder escapes: whitespace, quotes, brackets and
+// braces, `<>`, `\`, `^`, a backtick, `|`, and anything outside ASCII. Text
+// holding one was never encoded, whatever `%XX` it also carries (#249).
+const NEVER_LEFT_BY_AN_ENCODER = /[\s"<>[\]{}\\^`|]|[^\x00-\x7f]/;
+
+/**
+ * A string that is ONE percent-encoded payload rather than `k=v` pairs.
+ *
+ * A `%XX` somewhere is not enough (#249). Google's guarded JSON -- `)]}'`, a
+ * newline, a JSON array whose strings hold a URL fragment -- has escapes and no
+ * `=` or `&`, and was decoded whole and written back through
+ * `encodeURIComponent`: every newline, bracket and quote in the body escaped,
+ * and the parse-parity guard refused the capture. Encoded text carries none of
+ * the characters an encoder always escapes.
+ */
 function looksWhollyEncoded(text) {
     return typeof text === 'string'
         && /%[0-9A-Fa-f]{2}/.test(text)
-        && !/[=&]/.test(text);
+        && !/[=&]/.test(text)
+        && !NEVER_LEFT_BY_AN_ENCODER.test(text);
 }
 
 /**

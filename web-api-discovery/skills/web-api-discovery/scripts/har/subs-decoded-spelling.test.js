@@ -27,6 +27,7 @@ const { makeTempRepo } = require(path.join(__dirname, 'har-test-repo.test-suppor
 
 const SANITIZE = path.join(__dirname, 'sanitize-har.js');
 const SUBS_SURVIVORS = path.join(__dirname, 'subs-survivors.js');
+const HARVEST = path.join(__dirname, 'har-harvest.js');
 const { EXIT_SUBSTITUTION_SURVIVOR } = require(SANITIZE);
 
 // A token whose wire spelling carries percent-escapes (the colons).
@@ -158,6 +159,10 @@ test('the survivor guard holds the decoded spelling: with the sweep disabled, th
     // only way to see what the guard CHECKS is to switch the sweep off and
     // leave the guard on. Before #67 the guard did not know the decoded
     // spelling, so this exited 0 and wrote the echo out.
+    //
+    // Since #223 the harvest sweep also carries this run's credentials, so it
+    // would remove the echo too; it is switched off whole -- sweep and its own
+    // guard -- so what refuses the run is THIS guard and nothing else.
     const preload = `
 const subsSurvivors = require(${JSON.stringify(SUBS_SURVIVORS)});
 const real = subsSurvivors.compileSweeper;
@@ -165,7 +170,9 @@ subsSurvivors.compileSweeper = (entries, produced) => {
     const s = real(entries, produced);
     if (!s) return s;
     return Object.assign({}, s, { sweepEntry: () => {}, sweepEnvelope: () => {} });
-};`;
+};
+const harvest = require(${JSON.stringify(HARVEST)});
+harvest.compileSweeper = () => null;`;
     const r = scrub([echoEntry(TOKEN), formPost(`fb_dtsg=${WIRE}&x=1`)], { preload });
     assert.strictEqual(r.code, EXIT_SUBSTITUTION_SURVIVOR, `exit ${r.code}: ${r.stderr}`);
     assert.strictEqual(r.text, null, 'nothing is written');

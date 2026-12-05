@@ -1202,6 +1202,15 @@ function main() {
     // operator typed -- is found here at a token edge, in any letter case
     // (#194), with the replacement it had then. This run's own harvest wins.
     const sweepValues = new Map(rememberedReplacement);
+    // The credentials THIS run replaced, swept as the next run will sweep them
+    // once they are remembered (#223). The legacy sweep above takes only
+    // originals of 16+ characters, while the gate checks a remembered spelling
+    // from 8 -- so an 8-15 character credential echoed elsewhere was left
+    // standing, the first scrub's gate refused it, and only a second run
+    // passed. A value already remembered keeps its stored replacement.
+    for (const item of toRemember) {
+        if (item.category === 'credential' && !sweepValues.has(item.value)) sweepValues.set(item.value, item.replacement);
+    }
     for (const l of profile.literals) if (!l.remembered) sweepValues.set(l.literal, l.sentinel);
     for (const [v, f] of harvestRun.values) sweepValues.set(v, f);
     const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);
