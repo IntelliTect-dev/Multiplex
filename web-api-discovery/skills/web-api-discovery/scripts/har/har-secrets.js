@@ -289,6 +289,60 @@ function isKnownSecretHeader(name, policy) {
     return typeof name === 'string' && secretHeaderNames(policy).has(name.toLowerCase());
 }
 
+// A FORM-BODY-ONLY secret name (`at`, #280): secret as a field of a urlencoded
+// REQUEST body and nowhere else. See csrf-form-fields.js for why it is not an
+// ordinary secret name.
+function formSecretFieldNames(policy) {
+    const names = policy && Array.isArray(policy.formSecretFields)
+        ? policy.formSecretFields : DEFAULT_POLICY.formSecretFields || [];
+    return new Set(names.map((n) => n.toLowerCase()));
+}
+
+const URLENCODED_MIME_RE = /application\/x-www-form-urlencoded/i;
+
+function decodeFormName(raw) {
+    try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch { return raw; }
+}
+
+/**
+ * Visit each form-body-only secret field of one `request.postData`: a pair in
+ * `params[]`, and a top-level field of `text` when the body is DECLARED
+ * urlencoded (so a JSON body with an "at" key is not read as one).
+ *
+ * `replacer(name, value)` returns the replacement, or null/undefined to leave
+ * it alone -- the scrubber rewrites through it, the gate reports through it,
+ * so the two reach exactly the same fields. Empty values are never offered.
+ * Mutates `postData` only where the replacer returns a value.
+ */
+function replaceFormSecretFields(postData, replacer, policy) {
+    if (!postData || typeof postData !== 'object' || Array.isArray(postData)) return;
+    const names = formSecretFieldNames(policy);
+    if (names.size === 0) return;
+    if (Array.isArray(postData.params)) {
+        for (const p of postData.params) {
+            if (!p || typeof p.name !== 'string' || typeof p.value !== 'string' || p.value === '') continue;
+            if (!names.has(p.name.toLowerCase())) continue;
+            const r = replacer(p.name, p.value, 'params');
+            if (r !== null && r !== undefined) p.value = r;
+        }
+    }
+    if (typeof postData.text === 'string' && URLENCODED_MIME_RE.test(String(postData.mimeType || ''))) {
+        let changed = false;
+        const parts = postData.text.split('&').map((part) => {
+            const eq = part.indexOf('=');
+            if (eq <= 0) return part;
+            const name = decodeFormName(part.slice(0, eq));
+            const value = part.slice(eq + 1);
+            if (value === '' || !names.has(name.toLowerCase())) return part;
+            const r = replacer(name, value, 'text');
+            if (r === null || r === undefined) return part;
+            changed = true;
+            return `${part.slice(0, eq)}=${r}`;
+        });
+        if (changed) postData.text = parts.join('&');
+    }
+}
+
 /**
  * True for a string worth splitting into percent-encoded `k=v` parameters.
  *
@@ -456,7 +510,19 @@ function walkForUnredactedSecrets(root, report, options) {
                     value.forEach((item, i) => walk(item, '', i));
                     continue;
                 }
-                walk(value, keyPath ? `${keyPath}.${key}` : key, entryIndex);
+                const childPath = keyPath ? `${keyPath}.${key}` : key;
+                // A form-body-only secret name (`at`, #280) is reported only
+                // here, at the request body -- the same reach the scrubber's
+                // `replaceFormSecretFields` call has.
+                if (key === 'postData') {
+                    replaceFormSecretFields(value, (name, v, where) => {
+                        if (isPlausibleSecretValue(v) && !isRedacted(v)) {
+                            emit(name, `${childPath}.${where}`, entryIndex, ' (form field)');
+                        }
+                        return null;
+                    }, policy);
+                }
+                walk(value, childPath, entryIndex);
                 continue;
             }
             const valuePath = keyPath ? `${keyPath}.${key}` : key;
@@ -525,6 +591,7 @@ function walkForUnredactedSecrets(root, report, options) {
 }
 
 module.exports = {
+    replaceFormSecretFields,
     KNOWN_SECRET_FIELD_NAMES,
     KNOWN_SECRET_HEADER_NAMES,
     cookieHeaderPairs,

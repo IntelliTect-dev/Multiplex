@@ -108,14 +108,44 @@ function test(name, fn) {
 // would compare it to itself.
 const CSRF_FIELDS = ['at', 'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token'];
 
-test('every form-body CSRF field name is a known secret field, matched whole', () => {
-    for (const name of CSRF_FIELDS) {
+// `at` is the exception: a common word and JSON key, so it is secret only as a
+// field of a urlencoded REQUEST body, never as a name anywhere else.
+const GENERAL_CSRF_FIELDS = CSRF_FIELDS.filter((f) => f !== 'at');
+
+test('the general CSRF field names are known secret fields, matched whole', () => {
+    for (const name of GENERAL_CSRF_FIELDS) {
         assert.strictEqual(secrets.isKnownSecretField(name), true, `'${name}' is not a known secret field`);
         assert.strictEqual(secrets.isKnownSecretField(name.toUpperCase()), true, `'${name}' is not case-insensitive`);
     }
     for (const benign of ['attr', 'format', 'cat', 'data', 'at_home', 'my_csrf_token_hint']) {
         assert.strictEqual(secrets.isKnownSecretField(benign), false, `'${benign}' matched as a substring`);
     }
+});
+
+test('at is NOT a secret name outside a form body', () => {
+    assert.strictEqual(secrets.isKnownSecretField('at'), false,
+        '`at` is a general secret name, so every JSON "at" key and ?at= query is replaced');
+});
+
+test('detect-auth reads the same one list as the scrubber', () => {
+    const shared = require(path.join(__dirname, 'csrf-form-fields.js')).CSRF_FORM_FIELD_NAMES;
+    const detect = require(path.join(__dirname, 'detect-auth.js')).CSRF_FORM_FIELD_NAMES;
+    assert.deepStrictEqual([...detect].sort(), [...shared].sort(), 'detect-auth and the scrub disagree');
+    assert.deepStrictEqual([...shared].sort(), [...CSRF_FIELDS].sort(), 'the shared list changed');
+    const src = fs.readFileSync(path.join(__dirname, 'detect-auth.js'), 'utf8');
+    assert.ok(/require\([^)]*csrf-form-fields\.js/.test(src),
+        'detect-auth.js keeps its own copy of the list instead of importing csrf-form-fields.js');
+});
+
+test('a project vetoing AT in notSecretFields is reported as a loosening', () => {
+    const policyModule = require(path.join(__dirname, 'har-policy.js'));
+    const dir = path.join(tmp, 'veto');
+    fs.mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, '.har-policy.project.json');
+    fs.writeFileSync(p, JSON.stringify({ schemaVersion: 1, notSecretFields: ['AT'] }));
+    const policy = policyModule.loadPolicy({ policyPath: p });
+    assert.deepStrictEqual([...policy.loosenedSecretNames], ['AT']);
+    assert.ok(!policy.formSecretFields.map((n) => n.toLowerCase()).includes('at'), 'the veto did not remove at');
 });
 
 test('the batchexecute at= token is replaced in postData.text and postData.params', () => {
@@ -128,7 +158,42 @@ test('the batchexecute at= token is replaced in postData.text and postData.param
     assert.ok(/&at=[^&"]+&/.test(text), 'the at= field itself was dropped instead of its value replaced');
 });
 
-for (const field of CSRF_FIELDS.filter((f) => f !== 'at')) {
+test('at outside a urlencoded request body is left alone', () => {
+    const STAMP = '2026-12-05T10:00:00.000Z';
+    const QUERY_AT = 'SyntheticQueryAtValue0123456789';
+    const JS = 'function t(){this.at=Date.now();return this.at}';
+    const har = makeHar('f.req=%5B%5D&hl=en');
+    const entry = har.log.entries[0];
+    entry.request.url = `${BATCH_URL}&at=${QUERY_AT}`;
+    entry.request.queryString = [{ name: 'at', value: QUERY_AT }];
+    entry.response.content = { size: 1, mimeType: 'application/json', text: JSON.stringify({ at: STAMP, n: 1 }) };
+    har.log.entries.push(JSON.parse(JSON.stringify(entry)));
+    har.log.entries[1].request.method = 'GET';
+    delete har.log.entries[1].request.postData;
+    har.log.entries[1].response.content = { size: 1, mimeType: 'text/javascript', text: JS };
+    const { text } = scrub('at-elsewhere', har);
+    assert.ok(text.includes(`\\"at\\":\\"${STAMP}\\"`), 'a JSON "at" timestamp in a response was replaced');
+    assert.ok(text.includes(QUERY_AT), 'a ?at= query value was replaced');
+    assert.ok(text.includes(JS), 'script text `this.at=Date.now()` was rewritten');
+});
+
+test('a JSON body "at" key is not read as a form field', () => {
+    const har = makeHar(JSON.stringify({ at: 'SyntheticJsonBodyAt0123456789' }));
+    har.log.entries[0].request.postData.mimeType = 'application/json';
+    const { text, output } = scrub('json-body-at', har);
+    assert.ok(text.includes('SyntheticJsonBodyAt0123456789'), 'a JSON request body "at" was replaced');
+    assert.strictEqual(runNode(verify, ['--in', output]).code, 0, 'the gate reported a JSON body "at"');
+});
+
+test('a secret JSON field holding an escaped quote is replaced whole', () => {
+    const har = makeHar('x=1');
+    har.log.entries[0].response.content = { size: 1, mimeType: 'application/json',
+        text: '{"csrf_token":"he said \\"hi\\" SyntheticEscapedCsrf0123","n":1}' };
+    const { text } = scrub('escaped-quote', har);
+    assert.ok(!text.includes('SyntheticEscapedCsrf0123'), 'the tail of an escaped-quote secret survived');
+});
+
+for (const field of GENERAL_CSRF_FIELDS) {
     test(`the ${field} form field is replaced`, () => {
         const token = `SyntheticCsrfFixture-${field}-0123456789`;
         const { text } = scrub(`form-${field}`, makeHar(`name=x&${field}=${encodeURIComponent(token)}`,
@@ -151,7 +216,7 @@ test('verify-scrub fails on an unscrubbed at= token, names the field, and passes
     const bad = runNode(verify, ['--in', rawPath]);
     assert.notStrictEqual(bad.code, 0, 'verify-scrub passed a capture carrying a live XSRF form field');
     const report = `${bad.stdout}${bad.stderr}`;
-    assert.ok(/\bat\b/.test(report), 'the gate failed without naming the at field');
+    assert.ok(/^\s*- known-secret: at\s*$/m.test(report), 'the gate failed without a known-secret finding for at');
     assert.ok(!report.includes(XSRF) && !report.includes(XSRF_WIRE), 'the gate printed the token');
     const good = runNode(verify, ['--in', output]);
     assert.strictEqual(good.code, 0, `verify-scrub flagged the scrubber's own fake: ${good.stderr || good.stdout}`);

@@ -376,6 +376,7 @@ const {
     cookieValueParts,
     isKnownSecretField,
     isKnownSecretHeader,
+    replaceFormSecretFields,
     replaceMultipartSecretFields,
     splitSetCookie,
 } = require(path.join(__dirname, 'har-secrets.js'));
@@ -411,7 +412,9 @@ function createContext(policy, subs, salt) {
         // this is the same plaintext the table is, and it is never printed.
         originals: new Map(),
         formFieldRe: new RegExp(`\\b(${alternation})=([^&\\s"';,]+)`, 'gi'),
-        jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")([^"]*)(")`, 'gi'),
+        // Escape-aware: a value holding `\"` runs to the closing quote, not to
+        // the escaped one, or the fake is spliced mid-string (#280 review).
+        jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
     };
 }
 
@@ -901,6 +904,13 @@ function walkKey(node, k, ctx) {
         node[k] = scrubCookieArray(node[k], ctx);
     } else if (k === 'queryString' || k === 'params') {
         node[k] = scrubNameValuePairs(node[k], ctx);
+    } else if (k === 'postData') {
+        // A form-body-only secret name (`at`, #280) is replaced here and
+        // nowhere else -- the reach the gate's own `replaceFormSecretFields`
+        // call has -- then the body takes the ordinary walk.
+        replaceFormSecretFields(node[k], (name, value) =>
+            (alreadySubstituted(value, ctx) ? null : substitute('field', name, value, ctx)), ctx.policy);
+        node[k] = walk(node[k], ctx);
     } else {
         node[k] = walk(node[k], ctx);
     }

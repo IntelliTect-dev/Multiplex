@@ -45,16 +45,13 @@ const CSRF_HEADER_NAMES = new Set([
 ]);
 
 // Urlencoded form-body fields that carry a CSRF / XSRF token (issue #268).
-// Kept deliberately small. Each name is matched WHOLE (case-insensitive), so
-// an unrelated field such as `attr` or `format` never counts.
-//   at                  - Google WIZ `batchexecute` XSRF token
-//   authenticity_token  - Rails
-//   csrfmiddlewaretoken - Django
-//   _csrf               - Express csurf, Spring Security
-//   csrf_token          - Flask-WTF and many PHP frameworks
-const CSRF_FORM_FIELD_NAMES = new Set([
-  'at', 'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token',
-]);
+// Each name is matched WHOLE (case-insensitive), so an unrelated field such
+// as `attr` or `format` never counts. The list lives once, in
+// csrf-form-fields.js, which the scrubber and the leak gates read too (#280):
+// a name this file learned and the scrub did not is a token classified and
+// then shipped.
+const CSRF_FORM_FIELD_NAMES = new Set(
+  require(path.join(__dirname, 'csrf-form-fields.js')).CSRF_FORM_FIELD_NAMES);
 
 // Akamai bot-management cookie names (issue #66). When any of these appear in
 // either the HAR's request `Cookie` header or response `Set-Cookie` header, the

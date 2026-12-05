@@ -127,11 +127,12 @@ const LIVE = 'AbCdEfGhIjKl012345';
         'client_secret', 'refresh_token', 'access_token', 'id_token',
         'auth_token', 'api_key', 'apikey',
     ];
-    // ADDED for form-body CSRF tokens (issue #280). Google batchexecute's `at`
-    // XSRF field survived the scrub and the gate; the names come from the
-    // shared list in csrf-form-fields.js, which detect-auth.js also reads.
+    // ADDED for form-body CSRF tokens (issue #280), from the shared list in
+    // csrf-form-fields.js, which detect-auth.js also reads. `at` is NOT here:
+    // it is secret only as a urlencoded request-body field (formSecretFields),
+    // never as a general name.
     const CSRF_FORM_FIELDS = [
-        'at', 'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token',
+        'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token',
     ];
     const HISTORICAL_HEADERS = [
         'x-fb-lsd', 'x-asbd-id', 'x-ig-app-id', 'x-instagram-rupload-params',
