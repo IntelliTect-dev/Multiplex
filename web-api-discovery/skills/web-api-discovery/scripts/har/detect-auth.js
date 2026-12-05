@@ -17,7 +17,8 @@
  *   3. sso-microsoft- login.microsoftonline.com redirect + Bearer
  *   4. sso-facebook - facebook.com/v*\/dialog/oauth redirect + Bearer
  *   5. bearer       - Authorization: Bearer <jwt-shaped>
- *   6. cookie+csrf  - Set-Cookie + CSRF request header
+ *   6. cookie+csrf  - Set-Cookie + CSRF request header, or a CSRF token field
+ *                     in a urlencoded form body (CSRF_FORM_FIELD_NAMES, #268)
  *   7. cookie       - Set-Cookie alone
  *   8. unknown      - none of the above (evidence still listed)
  *
@@ -41,6 +42,18 @@ const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 const CSRF_HEADER_NAMES = new Set([
   'x-csrf-token', 'x-xsrf-token', 'csrf-token', 'x-requested-with',
+]);
+
+// Urlencoded form-body fields that carry a CSRF / XSRF token (issue #268).
+// Kept deliberately small. Each name is matched WHOLE (case-insensitive), so
+// an unrelated field such as `attr` or `format` never counts.
+//   at                  - Google WIZ `batchexecute` XSRF token
+//   authenticity_token  - Rails
+//   csrfmiddlewaretoken - Django
+//   _csrf               - Express csurf, Spring Security
+//   csrf_token          - Flask-WTF and many PHP frameworks
+const CSRF_FORM_FIELD_NAMES = new Set([
+  'at', 'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token',
 ]);
 
 // Akamai bot-management cookie names (issue #66). When any of these appear in
@@ -87,6 +100,32 @@ function findCsrfHeader(entry) {
     if (h && typeof h.name === 'string' && CSRF_HEADER_NAMES.has(h.name.toLowerCase())) {
       return h.name;
     }
+  }
+  return null;
+}
+
+/**
+ * The name of a CSRF token field in a urlencoded form body, or null. Reads the
+ * HAR's parsed `postData.params` when present, else `postData.text` -- but the
+ * text only when the body is declared form-urlencoded, so a JSON body with an
+ * "at" key is not mistaken for one. An empty value is not a token.
+ */
+function findCsrfFormField(entry) {
+  const pd = entry.request && entry.request.postData;
+  if (!pd) return null;
+  if (Array.isArray(pd.params)) {
+    for (const p of pd.params) {
+      if (p && typeof p.name === 'string' && CSRF_FORM_FIELD_NAMES.has(p.name.toLowerCase())
+          && typeof p.value === 'string' && p.value !== '') {
+        return p.name;
+      }
+    }
+  }
+  if (typeof pd.text !== 'string' || !/application\/x-www-form-urlencoded/i.test(String(pd.mimeType || ''))) {
+    return null;
+  }
+  for (const [name, value] of new URLSearchParams(pd.text)) {
+    if (CSRF_FORM_FIELD_NAMES.has(name.toLowerCase()) && value !== '') return name;
   }
   return null;
 }
@@ -230,6 +269,10 @@ function classifyAuthEntries(entries) {
     if (csrf && !csrfEntry) {
       csrfEntry = { url, signal: `${csrf} request header` };
     }
+    if (!csrfEntry) {
+      const field = findCsrfFormField(e);
+      if (field) csrfEntry = { url, signal: `${field} form field in request body` };
+    }
   }
 
   // Priority 1: oauth2-pkce
@@ -341,7 +384,7 @@ function main(argv) {
   process.exit(0);
 }
 
-module.exports = { classifyAuth, classifyAuthWithAntiBot, detectAntiBotCookies, AKAMAI_BOT_COOKIE_NAMES, JWT_RE };
+module.exports = { classifyAuth, classifyAuthWithAntiBot, detectAntiBotCookies, AKAMAI_BOT_COOKIE_NAMES, CSRF_FORM_FIELD_NAMES, JWT_RE };
 
 if (require.main === module) {
   main(process.argv.slice(2));
