@@ -718,6 +718,14 @@ stays signed in between sessions -- never the operator's daily profile, which
 holds live sessions this must not disturb -- and records every request. Pass
 `-Isolated` for bundled Chromium with a throwaway profile (CI).
 
+**WebSockets are recorded too** (#262). Each socket a page opens is one entry
+with `_resourceType: "websocket"`: its handshake as the request and response,
+and every sent and received frame in `_webSocketMessages` (`type`, `time`,
+`opcode`, `data` -- the Chrome DevTools convention). A socket still open when
+the recording ends is written then. The scrub treats each text frame as a
+body, the digest counts a socket's frames, and `--match` reads frame data. A
+socket opened inside an out-of-process iframe or a worker is not seen.
+
 | Parameter | Notes |
 |---|---|
 | `-Uri` | positional, mandatory. The site to open -- or, with `-Scrub` / `-Catalogue`, which existing capture to run on: the site's URL, the capture's directory, or its `host/stamp` label |
