@@ -37,10 +37,29 @@ function note(line) {
     if (file) fs.appendFileSync(file, line + '\n', 'utf8');
 }
 
+// A SIGN-IN FORM, on request (#176 review I3): when HAR_FAKE_CDP_SIGN_IN_TRIGGER
+// names a file and that file appears -- the stub agent writes it as its "one
+// navigation" -- the recorder's tab is on HAR_FAKE_CDP_SIGN_IN_URL showing a
+// username and password form, and says it loaded. Pressing Enter in it takes
+// the tab to a page with no form. Each fill is noted, and takes a moment, as
+// typing does.
+const SIGN_IN_TRIGGER = process.env.HAR_FAKE_CDP_SIGN_IN_TRIGGER;
+const FILL_MS = 800;
+
 function fakePage(context) {
     const page = new EventEmitter();
     let url = 'about:blank';
     let closed = false;
+    let form = false;
+    const showsField = (selector) => form &&
+        (/type=password/.test(selector) || /autocomplete~=username\]:visible, /.test(selector));
+    const loaded = (to, withForm) => {
+        url = to;
+        form = withForm;
+        note(`page ${to}${withForm ? ' (sign-in form)' : ''}`);
+        setTimeout(() => page.emit('load'), 20);
+    };
+    page.showSignIn = () => loaded(process.env.HAR_FAKE_CDP_SIGN_IN_URL, true);
     const frame = { page: () => page, parentFrame: () => null, url: () => url };
     Object.assign(page, {
         url: () => url,
@@ -54,8 +73,22 @@ function fakePage(context) {
         async waitForLoadState() {},
         async waitForTimeout() {},
         async bringToFront() {},
-        locator() {
-            const loc = { first: () => loc, count: async () => 0 };
+        locator(selector) {
+            const field = /type=password/.test(selector) ? 'password' : 'username';
+            const loc = {
+                first: () => loc,
+                count: async () => (showsField(selector) ? 1 : 0),
+                inputValue: async () => '',
+                async fill() {
+                    note(`fill ${field} started`);
+                    await new Promise((r) => setTimeout(r, FILL_MS));
+                    note(`fill ${field} done`);
+                },
+                async press(key) {
+                    note(`press ${key}`);
+                    if (key === 'Enter' && form) loaded(new URL('/home', url).href, false);
+                }
+            };
             return loc;
         },
         async close() { closed = true; page.emit('close'); }
@@ -82,7 +115,20 @@ function fakeContext() {
         async storageState() { return { cookies: [], origins: [] }; },
         async close() { context.emit('close'); }
     });
-    pages.push(fakePage(context));
+    const first = fakePage(context);
+    pages.push(first);
+    if (SIGN_IN_TRIGGER) {
+        const poll = setInterval(() => {
+            if (!fs.existsSync(SIGN_IN_TRIGGER)) return;
+            clearInterval(poll);
+            // THE CAPTURE'S OWN TAB: the newest one -- under --attach the
+            // recorder opens a tab of its own and claims it. A tab only a
+            // request could admit (scope rule 3) is out of reach of a fake
+            // that makes no requests, so the form is shown there.
+            pages[pages.length - 1].showSignIn();
+        }, 100);
+        poll.unref();
+    }
     return context;
 }
 
@@ -106,3 +152,14 @@ module.exports = { chromium, CLAUDE_EXTENSION_ID };
 // the module object, so replacing the property is all it takes.
 const nodeDep = require(path.join(__dirname, '..', 'lib', 'node-dependency.js'));
 nodeDep.resolvePlaywright = () => ({ found: true, path: __filename, location: 'fake-cdp (test support)' });
+
+// TEST CREDENTIALS for that form, from the recorder's own credential lookup --
+// so no vault and no prompt is ever reached (sign-in.js is called through its
+// module object, as the driver lookup is).
+if (SIGN_IN_TRIGGER) {
+    const signIn = require(path.join(__dirname, 'sign-in.js'));
+    signIn.createBitwarden = () => ({});
+    signIn.resolveCredentials = async (host) => ({
+        source: 'prompt', username: 'fixture-user@example.test', password: 'fixture-password-176', hosts: [host]
+    });
+}

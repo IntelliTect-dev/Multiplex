@@ -215,6 +215,25 @@ async function driveTheRecording(prompt) {
         return 0;
     }
 
+    // THE AGENT THAT MEETS A LOGIN WALL, on request (#176 review I3). Its "one
+    // navigation" is the fake browser's trigger file; the page it lands on is
+    // a sign-in form, and its rules say stop there. If the recorder tells it
+    // the recorder is signing in, it ends its turn to wait (and the next
+    // message, the carry-on, is answered as any idle message is). If nothing
+    // tells it, it ends its turn handing back -- the race the hold exists for.
+    if (process.env.HAR_STUB_AGENT_MODE === 'sign-in-wall') {
+        fs.writeFileSync(process.env.HAR_FAKE_CDP_SIGN_IN_TRIGGER, '', 'utf8');
+        step('loaded the start page: a sign-in form');
+        const told = await messageMatching(/is signing in to the site itself/, 15000);
+        if (told) {
+            step('the recorder is signing in; ending my turn to wait');
+            return 0;
+        }
+        step('a sign-in form and nobody signing in: handing back');
+        say('SUMMARY: stopped at a login wall.');
+        return 0;
+    }
+
     // THE RECORDER'S OWN MODULE RESOLUTION, not a bare require. A bare
     // `require('playwright')` searches upward from THIS file and never reaches
     // npm's global root -- which is where the install usually is, and the exact

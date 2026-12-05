@@ -603,12 +603,14 @@ test('G16: the recorder\'s fill finishes before the agent ends its turn -- told 
     await tick();
     const hold = holdFor(control);
     hold.step('www.example.com');
+    assert.strictEqual(hold.active(), true, 'a pause or hand-back that ends now leaves the agent waiting (review M9)');
     assert.strictEqual(fake.texts().length, 2, 'told before the recorder starts on the form');
     assert.match(fake.texts()[1], /signing in/i);
     assert.match(fake.texts()[1], /end your turn and wait/i);
     hold.settled('filled');
     await tick(80);
     assert.strictEqual(fake.texts().length, 3, 'and when the step has settled, told to carry on');
+    assert.strictEqual(hold.active(), false);
     assert.match(fake.texts()[2], /signed in/i);
     assert.match(fake.texts()[2], /reload/i);
     // It carries on and finishes: the drive ends then, not before.

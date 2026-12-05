@@ -1645,7 +1645,7 @@ test('A22e: an agent that loaded nothing is not said to have left the recorder\'
  * holding `deviceId` -- and the stub agent answers as `claude`. Nothing is
  * launched. Resolves what the recorder did.
  */
-async function startAgainstFakeBrowser(name, { deviceId, agentMode }) {
+async function startAgainstFakeBrowser(name, { deviceId, agentMode, extraEnv }) {
     const repo = makeRepo(name);
     plantOperatorProfile(repo);
     const server = http.createServer((req, res) => {
@@ -1655,10 +1655,10 @@ async function startAgainstFakeBrowser(name, { deviceId, agentMode }) {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const endpoint = `http://127.0.0.1:${server.address().port}`;
     const fakeLog = path.join(repo, 'fake-cdp.log');
-    const env = driverEnv({
+    const env = driverEnv(Object.assign({
         PATH: pathWithoutAgent(), HAR_FAKE_CDP_LOG: fakeLog, HAR_FAKE_CDP_DEVICE_ID: deviceId || '',
         HAR_STUB_AGENT_MODE: agentMode
-    });
+    }, typeof extraEnv === 'function' ? extraEnv(repo) : {}));
     try {
         const r = await new Promise((resolve) => {
             const child = spawn(process.execPath, [
@@ -1674,9 +1674,12 @@ async function startAgainstFakeBrowser(name, { deviceId, agentMode }) {
             child.on('close', (status) => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
         });
         const sessionDir = findSessions(path.join(repo, '.har-captures'))[0];
+        const session = sessionDir ? readJson(path.join(sessionDir, 'session.json')) : null;
         return Object.assign(r, {
-            session: sessionDir ? readJson(path.join(sessionDir, 'session.json')) : null,
-            fake: fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, 'utf8') : ''
+            session,
+            fake: fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, 'utf8') : '',
+            agentLog: session && session.agentLogPath && fs.existsSync(session.agentLogPath)
+                ? fs.readFileSync(session.agentLogPath, 'utf8') : ''
         });
     } finally {
         server.close();
@@ -1710,6 +1713,77 @@ test('A23: a real start with Claude in Chrome leaves the start page to the agent
         assert.strictEqual(own.session.startPageBy, 'recorder', own.stderr);
         assert.deepStrictEqual(own.fake.match(/^goto .*/gm), ['goto https://www.example.com/rentals'], own.fake);
         assert.ok(!/the agent never reached the site/i.test(own.stderr), own.stderr);
+    });
+
+test('A25: a real start -- the recorder signs in on the agent\'s start page while the agent waits, then tells it to carry on (#176 review I2, I3)',
+    async () => {
+        const r = await startAgainstFakeBrowser('fake-cdp-sign-in', {
+            deviceId: DEVICE_ID, agentMode: 'sign-in-wall',
+            extraEnv: (repo) => ({
+                HAR_FAKE_CDP_SIGN_IN_TRIGGER: path.join(repo, 'agent-navigated'),
+                HAR_FAKE_CDP_SIGN_IN_URL: 'https://www.example.com/login'
+            })
+        });
+        assert.ok(r.session, r.stderr);
+        assert.strictEqual(r.session.startPageBy, 'agent', r.stderr);
+        // THE RECORDER FILLED THE FORM, in the tab the agent loaded.
+        assert.match(r.fake, /page https:\/\/www\.example\.com\/login \(sign-in form\)/, r.fake);
+        assert.match(r.fake, /fill password done[\s\S]*press Enter/, `the recorder filled and submitted it:\n${r.fake}\n${r.stderr}`);
+        const log = r.agentLog;
+        const at = (re) => { const m = re.exec(log); return m ? m.index : -1; };
+        const wait = at(/capture-har -> agent: The recorder is signing in/);
+        const carryOn = at(/capture-har -> agent: The recorder has signed in/);
+        const finished = at(/the agent has finished; closing its session/);
+        // TOLD TO WAIT, so its turn at the login wall was a yield...
+        assert.ok(wait >= 0, `the agent was told the recorder is signing in:\n${log}`);
+        assert.match(log, /the recorder is signing in; ending my turn to wait/);
+        assert.ok(!/nobody signing in: handing back/.test(log), log);
+        // ...the drive did NOT end while the recorder filled, and the agent was
+        // told to carry on once it had.
+        assert.ok(carryOn > wait, `then told to carry on:\n${log}`);
+        assert.ok(finished > carryOn, `the drive ended only after the carry-on:\n${log}`);
+        assert.strictEqual(r.session.endedBy, 'agent-finished', r.stderr);
+        assert.strictEqual(r.session.signIn && r.session.signIn.signedIn, true, 'the sign-in went through');
+    });
+
+test('A24: `stop` on an agent session that never reached the site says so; one with entries it could not read is a lost recording (#176 review M7, M8)',
+    async () => {
+        const run = async (name, logText) => {
+            const dir = scratch(name);
+            const recordLog = path.join(dir, 'raw.ndjson');
+            if (logText !== null) fs.writeFileSync(recordLog, logText, 'utf8');
+            fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify({
+                sessionDir: dir, harPath: path.join(dir, 'raw.har'), recordLog,
+                uri: 'https://www.example.com/rentals', ai: true, startPageBy: 'agent',
+                agentLogPath: path.join(dir, 'agent-log.txt'), pid: 1,
+                startedUtc: '2026-12-05T10:00:00.000Z', endedUtc: '2026-12-05T10:01:00.000Z', endedBy: 'stop-command'
+            }), 'utf8');
+            const said = [];
+            const write = process.stderr.write;
+            const out = process.stdout.write;
+            process.stderr.write = (t) => { said.push(String(t)); return true; };
+            process.stdout.write = () => true;
+            let code;
+            try {
+                code = await capture.stop({ session: dir }, { isDriverAlive: () => false, sleep: async () => {} });
+            } finally {
+                process.stderr.write = write;
+                process.stdout.write = out;
+            }
+            return { code, text: said.join('') };
+        };
+        const empty = await run('stop-empty', '');
+        assert.strictEqual(empty.code, 4);
+        assert.match(empty.text, /the agent never reached the site/i, empty.text);
+        assert.ok(!/lost entirely/.test(empty.text), empty.text);
+        // NO LOG AT ALL is nothing written either.
+        const none = await run('stop-no-log', null);
+        assert.match(none.text, /the agent never reached the site/i, none.text);
+        // A LOG WITH ENTRIES NOTHING COULD READ is a recording that was lost.
+        const lost = await run('stop-lost', '{"truncated":\n');
+        assert.strictEqual(lost.code, 4);
+        assert.match(lost.text, /lost entirely/, lost.text);
+        assert.ok(!/never reached the site/i.test(lost.text), lost.text);
     });
 
 // ---------------------------------------------------------------------------
