@@ -265,8 +265,10 @@ const LEAK_PATTERNS = [
         identifierFieldExempt: true,
         // The scrubber's fake is 21 digits beginning `9` -- the same width, so a
         // JSON string keeps its length, but outside this pattern, so it is
-        // never matched and needs no exemption a real id could fall into.
-        isFake: () => false
+        // never matched and needs no exemption a real id could fall into. The
+        // marker is still stated exactly, so a reader (and codegen's
+        // `carriesScrubberFake`) can recognise the fake by its own shape.
+        isFake: (m) => /^9\d{20}$/.test(m)
     }
 ];
 
