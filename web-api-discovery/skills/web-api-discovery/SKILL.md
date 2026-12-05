@@ -3191,7 +3191,10 @@ supplies nothing. Every parameter is optional either way.
 - **A per-request timestamp or nonce is never baked in**: a 10- or 13-digit
   number within a day of its own call's `startedDateTime` (this is what
   catches a cache-buster such as `_=<milliseconds>` on an endpoint captured
-  once); a digit run of 10 or more, or an opaque token of 16 or more
+  once); a value that carries such a time inside it -- an ISO-8601 date and
+  time, or a standalone 10- or 13-digit run, within a day of the call, as in
+  a protobuf-in-query `pb=...!3s<ISO time>...` or a `psi=<session>.<ms>.1`
+  (a date or a digit run far from the call is data, and stays); a digit run of 10 or more, or an opaque token of 16 or more
   characters, that differs on every call; or a long number under a
   conventional cache-buster name (`_`, `ts`, `nocache`, `rnd`, ...).
   `page=1,2,3` and `offset=0,20,40` are short: they are `varying`. A long

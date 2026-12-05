@@ -417,6 +417,27 @@ function isTimestampOfItsCall(value, startedMs) {
     return Math.abs(ms - startedMs) <= ONE_DAY_MS;
 }
 
+// An ISO-8601 date and time, with optional seconds, fraction and zone, and a
+// digit run of exactly 10 or 13 digits not part of a longer one.
+const EMBEDDED_ISO_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g;
+const EMBEDDED_EPOCH_RE = /(?<!\d)(?:\d{13}|\d{10})(?!\d)/g;
+
+/**
+ * A timestamp of its own call somewhere INSIDE a longer value: the client time
+ * a protobuf-in-query value carries (`!3s2026-12-04T14:31:04.196-08:00`), or
+ * the epoch milliseconds of a `<session>.<ms>.1` value (issue #267). Only a
+ * time within a day of the call counts, so a date or an id that happens to
+ * contain digits is not mistaken for one.
+ */
+function embedsTimestampOfItsCall(value, startedMs) {
+    if (!Number.isFinite(startedMs)) return false;
+    for (const iso of value.match(EMBEDDED_ISO_RE) || []) {
+        const ms = Date.parse(iso);
+        if (Number.isFinite(ms) && Math.abs(ms - startedMs) <= ONE_DAY_MS) return true;
+    }
+    return (value.match(EMBEDDED_EPOCH_RE) || []).some((run) => isTimestampOfItsCall(run, startedMs));
+}
+
 function isLongDigitRun(value) {
     return /^\d+$/.test(value) && value.length >= MIN_NONCE_DIGITS;
 }
@@ -452,6 +473,10 @@ function nonceReasonFor(name, sent) {
     // The time of the call itself. This needs no second call to compare with,
     // which is what catches `_=1794986993187` on an endpoint captured once.
     if (filled.every((call) => call.values.every((v) => isTimestampOfItsCall(v, call.startedMs)))) return 'timestamp';
+
+    // A time of the call inside a longer value. One call that embeds its own
+    // time is enough: baking that value in would re-send the stale time.
+    if (filled.some((call) => call.values.some((v) => embedsTimestampOfItsCall(v, call.startedMs)))) return 'embedded-timestamp';
 
     if (CACHE_BUSTER_NAME_RE.test(name) && values.every(isLongNumber)) return 'cache-buster';
 
