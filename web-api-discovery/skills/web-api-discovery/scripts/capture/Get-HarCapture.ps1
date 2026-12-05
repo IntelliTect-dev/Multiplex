@@ -205,9 +205,10 @@ foreach ($capture in $inventory) {
     # its result. The walk has already left out the recording's digest and
     # catalogue errors that run replaced; session.json still holds them.
     foreach ($e in @($capture.catalogueErrors)) { if ($e) { $errors.Add([string]$e) } }
-    # AN AGENT THAT NEVER DROVE (#265): the recording is only the start page.
+    # AN AGENT THAT NEVER DROVE (#265): the recording holds at most the start
+    # page the recorder loaded -- nothing at all when the agent was to load it (#176).
     if ($capture.agentNoPageAction) {
-        $errors.Add('the -AI agent took no page action: this recording holds only the start page the recorder loaded')
+        $errors.Add('the -AI agent took no page action: this recording holds at most the start page the recorder loaded')
     }
 
     [pscustomobject]@{

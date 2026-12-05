@@ -2017,7 +2017,7 @@ if ($pauses -and (($pauses.count -gt 0) -or ($pauses.handOvers -gt 0))) {
 # AN AGENT THAT NEVER DROVE (#265). The recorder warned as the run ended, with
 # what to check; this line is for whoever reads only the end.
 if ($agentNoPageAction) {
-    Write-Warning ('the -AI agent took no page action, so this capture holds only the start page -- see ' +
+    Write-Warning ('the -AI agent took no page action, so this capture holds at most the start page -- see ' +
         '`agentNoPageAction` in session.json and the agent''s step log.')
 }
 if (-not $cataloguePath -and $OutputPath) {

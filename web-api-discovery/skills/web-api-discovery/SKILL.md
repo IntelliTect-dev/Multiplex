@@ -795,8 +795,8 @@ Invoke-HarCapture https://www.avis.com -Describe 'vehicle search' -Attach 9222
   is recorded, whatever host it goes to** — the API you are discovering usually
   lives on another one. Tabs on other sites, including ones polling in the
   background, are not recorded, and the stop line says how many requests were
-  left out. Browse the site in the tab the recorder opened, or in tabs opened
-  from it; a tab you open by hand on an unrelated host is not part of the
+  left out. Browse the site in the tab the recorder opened (under `-AI` with
+  Claude in Chrome, the agent's own tab, #176), or in tabs opened from it; a tab you open by hand on an unrelated host is not part of the
   capture.
 - **Residual risk: the debugging port outlives the capture.**
   `--remote-debugging-port` has no authentication, and it stays bound for as
@@ -1022,6 +1022,26 @@ profile has no extension. As measured for #161, each `list_connected_browsers`
 entry carries a `deviceId`, a `name` (a default label) and an `osPlatform`, and
 sometimes whether it is local; the rest of its shape is #109's to confirm.
 
+**With Claude in Chrome, the agent loads the start page -- once, in its own
+tab (#176).** The extension drives only tabs in its own tab group, and the
+recorder's tab is never in that group. So when the agent can select the capture
+browser through the extension (it is in the profile, or attached, and its
+device ID was read), the recorder reads the device ID **before** the start
+page and does not load the start page itself. The prompt's **Start page** line
+tells the agent that its first page action, after selecting the browser, is one
+navigation to the **Site** it was given, in the tab it drives, and that every
+later step happens in that same tab. That load is recorded like any other: a tab
+whose first page is on the URI's site is in scope (rule 3 above), and a block or
+sign-in there is handed over from that tab. `session.json` records who loaded the
+start page as `startPageBy` (`agent` or `recorder`). Every other run -- no
+`-AI`, Playwright MCP, or a device ID that could not be read -- has the recorder
+load the start page as before, and the prompt tells the agent it is already
+loaded and not to load it again. In the agent's case the recorder's own tab
+stays blank, and a sign-in or block on the start page meets a running agent,
+which is told to wait while a person takes over, rather than an agent not yet
+started. An agent that takes no page action then leaves nothing from the site in
+the recording, and its warning says so.
+
 **A capture browser not listed yet is waited for (#265).** The extension in a
 Chrome that has just started can connect to the Claude account well after the
 browser is up -- it was seen to take about 80 s on 2026-12-05 -- so one early
@@ -1181,7 +1201,8 @@ only this capture's tabs. An `-AI` agent is also **told** -- "The site asked us
 to slow down (HTTP 429, wait 300 s). The capture is paused until 10:42 local.
 Don't use the browser; end your turn and wait" -- and, when it ends, "The wait
 is over (paused 5 min). Re-check the page, then continue where you left off."
-Under `-AI` the agent is not *launched* until a pause on the start page is over.
+Under `-AI` the agent is not *launched* until a pause on the start page is over
+(when the recorder loaded it; with Claude in Chrome the agent loads it, #176).
 A throttle that arrives during a pause was already in flight, so it is the same
 pause (lengthened if it names a later end), never a hand-over. If the browser
 cannot install the hold, the run **says so** rather than claiming a hold it does
@@ -1351,7 +1372,8 @@ not sent). Then the browser is yours, still open and still recording:
   the agent's own exit as the ending (`agent-finished`, or `agent-failed`).
 
 If the start page itself is refused, the agent is **not started** -- unless you
-take over and hand back, and then it starts. `session.json` also records each
+take over and hand back, and then it starts. (With Claude in Chrome the agent
+loads the start page itself, #176, so a refusal there is a refusal mid-run.) `session.json` also records each
 signal under `throttle` and the latest hand-over under `handOver`. After you hand
 back, the recorder watches the site again: a second check later is a second
 hand-over.

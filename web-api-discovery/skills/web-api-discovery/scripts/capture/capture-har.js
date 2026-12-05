@@ -3152,6 +3152,7 @@ function buildAgentPrompt(session, opts = {}) {
                 '  "Select the capture browser" and do not use any `mcp__claude-in-chrome__*` tool.'
             ]
             : captureBrowserLines(session)),
+        ...startPageLines(session),
         // THE SAME NUMBERS the recorder paces its own steps by (pacing.js), so
         // "human pace" in the rules means one thing for the agent and the code.
         `- **Pace:** ${pacing.describePace(session.pace || pacing.DEFAULT_PACE)}`,
@@ -3354,6 +3355,67 @@ function promptSafe(text, max) {
  * read, or read and refused -- is said as such, so the agent hands back rather
  * than guessing (drive-prompt.md, "Select the capture browser").
  */
+/**
+ * Who loads the start page (#176), as the prompt tells the agent. With Claude
+ * in Chrome able to select the capture browser, the agent does: the extension
+ * drives only tabs in its own tab group, and the recorder's tab is never in it,
+ * so a load by the recorder was a second one the agent could not use.
+ */
+function startPageLines(session) {
+    if (session.startPageBy === 'agent') {
+        return [
+            '- **Start page:** not loaded yet. Once you have selected the capture browser, your first',
+            '  page action is one navigation to the **Site** above, in the tab you drive (`navigate` with no',
+            '  tab opens the extension\'s own tab for it). That is the start page\'s only load: do every',
+            '  later step in that same tab, and open no second tab for the site.'
+        ];
+    }
+    return [
+        '- **Start page:** already loaded by the recorder, in the tab it opened. Do not load it again.'
+    ];
+}
+
+/**
+ * Does the agent load the start page itself (#176)? Only when it can drive
+ * through Claude in Chrome in the capture browser: an -AI run with the
+ * extension in the profile and the capture browser's device ID known. Every
+ * other run -- no agent, Playwright MCP, a device ID that could not be read
+ * (the agent hands back then) -- has the recorder load it, as before.
+ */
+function agentOpensStartPage(session) {
+    return !!session.ai && session.chromeExtension !== false &&
+        typeof session.captureBrowserDeviceId === 'string' && DEVICE_ID_SHAPE.test(session.captureBrowserDeviceId);
+}
+
+/**
+ * Open the start page, or leave it to the agent (#176). Under -AI with the
+ * extension, the capture browser's device ID is read FIRST (`deps.readDeviceId`)
+ * because who loads the page depends on it. Sets `session.startPageBy`
+ * ('agent' | 'recorder'); resolves true when the recorder loaded it.
+ *
+ * The agent's own load is recorded like any other: its tab's first document is
+ * on the target's site, which admits the tab (createCaptureScope, rule 3), and
+ * a block or sign-in there is watched and handed over from that tab.
+ */
+async function openStartPage(session, page, deps) {
+    if (session.ai && session.chromeExtension !== false) {
+        const said = applyCaptureBrowserDeviceId(session, await deps.readDeviceId());
+        deps.log[said.level](said.message);
+    }
+    session.startPageBy = agentOpensStartPage(session) ? 'agent' : 'recorder';
+    if (session.startPageBy === 'agent') {
+        deps.log.info('capture-har: the agent loads the start page itself, in the Claude in Chrome tab it drives; ' +
+            'the recorder records it there.');
+        return false;
+    }
+    // Through the pacer like every navigation this process makes. It is the
+    // first, so it does not wait -- the pacer exists for the ones after it.
+    await deps.pacer.navigate(() => page.goto(deps.uri, { waitUntil: 'domcontentloaded' })).catch((e) => {
+        deps.log.warn(`capture-har: initial navigation failed (${e.message}); recording anyway`);
+    });
+    return true;
+}
+
 function captureBrowserLines(session) {
     const id = session.captureBrowserDeviceId;
     if (typeof id === 'string' && DEVICE_ID_SHAPE.test(id)) {
@@ -3822,7 +3884,10 @@ function noPageActionWarning(session) {
     const s = session || {};
     const lines = [
         'capture-har: the agent finished having taken no page action -- no navigate, click or read -- so this',
-        '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message in its step log.'
+        s.startPageBy === 'agent'
+            // THE AGENT WAS TO LOAD THE START PAGE ITSELF (#176), and did not.
+            ? '  recording holds nothing from the site. Read the agent\'s last message in its step log.'
+            : '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message in its step log.'
     ];
     if (s.chromeExtension === false) {
         lines.push('  It drove through Playwright MCP; its step log says why it stopped.');
@@ -6391,14 +6456,22 @@ async function start(args) {
     // Rule 1 of the scope, claimed BEFORE the first navigation so the target's
     // own document is recorded.
     if (scope) scope.claim(page);
-    // Through the pacer like every navigation this process makes. It is the
-    // first, so it does not wait -- the pacer exists for the ones after it.
-    await pacer.navigate(() => page.goto(args.uri, { waitUntil: 'domcontentloaded' })).catch((e) => {
-        log.warn(`capture-har: initial navigation failed (${e.message}); recording anyway`);
+    // WHICH BROWSER THE AGENT MAY DRIVE (#161), read from the extension in the
+    // capture browser itself, before the prompt that names it is built -- and
+    // before the start page, because whether the recorder loads it depends on
+    // it (#176): with Claude in Chrome the agent loads it, once, in the tab it
+    // can drive. Not read when the preflight found no extension in the capture
+    // profile: that run drives through Playwright MCP and selects nothing. On
+    // the session too, with no write of its own (see captureId above): the
+    // next write carries it.
+    const recorderLoaded = await openStartPage(session, page, {
+        uri: args.uri, pacer, log,
+        readDeviceId: () => readCaptureBrowserDeviceId(context, { wake: () => wakeExtensionWorker(context, page) })
     });
     // Not awaited: a prompt here must not hold back the banner or the endings.
-    // A `load` the watcher missed during `goto` is covered by looking now.
-    const firstSignInCheck = signInWatcher.check(page);
+    // A `load` the watcher missed during `goto` is covered by looking now. An
+    // agent's own load of the start page is watched as every load is.
+    const firstSignInCheck = recorderLoaded ? signInWatcher.check(page) : null;
 
     log.lines(startBannerLines(session));
 
@@ -6434,18 +6507,6 @@ async function start(args) {
     // refused and nobody handed back (agentStartRefusal). ENTER, the stop
     // command and a closed window all still end the wait.
     if (ai) {
-        // WHICH BROWSER THE AGENT MAY DRIVE (#161), read from the extension in the
-        // capture browser itself, before the prompt that names it is built. Not
-        // when the preflight found no extension in the capture profile: that run
-        // drives through Playwright MCP and selects nothing. On the session too,
-        // with no write of its own (see captureId above): the next write carries it.
-        if (session.chromeExtension !== false) {
-            const read = await readCaptureBrowserDeviceId(context, {
-                wake: () => wakeExtensionWorker(context, page)
-            });
-            const said = applyCaptureBrowserDeviceId(session, read);
-            log[said.level](said.message);
-        }
         const prompt = buildAgentPrompt(session);
         fs.writeFileSync(session.agentPromptPath, prompt, 'utf8');
         // A LOGIN WALL ON THE START PAGE is handed to a person BEFORE the agent
@@ -7510,6 +7571,7 @@ module.exports = {
     cataloguePermissions,
     absoluteReadRule,
     buildAgentPrompt,
+    openStartPage,
     agentChildCommand,
     readCaptureBrowserDeviceId,
     wakeExtensionWorker,
