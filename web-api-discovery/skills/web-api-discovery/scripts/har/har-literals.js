@@ -244,7 +244,10 @@ function findLiteralHitsInFile(filePath, literals, chunkBytes) {
     };
     const decoder = new StringDecoder('utf8');
     const fd = fs.openSync(filePath, 'r');
-    const chunk = Buffer.alloc(chunkBytes || 8 * 1024 * 1024);
+    // 1 MB, not 8 (#271): a chunk is decoded, joined to the carry and
+    // flattened, and at 8 MB that alone outgrew a 16 MB heap once a real
+    // profile's needles were scanned against it.
+    const chunk = Buffer.alloc(chunkBytes || 1024 * 1024);
     try {
         let n;
         while ((n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
