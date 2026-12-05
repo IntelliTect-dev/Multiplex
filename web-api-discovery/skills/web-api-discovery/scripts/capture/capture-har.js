@@ -446,6 +446,8 @@ const captureRun = require(path.join(__dirname, 'capture-run.js'));
 // one (issue #423).
 const harDocument = require(path.join(__dirname, '..', 'har', 'har-document.js'));
 const bodyDescriptor = require(path.join(__dirname, 'request-body-descriptor.js'));
+// WebSocket handshakes and frames, which no request event reports (#262).
+const webSocketRecorder = require(path.join(__dirname, 'websocket-recorder.js'));
 // The ONE gitignore check in this subsystem (#318). It wraps `git check-ignore`
 // and already defends against a forged `.gitignore` containing `*` and against
 // `core.excludesFile` injection, so nothing here asks the question a second
@@ -2280,6 +2282,14 @@ class IncrementalRecorder {
             : options.warnAtBytes;
         this.onSizeWarning = options.onSizeWarning || ((text) => log.warn(text));
         this.sizeWarned = false;
+        // Run as the recorder stops and BEFORE its last flush, so whatever
+        // they add is written (#262: a WebSocket still open at the end).
+        this.stopHooks = [];
+    }
+
+    /** Run `fn` as the recorder stops, before its final flush. */
+    onStop(fn) {
+        this.stopHooks.push(fn);
     }
 
     start() {
@@ -2372,6 +2382,13 @@ class IncrementalRecorder {
 
     stop() {
         if (this.timer) clearInterval(this.timer);
+        // Each hook guarded on its own: one that throws must not cost the
+        // flush below, which holds everything buffered since the last one.
+        const hooks = this.stopHooks;
+        this.stopHooks = [];
+        for (const hook of hooks) {
+            try { hook(); } catch (e) { log.verbose(`capture-har: a stop hook failed: ${e.message}`); }
+        }
         this.flush();
     }
 }
@@ -2659,6 +2676,56 @@ function attachRecorder(context, recorder, scope, opts = {}) {
     // Our process outlives the browser, so a window close still reaches us --
     // flushing here is what makes the fallback non-lossy.
     context.on('close', () => recorder.stop());
+}
+
+/**
+ * Record every WebSocket of the context's pages into the same log (#262).
+ *
+ * One DevTools session per page, existing and later, each with its own tracker
+ * (websocket-recorder.js). A socket is written when it closes, and one still
+ * open is written as the recorder stops, before its last flush.
+ *
+ * `scope` as in attachRecorder: where it is given, a socket is kept only if its
+ * page is already in scope when the socket is written. `owns` is the right
+ * question and a synchronous one: a page has loaded a document -- a request
+ * `admits` has already ruled on -- before it can open a socket.
+ *
+ * Never fatal. A page whose session cannot be opened (it closed, or it is not
+ * Chromium) loses its sockets and nothing else; the HTTP recording is untouched.
+ */
+async function attachWebSocketRecorder(context, recorder, scope) {
+    const trackers = new Set();
+    const keep = (page) => (entry) => {
+        if (scope && !scope.owns(page)) {
+            recorder.excluded = (recorder.excluded || 0) + 1;
+            return;
+        }
+        recorder.add(entry);
+    };
+    const watch = async (page) => {
+        let cdp;
+        try {
+            cdp = await context.newCDPSession(page);
+        } catch (e) {
+            log.verbose(`capture-har: WebSockets of one page will not be recorded: ${e.message}`);
+            return;
+        }
+        const tracker = webSocketRecorder.createWebSocketTracker({ buildEntry, add: keep(page) });
+        trackers.add(tracker);
+        for (const event of webSocketRecorder.CDP_EVENTS) {
+            cdp.on(event, (params) => {
+                try { tracker.handle(event, params); } catch (e) {
+                    log.verbose(`capture-har: a WebSocket event was skipped: ${e.message}`);
+                }
+            });
+        }
+        try { await cdp.send('Network.enable'); } catch (e) {
+            log.verbose(`capture-har: WebSockets of one page will not be recorded: ${e.message}`);
+        }
+    };
+    recorder.onStop(() => { for (const t of trackers) t.flushOpen(); });
+    context.on('page', (page) => { void watch(page); });
+    await Promise.all(context.pages().map((page) => watch(page)));
 }
 
 /**
@@ -6058,6 +6125,8 @@ async function start(args) {
             onThrottle(throttleMonitor.observe(signal), info);
         }
     });
+    // And the WebSockets, which no request event reports (#262).
+    await attachWebSocketRecorder(context, recorder, scope);
     recorder.start();
     context.on('close', () => settle(nativeBrowser ? 'browser-closed' : 'window-closed'));
     // THE DISCONNECT IS AN ENDING (#73). Over CDP, a browser the operator quits
@@ -7283,6 +7352,7 @@ module.exports = {
     openPhoneView,
     postProcessLines,
     buildEntry,
+    attachWebSocketRecorder,
     assembleFromLog,
     annotateUnretainedBodies,
     summarize,
