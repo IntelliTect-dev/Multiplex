@@ -724,6 +724,30 @@ test('the digest reports timing gaps that suggest action boundaries', () => {
     assert.strictEqual(gap.beforeIndex, 1);
 });
 
+test('the digest counts the frames of a socket and records their shapes, not their data (#262)', () => {
+    // A socket is one handshake and many frames; the frames are what it is
+    // for. Without counts and shapes the catalogue sees one GET and nothing of
+    // what was sent over it.
+    const socket = { startedDateTime: '2026-01-01T12:00:00Z', time: 900, _resourceType: 'websocket',
+        request: { method: 'GET', url: 'wss://capi.example.com/freews' },
+        response: { status: 101, content: {} },
+        _webSocketMessages: [
+            { type: 'send', time: 1, opcode: 1, data: '{"action":"submit_ot","rev":0,"doc_len":16}' },
+            { type: 'receive', time: 2, opcode: 1, data: '{"action":"alert","point":"Spelling","replacements":["There"]}' },
+            { type: 'receive', time: 3, opcode: 1, data: 'not json' },
+            { type: 'receive', time: 4, opcode: 2, data: 'AAE=' }
+        ] };
+    const digest = capture.buildDigest(har([socket]));
+    const group = digest.groups[0];
+    assert.deepStrictEqual(group.frames, { sent: 1, received: 3 });
+    assert.deepStrictEqual(group.requestShape, ['action', 'rev', 'doc_len']);
+    assert.deepStrictEqual(group.responseShape, ['action', 'point', 'replacements']);
+    assert.ok(!JSON.stringify(digest).includes('There'), 'a frame value leaked into the digest');
+    const plain = capture.buildDigest(har([{ startedDateTime: '2026-01-01T12:00:00Z', time: 1,
+        request: { method: 'GET', url: 'https://api.example.com/a' }, response: { status: 200, content: {} } }]));
+    assert.ok(!('frames' in plain.groups[0]), 'an HTTP group carries no frame counts');
+});
+
 test('the digest records content types and payload shapes, not payloads', () => {
     // A digest that embedded bodies would be as big as the capture, and would
     // carry the credentials the confinement rule exists to contain.

@@ -3021,6 +3021,20 @@ function buildDigest(har, meta = {}) {
         for (const k of payloadShape(entry.response && entry.response.content && entry.response.content.text)) {
             if (!group.responseShape.includes(k)) group.responseShape.push(k);
         }
+        // A WebSocket's frames (#262): what was sent is its request shape and
+        // what came back its response shape -- keys only, as for a body -- and
+        // the counts say how much went over the one handshake.
+        if (Array.isArray(entry._webSocketMessages)) {
+            group.frames = group.frames || { sent: 0, received: 0 };
+            for (const m of entry._webSocketMessages) {
+                if (!m) continue;
+                const sent = m.type === 'send';
+                group.frames[sent ? 'sent' : 'received']++;
+                if (m.opcode !== undefined && m.opcode !== 1) continue;
+                const shape = sent ? group.requestShape : group.responseShape;
+                for (const k of payloadShape(m.data)) if (!shape.includes(k)) shape.push(k);
+            }
+        }
 
         // A pause between two requests is the only evidence in the traffic
         // that the human moved on to a different action.
