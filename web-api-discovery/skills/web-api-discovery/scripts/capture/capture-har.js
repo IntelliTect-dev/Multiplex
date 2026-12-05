@@ -3600,6 +3600,8 @@ function driveWithAgent(session, prompt, opts = {}) {
         let replaySeen = false;
         let doneWorking = false;
         let lastResult = null;
+        let toolCalls = 0;
+        let pageActions = 0;
         let ackTimer = null;
         const clearAck = () => { if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; } };
         if (inputOpen && typeof proc.stdin.on === 'function') {
@@ -3647,6 +3649,10 @@ function driveWithAgent(session, prompt, opts = {}) {
             if (ev.type !== 'result') {
                 // Anything else means a turn is under way: not finished.
                 clearAck();
+                for (const name of agentStream.toolUseNames(ev)) {
+                    toolCalls++;
+                    if (agentStream.isPageAction(name)) pageActions++;
+                }
                 return;
             }
             lastResult = { subtype: ev.subtype || null, isError: !!ev.is_error };
@@ -3694,7 +3700,9 @@ function driveWithAgent(session, prompt, opts = {}) {
                 (signal ? ` (${signal})` : ` (exit ${code})`) + '\n');
             finish(Object.assign({ status: code === null || code === undefined ? 1 : code, signal: signal },
                 lastResult && lastResult.isError ? { turnError: lastResult.subtype || 'error' } : {},
-                doneWorking ? { finishedWork: true } : {}));
+                doneWorking ? { finishedWork: true } : {},
+                // Judged only when the stream showed tool calls at all (#265).
+                toolCalls > 0 && pageActions === 0 ? { noPageAction: true } : {}));
         };
         proc.once('exit', (code, signal) => {
             exited = { code, signal };
@@ -3708,6 +3716,17 @@ function driveWithAgent(session, prompt, opts = {}) {
         });
     });
 }
+
+// What the operator is told when the agent finished having touched no page
+// (#265). Most often the capture browser's Claude in Chrome had not connected
+// by the time the agent stopped looking for it.
+const NO_PAGE_ACTION_WARNING =
+    'capture-har: the agent finished having taken no page action -- no navigate, click or read -- so this\n' +
+    '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message.\n' +
+    '  Most often Claude in Chrome in the capture browser was not connected to your Claude account when\n' +
+    '  the agent looked (it can take about 2 minutes after Chrome starts). Check that the extension is\n' +
+    '  signed in and shows as connected there, then record again -- or leave that capture browser open\n' +
+    '  and record again with -Attach <its CDP endpoint>.';
 
 /**
  * What the agent's exit means for the recording (#98).
@@ -3726,12 +3745,20 @@ function driveWithAgent(session, prompt, opts = {}) {
  * A TURN THAT ENDED IN AN ERROR (`result.turnError`, from the stream) is a
  * failure even though the CLI exits 0 once its input is closed.
  *
+ * AN AGENT THAT NEVER TOUCHED A PAGE (`result.noPageAction`: it called tools,
+ * none of them a page tool) finished without driving anything (#265). The run
+ * is still post-processed as a finish and its exit code is unchanged -- what
+ * was recorded is real -- but the operator is warned, because the recording
+ * holds only the start page the recorder itself loaded.
+ *
  * @returns {null | {reason: string, warning: string|null}}
  */
 function agentExitEnding(result, recordingEndedBy, ctx = {}) {
     if (recordingEndedBy) return null;
     if (ctx.handedOver) return null;
-    if (result.status === 0 && !result.turnError) return { reason: 'agent-finished', warning: null };
+    if (result.status === 0 && !result.turnError) {
+        return { reason: 'agent-finished', warning: result.noPageAction ? NO_PAGE_ACTION_WARNING : null };
+    }
     return {
         reason: 'agent-failed',
         warning: (result.status === 0

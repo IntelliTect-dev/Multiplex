@@ -390,6 +390,59 @@ test('G8: the messages say what the owner asked them to say', () => {
     }
 });
 
+test('G12: an agent that used tools but never touched a page finished nothing: a warning, not a quiet success (#265)', async () => {
+    const toolUse = (name, input = {}) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
+    // THE 2026-12-04 SHAPE: the agent listed the connected browsers, did not
+    // find the capture browser (its extension had not connected yet), and
+    // handed back. Every such run looked like a success.
+    const idle = fakeAgent();
+    const a = drive('g12-idle', idle);
+    await tick();
+    idle.out(toolUse('mcp__claude-in-chrome__list_connected_browsers'));
+    idle.text('The capture browser is not among the connected browsers; handing back.');
+    idle.result();
+    const idleResult = await a.done;
+    assert.strictEqual(idleResult.noPageAction, true, 'no page action is said on the result');
+    const ending = capture.agentExitEnding(idleResult, null);
+    assert.strictEqual(ending.reason, 'agent-finished', 'still post-processed as a finish (exit code unchanged)');
+    assert.ok(ending.warning, 'but the operator is warned');
+    assert.match(ending.warning, /no page action/i);
+    assert.match(ending.warning, /Claude in Chrome/);
+    assert.match(ending.warning, /not connected/i, 'names the likely cause');
+    assert.match(ending.warning, /-Attach/, 'and the workaround that worked');
+
+    // A DRIVE THAT DID ACT is unchanged: no flag, no warning.
+    const busy = fakeAgent();
+    const b = drive('g12-busy', busy);
+    await tick();
+    busy.out(toolUse('mcp__claude-in-chrome__list_connected_browsers'));
+    busy.out(toolUse('mcp__claude-in-chrome__select_browser', { deviceId: 'x' }));
+    busy.out(toolUse('mcp__claude-in-chrome__navigate', { url: 'https://example.test/' }));
+    busy.result();
+    const busyResult = await b.done;
+    assert.ok(!busyResult.noPageAction);
+    assert.strictEqual(capture.agentExitEnding(busyResult, null).warning, null);
+    // Playwright MCP is a page driver too.
+    const pw = fakeAgent();
+    const c = drive('g12-playwright', pw);
+    await tick();
+    pw.out(toolUse('mcp__playwright__browser_snapshot'));
+    pw.result();
+    assert.ok(!(await c.done).noPageAction);
+
+    // AN AGENT THAT CALLED NO TOOL AT ALL is not judged: the stream says
+    // nothing about what it did (a stub, an older CLI).
+    const quiet = fakeAgent();
+    const d = drive('g12-quiet', quiet);
+    await tick();
+    quiet.text('SUMMARY: done');
+    quiet.result();
+    assert.ok(!(await d.done).noPageAction);
+
+    // A failed agent keeps its own warning.
+    assert.match(capture.agentExitEnding({ status: 3, noPageAction: true }, null).warning, /exited 3/);
+});
+
 (async () => {
     let passed = 0;
     const failures = [];

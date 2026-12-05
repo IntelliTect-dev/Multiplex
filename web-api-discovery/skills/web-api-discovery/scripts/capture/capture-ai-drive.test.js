@@ -1021,6 +1021,28 @@ test('A16: the prompt selects the capture browser by its device ID, never by a n
         .find((l) => /Capture browser device ID/.test(l)) || '', /unknown/i);
 });
 
+test('A16c: a capture browser not listed YET is waited for, bounded, before the agent hands back (#265)', () => {
+    // MEASURED 2026-12-05: the agent checked list_connected_browsers in the
+    // first 16 s and handed back; the capture browser's extension connected
+    // about 80 s after Chrome started. One check is a race with its startup.
+    const prompt = capture.buildAgentPrompt(fakeSession({
+        profileDir: path.join(capture.captureProfileRoot(), 'profile'), chromeExtension: true,
+        captureBrowserDeviceId: DEVICE_ID
+    }));
+    const select = prompt.slice(prompt.indexOf('## Select the capture browser'), prompt.indexOf('## The rules'));
+    const wait = paragraphWith(select, /not listed yet/i);
+    assert.ok(wait, `a paragraph says what to do when the capture browser is not listed yet: ${select}`);
+    assert.match(wait, /2 minutes/, 'the extension can take up to about 2 minutes to connect');
+    assert.match(wait, /list_connected_browsers/, 'and the agent lists the browsers again');
+    assert.match(wait, /\b20\b/, 'a bound the agent can count, since it has no clock or sleep tool');
+    assert.match(wait, /no\s+page\s+action/i, 'waiting is not acting: nothing is selected or driven meanwhile');
+    // THE GIVE-UP SAYS WHICH CASE IT IS, with the setup steps.
+    const handBack = paragraphWith(select, /cannot be identified/i);
+    assert.match(handBack, /not connected/i, `the hand-back names the not-connected case: ${handBack}`);
+    assert.match(handBack, /signed in/i, 'with what to check');
+    assert.match(handBack, /-Attach/, 'and the workaround: record again attached to the open capture browser');
+});
+
 test('A17: an extension missing from the capture profile drives through Playwright MCP, as the warning says', () => {
     // Review I1: the warning promised a Playwright fallback while the child still
     // got `--chrome` -- so with the everyday Chrome connected the agent saw a
