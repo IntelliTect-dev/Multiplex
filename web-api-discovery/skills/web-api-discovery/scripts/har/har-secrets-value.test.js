@@ -127,6 +127,12 @@ const LIVE = 'AbCdEfGhIjKl012345';
         'client_secret', 'refresh_token', 'access_token', 'id_token',
         'auth_token', 'api_key', 'apikey',
     ];
+    // ADDED for form-body CSRF tokens (issue #280). Google batchexecute's `at`
+    // XSRF field survived the scrub and the gate; the names come from the
+    // shared list in csrf-form-fields.js, which detect-auth.js also reads.
+    const CSRF_FORM_FIELDS = [
+        'at', 'authenticity_token', 'csrfmiddlewaretoken', '_csrf', 'csrf_token',
+    ];
     const HISTORICAL_HEADERS = [
         'x-fb-lsd', 'x-asbd-id', 'x-ig-app-id', 'x-instagram-rupload-params',
         // ADDED with the scrubber's structural-node stage (issue #297). The
@@ -136,7 +142,7 @@ const LIVE = 'AbCdEfGhIjKl012345';
         // nothing and redacted by nothing.
         'x-csrftoken',
     ];
-    for (const name of [...HISTORICAL_FIELDS, ...AUTH_FLOW_FIELDS]) {
+    for (const name of [...HISTORICAL_FIELDS, ...AUTH_FLOW_FIELDS, ...CSRF_FORM_FIELDS]) {
         assert.strictEqual(secrets.isKnownSecretField(name), true,
             `4.a: secret field '${name}' stopped being recognised after the lift`);
     }
@@ -145,7 +151,7 @@ const LIVE = 'AbCdEfGhIjKl012345';
             `4.b: secret header '${name}' stopped being recognised after the lift`);
     }
     assert.strictEqual(secrets.KNOWN_SECRET_FIELD_NAMES.size,
-        HISTORICAL_FIELDS.length + AUTH_FLOW_FIELDS.length,
+        HISTORICAL_FIELDS.length + AUTH_FLOW_FIELDS.length + CSRF_FORM_FIELDS.length,
         '4.c: the default secret-field list changed size; if that is intended, update this test');
     assert.strictEqual(secrets.KNOWN_SECRET_HEADER_NAMES.size, HISTORICAL_HEADERS.length,
         '4.d: the default secret-header list changed size; if that is intended, update this test');
