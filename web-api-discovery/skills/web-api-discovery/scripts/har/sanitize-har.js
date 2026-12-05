@@ -92,6 +92,7 @@ const jsonParity = require(path.join(__dirname, 'json-parity.js'));
 // -- replaced at its key path and swept from the rest of the capture (#197).
 const harvest = require(path.join(__dirname, 'har-harvest.js'));
 const harRemembered = require(path.join(__dirname, 'har-remembered.js'));
+const msSessionTokens = require(path.join(__dirname, 'ms-session-tokens.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -306,6 +307,10 @@ function fakeFor(kind, original, salt) {
         // sweep and rewritten, so the sentinel this file emits and the one
         // har-shapes.js exempts would disagree about the scrubber's own output.
         case 'pwd-envelope': return `${PWD_ENVELOPE_FAKE_PREFIX}${h.slice(0, 24)}`;
+        // Google's `<token>:<ms>` session token (#292): format-preserving, and
+        // built by the module the gate reads its exemption from.
+        case msSessionTokens.KIND:
+            return msSessionTokens.msSessionTokenFake(original, salt) || `<REDACTED-${h.slice(0, 8)}>`;
         default:        return `<REDACTED-${h.slice(0, 8)}>`;
     }
 }
@@ -329,6 +334,12 @@ const PATTERNS = [
     // (issue #253) -- these are credentials returned in a response body, not
     // a request header, so the header-name based scrub never sees them.
     { kind: 'upload-handle', re: /\b1:[A-Za-z0-9+/=_-]{6,}:[\w./+-]+:[A-Za-z0-9+/=_-]{4,}:e:\d+:[A-Za-z0-9+/=_-]{4,}\b/g },
+    // Google's `<token>:<ms>` session tokens at a token position -- a `pb`
+    // string field or a whole quoted string (issue #292). The SAME RegExp
+    // object the gate's LEAK_PATTERNS entry carries, so the two cannot drift;
+    // its fake is format-preserving and keyed on the decoded spelling, so the
+    // page's `:` and the request's `%3A` share one fake (see `patternFake`).
+    { kind: msSessionTokens.KIND, re: msSessionTokens.MS_SESSION_TOKEN_RE },
     { kind: 'jwt',    re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
     // Bounded local part / domain: an unbounded `[chars]+@` backtracks
     // quadratically over a long non-matching run (see pii.js RE.email).
@@ -624,10 +635,44 @@ function scrubFlat(s, ctx, bareHost) {
 
 /** The fake for one shape match, recorded as an original this run replaced. */
 function patternFake(kind, match, ctx) {
+    if (kind === msSessionTokens.KIND) return msSessionTokenFake(match, ctx);
     const key = `${kind}:${match}`;
     if (!ctx.subs[key]) ctx.subs[key] = fakeFor(kind, match, ctx.salt);
     recordOriginal(ctx, key, kind, null, match, ctx.subs[key]);
     return ctx.subs[key];
+}
+
+/**
+ * The fake for one `<token>:<ms>` session token (#292), recorded in BOTH
+ * separator spellings.
+ *
+ * The page spells the token with `:` and the request with `%3A`, and the link
+ * between them is the point of keeping a consistent fake: so the fake is keyed
+ * on the decoded spelling and written in the match's own, and both spellings
+ * are recorded as originals, so the substitution sweep replaces an echo of
+ * either anywhere else in the capture with the same fake.
+ *
+ * The fake still has the token's shape, so a later pass over the same text
+ * (the nested descent re-reads a decoded `pb`) would match it again: it is
+ * passed over by identity, as every fake this run produced is.
+ */
+function msSessionTokenFake(match, ctx) {
+    if (alreadySubstituted(match, ctx)) return match;
+    // The rule only matches the split shape, so `parts` is always present.
+    const parts = msSessionTokens.splitMsSessionToken(match);
+    const kind = msSessionTokens.KIND;
+    const canonical = `${parts.token}:${parts.ms}`;
+    const fake = ctx.subs[`${kind}:${canonical}`] || fakeFor(kind, canonical, ctx.salt);
+    const fakeToken = msSessionTokens.splitMsSessionToken(fake).token;
+    for (const sep of new Set([':', '%3A', parts.sep])) {
+        const original = `${parts.token}${sep}${parts.ms}`;
+        const replacement = `${fakeToken}${sep}${parts.ms}`;
+        const key = `${kind}:${original}`;
+        ctx.subs[key] = replacement;
+        ctx.produced.add(replacement);
+        recordOriginal(ctx, key, kind, null, original, replacement);
+    }
+    return `${fakeToken}${parts.sep}${parts.ms}`;
 }
 
 // Only the hex shapes can match a run of digits, and only a run of 32 or more.
