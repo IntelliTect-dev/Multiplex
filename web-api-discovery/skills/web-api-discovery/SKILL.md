@@ -825,20 +825,26 @@ Invoke-HarCapture https://www.avis.com -Describe 'vehicle search' -Attach 9222
   in a OneDrive or Dropbox folder is warned about: a sync client copying a
   profile database mid-write corrupts it, and carries those cookies to a cloud
   account on the way.
-- **`session.json` records which Chrome profile opened** (`chromeProfile`).
-  `-Browser Native` starts Chrome with `--user-data-dir` and no
-  `--profile-directory`, so Chrome opens the profile that user-data-dir **last
-  used** (`profile.last_used` in its `Local State`), or `Default` when there is
-  none. `chromeProfile` holds that profile's `directory` (`Default`,
-  `Profile 1`, ...), its display `name`, `basis` (`last-used` or
-  `chrome-default`), `profileCount`, `profiles` (the directory names) and
-  `warning`. It never holds an email address, gaia id or gaia name. When the
+- **`session.json` records which Chrome profile is expected to open**
+  (`chromeProfile`) -- a prediction read from the user-data-dir before launch,
+  not an observation of what Chrome then did. `-Browser Native` starts Chrome
+  with `--user-data-dir` and no `--profile-directory`, so Chrome normally opens
+  the profile that user-data-dir **last used** (`profile.last_used` in its
+  `Local State`), or `Default` when there is none; with several profiles it may
+  instead show its profile picker or reopen other profiles' windows.
+  `chromeProfile` holds the expected profile's `directory` (`Default`,
+  `Profile 1`, ...), `basis` (`last-used` or `chrome-default`),
+  `profileCount`, `profiles` (the directory names) and `warning`. Profiles are
+  identified by directory only: no display name (Chrome derives it from the
+  account), email address, gaia id or gaia name is recorded. When the
   user-data-dir holds **more than one profile**, the recorder warns on stderr,
-  naming the one that will open, and the same text is kept in
+  naming the profile expected to open, and keeps the same text in
   `chromeProfile.warning` -- a capture could otherwise record as the wrong
-  account. Choosing the profile is not offered yet. Under `-Attach`
-  `chromeProfile` is `null`: the browser's user-data-dir is not known to the
-  recorder, so it claims none. The Playwright modes do not record it.
+  account. To change it, switch to the right profile in the capture browser
+  (that user-data-dir), close it, and start again; choosing the profile is not
+  offered yet. Under `-Attach` `chromeProfile` is `null`: the browser's
+  user-data-dir is not known to the recorder, so it claims none. The
+  Playwright modes do not record it.
 
 #### Let an AI drive: `-AI`
 
