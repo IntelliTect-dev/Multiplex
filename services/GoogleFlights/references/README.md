@@ -9,6 +9,11 @@ changes something.
 `catalogue.json` is the source of truth for the table below; the table is
 generated from it. Edit the JSON, then run `render-har-catalogue.js --dir .`.
 
+`google-flights/api.json` describes the server as these references show it. It
+is generated, never hand-edited: run `generate-api-document.js --dir google-flights`
+after changing a reference. CI fails when it is stale
+(`.github/workflows/api-documents.yml`).
+
 <!-- BEGIN GENERATED CATALOGUE -- edit catalogue.json, not this table -->
 
 | File | Operation | Entries | Request bodies | Captured | Related |

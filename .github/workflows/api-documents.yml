@@ -43,11 +43,18 @@ jobs:
       # Directories come from git, so a new provider is covered without editing
       # this file. Every directory is checked and every failure reported before
       # the step fails, so one stale document does not hide another.
+      #
+      # The listing is a plain assignment, not a process substitution: set -e
+      # does not see a failure inside `< <(...)`, and a git that failed there
+      # read as "no api.json" and passed having checked nothing. -z keeps a
+      # non-ASCII path unquoted.
       - name: Check every committed api.json
         run: |
           set -euo pipefail
           generator=web-api-discovery/skills/web-api-discovery/scripts/har/generate-api-document.js
-          mapfile -t docs < <(git ls-files -- ':(glob)**/api.json' | sort -u)
+          list=$(git ls-files -z -- ':(glob)**/api.json' | tr '\0' '\n')
+          mapfile -t docs <<< "$list"
+          [ -n "$list" ] || docs=()
           if [ "${#docs[@]}" -eq 0 ]; then
             echo "::notice::no committed api.json; nothing to check"
             exit 0
@@ -56,8 +63,13 @@ jobs:
           for doc in "${docs[@]}"; do
             dir=$(dirname "$doc")
             echo "== $dir"
-            if ! node "$generator" --dir "$dir" --check; then
+            rc=0
+            node "$generator" --dir "$dir" --check || rc=$?
+            if [ "$rc" -eq 3 ]; then
               echo "::error file=$doc::$doc is stale or carries an unwitnessed claim; run: node $generator --dir $dir"
+              failed=1
+            elif [ "$rc" -ne 0 ]; then
+              echo "::error file=$doc::the generator could not check $dir (exit $rc); see its message above"
               failed=1
             fi
           done
