@@ -70,6 +70,12 @@ test('every character an encoder escapes marks text as literal', () => {
     }
 });
 
+test('an encoded run inside literal text is rewritten alone, the text around it untouched', () => {
+    const body = `)]}'\n["see ${encodeURIComponent(`x ${MARK}@y`)} and \\"q\\"", [1, 2]]`;
+    const out = nested.transformNested(body, replaceMark);
+    assert.strictEqual(out, body.replace(encodeURIComponent(`x ${MARK}@y`), encodeURIComponent('x FAKE@y')));
+});
+
 // --- 2. A genuinely encoded payload keeps its reach --------------------------
 test('a wholly percent-encoded payload is still decoded, rewritten and re-encoded', () => {
     const inner = `prefix ${MARK} suffix`;
@@ -122,8 +128,17 @@ function scrub(entries) {
     return result;
 }
 
-test('a guarded body with an address is scrubbed and keeps both lines', () => {
-    const r = scrub([entry(guarded(`write to ${ADDRESS} today`))]);
+test('a wholly encoded payload keeps the whitespace around it as it stood', () => {
+    const body = `  ${encodeURIComponent(`prefix ${MARK}`)}\r\n`;
+    const out = nested.transformNested(body, replaceMark);
+    assert.strictEqual(out, `  ${encodeURIComponent('prefix FAKE')}\r\n`);
+});
+
+// The address is percent-encoded inside the JSON string, so only a walk that
+// decodes the WHOLE body sees it -- before #249 that decode rewrote it and
+// re-encoded every line, and the scrub refused the capture (exit 6).
+test('a guarded body with an encoded address is scrubbed and keeps both lines', () => {
+    const r = scrub([entry(guarded(`write to ${encodeURIComponent(ADDRESS)} or ${ADDRESS} today`))]);
     assert.strictEqual(r.status, 0, `sanitize-har exited ${r.status}: ${r.stderr.split('\n').filter((l) => /REFUS|parity/.test(l)).join(' | ')}`);
     const text = r.entries[0].response.content.text;
     const lines = text.split('\n');

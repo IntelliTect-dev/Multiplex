@@ -117,4 +117,45 @@ test('the swept copies take the fake the credential got at its own site', () => 
     }
 });
 
+// Review of #223: the edge-bounded sweep declines a value glued inside a longer
+// token unless it holds a letter AND a digit, while the gate checks any 12+
+// spelling as a substring. The first run must carry these the way the next
+// run's literal pass does.
+const LETTERS = 'Opensesamekeyword';
+const DIGITS = '4815162342108';
+
+test('a 12+ all-letter or all-digit credential glued inside a longer token is gone after one run', () => {
+    const root = project();
+    try {
+        const r = scrubAndGate(root, [
+            entry('https://www.a.test/api/login', { reqText: JSON.stringify({ password: LETTERS }) }),
+            entry('https://www.a.test/api/me', { cookie: `sessionid=${DIGITS}` }),
+            entry('https://www.a.test/api/page', { resText: JSON.stringify({ html: `<p>${LETTERS}s</p>`, v: `v${DIGITS}x` }) }),
+        ]);
+        assert.strictEqual(r.scrub, 0, `sanitize-har exited ${r.scrub}`);
+        assert.ok(!r.text.includes(LETTERS) && !r.text.includes(DIGITS), 'a glued credential survived the first run');
+        assert.strictEqual(r.gate, 0, 'the leak gate refused the first scrub');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('prose under a secret name is replaced at its site but not swept or gated elsewhere', () => {
+    const root = project();
+    try {
+        const PROSE = 'Confirm your password';
+        const r = scrubAndGate(root, [
+            entry('https://www.a.test/i18n', { resText: JSON.stringify({ confirm_password: PROSE }) }),
+            entry('https://www.a.test/page', { resText: JSON.stringify({ label: PROSE }) }),
+        ]);
+        assert.strictEqual(r.scrub, 0, `sanitize-har exited ${r.scrub}`);
+        const entries = JSON.parse(r.text).log.entries;
+        assert.notStrictEqual(JSON.parse(entries[0].response.content.text).confirm_password, PROSE);
+        assert.strictEqual(JSON.parse(entries[1].response.content.text).label, PROSE, 'the sentence was swept elsewhere');
+        assert.strictEqual(r.gate, 0, 'the gate refused prose it should not hold as a credential');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 console.log(`first-scrub-sweeps-credentials.test.js: ${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

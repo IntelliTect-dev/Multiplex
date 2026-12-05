@@ -965,6 +965,12 @@ function rememberItems(harvestRun, runEntries, literals, sessionLiterals, policy
     }
     for (const e of runEntries) {
         if (!isRememberedCredential(e, policy) || typeof e.original !== 'string') continue;
+        // Prose under a secret NAME -- an i18n bundle keys "Confirm your
+        // password" on `confirm_password` -- is not a credential to carry into
+        // every later capture: remembered, it would be swept and gated wherever
+        // the sentence appears. The legacy sweep declines it for the same
+        // reason (`PROSE_RE` in subs-survivors.js); it stays replaced at its site.
+        if (/\s/.test(e.original)) continue;
         items.push({ category: 'credential', value: e.original, field: e.name || null, replacement: e.replacement });
     }
     const session = new Set(sessionLiterals);
@@ -1165,6 +1171,21 @@ function main() {
     const sweepNumbers = jsonNumbers.numericNeedles(
         subsSurvivors.sweepableEntries(runEntries, ctx.produced)
             .map((e) => ({ needle: e.original, replacement: e.replacement })));
+
+    // What this run will remember once its output is written (#207), taken
+    // while walk 1's records are still in hand. Plaintext, in memory only.
+    const toRemember = rememberItems(harvestRun, runEntries, profile.literals, sessionLiterals, policy);
+    // The credentials THIS run replaced reach the output the way they will
+    // once remembered (#223): the gate checks a remembered spelling as a
+    // literal, and the next run loads it into the literal pass. Without this
+    // the legacy sweep -- 16+ characters only -- left a shorter credential
+    // echoed elsewhere standing, and only a second run passed the gate. Added
+    // in the store's own literal shape, so both runs carry the same needles.
+    const runCredentials = toRemember.filter((i) => i.category === 'credential');
+    const knownLiterals = new Set(profile.literals.map((l) => l.literal));
+    for (const l of harRemembered.gateLiterals(runCredentials.map((i) => ({ spellings: [i.value], replacement: i.replacement })))) {
+        if (!knownLiterals.has(l.literal)) { knownLiterals.add(l.literal); profile.literals.push(l); }
+    }
     const literalNumbers = jsonNumbers.numericNeedles(
         profile.literals.map((l) => ({ needle: l.literal, replacement: l.sentinel })));
     // Every string this run can write in place of a value, for the parse-parity
@@ -1184,10 +1205,6 @@ function main() {
     for (const r of rememberedReplacement.values()) runFakes.add(r);
     const parityOptions = { isReplacement: (t) => runFakes.has(t) };
 
-    // What this run will remember once its output is written (#207), taken
-    // while walk 1's records are still in hand. Plaintext, in memory only.
-    const toRemember = rememberItems(harvestRun, runEntries, profile.literals, sessionLiterals, policy);
-
     // The harvest SWEEP (#197): every distinctive harvested value, in every
     // spelling the literal pass knows, wherever else it travels -- and the
     // survivor guard below holds it to that, so a survivor refuses the run
@@ -1202,15 +1219,10 @@ function main() {
     // operator typed -- is found here at a token edge, in any letter case
     // (#194), with the replacement it had then. This run's own harvest wins.
     const sweepValues = new Map(rememberedReplacement);
-    // The credentials THIS run replaced, swept as the next run will sweep them
-    // once they are remembered (#223). The legacy sweep above takes only
-    // originals of 16+ characters, while the gate checks a remembered spelling
-    // from 8 -- so an 8-15 character credential echoed elsewhere was left
-    // standing, the first scrub's gate refused it, and only a second run
-    // passed. A value already remembered keeps its stored replacement.
-    for (const item of toRemember) {
-        if (item.category === 'credential' && !sweepValues.has(item.value)) sweepValues.set(item.value, item.replacement);
-    }
+    // And the credentials THIS run replaced, at a token edge as the next run
+    // will sweep them (#223), with the fake their own site carries -- which is
+    // the stored one when the value was already remembered.
+    for (const item of runCredentials) sweepValues.set(item.value, item.replacement);
     for (const l of profile.literals) if (!l.remembered) sweepValues.set(l.literal, l.sentinel);
     for (const [v, f] of harvestRun.values) sweepValues.set(v, f);
     const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);

@@ -132,13 +132,49 @@ const NEVER_LEFT_BY_AN_ENCODER = /[\s"<>[\]{}\\^`|]|[^\x00-\x7f]/;
  * `=` or `&`, and was decoded whole and written back through
  * `encodeURIComponent`: every newline, bracket and quote in the body escaped,
  * and the parse-parity guard refused the capture. Encoded text carries none of
- * the characters an encoder always escapes.
+ * the characters an encoder always escapes -- judged without the whitespace
+ * around it, so a payload ending in a newline is still one (see `encodedCore`).
  */
 function looksWhollyEncoded(text) {
-    return typeof text === 'string'
-        && /%[0-9A-Fa-f]{2}/.test(text)
-        && !/[=&]/.test(text)
-        && !NEVER_LEFT_BY_AN_ENCODER.test(text);
+    if (typeof text !== 'string') return false;
+    const core = encodedCore(text).core;
+    return /%[0-9A-Fa-f]{2}/.test(core)
+        && !/[=&]/.test(core)
+        && !NEVER_LEFT_BY_AN_ENCODER.test(core);
+}
+
+// Characters `encodeURIComponent` leaves, and `%`. `+` is left out, so a `+`
+// beside a run is never decoded into a space it may not have meant.
+const ENCODED_RUN_CHAR = /[A-Za-z0-9\-_.!~*'()%]/;
+
+/**
+ * The `[start, end)` spans of literal text that can each be one encoded value:
+ * a `%XX` widened over the characters an encoder leaves. One linear scan -- a
+ * regex with a run on both sides of the escape backtracks quadratically over a
+ * long run that holds none.
+ */
+function encodedRuns(text) {
+    const runs = [];
+    const escape = /%[0-9A-Fa-f]{2}/g;
+    let m;
+    while ((m = escape.exec(text)) !== null) {
+        let start = m.index;
+        const floor = runs.length ? runs[runs.length - 1][1] : 0;
+        while (start > floor && ENCODED_RUN_CHAR.test(text[start - 1])) start--;
+        let end = m.index + 3;
+        while (end < text.length && ENCODED_RUN_CHAR.test(text[end])) end++;
+        runs.push([start, end]);
+        escape.lastIndex = end;
+    }
+    return runs;
+}
+
+/** `text` as leading whitespace, the payload, and trailing whitespace. */
+function encodedCore(text) {
+    const start = text.length - text.trimStart().length;
+    const end = text.trimEnd().length;
+    if (end <= start) return { lead: text, core: '', trail: '' };
+    return { lead: text.slice(0, start), core: text.slice(start, end), trail: text.slice(end) };
 }
 
 /**
@@ -210,15 +246,38 @@ function transformNested(text, visit, options) {
     if (parsed !== null) return transformJsonDocument(text, parsed, descend, path);
 
     // 3. One wholly percent-encoded payload carrying neither `=` nor `&`.
+    //    The whitespace around it is kept as it stood, never encoded.
     if (looksWhollyEncoded(text)) {
+        const { lead, core, trail } = encodedCore(text);
         let decoded;
         try {
-            decoded = decodeURIComponent(text.replace(/\+/g, ' '));
+            decoded = decodeURIComponent(core.replace(/\+/g, ' '));
         } catch {
             return text;
         }
         const replaced = descend(name, decoded, path);
-        return replaced === decoded ? text : encodeURIComponent(replaced);
+        return replaced === decoded ? text : `${lead}${encodeURIComponent(replaced)}${trail}`;
+    }
+
+    // 4. Literal text that carries encoded RUNS -- a `%40` address inside a
+    //    JSON string, say (#249). Each run is decoded, visited and re-encoded
+    //    on its own, so the text around it -- the newlines, quotes and
+    //    brackets that make it a body -- is never touched.
+    if (/%[0-9A-Fa-f]{2}/.test(text)) {
+        let changed = false;
+        let out = '';
+        let from = 0;
+        for (const [start, end] of encodedRuns(text)) {
+            const run = text.slice(start, end);
+            let decoded;
+            try { decoded = decodeURIComponent(run); } catch { continue; }
+            const replaced = descend(name, decoded, path);
+            if (replaced === decoded) continue;
+            changed = true;
+            out += text.slice(from, start) + encodeURIComponent(replaced);
+            from = end;
+        }
+        return changed ? out + text.slice(from) : text;
     }
 
     // A plain string: there is no further layer here. The caller's own flat
