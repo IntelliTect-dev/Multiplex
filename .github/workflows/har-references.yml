@@ -1,0 +1,76 @@
+name: har-references
+
+# Leak-gates every committed HAR reference (#257). The web-api-discovery skill
+# says committed `*.har` references must be checked in CI by
+# `verify-har-reference.js`, and leaves that wiring to the project that holds
+# them -- this one.
+#
+# The gate fails on a truncated request body, a credential, a secret nested in a
+# JSON-valued parameter, a substitution table, or a placeholder standing in for
+# a body. It never echoes an offending value. Its forbidden-literal check needs
+# the operator's profile, which is gitignored, so here it reports as skipped;
+# every other check runs at full strength.
+#
+# No path filter, for the reason api-documents.yml gives: the verdict depends on
+# the references and on the gate's own code, and the job takes seconds.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: har-references-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: har-references / leak-gate every reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Every folder holding a tracked *.har, from git, so a new provider is
+      # covered without editing this file. The skill's own test fixtures plant
+      # secrets on purpose and are excluded by that one path, nothing wider.
+      # Every folder is gated and every failure reported before the step fails.
+      #
+      # The listing is a plain assignment under pipefail, not a process
+      # substitution, so a git failure fails the step instead of reading as
+      # "nothing to check" (#255 review).
+      - name: Leak-gate every committed reference folder
+        run: |
+          set -euo pipefail
+          gate=web-api-discovery/skills/web-api-discovery/scripts/har/verify-har-reference.js
+          list=$(git ls-files -z -- ':(glob)**/*.har' ':(exclude,glob)web-api-discovery/tests/fixtures/**' \
+            | tr '\0' '\n' | sed 's|/[^/]*$||; t; s|.*|.|' | sort -u)
+          mapfile -t dirs <<< "$list"
+          [ -n "$list" ] || dirs=()
+          if [ "${#dirs[@]}" -eq 0 ]; then
+            echo "::notice::no committed HAR reference; nothing to gate"
+            exit 0
+          fi
+          failed=0
+          for dir in "${dirs[@]}"; do
+            echo "== $dir"
+            rc=0
+            node "$gate" --dir "$dir" || rc=$?
+            if [ "$rc" -eq 3 ]; then
+              echo "::error::$dir: a committed HAR reference failed the leak gate; see the violations above"
+              failed=1
+            elif [ "$rc" -ne 0 ]; then
+              echo "::error::$dir: the leak gate could not check this folder (exit $rc); see its message above"
+              failed=1
+            fi
+          done
+          echo "gated ${#dirs[@]} reference folder(s)"
+          exit "$failed"
