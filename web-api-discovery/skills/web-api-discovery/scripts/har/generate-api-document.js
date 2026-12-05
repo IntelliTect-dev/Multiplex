@@ -70,15 +70,18 @@
  *   --dir     REQUIRED. The directory holding a provider's `*.har` references.
  *             `api.json` is written beside them. The walk is NOT recursive: a
  *             host folder holds one directory per provider, and each gets its
- *             own document.
+ *             own document. A capture's session directory (it holds
+ *             `session.json`, `raw.*`, `scrubbed.har` or a rejected scrub) is
+ *             refused before anything is read: its references are one level
+ *             down, in the provider subfolder (#252).
  *   --check   Write nothing. Fail when the committed `api.json` is missing,
  *             carries a claim the references do not witness, omits a reference
  *             that is present, or differs from a fresh regeneration.
  *
  * Exit codes:
  *   0 -- generated, or the check passed
- *   1 -- the directory is missing, holds no reference, or a reference cannot
- *        be parsed
+ *   1 -- the directory is missing, is a capture session directory, holds no
+ *        reference, or a reference cannot be parsed
  *   2 -- usage error
  *   3 -- one or more check violations (reported on stderr)
  */
@@ -93,6 +96,10 @@ const repoGuard = require(path.join(__dirname, '..', 'lib', 'repo-workflow-guard
 // One place recognises a file as a capture, and refuses it when it is not
 // one (issue #423).
 const harDocument = require(path.join(__dirname, 'har-document.js'));
+// The recorder's own file names, so a session directory is recognised the way
+// the gates recognise it (#252).
+const captureStore = require(path.join(__dirname, '..', 'capture', 'capture-store.js'));
+const sessionFiles = require(path.join(__dirname, 'session-working-files.js'));
 // The SAME path templating the digest and the catalogue guard use. `api.json`
 // is the aggregate of what `digest.json` already computes per session, so a
 // second, subtly different notion of "the same endpoint" here would make the
@@ -211,6 +218,33 @@ function fail(msg) {
 }
 
 /**
+ * A capture's SESSION directory is never a provider directory (#252).
+ *
+ * Every `*.har` here is read as a reference, so pointed one level too high --
+ * at `.har-captures/<host>/<stamp>/` instead of its `<provider>/` subfolder --
+ * this read `raw.har`, live cookies and all, and wrote an api.json built partly
+ * from unscrubbed traffic. Two agents did that on one discovery run.
+ *
+ * Refused by NAME, before any file is opened, and regardless of what git says:
+ * unlike the reference gate (session-working-files.js), which may leave an
+ * ignored working file UNJUDGED, this would READ it, and no ignore rule makes
+ * that safe. The names are the recorder's own -- its manifest, its working
+ * files, and anything it writes as `raw.*` (the capture, the record log) --
+ * matched without regard to case, because the walk below is case-blind too.
+ */
+function refuseSessionDirectory(dir, names) {
+    const found = names.filter((name) => {
+        const lower = name.toLowerCase();
+        return lower === captureStore.SESSION_FILE || lower.startsWith('raw.')
+            || sessionFiles.isWorkingFileName(lower);
+    }).sort();
+    if (found.length === 0) return;
+    fail(`'${dir}' is a capture session directory, not a provider directory: it holds `
+        + `${found.join(', ')}, which must never be read as references. Point --dir at the `
+        + 'provider subfolder that holds the extracted references instead.');
+}
+
+/**
  * Every `*.har` in the directory, in filename order, parsed.
  *
  * Being pointed at a directory with no reference is a WIRING MISTAKE, not a
@@ -226,15 +260,17 @@ function fail(msg) {
  * would drop every claim it witnesses without saying so.
  */
 function readReferences(dir) {
-    let names;
+    let dirents;
     try {
-        names = fs.readdirSync(dir, { withFileTypes: true })
-            .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.har'))
-            .map((d) => d.name)
-            .sort();
+        dirents = fs.readdirSync(dir, { withFileTypes: true });
     } catch (e) {
         fail(`cannot read directory '${dir}': ${e.message}`);
     }
+    refuseSessionDirectory(dir, dirents.map((d) => d.name));
+    const names = dirents
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.har'))
+        .map((d) => d.name)
+        .sort();
     if (names.length === 0) fail(`no *.har reference in '${dir}'`);
 
     return names.map((harFile) => {

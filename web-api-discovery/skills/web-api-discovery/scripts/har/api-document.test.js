@@ -1248,6 +1248,90 @@ test('a reference that is not parseable JSON is an error, not a skip', () => {
     assert.match(run.stderr, /broken\.har/);
 });
 
+// --- a capture's session directory is not a provider directory (#252) ------
+//
+// Pointed at the session folder instead of its provider subfolder, the
+// generator read raw.har -- live cookies and all -- as if it were a reference,
+// and wrote an api.json built partly from unscrubbed traffic. Two agents did
+// exactly that on one discovery run; nothing stopped either.
+
+console.log('generate-api-document -- refuses a capture session directory');
+
+const LIVE = 'LIVE-SESSION-COOKIE-do-not-read';
+
+/** A session folder: the recorder's files at the top, references under provider/. */
+function makeSession(name, extra) {
+    const dir = path.join(tmp, name);
+    const provider = makeProvider(path.join(name, 'example'));
+    fs.writeFileSync(path.join(dir, 'session.json'), '{}\n', 'utf8');
+    for (const file of extra) {
+        fs.writeFileSync(path.join(dir, file), JSON.stringify(har([entry({
+            url: 'https://www.example.invalid/api/graphql/',
+            headers: [{ name: 'cookie', value: LIVE }],
+            responseText: `{"session":"${LIVE}"}`,
+        })])), 'utf8');
+    }
+    // A reference copied up beside them, so the folder is not refused merely
+    // for holding no reference.
+    fs.copyFileSync(path.join(provider, 'example-composer-2026-01-01.har'),
+        path.join(dir, 'example-composer-2026-01-01.har'));
+    return { dir, provider };
+}
+
+function assertRefused(run, dir, file) {
+    assert.strictEqual(run.code, 1, `expected a refusal, got ${run.code}: ${run.stderr}`);
+    assert.ok(run.stderr.includes(file), `the refusal must name ${file}: ${run.stderr}`);
+    assert.ok(!run.stderr.includes(LIVE) && !run.stdout.includes(LIVE),
+        'nothing from the unscrubbed capture may be echoed');
+    assert.ok(!fs.existsSync(path.join(dir, 'api.json')),
+        'no api.json may be written from a session directory');
+}
+
+test('a session directory holding raw.har is refused, and no api.json is written', () => {
+    const { dir } = makeSession('session-raw', ['raw.har']);
+    const run = runNode(['--dir', dir]);
+    assertRefused(run, dir, 'raw.har');
+    assert.match(run.stderr, /provider/i, 'the refusal says to point --dir at the provider subfolder');
+});
+
+test('--check on a session directory is refused too, not read', () => {
+    const { dir } = makeSession('session-check', ['raw.har']);
+    assertRefused(runNode(['--dir', dir, '--check']), dir, 'raw.har');
+});
+
+test('the record log beside the references is refused', () => {
+    const { dir } = makeSession('session-ndjson', ['raw.ndjson']);
+    assertRefused(runNode(['--dir', dir]), dir, 'raw.ndjson');
+});
+
+test('a quarantined, rejected scrub is refused', () => {
+    const { dir } = makeSession('session-rejected', ['scrubbed.rejected.2.har']);
+    assertRefused(runNode(['--dir', dir]), dir, 'scrubbed.rejected.2.har');
+});
+
+test('the whole scrubbed session is refused: it is not a reference', () => {
+    const { dir } = makeSession('session-scrubbed', ['scrubbed.har']);
+    assertRefused(runNode(['--dir', dir]), dir, 'scrubbed.har');
+});
+
+test('a raw capture is refused whatever its case', () => {
+    const { dir } = makeSession('session-case', ['RAW.HAR']);
+    assertRefused(runNode(['--dir', dir]), dir, 'RAW.HAR');
+});
+
+test('a session manifest alone marks the folder as a session, not a provider', () => {
+    const { dir } = makeSession('session-manifest', []);
+    assertRefused(runNode(['--dir', dir]), dir, 'session.json');
+});
+
+test('the provider subfolder of a session directory still generates', () => {
+    const { provider } = makeSession('session-provider', ['raw.har', 'raw.ndjson']);
+    const run = runNode(['--dir', provider]);
+    assert.strictEqual(run.code, 0, run.stderr);
+    assert.ok(fs.existsSync(path.join(provider, 'api.json')));
+    assert.ok(!fs.readFileSync(path.join(provider, 'api.json'), 'utf8').includes(LIVE));
+});
+
 // --------------------------------------------------------------------------
 
 fs.rmSync(tmp, { recursive: true, force: true });
