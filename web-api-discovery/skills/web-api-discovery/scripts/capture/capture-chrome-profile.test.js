@@ -10,8 +10,8 @@
 // What is fixed here is the record and the warning, not the choice: choosing a
 // profile is an API decision waiting on the owner.
 //
-//   P1  the last-used profile is read from `Local State`, with its display name
-//       and the count of profiles, and no email address or gaia id
+//   P1  the last-used profile is read from `Local State`, by directory only, with
+//       the count of profiles -- no display name, email address or gaia id
 //   P2  a native start records that profile in the session and WARNS on stderr
 //       when the user-data-dir holds more than one
 //   P3  one profile: recorded, no warning
@@ -51,6 +51,9 @@ function test(name, fn) { queued.push({ name, fn }); }
 const EMAIL = 'someone.fixture@example.invalid';
 const GAIA_ID = '000000000000000000001';
 const GAIA_NAME = 'Fixture Person Gaia';
+// Chrome derives a profile's display name from the account (#264 review I1),
+// so it is an identity too.
+const DISPLAY = 'DisplayFixture';
 
 /** A user-data-dir whose `Local State` lists `profiles` and last used `lastUsed`. */
 function userDataDir(name, profiles, lastUsed) {
@@ -59,7 +62,7 @@ function userDataDir(name, profiles, lastUsed) {
     for (const [directory, display] of Object.entries(profiles)) {
         fs.mkdirSync(path.join(dir, directory), { recursive: true });
         infoCache[directory] = {
-            name: display,
+            name: DISPLAY + display,
             gaia_name: GAIA_NAME,
             gaia_id: GAIA_ID,
             user_name: EMAIL,
@@ -104,7 +107,7 @@ function resolveViaRecorder(cwd, args) {
 }
 
 function assertNoIdentity(text, where) {
-    for (const v of [EMAIL, GAIA_ID, GAIA_NAME]) {
+    for (const v of [EMAIL, GAIA_ID, GAIA_NAME, DISPLAY]) {
         assert.ok(!String(text).includes(v), `${where} carries ${v}, an account identity it must never record`);
     }
 }
@@ -117,7 +120,7 @@ test('P1: the last-used profile is read from Local State, with no account identi
     const dir = userDataDir('two', { 'Default': 'Work', 'Profile 1': 'Personal' }, 'Profile 1');
     const p = capture.chromeProfileInUse(dir);
     assert.strictEqual(p.directory, 'Profile 1');
-    assert.strictEqual(p.name, 'Personal');
+    assert.ok(!('name' in p), 'no display name is recorded: Chrome derives it from the account');
     assert.strictEqual(p.profileCount, 2);
     assert.deepStrictEqual(p.profiles.slice().sort(), ['Default', 'Profile 1']);
     assert.match(p.warning, /more than one Chrome profile/i);
@@ -131,11 +134,13 @@ test('P2: a native start records the opened profile and warns about several', ()
     assert.strictEqual(r.status, 0, r.stderr);
     assert.ok(r.session.chromeProfile, 'session.chromeProfile is recorded for a native launch');
     assert.strictEqual(r.session.chromeProfile.directory, 'Profile 1');
-    assert.strictEqual(r.session.chromeProfile.name, 'Personal');
+    assert.ok(!('name' in r.session.chromeProfile), 'no display name in the session');
     assert.strictEqual(r.session.chromeProfile.profileCount, 2);
     assert.match(r.session.chromeProfile.warning || '', /more than one Chrome profile/i,
         'the warning rides on the session record too');
     assert.match(r.stderr, /more than one Chrome profile/i, 'the warning is printed on stderr');
+    assert.match(r.stderr, /expected to open/i, 'the warning is a prediction, not an observation');
+    assert.match(r.stderr, /profile picker/i, 'the warning says Chrome may show its picker instead');
     assert.match(r.stderr, /Profile 1/, 'the warning names the profile that will open');
     assertNoIdentity(r.stdout, 'the session');
     assertNoIdentity(r.stderr, 'stderr');
@@ -147,7 +152,7 @@ test('P3: one profile is recorded, and nothing is warned', () => {
     const r = resolveViaRecorder(repo, ['--browser', 'native', '--profile', dir]);
     assert.strictEqual(r.status, 0, r.stderr);
     assert.strictEqual(r.session.chromeProfile.directory, 'Default');
-    assert.strictEqual(r.session.chromeProfile.name, 'Capture');
+    assertNoIdentity(r.stdout, 'the session');
     assert.strictEqual(r.session.chromeProfile.profileCount, 1);
     assert.strictEqual(r.session.chromeProfile.warning, null);
     assert.ok(!/Chrome profile/i.test(r.stderr), `no profile warning expected, got:\n${r.stderr}`);
@@ -157,7 +162,6 @@ test('P4: a user-data-dir with no Local State opens Default, and says why', () =
     const dir = scratch('udd-empty');
     const p = capture.chromeProfileInUse(dir);
     assert.strictEqual(p.directory, 'Default');
-    assert.strictEqual(p.name, null);
     assert.strictEqual(p.profileCount, 0);
     assert.strictEqual(p.basis, 'chrome-default');
     assert.strictEqual(p.warning, null);
@@ -167,6 +171,19 @@ test('P4: a user-data-dir with no Local State opens Default, and says why', () =
     assert.strictEqual(q.directory, 'Default');
     assert.strictEqual(q.basis, 'chrome-default');
     assert.match(q.warning, /more than one Chrome profile/i);
+    // A malformed Local State (review M4): unreadable is the same as none, and
+    // an array where Chrome writes an object counts no profiles.
+    const bad = scratch('udd-bad');
+    fs.writeFileSync(path.join(bad, 'Local State'), '{ not json', 'utf8');
+    const b = capture.chromeProfileInUse(bad);
+    assert.strictEqual(b.directory, 'Default');
+    assert.strictEqual(b.profileCount, 0);
+    const arr = scratch('udd-array');
+    fs.writeFileSync(path.join(arr, 'Local State'),
+        JSON.stringify({ profile: { info_cache: ['Default', 'Profile 1'] } }), 'utf8');
+    const a = capture.chromeProfileInUse(arr);
+    assert.strictEqual(a.profileCount, 0, 'an array info_cache is not a profile map');
+    assert.strictEqual(a.warning, null);
 });
 
 test('P5: --attach knows no user-data-dir, so no profile is claimed', () => {
