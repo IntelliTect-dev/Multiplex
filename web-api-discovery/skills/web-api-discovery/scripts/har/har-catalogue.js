@@ -104,16 +104,58 @@ const isSkippedDir = (name) => SKIP_DIRS.has(name.toLowerCase());
  * the gate, and the fix people would reach for is to weaken the gate.
  */
 function pathTemplate(pathname) {
-    return pathname.split('/').map((segment) => {
-        if (!segment) return segment;
-        if (/^\d+$/.test(segment)) return '{id}';
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) return '{uuid}';
-        if (/^[0-9a-f]{16,}$/i.test(segment)) return '{hash}';
-        // Mixed alphanumeric with enough digits to be an id rather than a word.
-        if (segment.length >= 8 && /\d/.test(segment) && /^[A-Za-z0-9_-]+$/.test(segment)
-            && (segment.replace(/\D/g, '').length / segment.length) > 0.3) return '{id}';
-        return segment;
-    }).join('/');
+    const segments = pathname.split('/');
+    const out = [];
+    for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i];
+        // A script/style bundle (`_/js/k=<build>/m=<modules>/...`, issue #269):
+        // everything from the `k=` segment on is the build id and module list,
+        // which differ per page and per deploy -- one bundle endpoint, not one
+        // per module set.
+        if (/^k=/.test(segment) && i >= 2 && segments[i - 2] === '_') {
+            out.push('{bundle}');
+            break;
+        }
+        out.push(templateSegment(segment));
+        // A directions path (`maps/dir/<address>/<address>/...`, issue #269):
+        // the address list -- any length, empty segments included -- runs up to
+        // an `@<coordinates>` or `data=` segment or the end, and is ONE
+        // parameter, so it collapses to one placeholder.
+        if (segment === 'dir' && i >= 1 && segments[i - 1] === 'maps') {
+            let j = i + 1;
+            while (j < segments.length && !segments[j].startsWith('@') && !segments[j].startsWith('data=')) j++;
+            if (j > i + 1) out.push('{addresses}');
+            i = j - 1;
+        }
+    }
+    return out.join('/');
+}
+
+/** One path segment's template; see pathTemplate. */
+function templateSegment(segment) {
+    if (!segment) return segment;
+    if (/^\d+$/.test(segment)) return '{id}';
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) return '{uuid}';
+    if (/^[0-9a-f]{16,}$/i.test(segment)) return '{hash}';
+    // Mixed alphanumeric with enough digits to be an id rather than a word.
+    if (segment.length >= 8 && /\d/.test(segment) && /^[A-Za-z0-9_-]+$/.test(segment)
+        && (segment.replace(/\D/g, '').length / segment.length) > 0.3) return '{id}';
+    // A protobuf-in-path parameter (`pb=!1m5!1m4...`, `data=!4m2...`, issue
+    // #269): `<name>=` followed by `!<field number><type letter>` records. The
+    // encoding is a request's parameters, so the segment is templated by its
+    // NAME. A plain `name=value` is not touched.
+    const protobuf = /^([A-Za-z][\w.-]*)=!\d+[a-z]/.exec(segment);
+    if (protobuf) return `{${protobuf[1]}}`;
+    // Map coordinates (`@47.61,-122.33,14z`).
+    if (/^@-?\d+(\.\d+)?,-?\d+(\.\d+)?(,[\w.]*)*$/.test(segment)) return '{coordinates}';
+    // A long opaque token, optionally followed by `=<rendering options>`
+    // (`AFk9x...fN4=w387-h279-k-no`, issue #269). Base64url-shaped: long, and
+    // mixing upper case, lower case and digits, which a word or a slug does
+    // not. The digit-ratio rule above misses these because random base64 is
+    // mostly letters.
+    const token = /^([A-Za-z0-9_-]{24,})(=[\w-]*)?$/.exec(segment);
+    if (token && /[A-Z]/.test(token[1]) && /[a-z]/.test(token[1]) && /\d/.test(token[1])) return '{token}';
+    return segment;
 }
 
 /** `host/templated/path` for one entry, or null when the URL will not parse. */
