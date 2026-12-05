@@ -21,6 +21,10 @@
 
 'use strict';
 
+const path = require('path');
+// The reference gate's own "is this body readable" predicate (#266).
+const { bodyCarriesPayloadStructure } = require(path.join(__dirname, 'har-body-grammar.js'));
+
 // --- API-vs-asset classification (#410) -------------------------------------
 //
 // Categories. The first three are KEPT, the last two are DROPPED. Every entry
@@ -66,10 +70,54 @@ const RESOURCE_TYPE_CATEGORY = {
     media: ['asset', 'media'],
     // Playwright's `ping` is `navigator.sendBeacon` and `<a ping>`: telemetry
     // by construction, not by URL guesswork. Analytics endpoints served over
-    // `xhr` are NOT detected here -- tuning that is a follow-up, and guessing
-    // at it from a URL is exactly the judgement this change removed.
+    // `xhr` are NOT detected here -- guessing at them from a URL alone is
+    // exactly the judgement this change removed. The one exception needs a
+    // second, body-based signal as well: see `isOpaqueLogPost` (#266).
     ping: ['telemetry', 'beacons'],
 };
+
+// --- Opaque log POSTs (#266) ------------------------------------------------
+//
+// A logging endpoint that ships a gzip+base64 batch declared as a generic
+// binary type (`POST /log` with `application/binary`, sent over `xhr`, so the
+// `ping` label above never sees it). The request-body rule below kept it as an
+// API call, and the reference gate then rejected it: no wire grammar reads it
+// and no secret gate can see inside it, so it documents nothing a client of
+// the API sends. Every capture from such a site needed a hand-filter step.
+//
+// TWO INDEPENDENT SIGNALS, BOTH REQUIRED, because one alone proves nothing:
+//
+//   * the body is OPAQUE -- declared as a generic binary type AND belonging to
+//     none of the wire grammars the reference gate recognises (the same
+//     predicate, imported, so the classifier and the gate cannot disagree
+//     about what is readable);
+//   * the path NAMES LOGGING -- its final segment is one of a short list.
+//
+// An opaque binary body to any other path (an upload) is KEPT, and the gate
+// rightly reports it. A readable body to a `/log` path is KEPT, because it
+// documents something. Only the conjunction is a beacon.
+const OPAQUE_BODY_MIME_TYPES = new Set(['application/binary', 'application/octet-stream']);
+const LOGGING_PATH_SEGMENT = /^(log|logs|logging|telemetry|beacon|beacons)$/i;
+
+function lastPathSegment(url) {
+    if (typeof url !== 'string') return '';
+    try {
+        const segments = new URL(url).pathname.split('/').filter((s) => s !== '');
+        return segments.length > 0 ? segments[segments.length - 1] : '';
+    } catch {
+        return '';
+    }
+}
+
+function isOpaqueLogPost(request) {
+    const postData = request && request.postData;
+    if (!postData || typeof postData.text !== 'string') return false;
+    const text = postData.text.trim();
+    if (text === '') return false;
+    if (!OPAQUE_BODY_MIME_TYPES.has(normalizeMimeType(postData.mimeType))) return false;
+    if (!LOGGING_PATH_SEGMENT.test(lastPathSegment(request.url))) return false;
+    return !bodyCarriesPayloadStructure(text, postData.mimeType);
+}
 
 function normalizeMimeType(value) {
     if (typeof value !== 'string') return '';
@@ -144,6 +192,13 @@ function classifyEntry(entry) {
     const labelIsAboutTheResponse = !labelled || labelled[0] !== 'telemetry';
 
     const request = (entry && entry.request) || {};
+
+    // Ahead of the request-body rule, which would otherwise keep it: a body no
+    // gate can read, posted to a path that names logging (#266).
+    if (isOpaqueLogPost(request)) {
+        return { category: 'telemetry', kind: 'opaque log posts', basis: 'requestBody' };
+    }
+
     const postData = request.postData;
     if (labelIsAboutTheResponse && postData
         && (typeof postData.text === 'string' && postData.text.length > 0

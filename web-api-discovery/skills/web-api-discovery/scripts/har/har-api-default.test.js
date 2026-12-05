@@ -378,6 +378,77 @@ section('10', () => {
         '10.d: the per-category report was withheld on the failure path:\n' + r.stdout);
 });
 
+// --- 11. An opaque binary log POST is a beacon, not an API call (#266). -----
+// A logging endpoint sent over `xhr` with a gzip+base64 body declared
+// `application/binary`. The request-body rule used to keep it, and the
+// reference gate then failed on it -- no gate can read what it carries -- so
+// every capture from such a site needed a hand-filter step. It is dropped and
+// counted as telemetry, and the extracted reference passes the gate.
+//
+// Both signals are needed. The same opaque body to a non-logging path, and a
+// readable body to a logging path, are both still KEPT: either alone proves
+// nothing.
+section('11', () => {
+    const verify = path.join(__dirname, 'verify-har-reference.js');
+    const zlib = require('zlib');
+    // Synthetic pseudo-random bytes, gzipped then base64'd: the shape (about a
+    // thousand characters, as a real batch is), none of the content. Random
+    // rather than repetitive on purpose: a short padded encoding also parses
+    // as a one-field form body, which the gate accepts.
+    const bytes = Buffer.alloc(700);
+    for (let i = 0, x = 7; i < bytes.length; i++) {
+        x = (x * 1103515245 + 12345) >>> 0;
+        bytes[i] = x >>> 24;
+    }
+    const opaque = zlib.gzipSync(bytes).toString('base64');
+    const logPost = (url, post) => entry({ resourceType: 'xhr', url, method: 'POST',
+        mimeType: 'text/plain', text: '', post });
+    const dir = makeProject('opaque-log-beacon');
+    const raw = writeRaw(dir, [
+        entry({ resourceType: 'xhr', url: 'https://example.invalid/api/places' }),
+        logPost('https://play.example.invalid/log?format=json&hasfast=true',
+            { mimeType: 'application/binary', text: opaque }),
+        logPost('https://play.example.invalid/log?format=json',
+            { mimeType: 'application/binary', text: opaque }),
+        logPost('https://example.invalid/api/upload',
+            { mimeType: 'application/binary', text: opaque }),
+        logPost('https://example.invalid/log',
+            { mimeType: 'application/x-www-form-urlencoded', text: 'event=open&n=1' }),
+    ]);
+    const refDir = path.join(dir, 'reference');
+    fs.mkdirSync(refDir);
+    const out = path.join(refDir, 'ref.har');
+    const r = runNode(extract, ['--in', raw, '--out', out], dir);
+    assert.strictEqual(r.code, 0, '11.a: extraction failed: ' + r.stderr);
+
+    const urls = urlsIn(readRef(out));
+    assert.ok(!urls.some((u) => /play\.example\.invalid\/log/.test(u)),
+        '11.b: an opaque binary log POST survived into the reference: ' + urls.join(', '));
+    assert.deepStrictEqual(urls.sort(), [
+        'https://example.invalid/api/places',
+        'https://example.invalid/api/upload',
+        'https://example.invalid/log',
+    ], '11.c: the wrong entries survived -- only the opaque log POSTs may be dropped: ' + urls.join(', '));
+    assert.ok(/dropped\s+2\s+telemetry \/ beacon/.test(r.stdout),
+        '11.d: the opaque log POSTs are not counted as telemetry:\n' + r.stdout);
+
+    // The opaque UPLOAD is kept on purpose and the gate rightly rejects it, so
+    // the gate is run over a reference of a capture without it.
+    const gated = makeProject('opaque-log-beacon-gated');
+    const gatedRaw = writeRaw(gated, [
+        entry({ resourceType: 'xhr', url: 'https://example.invalid/api/places' }),
+        logPost('https://play.example.invalid/log?format=json&hasfast=true',
+            { mimeType: 'application/binary', text: opaque }),
+    ]);
+    const gatedRef = path.join(gated, 'reference');
+    fs.mkdirSync(gatedRef);
+    const n = runNode(extract, ['--in', gatedRaw, '--out', path.join(gatedRef, 'ref.har')], gated);
+    assert.strictEqual(n.code, 0, '11.e: extraction failed: ' + n.stderr);
+    const g = runNode(verify, ['--dir', gatedRef], gated);
+    assert.strictEqual(g.code, 0, '11.f: the extracted reference fails the reference gate:\n' +
+        g.stdout + g.stderr);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 
 if (failures.length > 0) {
