@@ -55,7 +55,7 @@ jobs:
           set -euo pipefail
           gate=web-api-discovery/skills/web-api-discovery/scripts/har/verify-har-reference.js
           list=$(git ls-files -z -- ':(glob,icase)**/*.har' \
-              ':(glob)**/.substitutions.json' ':(glob)**/.har-substitutions.json' \
+              ':(glob,icase)**/.substitutions.json' ':(glob,icase)**/.har-substitutions.json' \
               ':(exclude,glob,icase)web-api-discovery/tests/fixtures/**' \
             | tr '\0' '\n' | sed 's|/[^/]*$||; t; s|.*|.|' | sort -u)
           mapfile -t dirs <<< "$list"
