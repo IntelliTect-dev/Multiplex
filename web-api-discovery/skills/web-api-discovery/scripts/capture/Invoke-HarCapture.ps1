@@ -1977,12 +1977,14 @@ switch ($exit) {
 # recorder could report -- a cancel, or a recording nothing was written for.
 $cataloguePath = $null
 $pauses = $null
+$agentNoPageAction = $false
 $identity = $null
 foreach ($line in @($recorderStdout)) {
     if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
     try { $report = $line | ConvertFrom-Json } catch { continue }
     if ($report.cataloguePath) { $cataloguePath = $report.cataloguePath }
     if ($report.PSObject.Properties['pauses']) { $pauses = $report.pauses }
+    if ($report.PSObject.Properties['agentNoPageAction'] -and $report.agentNoPageAction) { $agentNoPageAction = $true }
     if ($report.PSObject.Properties['captureId']) { $identity = $report }
 }
 
@@ -2011,6 +2013,12 @@ if ($pauses -and (($pauses.count -gt 0) -or ($pauses.handOvers -gt 0))) {
     $minutes = [Math]::Round(([double]$pauses.totalMs) / 60000, 1)
     Write-Information ("The capture paused $($pauses.count) time(s) and was handed over " +
         "$($pauses.handOvers) time(s), $minutes min in all -- see ``pauses`` in session.json.")
+}
+# AN AGENT THAT NEVER DROVE (#265). The recorder warned as the run ended, with
+# what to check; this line is for whoever reads only the end.
+if ($agentNoPageAction) {
+    Write-Warning ('the -AI agent took no page action, so this capture holds only the start page -- see ' +
+        '`agentNoPageAction` in session.json and the agent''s step log.')
 }
 if (-not $cataloguePath -and $OutputPath) {
     $cataloguePath = Join-Path (Join-Path $OutputPath $uriFolder) 'catalogue.json'

@@ -205,6 +205,10 @@ foreach ($capture in $inventory) {
     # its result. The walk has already left out the recording's digest and
     # catalogue errors that run replaced; session.json still holds them.
     foreach ($e in @($capture.catalogueErrors)) { if ($e) { $errors.Add([string]$e) } }
+    # AN AGENT THAT NEVER DROVE (#265): the recording is only the start page.
+    if ($capture.agentNoPageAction) {
+        $errors.Add('the -AI agent took no page action: this recording holds only the start page the recorder loaded')
+    }
 
     [pscustomobject]@{
         PSTypeName     = 'WebApiDiscovery.HarCapture.StoreEntry'
@@ -257,6 +261,8 @@ foreach ($capture in $inventory) {
         RecorderOutput = [bool]$capture.recorderOutput
         # Why a capture was declined, when it was. Null for recorder output.
         Reason         = $capture.reason
+        # The -AI agent finished having touched no page (#265).
+        AgentNoPageAction = [bool]$capture.agentNoPageAction
         Errors         = $errors.ToArray()
         # What Remove-HarCapture is given. The store is gitignored and the path
         # carries host and stamp only, which is what the batch summary already

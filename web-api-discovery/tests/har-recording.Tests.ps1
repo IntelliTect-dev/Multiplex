@@ -820,6 +820,34 @@ Describe 'Invoke-HarCapture.ps1' {
         $info | Should -Match 'pauses. in session\.json'
     }
 
+    It 'warns at the end when the driving agent took no page action (#265)' {
+        # The recorder's warning scrolls past mid-run; whoever reads only the
+        # end -- a caller capturing this command, an AI session -- is told here.
+        $stubDir = Join-Path $script:Tmp ('nopage-stub-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stubDir -Force | Out-Null
+        $json = '{"capture":"complete","sessionDir":"x","outputPath":"x","cataloguePath":null,"agentNoPageAction":true}'
+        if ($IsWindows) {
+            Set-Content -LiteralPath (Join-Path $stubDir 'node.cmd') -Encoding ascii -Value @(
+                '@echo off', "echo $json", 'exit /b 0')
+        }
+        else {
+            $stub = Join-Path $stubDir 'node'
+            [System.IO.File]::WriteAllText($stub, "#!/bin/sh`necho '$json'`nexit 0`n", [System.Text.UTF8Encoding]::new($false))
+            & chmod +x $stub
+        }
+        $warnFile = Join-Path $stubDir 'warn.txt'
+        $savedPath = $env:PATH
+        $env:PATH = $stubDir + [System.IO.Path]::PathSeparator + $savedPath
+        try {
+            & $script:InvokePs1 -Uri 'https://example.com' -Describe 'pester fixture' 3> $warnFile 6> $null 2> $null | Out-Null
+        }
+        finally {
+            $env:PATH = $savedPath
+        }
+        $warn = Get-Content -LiteralPath $warnFile -Raw
+        $warn | Should -Match 'took no page action'
+        $warn | Should -Match 'agentNoPageAction. in session\.json'
+    }
     It 'says which capture this was and which run it belongs to: <Name>' -ForEach @(
         @{
             Name   = 'both known'

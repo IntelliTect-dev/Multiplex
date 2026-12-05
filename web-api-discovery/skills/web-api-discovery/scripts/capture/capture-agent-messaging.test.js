@@ -390,59 +390,202 @@ test('G8: the messages say what the owner asked them to say', () => {
     }
 });
 
-test('G12: an agent that used tools but never touched a page finished nothing: a warning, not a quiet success (#265)', async () => {
-    const toolUse = (name, input = {}) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
-    // THE 2026-12-04 SHAPE: the agent listed the connected browsers, did not
-    // find the capture browser (its extension had not connected yet), and
-    // handed back. Every such run looked like a success.
-    const idle = fakeAgent();
-    const a = drive('g12-idle', idle);
-    await tick();
-    idle.out(toolUse('mcp__claude-in-chrome__list_connected_browsers'));
-    idle.text('The capture browser is not among the connected browsers; handing back.');
-    idle.result();
-    const idleResult = await a.done;
-    assert.strictEqual(idleResult.noPageAction, true, 'no page action is said on the result');
-    const ending = capture.agentExitEnding(idleResult, null);
-    assert.strictEqual(ending.reason, 'agent-finished', 'still post-processed as a finish (exit code unchanged)');
-    assert.ok(ending.warning, 'but the operator is warned');
-    assert.match(ending.warning, /no page action/i);
-    assert.match(ending.warning, /Claude in Chrome/);
-    assert.match(ending.warning, /not connected/i, 'names the likely cause');
-    assert.match(ending.warning, /-Attach/, 'and the workaround that worked');
+// ---------------------------------------------------------------------------
+// #265 -- an agent that never touched a page
+// ---------------------------------------------------------------------------
 
-    // A DRIVE THAT DID ACT is unchanged: no flag, no warning.
-    const busy = fakeAgent();
-    const b = drive('g12-busy', busy);
-    await tick();
-    busy.out(toolUse('mcp__claude-in-chrome__list_connected_browsers'));
-    busy.out(toolUse('mcp__claude-in-chrome__select_browser', { deviceId: 'x' }));
-    busy.out(toolUse('mcp__claude-in-chrome__navigate', { url: 'https://example.test/' }));
-    busy.result();
-    const busyResult = await b.done;
-    assert.ok(!busyResult.noPageAction);
-    assert.strictEqual(capture.agentExitEnding(busyResult, null).warning, null);
-    // Playwright MCP is a page driver too.
-    const pw = fakeAgent();
-    const c = drive('g12-playwright', pw);
-    await tick();
-    pw.out(toolUse('mcp__playwright__browser_snapshot'));
-    pw.result();
-    assert.ok(!(await c.done).noPageAction);
+const DEVICE_ID = '0b7c6a52-3d1e-4f8a-9c2b-5e6d7f8a9b0c';
+let toolSeq = 0;
+/** One tool call and its result, the way the CLI streams them. */
+function call(fake, name, opts = {}) {
+    const id = `toolu_${++toolSeq}`;
+    fake.out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: opts.input || {} }] } });
+    fake.out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: !!opts.error,
+        content: [{ type: 'text', text: opts.error ? 'Navigation timed out' : 'ok' }] }] } });
+}
+const LIST = 'mcp__claude-in-chrome__list_connected_browsers';
+/** A drive that never ends is a failure, not a runner that runs out of work and exits quietly. */
+function within(promise, ms, what) {
+    let timer;
+    return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out: ${what}`)), ms); })])
+        .finally(() => clearTimeout(timer));
+}
+const extensionSession = (over) => Object.assign({ chromeExtension: true, captureBrowserDeviceId: DEVICE_ID }, over);
+function driveFor(name, fake, sessionOver, opts) {
+    const session = Object.assign(sessionFor(name), sessionOver || {});
+    const control = {};
+    const done = capture.driveWithAgent(session, 'THE PROMPT', Object.assign(
+        { spawn: fake.spawn, drainMs: 50, ackGraceMs: 200, control }, opts || {}));
+    return { session, control, done };
+}
 
+test('G12: a capture browser not listed yet is asked about again, by the recorder, on its own clock (#265 I1)', async () => {
+    // MEASURED 2026-12-05: the extension connected about 80 s after the agent's
+    // only look. The recorder has the clock, so the recorder waits and asks again.
+    const fake = fakeAgent();
+    const { control, done } = driveFor('g12', fake, extensionSession(), { recheckMs: 30, recheckWindowMs: 60000 });
+    let resolved = false;
+    done.then(() => { resolved = true; });
+    await tick();
+    call(fake, LIST);
+    fake.text('The capture browser is not among the connected browsers; handing back.');
+    fake.result();
+    await tick(10);
+    assert.strictEqual(fake.state.stdinEnded, false, 'a not-yet-listed browser is not the end of the drive');
+    assert.strictEqual(resolved, false);
+    await tick(80);
+    assert.strictEqual(fake.texts().length, 2, 'after the wait the agent is asked again');
+    assert.match(fake.texts()[1], /list_connected_browsers/);
+    assert.match(fake.texts()[1], /device ID/);
+    // THIS time it is there: it selects, drives, finishes.
+    call(fake, LIST);
+    call(fake, 'mcp__claude-in-chrome__select_browser', { input: { deviceId: DEVICE_ID } });
+    call(fake, 'mcp__claude-in-chrome__navigate', { input: { url: 'https://example.test/' } });
+    fake.result();
+    const result = await done;
+    assert.strictEqual(result.finishedWork, true);
+    assert.ok(!result.noPageAction, 'it acted in the end');
+    assert.strictEqual(capture.agentExitEnding(result, null, { session: extensionSession() }).warning, null);
+    assert.strictEqual(fake.state.kills, 0);
+    assert.ok(control);
+});
+
+test('G12b: the asking stops at the window; then the run is flagged, with advice that fits the run (#265 I1, M2)', async () => {
+    // The window is measured from the agent's start: past it, the next empty
+    // turn is the end.
+    const fake = fakeAgent();
+    let clock = 0;
+    const { done } = driveFor('g12b', fake, extensionSession(),
+        { recheckMs: 20, recheckWindowMs: 1000, now: () => clock });
+    await tick();
+    call(fake, LIST);
+    fake.result();
+    await tick(60);
+    assert.strictEqual(fake.texts().length, 2, 'asked once, inside the window');
+    clock = 5000;
+    call(fake, LIST);
+    fake.result();
+    const result = await within(done, 2000, 'past the window, an empty turn ends the drive');
+    assert.strictEqual(fake.texts().length, 2, 'not asked again past the window');
+    assert.strictEqual(result.noPageAction, true);
+
+    // KNOWN ID, recorder-launched browser: the not-connected case and -Attach.
+    const known = capture.agentExitEnding(result, null, { session: extensionSession() });
+    assert.strictEqual(known.reason, 'agent-finished', 'still a finish: same exit code, post-processed');
+    assert.strictEqual(known.noPageAction, true);
+    assert.match(known.warning, /no page action/i);
+    assert.match(known.warning, /not connected/i);
+    assert.match(known.warning, /-Attach/);
+    assert.match(known.warning, /3 minutes/, 'the bound it states is the recorder\'s real one');
+    // ALREADY ATTACHED: no advice to attach.
+    const attached = capture.agentExitEnding(result, null, { session: extensionSession({ attached: true }) });
+    assert.ok(!/-Attach/.test(attached.warning), attached.warning);
+    assert.match(attached.warning, /not connected/i);
+    // UNKNOWN ID: the reason already logged, not the not-connected story.
+    const unknown = capture.agentExitEnding(result, null, { session: extensionSession({
+        captureBrowserDeviceId: null, captureBrowserDeviceIdReason: 'Claude in Chrome is not running in the capture browser' }) });
+    assert.match(unknown.warning, /device ID was unknown/i);
+    assert.ok(unknown.warning.includes('Claude in Chrome is not running in the capture browser'));
+    assert.ok(!/not connected to your Claude account/i.test(unknown.warning), unknown.warning);
+    // NO EXTENSION (--no-chrome, or none in the profile): no extension advice.
+    const playwright = capture.agentExitEnding(result, null, { session: { chromeExtension: false } });
+    assert.match(playwright.warning, /no page action/i);
+    assert.ok(!/Claude in Chrome/.test(playwright.warning), playwright.warning);
+});
+
+test('G12c: no re-asking without a known device ID or without the extension (#265 I1)', async () => {
+    for (const [name, over] of [['unknown-id', { captureBrowserDeviceId: null }], ['no-extension', { chromeExtension: false }]]) {
+        const fake = fakeAgent();
+        const { done } = driveFor(`g12c-${name}`, fake, extensionSession(over), { recheckMs: 20, recheckWindowMs: 60000 });
+        await tick();
+        call(fake, LIST);
+        fake.result();
+        const result = await within(done, 2000, `: the drive ends at once`);
+        assert.strictEqual(fake.texts().length, 1, `${name}: nothing to wait for, so not asked again`);
+        assert.strictEqual(result.noPageAction, true, name);
+    }
+});
+
+test('G13: which calls are page actions -- an explicit set, and only calls that succeeded (#265 M1, M4)', async () => {
+    for (const t of ['navigate', 'computer', 'find', 'form_input', 'read_page', 'get_page_text', 'javascript_tool']) {
+        assert.strictEqual(agentStream.isPageAction(`mcp__claude-in-chrome__${t}`), true, t);
+    }
+    for (const t of ['browser_navigate', 'browser_click', 'browser_type', 'browser_snapshot', 'browser_take_screenshot']) {
+        assert.strictEqual(agentStream.isPageAction(`mcp__playwright__${t}`), true, t);
+    }
+    for (const t of ['list_connected_browsers', 'select_browser', 'tabs_context_mcp', 'tabs_create_mcp',
+        'tabs_close_mcp', 'resize_window', 'switch_browser', 'some_future_tool']) {
+        assert.strictEqual(agentStream.isPageAction(`mcp__claude-in-chrome__${t}`), false, t);
+    }
+    assert.strictEqual(agentStream.isPageAction('Bash'), false);
+
+    // Each of these runs touched no page, so each is flagged.
+    const runs = {
+        'selection only': (f) => { call(f, LIST); call(f, 'mcp__claude-in-chrome__select_browser'); },
+        'tabs context only': (f) => { call(f, 'mcp__claude-in-chrome__tabs_context_mcp'); },
+        'tab created only': (f) => { call(f, 'mcp__claude-in-chrome__tabs_create_mcp'); },
+        'a navigate that failed': (f) => { call(f, 'mcp__claude-in-chrome__navigate', { error: true }); }
+    };
+    for (const [name, act] of Object.entries(runs)) {
+        const fake = fakeAgent();
+        const { done } = driveFor(`g13-${name.replace(/ /g, '-')}`, fake, { chromeExtension: false });
+        await tick();
+        act(fake);
+        fake.result();
+        assert.strictEqual((await done).noPageAction, true, name);
+    }
+    // And these acted.
+    for (const name of ['mcp__claude-in-chrome__find', 'mcp__playwright__browser_snapshot']) {
+        const fake = fakeAgent();
+        const { done } = driveFor('g13-acted', fake, { chromeExtension: false });
+        await tick();
+        call(fake, name);
+        fake.result();
+        assert.ok(!(await done).noPageAction, name);
+    }
     // AN AGENT THAT CALLED NO TOOL AT ALL is not judged: the stream says
     // nothing about what it did (a stub, an older CLI).
     const quiet = fakeAgent();
-    const d = drive('g12-quiet', quiet);
+    const q = driveFor('g13-quiet', quiet, extensionSession(), { recheckMs: 20 });
     await tick();
     quiet.text('SUMMARY: done');
     quiet.result();
-    assert.ok(!(await d.done).noPageAction);
-
-    // A failed agent keeps its own warning.
-    assert.match(capture.agentExitEnding({ status: 3, noPageAction: true }, null).warning, /exited 3/);
+    assert.ok(!(await q.done).noPageAction);
 });
 
+test('G14: a person who drove, or an agent that failed, is not a no-page-action warning (#265 M4)', () => {
+    const result = { status: 0, noPageAction: true };
+    // A HAND-OVER: a person used the browser, so the recording is not empty.
+    const personDrove = capture.agentExitEnding(result, null, { session: extensionSession(), personDrove: true });
+    assert.strictEqual(personDrove.reason, 'agent-finished');
+    assert.strictEqual(personDrove.warning, null);
+    assert.ok(!personDrove.noPageAction);
+    assert.strictEqual(capture.agentExitEnding(result, null, { handedOver: true }), null);
+    // A failed agent keeps its own warning.
+    const failed = capture.agentExitEnding({ status: 3, noPageAction: true }, null, { session: extensionSession() });
+    assert.match(failed.warning, /exited 3/);
+    assert.ok(!failed.noPageAction);
+});
+
+test('G15: the flag is kept in session.json and reported by status (#265 I2)', () => {
+    const session = sessionFor('g15');
+    session.uri = 'https://example.test/';
+    session.endedUtc = '2026-12-05T19:20:00.000Z';
+    capture.noteAgentExit(session, { status: 0, noPageAction: true },
+        { reason: 'agent-finished', warning: 'w', noPageAction: true });
+    assert.strictEqual(session.agentExitCode, 0);
+    fs.writeFileSync(path.join(session.sessionDir, 'session.json'), JSON.stringify(session));
+    const { spawnSync } = require('child_process');
+    const run = spawnSync(process.execPath, [path.join(__dirname, 'capture-har.js'), 'status', '--session', session.sessionDir],
+        { encoding: 'utf8' });
+    assert.strictEqual(run.status, 0, run.stderr);
+    const report = JSON.parse(run.stdout);
+    assert.strictEqual(report.agentNoPageAction, true, 'status reads it back from session.json');
+    // A drive that acted leaves no flag behind.
+    const clean = sessionFor('g15-clean');
+    capture.noteAgentExit(clean, { status: 0 }, { reason: 'agent-finished', warning: null, noPageAction: false });
+    assert.ok(!('agentNoPageAction' in clean));
+});
 (async () => {
     let passed = 0;
     const failures = [];

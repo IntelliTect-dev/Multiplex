@@ -234,6 +234,28 @@ Describe 'Get-HarCapture lists the store' {
             Should -BeNullOrEmpty
     }
 
+    It 'flags a capture whose driving agent took no page action (#265)' {
+        # Read from session.json, where the recorder keeps it: the warning it
+        # printed at the end of the run is gone once the terminal is.
+        $dir = Join-Path $script:Store 'app.example.test' | Join-Path -ChildPath '2026-01-05-000001'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir 'raw.har') -Encoding utf8 -Value '{"log":{"entries":[]}}'
+        Set-Content -LiteralPath (Join-Path $dir 'session.json') -Encoding utf8 -Value (
+            [ordered]@{
+                sessionDir        = $dir
+                endedUtc          = '2026-01-05T00:05:00.000Z'
+                describe          = 'the agent that never drove'
+                agentExitCode     = 0
+                agentNoPageAction = $true
+            } | ConvertTo-Json -Depth 6)
+
+        $idle = @(& $script:ListPs1 -Path $dir)[0]
+        $idle.AgentNoPageAction | Should -BeTrue
+        ($idle.Errors -join ' ') | Should -Match 'no page action'
+
+        $clean = @(& $script:ListPs1 -Path (Join-Path $script:Store 'app.example.test/2026-01-02-000001'))[0]
+        $clean.AgentNoPageAction | Should -BeFalse
+    }
     It 'does not grow a second walk over the store' {
         # `capture-store.js` is the one enumeration -- the same one
         # `resolveSession` uses for stop, status and catalogue. A command that

@@ -1032,10 +1032,22 @@ test('A16c: a capture browser not listed YET is waited for, bounded, before the 
     const select = prompt.slice(prompt.indexOf('## Select the capture browser'), prompt.indexOf('## The rules'));
     const wait = paragraphWith(select, /not listed yet/i);
     assert.ok(wait, `a paragraph says what to do when the capture browser is not listed yet: ${select}`);
-    assert.match(wait, /2 minutes/, 'the extension can take up to about 2 minutes to connect');
-    assert.match(wait, /list_connected_browsers/, 'and the agent lists the browsers again');
-    assert.match(wait, /\b20\b/, 'a bound the agent can count, since it has no clock or sleep tool');
+    // THE RECORDER HAS THE CLOCK (review I1): the agent ends its turn, and the
+    // recorder asks it to look again -- no count the agent must keep.
+    assert.match(wait, /end your turn/i, 'the agent yields rather than polling by itself');
+    assert.match(wait, /recorder[^.]*ask[^.]*again/i, 'the recorder asks it to look again');
+    assert.match(wait, /3 minutes/, 'for as long as the recorder really asks');
+    assert.match(wait, /about 80 s/, 'the measured delay, said as an observation');
+    assert.ok(!/\b20 calls\b/.test(wait), 'no call count for the agent to keep');
+    assert.match(wait, /list_connected_browsers/, 'and when asked, it lists the browsers again');
     assert.match(wait, /no\s+page\s+action/i, 'waiting is not acting: nothing is selected or driven meanwhile');
+    // AN EMPTY LIST IS THE SAME RACE (review M3): with a known ID the agent
+    // waits too, and never switches to Playwright MCP, which would record in
+    // the capture browser through another driver while the extension connects.
+    assert.match(wait, /no browser at all/i, 'an empty listing is covered');
+    assert.match(wait, /not switch to Playwright/i);
+    const fallback = paragraphWith(select, /use Playwright MCP on the CDP endpoint/);
+    assert.ok(!/lists no browser at all/.test(fallback), `an empty listing is no longer a reason to switch: ${fallback}`);
     // THE GIVE-UP SAYS WHICH CASE IT IS, with the setup steps.
     const handBack = paragraphWith(select, /cannot be identified/i);
     assert.match(handBack, /not connected/i, `the hand-back names the not-connected case: ${handBack}`);

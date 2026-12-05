@@ -377,6 +377,8 @@ function describeCaptureDir(dir) {
             //
             // Carried, not judged. This walk classifies; it does not decide
             // what a failure means. Callers render it.
+            // The -AI agent finished having touched no page (#265).
+            agentNoPageAction: !!(session && session.agentNoPageAction === true),
             postProcessErrors: recordedErrors(session, dir, catalogue),
             summaryParseError: recordedParseError(session),
             // THE CATALOGUE AS IT WAS LAST RUN (#167), which is not always by
