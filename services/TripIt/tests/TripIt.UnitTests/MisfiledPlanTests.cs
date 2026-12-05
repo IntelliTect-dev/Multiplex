@@ -23,7 +23,9 @@ public sealed class MisfiledPlanTests
 
     /// <summary>What the address search answers for the example airports.</summary>
     private const string Addresses = """
-        [{"place_id":"x1","display_name":"Example Falls International Airport (EXF), Airport Drive, Falls City, WA, USA"},
+        [{"place_id":"x0","display_name":"Falls City Regional Airport (FCR), Field Road, Falls City, OR, USA"},
+         {"place_id":"x1","display_name":"Example Falls International Airport (EXF), Airport Drive, Falls City, WA, USA"},
+         {"place_id":"x3","display_name":"Hub Airport (HUB), Hub Road, Hub City, WA, USA"},
          {"place_id":"x2","display_name":"Kiwi Airport (KWI), Ray Drive, Kiwiton, New Zealand"}]
         """;
 
@@ -321,6 +323,171 @@ public sealed class MisfiledPlanTests
         Assert.Equal(0, moved.RootElement.GetProperty("skipped").GetArrayLength());
     }
 
+    // ── From the independent review ──────────────────────────────────────────
+
+    [Theory]
+    [InlineData("2026-12-19T09:00", "Falls City, WA")] // 23 hours after landing: a connection
+    [InlineData("2026-12-19T11:00", "Hub City, WA")]   // 25 hours: a stopover, so the destination is the hub
+    public async Task A_stopover_is_a_gap_of_24_hours_or_more(string secondLegStart, string destination)
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["HANNA", "EXAMPLE"],
+                Leg("HOM", "HUB", "Hub City", "2026-12-18T08:00", "2026-12-18T10:00"),
+                Leg("HUB", "EXF", "Falls City", secondLegStart, "2026-12-19T23:00")));
+        var plan = Assert.Single((await ops.FindMisfiledPlansAsync(default)).Misfiled);
+
+        Assert.Equal(destination, plan.Destination);
+    }
+
+    [Fact]
+    public async Task An_empty_trip_I_plan_with_the_generated_name_is_reused()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson(), TripJson(TheirTrip, "2026-12: Abigail Falls City, WA", "2026-12-18", "2026-12-18", traveler: false)],
+            Air(Air1, MyTrip, ["ABIGAIL", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var plan = Assert.Single((await ops.FindMisfiledPlansAsync(default)).Misfiled);
+
+        Assert.Equal(TheirTrip, plan.To.Uuid);
+    }
+
+    [Fact]
+    public async Task A_trip_with_the_generated_name_that_marks_me_traveling_is_skipped_not_duplicated()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson(), TripJson(TheirTrip, "2026-12: Abigail Falls City, WA", "2026-12-18", "2026-12-18", traveler: true)],
+            Air(Air1, MyTrip, ["ABIGAIL", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Contains(TheirTrip, Assert.Single(report.Skipped).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Separate_bookings_for_different_people_get_separate_trips()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["ABIGAIL", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")),
+            Air(Air2, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var names = (await ops.FindMisfiledPlansAsync(default)).Misfiled.Select(p => p.To.Name).Order(StringComparer.Ordinal);
+
+        Assert.Equal(["2026-12: Abigail Falls City, WA", "2026-12: Hanna Falls City, WA"], names);
+    }
+
+    [Fact]
+    public async Task Two_existing_trips_that_both_fit_are_ambiguous_and_skipped()
+    {
+        const string ThirdTrip = "aaaaaaaa-0000-9000-0001-000000000003";
+        var (ops, _) = Setup(
+            [MyTripJson(), TripJson(TheirTrip, "Hanna one", "2026-12-15", "2026-12-25", traveler: false),
+                TripJson(ThirdTrip, "Hanna two", "2026-12-18", "2026-12-28", traveler: false)],
+            Air(Air1, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-20T09:00", "2026-12-20T11:00")),
+            Air(Air2, TheirTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-15T09:00", "2026-12-15T11:00")),
+            Air(Air3, ThirdTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        var skip = Assert.Single(report.Skipped);
+        Assert.Contains("Hanna one", skip.Reason, StringComparison.Ordinal);
+        Assert.Contains("Hanna two", skip.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_traveler_without_a_full_name_beside_others_is_skipped()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            $$$"""
+            {"uuid":"{{{Air1}}}","trip_uuid":"{{{MyTrip}}}","Traveler":[{"first_name":"PAT EXAMPLE"},{"first_name":"ABIGAIL","last_name":"EXAMPLE"}],
+             "Segment":[{{{Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")}}}]}
+            """);
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Equal(Air1, Assert.Single(report.Skipped).PlanUuid);
+    }
+
+    [Fact]
+    public async Task A_traveler_who_may_be_me_is_skipped_not_moved()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["PATJ", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Contains("may be you", Assert.Single(report.Skipped).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_address_search_skips_that_plan_only()
+    {
+        var (ops, _) = Build(
+            [MyTripJson()],
+            [Air(Air1, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00"))],
+            failAddressSearch: true);
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Equal(Air1, Assert.Single(report.Skipped).PlanUuid);
+    }
+
+    [Fact]
+    public async Task Mixed_case_names_keep_their_case_and_capitals_are_title_cased()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["Lindsay", "McDonald", "ABIGAIL", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var plan = Assert.Single((await ops.FindMisfiledPlansAsync(default)).Misfiled);
+
+        Assert.Equal(["Lindsay McDonald", "Abigail"], plan.People);
+    }
+
+    [Fact]
+    public async Task A_create_whose_not_traveling_step_fails_moves_nothing_into_it_and_names_the_trip()
+    {
+        var (ops, handler) = Build(
+            [MyTripJson()],
+            [
+                Air(Air1, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-20T09:00", "2026-12-20T11:00")),
+                Air(Air2, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-21T09:00", "2026-12-21T11:00")),
+            ],
+            failReplaces: 2);
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+        var result = await ops.MoveMisfiledPlansAsync(report, report.Misfiled, default);
+
+        Assert.Empty(result.Moved);
+        Assert.Equal(2, result.Skipped.Count);
+        Assert.All(result.Skipped, s => Assert.Contains(NewTrip, s.Reason, StringComparison.Ordinal));
+        Assert.Single(handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/create/trip");
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath.Contains("/move/"));
+    }
+
+    [Fact]
+    public async Task A_create_whose_not_traveling_step_fails_once_is_repaired_and_used()
+    {
+        var (ops, handler) = Build(
+            [MyTripJson()],
+            [Air(Air1, MyTrip, ["HANNA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-20T09:00", "2026-12-20T11:00"))],
+            failReplaces: 1);
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+        var result = await ops.MoveMisfiledPlansAsync(report, report.Misfiled, default);
+
+        Assert.True(Assert.Single(result.Moved).CreatedTrip);
+        Assert.Equal(2, handler.Requests.Count(r => r.Uri.AbsolutePath == $"/api/v2/replace/trip/uuid/{NewTrip}"));
+    }
+
     [Theory]
     [InlineData("2026-12-18", new[] { "Abigail" }, "Spokane, WA", "2026-12: Abigail Spokane, WA")]
     [InlineData("2027-01-02", new[] { "Abigail", "Hanna" }, "Spokane, WA", "2027-01: Abigail & Hanna Spokane, WA")]
@@ -344,14 +511,14 @@ public sealed class MisfiledPlanTests
         => Build(trips, air);
 
     private static (TripItOperations Ops, FakeHandler Handler) Build(string[] trips, string[] air, string? lodging = null,
-        string? failMoveOf = null)
+        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false)
     {
-        var (client, handler) = Script(trips, air, lodging, failMoveOf);
+        var (client, handler) = Script(trips, air, lodging, failMoveOf, failReplaces, failAddressSearch);
         return (new TripItOperations(client), handler);
     }
 
     private static (TripItClient Client, FakeHandler Handler) Script(string[] trips, string[] air, string? lodging = null,
-        string? failMoveOf = null)
+        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false)
     {
         var (client, handler, _) = FakeTripIt.Create();
         handler.OnJson("/api/v2/get/profile", Profile);
@@ -362,9 +529,17 @@ public sealed class MisfiledPlanTests
              "Profile":[{"@attributes":{"ref":"p1"},"public_display_name":"Pat Example"}],
              "page_num":"1","page_size":"100","max_page":"1"}
             """);
-        handler.On("/api/v2/autocompleteAddress", _ => FakeHandler.Json(Addresses));
-        handler.OnJson("/api/v2/create/trip", NewTripJson());
+        handler.On("/api/v2/autocompleteAddress", _ => failAddressSearch
+            ? FakeHandler.Json("""{"Error":{"code":"500","description":"down"}}""", System.Net.HttpStatusCode.InternalServerError)
+            : FakeHandler.Json(Addresses));
+        handler.OnJson($"/api/v2/get/trip/uuid/{NewTrip}", NewTripJson());
+        for (var i = 0; i < failReplaces; i++)
+        {
+            handler.OnJson($"/api/v2/replace/trip/uuid/{NewTrip}", """{"Error":{"code":"500","description":"boom"}}""",
+                System.Net.HttpStatusCode.InternalServerError);
+        }
         handler.OnJson($"/api/v2/replace/trip/uuid/{NewTrip}", NewTripJson());
+        handler.OnJson("/api/v2/create/trip", NewTripJson());
         foreach (var uuid in new[] { Air1, Air2, Air3 })
         {
             if (uuid == failMoveOf)

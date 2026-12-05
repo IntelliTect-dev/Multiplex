@@ -100,56 +100,94 @@ public sealed partial class TripItOperations
         var misfiled = new List<MisfiledPlan>();
         var skipped = new List<SkippedMisfiledPlan>();
         var destinations = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var trip in sources.OrderBy(t => t.Trip.StartDate, StringComparer.Ordinal))
+        // Earliest first, so a trip shared by several bookings is named after the first of them.
+        var candidates = sources
+            .SelectMany(trip => trip.Objects.SelectMany(kv => kv.Value.Select(plan => (Trip: trip, Type: kv.Key, Plan: plan))))
+            .OrderBy(c => StartOf(c.Type, c.Plan), StringComparer.Ordinal);
+        foreach (var (trip, type, plan) in candidates)
         {
             var from = new MisfiledTripRef(trip.Trip.Uuid, trip.Trip.DisplayName ?? "");
-            foreach (var (type, plans) in trip.Objects)
+            var (travelers, unnamed) = Travelers(type, plan);
+            if (travelers.Count == 0 || travelers.Any(t => t.SameAs(self))) continue;
+
+            var uuid = TripItJson.Str(plan, "uuid") ?? "";
+            var journey = type == TripItObjectType.Air ? OutboundJourney(plan) : null;
+            var label = PlanLabel(type, plan, journey?.Arrival?.Code);
+            var people = travelers.Select(t => t.NameIn(self)).ToList();
+            SkippedMisfiledPlan Skip(string reason) => new(type, uuid, label, from, people, reason);
+
+            if (unnamed)
             {
-                foreach (var plan in plans)
-                {
-                    var travelers = Travelers(type, plan);
-                    if (travelers.Count == 0 || travelers.Any(t => t.SameAs(self))) continue;
-
-                    var uuid = TripItJson.Str(plan, "uuid") ?? "";
-                    var journey = type == TripItObjectType.Air ? OutboundJourney(plan) : null;
-                    var label = PlanLabel(type, plan, journey?.Arrival?.Code);
-                    var people = travelers.Select(t => t.NameIn(self)).ToList();
-                    SkippedMisfiledPlan Skip(string reason) => new(type, uuid, label, from, people, reason);
-
-                    if (type != TripItObjectType.Air)
-                    {
-                        skipped.Add(Skip($"Only flights are moved automatically; this {type.ToDisplayName()} plan was left where it is."));
-                        continue;
-                    }
-                    if (journey!.Error is { } error)
-                    {
-                        skipped.Add(Skip(error));
-                        continue;
-                    }
-                    var destination = await DestinationAsync(journey.Arrival!, destinations, ct).ConfigureAwait(false);
-                    if (destination is null)
-                    {
-                        skipped.Add(Skip(
-                            $"TripIt could not place the destination airport {journey.Arrival!.Code} in a city, so the trip could not be named."));
-                        continue;
-                    }
-
-                    var name = MisfiledTripName(journey.StartDate!, people, destination);
-                    var target = targets.FirstOrDefault(t => t.Fits(name, travelers, journey.StartDate!, journey.EndDate!));
-                    if (target is null)
-                    {
-                        target = new TargetTrip(null, name, journey.StartDate, journey.EndDate, [.. travelers]);
-                        targets.Add(target);
-                    }
-                    else if (target.Uuid is null)
-                    {
-                        target.Extend(journey.StartDate!, journey.EndDate!);
-                    }
-                    misfiled.Add(new MisfiledPlan(type, uuid, label, from, people, journey.StartDate!, journey.EndDate!,
-                        destination, new MisfiledTripRef(target.Uuid, target.Name)));
-                }
+                skipped.Add(Skip("A traveler on this plan has no first and last name, so it cannot be told whether you are on it."));
+                continue;
             }
+            if (travelers.FirstOrDefault(t => t.MayBe(self)) is { } maybe)
+            {
+                skipped.Add(Skip(
+                    $"The traveler '{maybe.First} {maybe.Last}' may be you (your profile says {self.First} {self.Last}), so it was left where it is."));
+                continue;
+            }
+
+            if (type != TripItObjectType.Air)
+            {
+                skipped.Add(Skip($"Only flights are moved automatically; this {type.ToDisplayName()} plan was left where it is."));
+                continue;
+            }
+            if (journey!.Error is { } error)
+            {
+                skipped.Add(Skip(error));
+                continue;
+            }
+            string? destination;
+            try
+            {
+                destination = await DestinationAsync(journey.Arrival!, destinations, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not TripItAuthenticationException)
+            {
+                skipped.Add(Skip($"Looking up the destination airport {journey.Arrival!.Code} failed: {TripItErrorText.Describe(ex)}"));
+                continue;
+            }
+            if (destination is null)
+            {
+                skipped.Add(Skip(
+                    $"TripIt could not place the destination airport {journey.Arrival!.Code} in a city, so the trip could not be named."));
+                continue;
+            }
+
+            var name = MisfiledTripName(journey.StartDate!, people, destination);
+            var named = targets.Where(t => t.NameIs(name)).ToList();
+            var fits = named.Count > 0
+                ? named
+                : targets.Where(t => t.Overlaps(travelers, journey.StartDate!, journey.EndDate!)).ToList();
+            if (fits.Count > 1)
+            {
+                skipped.Add(Skip("More than one trip could take it: " +
+                    string.Join(", ", fits.Select(t => $"'{t.Name}'" + (t.Uuid is null ? "" : $" ({t.Uuid})"))) + "."));
+                continue;
+            }
+            var target = fits.SingleOrDefault();
+            if (target is null && sources.FirstOrDefault(t => string.Equals(t.Trip.DisplayName, name, StringComparison.OrdinalIgnoreCase))
+                    is { } clash)
+            {
+                skipped.Add(Skip(
+                    $"A trip named '{name}' ({clash.Trip.Uuid}) already exists but marks you as travelling, so a second one was " +
+                    "not created. Mark yourself as not travelling on it (or rename it), then run again."));
+                continue;
+            }
+            if (target is null)
+            {
+                target = new TargetTrip(null, name, journey.StartDate, journey.EndDate, [.. travelers]);
+                targets.Add(target);
+            }
+            else if (target.Uuid is null)
+            {
+                target.Extend(journey.StartDate!, journey.EndDate!);
+            }
+            misfiled.Add(new MisfiledPlan(type, uuid, label, from, people, journey.StartDate!, journey.EndDate!,
+                destination, new MisfiledTripRef(target.Uuid, target.Name)));
         }
+
         return new MisfiledPlanReport(misfiled, skipped);
     }
 
@@ -166,37 +204,81 @@ public sealed partial class TripItOperations
         var moved = new List<MovedMisfiledPlan>();
         var skipped = new List<SkippedMisfiledPlan>(report.Skipped);
         var created = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var unusable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var reportedCreated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var plan in report.Misfiled.Where(approved.Contains))
         {
             ct.ThrowIfCancellationRequested();
+            SkippedMisfiledPlan Skip(string reason) => new(plan.Type, plan.PlanUuid, plan.Plan, plan.From, plan.People, reason);
+            if (plan.To.Uuid is null && unusable.TryGetValue(plan.To.Name, out var why))
+            {
+                skipped.Add(Skip(why));
+                continue;
+            }
             try
             {
-                var createdNow = false;
                 var to = plan.To.Uuid;
                 if (to is null && !created.TryGetValue(plan.To.Name, out to))
                 {
-                    var sharing = approved.Where(p => p.To.Uuid is null && string.Equals(p.To.Name, plan.To.Name, StringComparison.OrdinalIgnoreCase)).ToList();
-                    var trip = await CreateTripAsync(new NewTrip(
-                        Destination: plan.Destination,
-                        StartDate: sharing.Select(p => p.StartDate).Min(StringComparer.Ordinal)!,
-                        EndDate: sharing.Select(p => p.EndDate).Max(StringComparer.Ordinal)!,
-                        Name: plan.To.Name,
-                        ShareWithInnerCircle: true,
-                        IAmTraveling: false), ct).ConfigureAwait(false);
-                    to = trip.Uuid ?? throw new TripItApiException(200, "trip", "TripIt created the trip but returned no uuid.");
+                    to = await CreateMisfiledTripAsync(plan, approved, ct).ConfigureAwait(false);
+                    if (to is null)
+                    {
+                        throw new InvalidOperationException("TripIt created the trip but returned no uuid.");
+                    }
                     created[plan.To.Name] = to;
-                    createdNow = true;
                 }
                 await MovePlanAsync(plan.Type, plan.PlanUuid, to, ct).ConfigureAwait(false);
-                moved.Add(new MovedMisfiledPlan(plan, new MisfiledTripRef(to, plan.To.Name), createdNow));
+                var createdTrip = plan.To.Uuid is null && reportedCreated.Add(plan.To.Name);
+                moved.Add(new MovedMisfiledPlan(plan, new MisfiledTripRef(to, plan.To.Name), createdTrip));
+            }
+            catch (TripItPartialWriteException ex)
+            {
+                // The trip exists but still marks me as travelling, and repairing it failed: moving into it would
+                // file the plan in another trip of mine, and creating it again would make a duplicate.
+                unusable[plan.To.Name] = $"The trip '{plan.To.Name}' was created ({ex.CreatedUuid}) but could not be marked as " +
+                    $"one you do not travel on ({TripItErrorText.Describe(ex.InnerException ?? ex)}). Mark yourself as not " +
+                    "travelling on it, then run again.";
+                skipped.Add(Skip(unusable[plan.To.Name]));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                skipped.Add(new SkippedMisfiledPlan(plan.Type, plan.PlanUuid, plan.Plan, plan.From, plan.People,
-                    "The move failed: " + TripItErrorText.Describe(ex)));
+                skipped.Add(Skip("The move failed: " + TripItErrorText.Describe(ex)));
             }
         }
         return new MisfiledPlanResult(moved, [.. report.Misfiled.Where(p => !approved.Contains(p))], skipped);
+    }
+
+    /// <summary>
+    /// Creates the not-travelling trip <paramref name="plan"/> moves to, spanning every approved plan
+    /// bound for it. If TripIt created it but did not take "not travelling", that step is tried once
+    /// more; if it fails again, <see cref="TripItPartialWriteException"/> names the trip.
+    /// </summary>
+    private async Task<string?> CreateMisfiledTripAsync(MisfiledPlan plan, IReadOnlyCollection<MisfiledPlan> approved, CancellationToken ct)
+    {
+        var sharing = approved.Where(p => p.To.Uuid is null && string.Equals(p.To.Name, plan.To.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        try
+        {
+            var trip = await CreateTripAsync(new NewTrip(
+                Destination: plan.Destination,
+                StartDate: sharing.Select(p => p.StartDate).Min(StringComparer.Ordinal)!,
+                EndDate: sharing.Select(p => p.EndDate).Max(StringComparer.Ordinal)!,
+                Name: plan.To.Name,
+                ShareWithInnerCircle: true,
+                IAmTraveling: false), ct).ConfigureAwait(false);
+            return trip.Uuid;
+        }
+        catch (TripItPartialWriteException partial)
+        {
+            try
+            {
+                await UpdateTripAsync(partial.CreatedUuid, new TripChanges(IAmTraveling: false), ct).ConfigureAwait(false);
+                return partial.CreatedUuid;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new TripItPartialWriteException(partial.CreatedUuid, partial.Message, ex);
+            }
+        }
     }
 
     /// <summary>The MCP form of <see cref="FindMisfiledPlansAsync"/>: what would move where, and what is skipped. Changes nothing.</summary>
@@ -260,10 +342,27 @@ public sealed partial class TripItOperations
     /// <summary>A traveler named on a plan. Names are compared without regard to case: bookings use capitals.</summary>
     private sealed record Person(string First, string Last)
     {
-        /// <summary>Same last name and same first word of the first name: "MARK J" is still Mark.</summary>
+        /// <summary>Is this me? Same last name and same first word of the first name: "MARK J" is still Mark.</summary>
         public bool SameAs(Person other)
             => string.Equals(FirstWord(First), FirstWord(other.First), StringComparison.OrdinalIgnoreCase)
                && string.Equals(Last, other.Last, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The same traveler on two plans: the whole first name and the last name match.</summary>
+        public bool IsSamePerson(Person other)
+            => string.Equals(First, other.First, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(Last, other.Last, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Not clearly me, nor clearly someone else: my last name, and one first name starts the
+        /// other ("MARKJ" for Mark). Moving my own booking is the costly mistake, so these are left alone.
+        /// </summary>
+        public bool MayBe(Person self)
+        {
+            if (!string.Equals(Last, self.Last, StringComparison.OrdinalIgnoreCase)) return false;
+            var mine = FirstWord(self.First);
+            var theirs = FirstWord(First);
+            return theirs.StartsWith(mine, StringComparison.OrdinalIgnoreCase) || mine.StartsWith(theirs, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>People who share my last name go by first name; anyone else by full name.</summary>
         public string NameIn(Person self)
@@ -273,7 +372,9 @@ public sealed partial class TripItOperations
 
         private static string FirstWord(string name) => name.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries)[0];
 
-        private static string Title(string name) => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(name.ToLowerInvariant());
+        /// <summary>Bookings often write names in capitals; those are title-cased, any other casing is kept ("McDonald").</summary>
+        private static string Title(string name)
+            => name.Any(char.IsLower) ? name : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(name.ToLowerInvariant());
     }
 
     /// <summary>A trip a misfiled plan can move to: one I do not travel on, or one the move will create.</summary>
@@ -282,15 +383,13 @@ public sealed partial class TripItOperations
         public string? Uuid { get; } = uuid;
         public string Name { get; } = name;
 
-        /// <summary>
-        /// Same name, or the same people with overlapping dates. A trip with no plans has no people,
-        /// so only its name can match.
-        /// </summary>
-        public bool Fits(string planTripName, IReadOnlyList<Person> travelers, string planStart, string planEnd)
-            => string.Equals(Name, planTripName, StringComparison.OrdinalIgnoreCase)
-               || (people.Count > 0 && SamePeople(people, travelers)
-                   && start is not null && end is not null
-                   && string.CompareOrdinal(start, planEnd) <= 0 && string.CompareOrdinal(planStart, end) <= 0);
+        public bool NameIs(string planTripName) => string.Equals(Name, planTripName, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The same people, with overlapping dates. A trip with no plans has no people, so only its name can match.</summary>
+        public bool Overlaps(IReadOnlyList<Person> travelers, string planStart, string planEnd)
+            => people.Count > 0 && SamePeople(people, travelers)
+               && start is not null && end is not null
+               && string.CompareOrdinal(start, planEnd) <= 0 && string.CompareOrdinal(planStart, end) <= 0;
 
         public void Extend(string planStart, string planEnd)
         {
@@ -299,7 +398,7 @@ public sealed partial class TripItOperations
         }
 
         private static bool SamePeople(IReadOnlyList<Person> a, IReadOnlyList<Person> b)
-            => a.All(x => b.Any(x.SameAs)) && b.All(y => a.Any(y.SameAs));
+            => a.All(x => b.Any(x.IsSamePerson)) && b.All(y => a.Any(y.IsSamePerson));
     }
 
     /// <summary>Everyone named on a trip's plans.</summary>
@@ -308,28 +407,45 @@ public sealed partial class TripItOperations
         var people = new List<Person>();
         foreach (var (type, plans) in trip.Objects)
         {
-            foreach (var p in plans.SelectMany(plan => Travelers(type, plan)))
+            foreach (var p in plans.SelectMany(plan => Travelers(type, plan).People))
             {
-                if (!people.Any(p.SameAs)) people.Add(p);
+                if (!people.Any(p.IsSamePerson)) people.Add(p);
             }
         }
         return people;
     }
 
-    /// <summary>The distinct travelers a plan names under its type's key (Traveler, Guest, Driver, …).</summary>
-    private static List<Person> Travelers(TripItObjectType type, JsonElement plan)
+    /// <summary>
+    /// The distinct travelers a plan names under its type's key (Traveler, Guest, Driver, …), and
+    /// whether any entry lacks a first or last name.
+    /// </summary>
+    private static (List<Person> People, bool Unnamed) Travelers(TripItObjectType type, JsonElement plan)
     {
         var people = new List<Person>();
-        if (!PlanSchema.Types.TryGetValue(type, out var schema) || schema.TravelerKey is not { } key) return people;
+        var unnamed = false;
+        if (!PlanSchema.Types.TryGetValue(type, out var schema) || schema.TravelerKey is not { } key) return (people, unnamed);
         foreach (var t in TripItJson.AsList(plan, key))
         {
             var first = TripItJson.Str(t, "first_name")?.Trim();
             var last = TripItJson.Str(t, "last_name")?.Trim();
-            if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(last)) continue;
+            if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(last))
+            {
+                unnamed = true;
+                continue;
+            }
             var person = new Person(first, last);
-            if (!people.Any(person.SameAs)) people.Add(person);
+            if (!people.Any(person.IsSamePerson)) people.Add(person);
         }
-        return people;
+        return (people, unnamed);
+    }
+
+    /// <summary>The plan's first day, for ordering: a flight's earliest leg, else its start.</summary>
+    private static string StartOf(TripItObjectType type, JsonElement plan)
+    {
+        static string? DateOf(JsonElement e) => TripItJson.Obj(e, "StartDateTime") is { } d ? TripItJson.Str(d, "date") : null;
+        return (type == TripItObjectType.Air
+            ? TripItJson.AsList(plan, "Segment").Select(DateOf).OfType<string>().Min(StringComparer.Ordinal)
+            : DateOf(plan)) ?? "";
     }
 
     /// <summary>An airport a journey ends at.</summary>
