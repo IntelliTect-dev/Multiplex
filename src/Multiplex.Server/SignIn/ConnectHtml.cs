@@ -26,9 +26,9 @@ public static class ConnectHtml
     private static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
 
     /// <summary>
-    /// For a service that acts on a person's site account: who is asking, for whom, and the only way on,
-    /// which is to sign in to the site. No account the server already holds a session for is shown or
-    /// offered; every connection signs in as its own account.
+    /// For a service that acts on a person's site account: who is asking, for whom, and the ways on: "Continue as"
+    /// one of this person's own saved accounts (#259), or a live sign-in to the site. Only the person's own saved
+    /// accounts are passed in; another person's are never shown.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
         IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null)
@@ -37,7 +37,7 @@ public static class ConnectHtml
         var continueForm = savedAccounts.Count == 0 ? "" : $"""
             <form method="post" action="/connect/{E(site.Slug)}/continue?p={p}" data-busy="Checking your {E(site.DisplayName)} session…">
               {token.Html}
-              {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a))}</button>"""))}
+              {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a, savedAccounts))}</button>"""))}
             </form>
             """;
         var signIn = savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account";
@@ -57,10 +57,16 @@ public static class ConnectHtml
             """, BusyScript);
     }
 
-    /// <summary>What a saved account is called on its button: its name, else its first email, else its id.</summary>
-    private static string Label(SiteAccount account) =>
-        !string.IsNullOrWhiteSpace(account.DisplayName) ? account.DisplayName
-        : account.Emails.FirstOrDefault() ?? account.AccountId;
+    /// <summary>
+    /// What a saved account is called on its button: its name, else its first email, else its id; a name two
+    /// accounts share gets its email too, so the buttons can be told apart.
+    /// </summary>
+    private static string Label(SiteAccount account, IReadOnlyList<SiteAccount> all)
+    {
+        if (string.IsNullOrWhiteSpace(account.DisplayName)) return account.Emails.FirstOrDefault() ?? account.AccountId;
+        var shared = all.Count(a => a.DisplayName == account.DisplayName) > 1;
+        return shared && account.Emails.FirstOrDefault() is { } email ? $"{account.DisplayName} ({email})" : account.DisplayName;
+    }
 
     /// <summary>For a service that uses no site account: allowing the app is all there is to connecting it.</summary>
     public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token, string? stageNotice = null) =>

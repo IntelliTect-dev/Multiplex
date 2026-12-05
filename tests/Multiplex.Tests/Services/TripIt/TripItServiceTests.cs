@@ -108,7 +108,7 @@ public sealed class TripItServiceTests : IDisposable
     [ChromiumFact]
     public async Task Two_connections_signed_in_on_the_connect_page_as_different_accounts_each_list_only_their_own_trips()
     {
-        // No account list and no saved-account shortcut: each connection signs in live, and is bound to that account.
+        // No account list: each connection is bound to the account it signs in to.
         await using var site = await StubLoginSite.StartAsync();
         using var host = new TripItTestHost(signInSite: site.BaseUrl);
         // Each trip is named after the session it was asked with (the token part of the cookie).

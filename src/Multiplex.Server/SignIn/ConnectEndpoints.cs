@@ -86,19 +86,22 @@ public static class ConnectEndpoints
             return;
         }
 
-        string? snapshot = null;
+        string? snapshot;
         try
         {
             snapshot = await services.GetRequiredService<ISiteSessionRefresher>().RefreshAsync(person.Owner, site.Slug, account.AccountId, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // Nothing was touched: the saved session may still be good, it just could not be confirmed now.
             logger.LogWarning("Could not confirm the saved {Site} session ({Error}); falling back to a live sign-in.", site.Slug, ex.GetType().Name);
+            await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.NotConfirmed);
+            return;
         }
 
         if (snapshot is null)
         {
-            await StartLiveAsync(context, site, pending.Id, person.Owner, signedOut: true);
+            await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.SignedOut);
             return;
         }
 
@@ -113,6 +116,9 @@ public static class ConnectEndpoints
             await LinkExpiredAsync(context);
             return;
         }
+        // A live sign-in started earlier for this connection ("different account", then Back) is no longer needed.
+        if (services.GetRequiredService<LiveSignInRegistry>().FindForPending(pending.Id) is { } running)
+            await running.CancelAsync(null);
         logger.LogInformation("Connect for {Site} completed with a saved session.", site.Slug);
         SeeOther(context, redirect.AbsoluteUri);
     }
@@ -169,7 +175,12 @@ public static class ConnectEndpoints
             return;
         }
 
-        var notice = n == "signed-out" ? $"Your saved {attempt.Definition.DisplayName} session has ended. Please sign in again." : null;
+        var notice = n switch
+        {
+            LiveNotice.SignedOut => $"Your saved {attempt.Definition.DisplayName} session has ended. Please sign in again.",
+            LiveNotice.NotConfirmed => $"Could not confirm your saved {attempt.Definition.DisplayName} session just now. Please sign in.",
+            _ => null,
+        };
         await WriteHtmlAsync(context, 200, nonce => ConnectHtml.Live(nonce, attempt, Token(context), notice));
     }
 
@@ -243,7 +254,14 @@ public static class ConnectEndpoints
     /// <summary>The person signed in to Multiplex on this request, by their sign-in cookie (the access gate admits no one else here).</summary>
     private static Identity.MultiplexPerson? PersonOf(HttpContext context) => Identity.MultiplexIdentity.PersonOf(context.User);
 
-    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, string pendingId, string owner, bool signedOut = false)
+    /// <summary>Why a "Continue as" became a live sign-in, carried to the live page as <c>n=</c>.</summary>
+    private static class LiveNotice
+    {
+        public const string SignedOut = "signed-out";
+        public const string NotConfirmed = "not-confirmed";
+    }
+
+    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, string pendingId, string owner, string? notice = null)
     {
         var attempt = context.RequestServices.GetRequiredService<LiveSignInRegistry>().StartOrResume(site, pendingId, owner);
         if (attempt is null)
@@ -251,7 +269,7 @@ public static class ConnectEndpoints
             await WriteHtmlAsync(context, 503, nonce => ConnectHtml.Busy(nonce, site, pendingId, Token(context)));
             return;
         }
-        SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}" + (signedOut ? "&n=signed-out" : ""));
+        SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}" + (notice is null ? "" : "&n=" + notice));
     }
 
     /// <summary>The person's own accounts on the site with a usable saved session: a stored snapshot and a kept browser profile.</summary>
