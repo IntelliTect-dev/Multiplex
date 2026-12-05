@@ -123,12 +123,21 @@ test('the gate passes a capture several times larger than its heap', () => {
         for (let i = 0; i < 1000; i++) fs.writeSync(fd, (i ? ',' : '') + one(i));
         fs.writeSync(fd, ']}}');
         fs.closeSync(fd);
+        // A profile of its own, the size of a real operator's (#271): without
+        // one the literal check is skipped, so the test passed in CI and
+        // failed only where the developer's profile was found.
+        const LITERALS = 231;
+        const literals = {};
+        for (let i = 0; i < LITERALS; i++) literals[`Op${i}-`.padEnd(30, `abcdefghij${i}`)] = `<Literal${i}>`;
+        const profile = path.join(tmp, '.har-profile.json');
+        fs.writeFileSync(profile, JSON.stringify({ salt: 'stream-test-salt', literals }));
         const HEAP_MB = 16;
         assert.ok(fs.statSync(file).size > 1.5 * HEAP_MB * 1024 * 1024, 'the capture must dwarf the heap');
-        const r = spawnSync(process.execPath, [`--max-old-space-size=${HEAP_MB}`, VERIFY, '--in', file],
+        const r = spawnSync(process.execPath,
+            [`--max-old-space-size=${HEAP_MB}`, VERIFY, '--in', file, '--profile', profile],
             { encoding: 'utf8' });
         assert.strictEqual(r.status, 0, `exit ${r.status}: ${(r.stderr || '').split('\n').slice(0, 3).join(' | ')}`);
-        assert.match(r.stdout, /0 blocking leaks/);
+        assert.match(r.stdout, new RegExp(`0 blocking leaks \\(literal check: ${LITERALS} literal\\(s\\)\\)`));
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
