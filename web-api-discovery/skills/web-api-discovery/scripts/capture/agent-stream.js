@@ -164,6 +164,28 @@ function renderEvent(ev) {
     return null;
 }
 
+/** The full names of the tools an event's assistant message calls, if any. */
+function toolUseNames(ev) {
+    if (!ev || ev.type !== 'assistant' || !ev.message || !Array.isArray(ev.message.content)) return [];
+    return ev.message.content.filter((c) => c && c.type === 'tool_use').map((c) => String(c.name || ''));
+}
+
+// The browser tools that touch no page: they find and select the capture
+// browser, or list its tabs. Every other extension or Playwright MCP tool is
+// a page action (#265).
+const NOT_PAGE_ACTIONS = new Set([
+    'mcp__claude-in-chrome__list_connected_browsers',
+    'mcp__claude-in-chrome__select_browser',
+    'mcp__claude-in-chrome__tabs_context_mcp'
+]);
+
+/** Did a call to this tool act on a page in the browser? */
+function isPageAction(name) {
+    const n = String(name || '');
+    if (NOT_PAGE_ACTIONS.has(n)) return false;
+    return n.startsWith('mcp__claude-in-chrome__') || n.startsWith('mcp__playwright__');
+}
+
 /** JSON for the raw side file: a screenshot's base64 is not a record of anything. */
 function rawLine(line) {
     try {
@@ -233,5 +255,7 @@ module.exports = {
     handOverPhrase,
     renderEvent,
     toolBrief,
+    toolUseNames,
+    isPageAction,
     createStreamRenderer
 };

@@ -1022,6 +1022,26 @@ profile has no extension. As measured for #161, each `list_connected_browsers`
 entry carries a `deviceId`, a `name` (a default label) and an `osPlatform`, and
 sometimes whether it is local; the rest of its shape is #109's to confirm.
 
+**A capture browser not listed yet is waited for (#265).** The extension in a
+Chrome that has just started can take up to about 2 minutes to connect to the
+Claude account (measured 2026-12-05: about 80 s), so one early
+`list_connected_browsers` is a race, not an answer. When the device ID is known
+but not listed, the agent lists again -- up to 20 calls in all, taking no page
+action meanwhile, since it has no clock or sleep tool -- and only then hands
+back. Its hand-back then names the **extension-not-connected** case: check that
+Claude in Chrome is signed in to the same Claude account and shows as connected
+in the capture browser, then record again -- or leave that capture browser open
+and record again with `-Attach <its CDP endpoint>`.
+
+**An agent that took no page action is warned about.** When the agent's stream
+shows it called tools but none that acts on a page (anything other than
+`list_connected_browsers`, `select_browser` and `tabs_context_mcp`), the run
+still ends as `agent-finished` and is post-processed as usual -- no new exit
+code; what was recorded is real -- but the recorder prints a **warning** that
+the recording holds only the start page it loaded itself, with the same
+not-connected checks and the `-Attach` workaround. An agent whose stream shows
+no tool calls at all is not judged.
+
 **The agent is talked to, never ended.** `claude -p` runs with stream-json in
 and out (`--input-format stream-json --output-format stream-json --verbose
 --replay-user-messages`): the prompt is its first message, and its input stays

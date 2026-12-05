@@ -58,12 +58,27 @@ happens in somebody's real session. So, **before any page action** -- before
 3. If exactly one browser has that device ID, call
    `mcp__claude-in-chrome__select_browser` with it, and drive only it from then
    on.
+
+   If the **Capture browser device ID** is known but not listed yet, wait for it
+   before you give up: the extension in a Chrome that has just started can take
+   up to about 2 minutes to connect, so a first listing without it is usually
+   too early, not final. Call `list_connected_browsers` again, up to 20 calls in
+   all, and go on as soon as exactly one listed browser has the device ID. You
+   have no clock and no sleep tool: the calls themselves are the wait. Take no
+   page action while you wait -- select nothing, and drive nothing in any listed
+   browser. Only after the last call do the rules below decide.
 4. If the capture browser cannot be identified -- the **Capture browser device
-   ID** is unknown, or not exactly one listed browser has it -- do not use the
-   extension and do not switch to another way of driving. **Never act in any other browser.**
+   ID** is unknown, or not exactly one listed browser has it after the waiting
+   above -- do not use the extension and do not switch to another way of driving. **Never act in any other browser.**
    Stop and hand back: say in your final message which browsers were listed
    (their names and platforms, not their device IDs) and, if the device ID was
-   unknown, the reason **This capture** gives for it, then end your turn.
+   unknown, the reason **This capture** gives for it, then end your turn. When
+   the device ID was known but never listed, say plainly that this is the
+   extension-not-connected case: Claude in Chrome is installed in the capture
+   browser but was not connected to the Claude account. The operator checks
+   that the extension is signed in to the same Claude account and shows as
+   connected in the capture browser, then records again -- or, leaving that
+   capture browser open, records again with `-Attach` to its CDP endpoint.
 
 Only when the extension is not available at all -- its tools are missing, or
 `list_connected_browsers` lists no browser at all -- and **This capture** gives
