@@ -622,6 +622,74 @@ test('the digest groups entries by host, method, path template and status', () =
     assert.strictEqual(group.status, 200);
 });
 
+// Issue #269: path shapes that carry a request's PARAMETERS in the path itself
+// (protobuf-in-path, an address list, a bundle's module list, an opaque image
+// token) made every call its own group -- hundreds of catalogue rows for a
+// handful of operations. All URLs below are made up.
+function digestOfPaths(urls) {
+    return capture.buildDigest(har(urls.map((url, i) => ({
+        startedDateTime: `2026-01-01T12:00:0${i}Z`, time: 1,
+        request: { method: 'GET', url },
+        response: { status: 200, content: { mimeType: 'application/octet-stream' } }
+    }))));
+}
+
+function assertOneGroup(urls, expectedTemplate) {
+    const digest = digestOfPaths(urls);
+    assert.deepStrictEqual(
+        digest.groups.map((g) => g.pathTemplate),
+        [expectedTemplate],
+        `${urls.length} calls to one operation must be one group`);
+    assert.strictEqual(digest.groups[0].count, urls.length);
+}
+
+test('two tile URLs with a different protobuf-in-path segment land in one group', () => {
+    assertOneGroup([
+        'https://maps.example.invalid/maps/vt/pb=!1m5!1m4!1i14!2i1111!3i2222!4i256!2m3!1e0!2sm!3i700',
+        'https://maps.example.invalid/maps/vt/pb=!1m5!1m4!1i15!2i3333!3i4444!4i256!2m3!1e0!2sm!3i701'
+    ], '/maps/vt/{pb}');
+    assertOneGroup([
+        'https://maps.example.invalid/maps/vt/stream/pb=!1m7!8m6!1m3!1i15!2i1!3i2',
+        'https://maps.example.invalid/maps/vt/stream/pb=!1m7!8m6!1m3!1i16!2i9!3i8'
+    ], '/maps/vt/stream/{pb}');
+});
+
+test('two directions paths with different address sets land in one group', () => {
+    assertOneGroup([
+        'https://maps.example.invalid/maps/dir/1+Main+St,+Springfield/2+Elm+St,+Shelbyville/@47.61,-122.33,14z/data=!4m2!4m1!3e0',
+        'https://maps.example.invalid/maps/dir//10+Oak+Ave/20+Pine+Rd/30+Birch+Ln/@40.71,-74.01,12z/data=!3m1!4b1!4m2!4m1!3e2'
+    ], '/maps/dir/{addresses}/{coordinates}/{data}');
+    assertOneGroup([
+        'https://maps.example.invalid/maps/dir/1+Main+St/2+Elm+St',
+        'https://maps.example.invalid/maps/dir/3+Oak+Ave/4+Pine+Rd/5+Birch+Ln'
+    ], '/maps/dir/{addresses}');
+});
+
+test('two script bundle paths with different module lists land in one group', () => {
+    assertOneGroup([
+        'https://www.example.invalid/maps/_/js/k=app.client.en_US.AbC123/m=sy1,sy2,main/am=AAAg/d=1/rs=ACT90oF1',
+        'https://www.example.invalid/maps/_/js/k=app.client.en_US.XyZ789/ck=app.x/m=sy9/excm=a,b/d=0/ed=1/rs=ACT90oG2'
+    ], '/maps/_/js/{bundle}');
+});
+
+test('two long opaque image tokens land in one group', () => {
+    assertOneGroup([
+        'https://images.example.invalid/grass-cs/AFk9xQ2bR7mZtL0pWc3VnY8sHdEgJ1aKqU5oIeTrB6fN4=w387-h279-k-no',
+        'https://images.example.invalid/grass-cs/BxQ7mR2kLp9ZtW0cV3nY8sHdEgJ1aKqU5oIeTrB6fN4Fz=w200-h100-k-no'
+    ], '/grass-cs/{token}');
+});
+
+test('ordinary words, slugs and key=value-free paths are still left alone', () => {
+    // The new rules must not eat segments the old rules deliberately kept.
+    const t = capture.pathTemplate;
+    assert.strictEqual(t('/api/graphql/'), '/api/graphql/');
+    assert.strictEqual(t('/v1/posts/1234'), '/v1/posts/{id}');
+    assert.strictEqual(t('/blog/my-long-article-title-about-things'), '/blog/my-long-article-title-about-things');
+    assert.strictEqual(t('/dir/1+Main+St'), '/dir/1+Main+St', 'only a maps directions path collapses addresses');
+    assert.strictEqual(t('/search;lang=en'), '/search;lang=en', 'a plain key=value segment is not protobuf');
+    assert.strictEqual(t('/js/k=v'), '/js/k=v', 'a k= segment outside a _/<kind>/ bundle prefix is kept');
+});
+
 test('the digest reports timing gaps that suggest action boundaries', () => {
     // A human pausing between actions is the only signal in the traffic that
     // says "a new action started here".
