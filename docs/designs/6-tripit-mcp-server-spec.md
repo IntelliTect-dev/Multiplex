@@ -251,8 +251,9 @@ human (re-sign-in, a challenge), the person is sent to it.
 - **Trust model (#52, #80, #259).** Every grant and every saved site session belongs to the person
   who made it. Every connection is bound to that person and one TripIt account, proved either
   by signing in live with that account's own credentials or by **Continue as** one of the
-  person's own saved accounts. Continue as re-checks the saved session on TripIt first; signed
-  out, or a check that cannot tell, falls back to a live sign-in. Only the person's own saved
+  person's own saved accounts. Continue as re-checks the saved session with the refresher first
+  (which reuses a result less than `RefreshCooldown` old); signed out, or a check that cannot
+  tell, falls back to a live sign-in, and a live sign-in already running for the connection ends. Only the person's own saved
   accounts are offered or accepted: one person can never reach another person's saved TripIt
   session, even for the same TripIt account. A new sign-in replaces that person's session and
   profile for the account. The owner accepted (#259) that whoever controls a person's
@@ -483,7 +484,7 @@ Everything in section 13 except the public-URL check is built on this branch.
 (published build, Production settings) and `scripts/Test-MultiplexConnect.ps1 -WriteCheck`:
 the 401 challenge and both discovery documents; dynamic registration; authorize through the
 owner passcode and **Continue as** the held account (which re-checks the live TripIt session;
-removed since by #52, so this check now needs a person to sign in);
+removed by #52 and brought back for the person's own accounts by #259);
 token exchange with PKCE; `initialize`; `tools/list` (29 tools); `tripit_get_profile`
 returning the test account; creating a throwaway trip, a delete that only previews, a confirm
 token refused for other arguments, the confirmed delete; refresh-token rotation and refusal

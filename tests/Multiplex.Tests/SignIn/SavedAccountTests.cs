@@ -175,6 +175,99 @@ public sealed class SavedAccountTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.SeeOther, continued.StatusCode);
         Assert.StartsWith("/connect/stub/live?a=", continued.Headers.Location!.OriginalString);
         Assert.Empty(_host.Completer.Completed);
+        // The session was not found signed out, only not confirmed: the person is not told it has ended.
+        var (_, live) = await client.GetAsync(continued.Headers.Location!.OriginalString);
+        Assert.DoesNotContain("has ended", live);
+        Assert.Contains("Could not confirm your saved Stub Site session", live);
+    }
+
+    [ChromiumFact]
+    public async Task Continue_ends_a_live_sign_in_already_running_for_the_same_connection()
+    {
+        // A real browser, so the earlier live sign-in is really running (and holding a slot) when Continue comes.
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Refresher = _refresher });
+        await host.Get<SiteAccountIndex>().UpsertAsync(s_owner, s_account, CancellationToken.None);
+        await host.Get<SiteSessionStore>().SetAsync(s_owner, s_account.Site, s_account.AccountId, """{"cookie":"old"}""", CancellationToken.None);
+        Directory.CreateDirectory(host.Get<SignInPaths>().AccountProfile(s_owner, s_account.Site, s_account.AccountId));
+        host.Completer.Add("p1", "stub");
+        var client = host.NewClient();
+        await client.SignInAsync();
+
+        // "Sign in with a different account", then Back, then "Continue as".
+        var (started, _) = await client.StartSignInAsync("p1");
+        var attempt = LiveMirrorTests.Attempt(host, started);
+        await using (var mirror = await client.OpenMirrorAsync(attempt.Id))
+            await mirror.WaitForStatusAsync("live", TimeSpan.FromSeconds(60));
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_account.AccountId));
+
+        Assert.StartsWith("https://client.example.test/callback?code=", continued.Headers.Location!.AbsoluteUri);
+        Assert.Equal(AttemptState.Cancelled, attempt.State);
+        Assert.Single(host.Completer.Completed);
+        Assert.Empty(host.Completer.Failed);
+    }
+
+    [Fact]
+    public async Task Continue_without_the_page_token_binds_nothing()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+
+        // No page was read, so the post carries no antiforgery token.
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", "", ("account", s_account.AccountId));
+
+        Assert.Equal(HttpStatusCode.BadRequest, continued.StatusCode);
+        Assert.Empty(_host.Completer.Completed);
+        Assert.Empty(_refresher.Calls);
+    }
+
+    [Fact]
+    public async Task Continue_as_an_own_account_whose_profile_is_gone_is_refused()
+    {
+        await SeedSavedAccountAsync(s_account);
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+        Directory.Delete(_host.Get<SignInPaths>().AccountProfile(s_owner, s_account.Site, s_account.AccountId));
+
+        var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", s_account.AccountId));
+
+        Assert.Equal(HttpStatusCode.Forbidden, continued.StatusCode);
+        Assert.Empty(_host.Completer.Completed);
+        Assert.Empty(_refresher.Calls);
+    }
+
+    [Fact]
+    public async Task Two_saved_accounts_with_the_same_name_are_told_apart_by_email()
+    {
+        await SeedSavedAccountAsync(s_account);
+        await SeedSavedAccountAsync(s_otherAccount with { DisplayName = s_account.DisplayName });
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        Assert.Contains($"Continue as {s_account.DisplayName} ({s_account.Emails[0]})", page);
+        Assert.Contains($"Continue as {s_account.DisplayName} ({s_otherAccount.Emails[0]})", page);
+    }
+
+    [Fact]
+    public async Task A_saved_accounts_name_is_encoded_on_its_button()
+    {
+        await SeedSavedAccountAsync(s_account with { DisplayName = "<script>alert(1)</script>" });
+        _host.Completer.Add("p1", "stub");
+        var client = _host.NewClient();
+        await client.SignInAsync();
+
+        var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+
+        Assert.DoesNotContain("<script>alert(1)</script>", page);
+        Assert.Contains("Continue as &lt;script&gt;alert(1)&lt;/script&gt;", page);
     }
 
     [Fact]
