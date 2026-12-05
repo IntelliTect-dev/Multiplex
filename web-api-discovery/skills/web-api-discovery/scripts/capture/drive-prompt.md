@@ -104,10 +104,13 @@ These are not preferences. Each one is a condition of the run.
   burst of instant actions is load nobody asked it to carry, and a site that
   meters it answers by throttling the session -- after which the capture
   records refusals instead of the API.
-- **Keep the site's tab in front.** Work in the tab the recorder opened, and
-  leave it the active tab of its window. A tab that is not its window's active
-  tab is *hidden*: typing and screenshots fail there, and the failure looks like
-  a broken page rather than a background tab.
+- **Keep the site's tab in front.** Work in the one tab that has the site:
+  the tab the recorder opened, or -- when **Start page** under **This
+  capture** says you load it -- the tab you load it in. Leave it the active
+  tab of its window, and open no second tab for the site: a second load of the
+  start page is traffic the site counts for nothing. A tab that is not its
+  window's active tab is *hidden*: typing and screenshots fail there, and the
+  failure looks like a broken page rather than a background tab.
 - **No stealth measures.** Do not patch `navigator.webdriver`, spoof a
   fingerprint, rotate a user agent, solve or get around a CAPTCHA, or install
   anything that hides what the browser is. An ordinary Chrome needs none of

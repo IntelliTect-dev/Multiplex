@@ -1500,6 +1500,129 @@ test('A21: a site that refused the START page means the agent is never started',
 });
 
 // ---------------------------------------------------------------------------
+// #176 -- with Claude in Chrome, the agent's tab is the start page's only tab
+//
+// The extension drives only tabs in its own tab group, and the recorder's tab
+// is never in it. So the agent opened the start page a SECOND time in a tab of
+// its own (extra traffic on a site that counts it, a hand-over that had to
+// guess the tab), or -- told never to navigate -- drove nothing at all.
+// ---------------------------------------------------------------------------
+
+/** A tab that counts what is loaded in it, and a pacer that only passes the call on. */
+function startPageFakes() {
+    const page = { loads: [], goto(url) { this.loads.push(url); return Promise.resolve(); } };
+    const pacer = { navigate: (fn) => fn() };
+    const said = [];
+    const log = { info: (m) => said.push(['info', m]), warn: (m) => said.push(['warn', m]) };
+    return { page, pacer, said, log };
+}
+
+test('A22: with Claude in Chrome selectable, the start page is loaded ONCE -- by the agent, in its tab (#176)', async () => {
+    assert.strictEqual(typeof capture.openStartPage, 'function', 'the recorder decides who loads the start page');
+    const session = fakeSession({ chromeExtension: true });
+    const { page, pacer, log } = startPageFakes();
+    let reads = 0;
+    const loaded = await capture.openStartPage(session, page, {
+        uri: session.uri, pacer, log,
+        readDeviceId: async () => { reads++; return { deviceId: DEVICE_ID, reason: null }; }
+    });
+    // THE ONE START-PAGE NAVIGATION is the agent's: the recorder's tab is not
+    // in the extension's group, so a load there is a second one.
+    assert.deepStrictEqual(page.loads, [], 'the recorder does not load the start page in a tab the agent cannot drive');
+    assert.strictEqual(loaded, false);
+    assert.strictEqual(reads, 1, 'the device ID is read BEFORE the decision, which depends on it');
+    assert.strictEqual(session.captureBrowserDeviceId, DEVICE_ID);
+    assert.strictEqual(session.startPageBy, 'agent', 'session.json says who loaded the start page');
+
+    // And the prompt the agent is given makes that the one load: the Site, once, in its tab.
+    const prompt = capture.buildAgentPrompt(session);
+    const line = prompt.slice(prompt.indexOf('## This capture')).split('\n')
+        .find((l) => /\*\*Start page:\*\*/.test(l)) || '';
+    assert.match(line, /not loaded/i, `the agent is told the start page is not loaded yet: ${line}`);
+    const block = prompt.slice(prompt.indexOf(line), prompt.indexOf('- **Pace:**'));
+    assert.match(block, /one navigation/i, block);
+    assert.match(block, /Site/, 'to the Site it was given');
+    assert.match(block, /same tab/i, 'and every later step in that tab');
+});
+
+test('A22b: when the agent cannot drive through the extension, the recorder loads the start page as before (#176)', async () => {
+    const cases = [
+        ['device ID unknown', fakeSession({ chromeExtension: true }), { deviceId: null, reason: 'Claude in Chrome is not running in the capture browser' }],
+        ['no extension in the profile', fakeSession({ chromeExtension: false }), null],
+        ['no agent at all', fakeSession({ ai: false }), null]
+    ];
+    for (const [name, session, read] of cases) {
+        const { page, pacer, log } = startPageFakes();
+        let reads = 0;
+        const loaded = await capture.openStartPage(session, page, {
+            uri: session.uri, pacer, log,
+            readDeviceId: async () => { reads++; return read; }
+        });
+        assert.deepStrictEqual(page.loads, [session.uri], `${name}: the recorder loads it, once`);
+        assert.strictEqual(loaded, true, name);
+        assert.strictEqual(session.startPageBy, 'recorder', name);
+        assert.strictEqual(reads, read ? 1 : 0, `${name}: the extension is read only when it is there to drive`);
+    }
+    // THE PROMPT SAYS IT IS LOADED, so the agent does not load it again.
+    const loadedSession = fakeSession({ chromeExtension: false, startPageBy: 'recorder' });
+    const prompt = capture.buildAgentPrompt(loadedSession);
+    const line = prompt.slice(prompt.indexOf('## This capture')).split('\n')
+        .find((l) => /\*\*Start page:\*\*/.test(l)) || '';
+    assert.match(line, /already loaded/i, line);
+    assert.match(prompt.slice(prompt.indexOf(line), prompt.indexOf('- **Pace:**')), /do not load it again/i);
+});
+
+test('A22c: the agent is never told to open a URL it was not given (#176)', () => {
+    for (const startPageBy of ['agent', 'recorder']) {
+        const session = fakeSession({ chromeExtension: true, captureBrowserDeviceId: DEVICE_ID, startPageBy });
+        const prompt = capture.buildAgentPrompt(session);
+        const urls = prompt.match(/https?:\/\/[^\s`)>\]*,]+/g) || [];
+        for (const u of urls) {
+            assert.ok(u === session.uri || u === session.cdpEndpoint,
+                `${startPageBy}: the prompt names a URL that is neither the Site nor the endpoint: ${u}`);
+        }
+        // THE TAB RULE fits who loaded the page: never "the tab the recorder
+        // opened" when the agent cannot see that tab.
+        const rules = prompt.slice(prompt.indexOf('## The rules'));
+        const at = rules.indexOf('- **Keep the site\'s tab in front.**');
+        assert.ok(at >= 0, 'the rule is still there');
+        const rule = rules.slice(at, rules.indexOf('\n- **', at + 1));
+        assert.match(rule, /Start page/, `the rule defers to the Start page line: ${rule}`);
+        assert.match(rule, /second tab/i, 'and no second tab for the site');
+    }
+});
+
+test('A22d: a block in the agent\'s one tab is handed over from THAT tab, not the recorder\'s blank one (#176)', async () => {
+    const scope = capture.createCaptureScope('https://www.example.com/rentals');
+    const tab = (name) => ({ name, url: () => 'about:blank', isClosed: () => false, opener: async () => null,
+        mainFrame() { return this.frame; } });
+    const recorderTab = tab('recorder');
+    const agentTab = tab('agent');
+    for (const t of [recorderTab, agentTab]) t.frame = { page: () => t, parentFrame: () => null };
+    scope.claim(recorderTab);
+    // The agent's single navigation to the Site admits its tab (scope rule 3).
+    const nav = { frame: () => agentTab.frame, isNavigationRequest: () => true,
+        url: () => 'https://www.example.com/rentals', serviceWorker: () => null };
+    assert.strictEqual(await scope.admits(nav), true, 'the agent\'s start page is recorded');
+    const pages = [recorderTab, agentTab];
+    assert.strictEqual(capture.handOverPage(pages, { page: agentTab }, scope).name, 'agent');
+    assert.strictEqual(capture.handOverPage(pages, {}, scope).name, 'agent',
+        'a block heard with no tab: the agent\'s tab, never the recorder\'s blank one');
+});
+
+test('A22e: an agent that loaded nothing is not said to have left the recorder\'s start page behind (#176)', () => {
+    const result = { status: 0, noPageAction: true };
+    const mine = capture.agentExitEnding(result, null,
+        { session: fakeSession({ chromeExtension: true, captureBrowserDeviceId: DEVICE_ID, startPageBy: 'agent' }) });
+    assert.match(mine.warning, /no page action/i);
+    assert.ok(!/start page the recorder loaded/.test(mine.warning), mine.warning);
+    assert.match(mine.warning, /nothing from the site/i, 'it says the recording holds nothing from the site');
+    const theirs = capture.agentExitEnding(result, null,
+        { session: fakeSession({ chromeExtension: false, startPageBy: 'recorder' }) });
+    assert.match(theirs.warning, /only the start page the recorder loaded/, theirs.warning);
+});
+
+// ---------------------------------------------------------------------------
 // A13 -- "is the agent installed" means "can it be spawned"
 // ---------------------------------------------------------------------------
 
