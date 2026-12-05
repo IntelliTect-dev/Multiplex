@@ -1,0 +1,65 @@
+name: api-documents
+
+# Gates every committed api.json (#255). The web-api-discovery skill says a
+# committed api.json must be checked in CI by `generate-api-document.js --check`,
+# once per provider directory, and leaves that wiring to the project that holds
+# the references -- this one.
+#
+# The check re-opens the reference entry each claim names and regenerates the
+# document, so it fails when api.json is stale (a reference was re-scrubbed,
+# added or removed, or the generator changed) or carries a claim no reference
+# witnesses. A failure here means "regenerate and review the diff", not a flaky
+# check to retry.
+#
+# No path filter: the document depends on its references, on the generator and
+# on the modules the generator loads, and the job takes seconds. A filter that
+# missed one of those would let a stale document through.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-documents-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: api-documents / check every api.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Directories come from git, so a new provider is covered without editing
+      # this file. Every directory is checked and every failure reported before
+      # the step fails, so one stale document does not hide another.
+      - name: Check every committed api.json
+        run: |
+          set -euo pipefail
+          generator=web-api-discovery/skills/web-api-discovery/scripts/har/generate-api-document.js
+          mapfile -t docs < <(git ls-files -- ':(glob)**/api.json' | sort -u)
+          if [ "${#docs[@]}" -eq 0 ]; then
+            echo "::notice::no committed api.json; nothing to check"
+            exit 0
+          fi
+          failed=0
+          for doc in "${docs[@]}"; do
+            dir=$(dirname "$doc")
+            echo "== $dir"
+            if ! node "$generator" --dir "$dir" --check; then
+              echo "::error file=$doc::$doc is stale or carries an unwitnessed claim; run: node $generator --dir $dir"
+              failed=1
+            fi
+          done
+          echo "checked ${#docs[@]} api.json file(s)"
+          exit "$failed"
