@@ -57,11 +57,16 @@ public sealed class FakeRevoker : IGrantRevoker
 public sealed class FakeRefresher : ISiteSessionRefresher
 {
     public string? Result { get; set; } = """{"cookie":"refreshed"}""";
+
+    /// <summary>When set, the refresh could not tell (blocked, timed out): it throws this instead of answering.</summary>
+    public Exception? Failure { get; set; }
+
     public ConcurrentQueue<(string Owner, string Site, string AccountId)> Calls { get; } = new();
 
     public Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct)
     {
         Calls.Enqueue((owner, site, accountId));
+        if (Failure is not null) return Task.FromException<string?>(Failure);
         return Task.FromResult(Result);
     }
 }
