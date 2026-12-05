@@ -672,6 +672,13 @@ const AGENT_DRAIN_MAX_MS = 5000;
 // `result` with one outstanding is not "finished" -- but an acknowledgement
 // that never comes must not keep a finished agent's session open for ever.
 const AGENT_ACK_GRACE_MS = 30000;
+// A capture browser not listed yet (#265): how long the recorder waits before
+// asking the agent to look again, and for how long after the agent started it
+// keeps asking. The extension was seen to connect about 80 s after Chrome
+// started; 3 minutes leaves room for a slower start without hiding a setup
+// problem for long.
+const AGENT_RECHECK_MS = 15000;
+const AGENT_RECHECK_WINDOW_MS = 180000;
 // How long an -AI run lets the sign-in watcher's first look at the start page
 // finish before launching the agent (#155). Bounded: with somebody at the
 // terminal that look can be a prompt they take a minute over.
@@ -3653,10 +3660,38 @@ function driveWithAgent(session, prompt, opts = {}) {
         let replaySeen = false;
         let doneWorking = false;
         let lastResult = null;
+        // WHAT THE AGENT DID TO PAGES (#265): every tool call, and the page
+        // actions among them that came back without an error.
         let toolCalls = 0;
         let pageActions = 0;
+        const pendingPageCalls = new Set();
         let ackTimer = null;
         const clearAck = () => { if (ackTimer) { clearTimeout(ackTimer); ackTimer = null; } };
+        // A CAPTURE BROWSER NOT LISTED YET (#265). Its extension can connect
+        // well after Chrome starts (about 80 s, measured once), and the agent
+        // has no clock to wait with. The recorder has: a turn that ends having
+        // touched no page, while the capture browser's device ID is known and
+        // the agent started less than `recheckWindowMs` ago, is not the agent
+        // finishing -- after `recheckMs` it is asked to look again.
+        const now = opts.now || Date.now;
+        const recheckMs = opts.recheckMs === undefined ? AGENT_RECHECK_MS : opts.recheckMs;
+        const recheckWindowMs = opts.recheckWindowMs === undefined ? AGENT_RECHECK_WINDOW_MS : opts.recheckWindowMs;
+        const startedAt = now();
+        let recheckTimer = null;
+        const clearRecheck = () => { if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; } };
+        const mayRecheck = () => inputOpen && session.chromeExtension !== false &&
+            typeof session.captureBrowserDeviceId === 'string' && DEVICE_ID_SHAPE.test(session.captureBrowserDeviceId) &&
+            toolCalls > 0 && pageActions === 0 && now() - startedAt < recheckWindowMs;
+        const recheckLater = () => {
+            clearRecheck();
+            say(`capture-har: the agent has touched no page yet; the capture browser may still be connecting. ` +
+                `Asking it to look again in ${Math.round(recheckMs / 1000)} s.\n`);
+            recheckTimer = setTimeout(() => {
+                recheckTimer = null;
+                if (doneWorking || waiting || !inputOpen) return;
+                send(agentStream.agentMessages.recheckBrowsers({ waitedMs: recheckMs, untilMs: recheckWindowMs }));
+            }, recheckMs);
+        };
         if (inputOpen && typeof proc.stdin.on === 'function') {
             // A child that is already gone turns the next write into EPIPE, and
             // an unhandled stream error would take the recorder down with it.
@@ -3702,9 +3737,13 @@ function driveWithAgent(session, prompt, opts = {}) {
             if (ev.type !== 'result') {
                 // Anything else means a turn is under way: not finished.
                 clearAck();
-                for (const name of agentStream.toolUseNames(ev)) {
+                clearRecheck();
+                for (const use of agentStream.toolUses(ev)) {
                     toolCalls++;
-                    if (agentStream.isPageAction(name)) pageActions++;
+                    if (agentStream.isPageAction(use.name)) pendingPageCalls.add(use.id);
+                }
+                for (const r of agentStream.toolResults(ev)) {
+                    if (pendingPageCalls.delete(r.id) && !r.isError) pageActions++;
                 }
                 return;
             }
@@ -3716,6 +3755,7 @@ function driveWithAgent(session, prompt, opts = {}) {
                 if (typeof ackTimer.unref === 'function') ackTimer.unref();
                 return;
             }
+            if (mayRecheck()) { recheckLater(); return; }
             doneWithWork();
         };
         control.messaging = inputOpen;
@@ -3724,6 +3764,7 @@ function driveWithAgent(session, prompt, opts = {}) {
         control.end = (text) => {
             waiting = true;
             clearAck();
+            clearRecheck();
             const said = text ? send(text) : false;
             closeInput();
             return said;
@@ -3745,6 +3786,7 @@ function driveWithAgent(session, prompt, opts = {}) {
         const ended = () => {
             if (drainTimer) clearTimeout(drainTimer);
             clearAck();
+            clearRecheck();
             if (settled) return;
             inputOpen = false;
             renderer.flush();
@@ -3770,16 +3812,35 @@ function driveWithAgent(session, prompt, opts = {}) {
     });
 }
 
-// What the operator is told when the agent finished having touched no page
-// (#265). Most often the capture browser's Claude in Chrome had not connected
-// by the time the agent stopped looking for it.
-const NO_PAGE_ACTION_WARNING =
-    'capture-har: the agent finished having taken no page action -- no navigate, click or read -- so this\n' +
-    '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message.\n' +
-    '  Most often Claude in Chrome in the capture browser was not connected to your Claude account when\n' +
-    '  the agent looked (it can take about 2 minutes after Chrome starts). Check that the extension is\n' +
-    '  signed in and shows as connected there, then record again -- or leave that capture browser open\n' +
-    '  and record again with -Attach <its CDP endpoint>.';
+/**
+ * What the operator is told when the agent finished having touched no page
+ * (#265), fitted to the run: the advice for a capture browser whose extension
+ * had not connected is no use when there was no extension, or when its device
+ * ID was never known, and -Attach is no advice to a run that already attached.
+ */
+function noPageActionWarning(session) {
+    const s = session || {};
+    const lines = [
+        'capture-har: the agent finished having taken no page action -- no navigate, click or read -- so this',
+        '  recording holds only the start page the recorder loaded itself. Read the agent\'s last message in its step log.'
+    ];
+    if (s.chromeExtension === false) {
+        lines.push('  It drove through Playwright MCP; its step log says why it stopped.');
+    } else if (!(typeof s.captureBrowserDeviceId === 'string' && DEVICE_ID_SHAPE.test(s.captureBrowserDeviceId))) {
+        lines.push('  The capture browser\'s Claude in Chrome device ID was unknown -- ' +
+            `${promptSafe(s.captureBrowserDeviceIdReason || 'it was not read', 200)}, as said when the run started --`,
+            '  so the agent could not select it. Fix that, then record again.');
+    } else {
+        lines.push('  Most often Claude in Chrome in the capture browser was not connected to your Claude account:',
+            `  it has been seen to connect about 80 s after Chrome started, and the recorder asked the agent to look`,
+            `  again for ${Math.round(AGENT_RECHECK_WINDOW_MS / 60000)} minutes. Check that the extension is signed in ` +
+            'and shows as connected there,',
+            s.attached
+                ? '  then record again.'
+                : '  then record again -- or leave that capture browser open and record again with -Attach <its CDP endpoint>.');
+    }
+    return lines.join('\n');
+}
 
 /**
  * What the agent's exit means for the recording (#98).
@@ -3799,28 +3860,44 @@ const NO_PAGE_ACTION_WARNING =
  * failure even though the CLI exits 0 once its input is closed.
  *
  * AN AGENT THAT NEVER TOUCHED A PAGE (`result.noPageAction`: it called tools,
- * none of them a page tool) finished without driving anything (#265). The run
- * is still post-processed as a finish and its exit code is unchanged -- what
- * was recorded is real -- but the operator is warned, because the recording
- * holds only the start page the recorder itself loaded.
+ * none of them a page action that succeeded) finished without driving anything
+ * (#265). The run is still post-processed as a finish and its exit code is
+ * unchanged -- what was recorded is real -- but `noPageAction` is set and the
+ * operator is warned (noPageActionWarning, fitted to `ctx.session`). Not when
+ * a person drove (`ctx.personDrove`, a hand-over): the recording is theirs.
  *
- * @returns {null | {reason: string, warning: string|null}}
+ * @returns {null | {reason: string, warning: string|null, noPageAction: boolean}}
  */
 function agentExitEnding(result, recordingEndedBy, ctx = {}) {
     if (recordingEndedBy) return null;
     if (ctx.handedOver) return null;
     if (result.status === 0 && !result.turnError) {
-        return { reason: 'agent-finished', warning: result.noPageAction ? NO_PAGE_ACTION_WARNING : null };
+        const noPageAction = !!result.noPageAction && !ctx.personDrove;
+        return {
+            reason: 'agent-finished',
+            warning: noPageAction ? noPageActionWarning(ctx.session) : null,
+            noPageAction
+        };
     }
     return {
         reason: 'agent-failed',
         warning: (result.status === 0
             ? `capture-har: the agent's last turn ended in an error (${result.turnError})`
             : `capture-har: the agent exited ${result.status}`) +
-            ' -- ending the recording and post-processing what it did record.'
+            ' -- ending the recording and post-processing what it did record.',
+        noPageAction: false
     };
 }
 
+/**
+ * Put the agent's exit on the session, for session.json, `status`, the run's
+ * closing line and Get-HarCapture (#265): its exit code, and -- only when it
+ * finished having touched no page -- `agentNoPageAction`.
+ */
+function noteAgentExit(session, result, ending) {
+    session.agentExitCode = result.status;
+    if (ending && ending.noPageAction) session.agentNoPageAction = true;
+}
 /**
  * May the agent still be started? Asked immediately before it would be.
  *
@@ -6411,7 +6488,8 @@ async function start(args) {
             // ENTER, the stop command or a closed window got there first, the
             // agent was already told the capture ended, and the session is
             // already recorded as ended by that.
-            const ending = agentExitEnding(result, reason, { handedOver: !!handOver });
+            const ending = agentExitEnding(result, reason,
+                { handedOver: !!handOver, personDrove: !!session.handOver, session });
             if (!ending) {
                 if (!reason) {
                     session.agentExitCode = result.status;
@@ -6419,7 +6497,7 @@ async function start(args) {
                 }
                 return undefined;
             }
-            session.agentExitCode = result.status;
+            noteAgentExit(session, result, ending);
             // A DRIVER THAT FAILED IS STILL AN ENDING. The traffic recorded up to
             // that point is real and cannot be re-recorded, so the run post-
             // processes it exactly as a clean finish does; what changes is that
@@ -6647,7 +6725,10 @@ async function start(args) {
         cataloguePath: (session.postProcess.catalogue && session.postProcess.catalogue.path) || null,
         // How often the capture paused or was handed over, and for how long
         // in all -- so a front door can say so without reading session.json.
-        pauses: pauses.summary()
+        pauses: pauses.summary(),
+        // The agent finished having touched no page (#265): said again at the
+        // end by the front door, for whoever reads only the end.
+        agentNoPageAction: !!session.agentNoPageAction
     }) + '\n');
 
     // `assembled` is only NEWS where recordHar could have won. See
@@ -6917,7 +6998,9 @@ async function stop(args, deps = {}) {
     // have finished the work itself since the wait ended.
     const result = (exitCode, verdict) => {
         const ending = verdict || captureEnding.look(sessionDir, watch).verdict;
-        process.stdout.write(JSON.stringify({ stop: ending.state, sessionDir, exitCode, ending }) + '\n');
+        // `agentNoPageAction` (#265): the -AI agent finished having touched no page.
+        process.stdout.write(JSON.stringify({ stop: ending.state, sessionDir, exitCode, ending,
+            agentNoPageAction: !!(session && session.agentNoPageAction) }) + '\n');
         return exitCode;
     };
 
@@ -7350,6 +7433,8 @@ function status(args) {
         // can ask here whether to wait, ask again, or escalate.
         ending: captureEnding.look(sessionDir, { isRecorderAlive: isDriverAlive }).verdict,
         postProcess: session.postProcess || null,
+        // The -AI agent finished having touched no page (#265).
+        agentNoPageAction: !!session.agentNoPageAction,
         summary: session.summary || summarize(session.harPath)
     }, null, 2) + '\n');
     return 0;
@@ -7436,6 +7521,7 @@ module.exports = {
     agentBannerLines,
     agentStillDrivingLines,
     agentExitEnding,
+    noteAgentExit,
     agentStartRefusal,
     agentDriving,
     terminalLineMeans,

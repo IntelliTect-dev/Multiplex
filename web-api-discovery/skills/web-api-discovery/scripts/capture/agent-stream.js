@@ -76,6 +76,15 @@ const agentMessages = {
     },
     ended() {
         return 'The capture has ended; stop. Don\'t use the browser again, and end your turn.';
+    },
+    /**
+     * The capture browser was not listed yet when the agent looked (#265): the
+     * recorder waited, and asks it to look again.
+     */
+    recheckBrowsers({ waitedMs, untilMs }) {
+        return `It is ${seconds(waitedMs)} later. Call list_connected_browsers once more: if exactly one listed ` +
+            'browser now has the capture browser device ID, select it and carry on with the goal. If not, take ' +
+            `no page action and end your turn again; I will ask again until about ${seconds(untilMs)} after you started.`;
     }
 };
 
@@ -164,28 +173,37 @@ function renderEvent(ev) {
     return null;
 }
 
-/** The full names of the tools an event's assistant message calls, if any. */
-function toolUseNames(ev) {
+/** The tool calls an assistant event makes: `{ id, name }` each. */
+function toolUses(ev) {
     if (!ev || ev.type !== 'assistant' || !ev.message || !Array.isArray(ev.message.content)) return [];
-    return ev.message.content.filter((c) => c && c.type === 'tool_use').map((c) => String(c.name || ''));
+    return ev.message.content.filter((c) => c && c.type === 'tool_use')
+        .map((c) => ({ id: c.id === undefined ? null : String(c.id), name: String(c.name || '') }));
 }
 
-// The browser tools that touch no page: they find and select the capture
-// browser, or list its tabs. Every other extension or Playwright MCP tool is
-// a page action (#265).
-const NOT_PAGE_ACTIONS = new Set([
-    'mcp__claude-in-chrome__list_connected_browsers',
-    'mcp__claude-in-chrome__select_browser',
-    'mcp__claude-in-chrome__tabs_context_mcp'
+/** The tool results a user event carries: `{ id, isError }` each. */
+function toolResults(ev) {
+    if (!ev || ev.type !== 'user' || ev.isReplay || !ev.message || !Array.isArray(ev.message.content)) return [];
+    return ev.message.content.filter((c) => c && c.type === 'tool_result')
+        .map((c) => ({ id: c.tool_use_id === undefined ? null : String(c.tool_use_id), isError: !!c.is_error }));
+}
+
+// THE TOOLS THAT ACT ON A PAGE (#265), named one by one: a tool added to the
+// extension or to Playwright MCP later is not a page action until it is put
+// here. Finding, selecting and listing browsers and tabs -- and opening,
+// closing or resizing a tab -- produce none of the site traffic a capture is for.
+const PAGE_ACTIONS = new Set([
+    ...['navigate', 'computer', 'find', 'form_input', 'read_page', 'get_page_text', 'javascript_tool']
+        .map((t) => `mcp__claude-in-chrome__${t}`),
+    ...['browser_navigate', 'browser_navigate_back', 'browser_click', 'browser_type', 'browser_press_key',
+        'browser_hover', 'browser_select_option', 'browser_fill_form', 'browser_drag', 'browser_snapshot',
+        'browser_take_screenshot', 'browser_evaluate']
+        .map((t) => `mcp__playwright__${t}`)
 ]);
 
-/** Did a call to this tool act on a page in the browser? */
+/** Does a call to this tool act on a page in the browser? */
 function isPageAction(name) {
-    const n = String(name || '');
-    if (NOT_PAGE_ACTIONS.has(n)) return false;
-    return n.startsWith('mcp__claude-in-chrome__') || n.startsWith('mcp__playwright__');
+    return PAGE_ACTIONS.has(String(name || ''));
 }
-
 /** JSON for the raw side file: a screenshot's base64 is not a record of anything. */
 function rawLine(line) {
     try {
@@ -255,7 +273,8 @@ module.exports = {
     handOverPhrase,
     renderEvent,
     toolBrief,
-    toolUseNames,
+    toolUses,
+    toolResults,
     isPageAction,
     createStreamRenderer
 };
