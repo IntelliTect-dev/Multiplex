@@ -1812,6 +1812,56 @@ function launchNativeChrome(options) {
     return { child, args };
 }
 
+/**
+ * WHICH CHROME PROFILE A NATIVE LAUNCH OPENS (#264), read before the launch.
+ *
+ * launchNativeChrome passes `--user-data-dir` and no `--profile-directory`, so
+ * Chrome opens the profile that folder LAST USED -- `profile.last_used` in its
+ * `Local State` -- or `Default` when there is none. A user-data-dir holding two
+ * profiles signed in as two accounts can therefore record as the wrong one, and
+ * nothing would say so. This says so; choosing the profile is a separate, owner
+ * decision.
+ *
+ * RECORDED: the profile's directory name and its display name (`info_cache`
+ * `name`), and which directories exist. NEVER the email (`user_name`), the gaia
+ * id or the gaia name: session.json is local, but an account identity has no
+ * business in it.
+ *
+ * `basis` says where the answer came from: 'last-used' (Local State named one)
+ * or 'chrome-default' (it did not, so Chrome makes or opens `Default`).
+ * Never throws: an unreadable Local State is the same as none.
+ */
+function chromeProfileInUse(userDataDir) {
+    let state = null;
+    try {
+        state = JSON.parse(fs.readFileSync(path.join(userDataDir, 'Local State'), 'utf8'));
+    } catch (e) { void e; }
+    const profile = state && typeof state.profile === 'object' && state.profile ? state.profile : {};
+    const cache = profile.info_cache && typeof profile.info_cache === 'object' ? profile.info_cache : {};
+    const profiles = Object.keys(cache);
+    const lastUsed = typeof profile.last_used === 'string' && profile.last_used ? profile.last_used : null;
+    const directory = lastUsed || 'Default';
+    const entry = cache[directory];
+    const name = entry && typeof entry.name === 'string' && entry.name ? entry.name : null;
+    const warning = profiles.length > 1
+        ? `the capture browser's user-data-dir holds more than one Chrome profile ` +
+          `(${profiles.join(', ')}),\n` +
+          `  and Chrome will open "${directory}"${name ? ` (${name})` : ''} -- the one it ` +
+          `${lastUsed ? 'last used' : 'defaults to'}.\n` +
+          '  If that is not the account this capture should record as, close this run,\n' +
+          '  open Chrome on that profile once, and start again.\n' +
+          `    user-data-dir: ${userDataDir}`
+        : null;
+    return {
+        directory,
+        name,
+        basis: lastUsed ? 'last-used' : 'chrome-default',
+        profileCount: profiles.length,
+        profiles,
+        warning
+    };
+}
+
 // Folders a consumer sync client watches. A browser profile is a set of SQLite
 // databases Chrome writes continuously, so a sync client copying one mid-write
 // corrupts the profile -- and carries live session cookies up to a cloud
@@ -5496,6 +5546,18 @@ async function start(args) {
         scrubProfilePath: harProfile.findProfilePath(process.cwd())
     };
 
+    // WHICH CHROME PROFILE OPENS (#264), for the browser this run starts on a
+    // user-data-dir it knows. Read here, before --validate-only returns and
+    // before the launch, because Local State then still says what Chrome is
+    // about to open. Null under --attach: that browser's user-data-dir is not
+    // ours to know, so nothing is claimed. Absent for the Playwright modes.
+    if (attached) {
+        session.chromeProfile = null;
+    } else if (nativeBrowser) {
+        session.chromeProfile = chromeProfileInUse(profileDir);
+        if (session.chromeProfile.warning) log.warn('capture-har: ' + session.chromeProfile.warning);
+    }
+
     // ONLY WHEN ONE WAS ASKED FOR (#98). A hand-driven capture's session.json
     // says nothing about an agent rather than saying `ai: false, agent: null`:
     // the fields are the record of a driver, and inventing empty ones for every
@@ -7314,6 +7376,7 @@ module.exports = {
     chromeCandidates,
     findChromeExecutable,
     launchNativeChrome,
+    chromeProfileInUse,
     waitForCdp,
     probeCdpEndpoint,
     syncedFolderWarning,

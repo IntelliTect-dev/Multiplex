@@ -825,6 +825,20 @@ Invoke-HarCapture https://www.avis.com -Describe 'vehicle search' -Attach 9222
   in a OneDrive or Dropbox folder is warned about: a sync client copying a
   profile database mid-write corrupts it, and carries those cookies to a cloud
   account on the way.
+- **`session.json` records which Chrome profile opened** (`chromeProfile`).
+  `-Browser Native` starts Chrome with `--user-data-dir` and no
+  `--profile-directory`, so Chrome opens the profile that user-data-dir **last
+  used** (`profile.last_used` in its `Local State`), or `Default` when there is
+  none. `chromeProfile` holds that profile's `directory` (`Default`,
+  `Profile 1`, ...), its display `name`, `basis` (`last-used` or
+  `chrome-default`), `profileCount`, `profiles` (the directory names) and
+  `warning`. It never holds an email address, gaia id or gaia name. When the
+  user-data-dir holds **more than one profile**, the recorder warns on stderr,
+  naming the one that will open, and the same text is kept in
+  `chromeProfile.warning` -- a capture could otherwise record as the wrong
+  account. Choosing the profile is not offered yet. Under `-Attach`
+  `chromeProfile` is `null`: the browser's user-data-dir is not known to the
+  recorder, so it claims none. The Playwright modes do not record it.
 
 #### Let an AI drive: `-AI`
 
