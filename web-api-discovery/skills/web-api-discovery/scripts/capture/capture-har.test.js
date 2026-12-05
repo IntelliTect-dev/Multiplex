@@ -539,6 +539,47 @@ test('findFreePort falls forward past a busy port', async () => {
     }
 });
 
+// Windows reserves TCP ranges for Hyper-V/WinNAT; binding there fails with
+// EACCES, not EADDRINUSE (#263). The stub makes chosen ports behave that way
+// without needing a machine whose exclusion table happens to cover them.
+async function withExcludedPorts(isExcluded, fn) {
+    const net = require('net');
+    const realListen = net.Server.prototype.listen;
+    net.Server.prototype.listen = function (port, ...rest) {
+        if (typeof port === 'number' && isExcluded(port)) {
+            const err = Object.assign(new Error(`listen EACCES: permission denied 127.0.0.1:${port}`),
+                { code: 'EACCES', errno: -4092, syscall: 'listen', port });
+            process.nextTick(() => this.emit('error', err));
+            return this;
+        }
+        return realListen.call(this, port, ...rest);
+    };
+    try {
+        return await fn();
+    } finally {
+        net.Server.prototype.listen = realListen;
+    }
+}
+
+test('findFreePort names port exclusion, not occupancy, when the whole window is excluded (#263)', async () => {
+    await withExcludedPorts((port) => port >= 45900 && port < 45904, async () => {
+        await assert.rejects(capture.findFreePort(45900, 4), (err) => {
+            assert.match(err.message, /45900\.\.45903/);
+            assert.match(err.message, /exclu/i, 'the message must name port exclusion');
+            assert.match(err.message, /netsh interface ipv4 show excludedportrange protocol=tcp/);
+            assert.doesNotMatch(err.message, /in use|busy/i, 'nothing is listening; do not imply occupancy');
+            return true;
+        });
+    });
+});
+
+test('findFreePort skips an excluded port and returns the next free one (#263)', async () => {
+    await withExcludedPorts((port) => port === 45910, async () => {
+        const port = await capture.findFreePort(45910);
+        assert.strictEqual(port, 45911);
+    });
+});
+
 // ---------------------------------------------------------------------------
 // Stage 5 -- storage state auto-discovery
 // ---------------------------------------------------------------------------

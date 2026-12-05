@@ -861,19 +861,34 @@ async function waitForCdp(endpoint, timeoutMs, opts = {}) {
  * captures can coexist happily on different ports, while a persistent profile
  * genuinely is single-instance. Only the second is a conflict, so only the
  * second still fails.
+ *
+ * A port Windows has excluded (Hyper-V/WinNAT reserved ranges) fails with
+ * EACCES rather than EADDRINUSE (#263). It is skipped like a busy one, but
+ * counted separately, so a window lost to exclusion is reported as exclusion
+ * and not as a pile of running browsers.
  */
 function findFreePort(start, limit = PORT_SCAN_LIMIT) {
     const tryPort = (port) => new Promise((resolve) => {
         const server = net.createServer();
-        server.once('error', () => resolve(false));
-        server.once('listening', () => server.close(() => resolve(true)));
+        server.once('error', (err) => resolve(err && err.code === 'EACCES' ? 'excluded' : 'busy'));
+        server.once('listening', () => server.close(() => resolve('free')));
         server.listen(port, '127.0.0.1');
     });
     return (async () => {
+        let excluded = 0;
         for (let port = start; port < start + limit; port++) {
-            if (await tryPort(port)) return port;
+            const state = await tryPort(port);
+            if (state === 'free') return port;
+            if (state === 'excluded') excluded++;
         }
-        throw new Error(`no free port in ${start}..${start + limit - 1}`);
+        const range = `${start}..${start + limit - 1}`;
+        if (excluded === 0) throw new Error(`no free port in ${range}`);
+        const occupied = limit - excluded;
+        throw new Error(`no free port in ${range}: ${excluded} of ${limit} ports refused binding with EACCES, ` +
+            'which on Windows means they are in an excluded (reserved) port range, typically held by Hyper-V/WinNAT' +
+            (occupied > 0 ? `; the other ${occupied} were already in use` : '') +
+            '. List the excluded ranges with `netsh interface ipv4 show excludedportrange protocol=tcp` ' +
+            'and pass a --port outside them.');
     })();
 }
 
