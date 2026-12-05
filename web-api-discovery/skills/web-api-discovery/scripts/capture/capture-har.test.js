@@ -638,6 +638,26 @@ test('two long opaque image tokens land in one group', () => {
     ], '/grass-cs/{token}');
 });
 
+test('mixed-case operation names and titles with a digit are not opaque tokens', () => {
+    // Review finding on #269: two RPC operations must never merge into one
+    // group because their names are long, mixed case and contain a digit.
+    const t = capture.pathTemplate;
+    for (const p of [
+        '/rpc/GetOAuth2AuthorizationServerMetadata',
+        '/rpc/RevokeOAuth2AuthorizationGrant',
+        '/api/ListUserS3BucketPermissions',
+        '/News/My-Article-About-The-2026-Election',
+        '/rpc/GetOAuth2AuthorizationServerMetadataForTenantV2Beta3',
+    ]) assert.strictEqual(t(p), p);
+});
+
+test('opaque tokens without options, with padding or a dotted option still collapse', () => {
+    const t = capture.pathTemplate;
+    assert.strictEqual(t('/f/AFk9xQ2bR7mZtL0pWc3VnY8sHdEgJ1aKqU5oIeTrB6fN4zQ7w'), '/f/{token}');
+    assert.strictEqual(t('/f/AFk9xQ2bR7mZtL0pWc3VnY8sHdEg==w100-v0.5'), '/f/{token}');
+    assert.strictEqual(t('/maps/@47.62,-122.34,3a,75y,-10.5h,90t'), '/maps/{coordinates}');
+});
+
 test('ordinary words, slugs and key=value-free paths are still left alone', () => {
     // The new rules must not eat segments the old rules deliberately kept.
     const t = capture.pathTemplate;

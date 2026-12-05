@@ -146,16 +146,39 @@ function templateSegment(segment) {
     // NAME. A plain `name=value` is not touched.
     const protobuf = /^([A-Za-z][\w.-]*)=!\d+[a-z]/.exec(segment);
     if (protobuf) return `{${protobuf[1]}}`;
-    // Map coordinates (`@47.61,-122.33,14z`).
-    if (/^@-?\d+(\.\d+)?,-?\d+(\.\d+)?(,[\w.]*)*$/.test(segment)) return '{coordinates}';
-    // A long opaque token, optionally followed by `=<rendering options>`
-    // (`AFk9x...fN4=w387-h279-k-no`, issue #269). Base64url-shaped: long, and
-    // mixing upper case, lower case and digits, which a word or a slug does
-    // not. The digit-ratio rule above misses these because random base64 is
-    // mostly letters.
-    const token = /^([A-Za-z0-9_-]{24,})(=[\w-]*)?$/.exec(segment);
-    if (token && /[A-Z]/.test(token[1]) && /[a-z]/.test(token[1]) && /\d/.test(token[1])) return '{token}';
+    // Map coordinates (`@47.61,-122.33,14z`, `@47.62,-122.34,3a,75y,-10.5h,90t`).
+    if (/^@-?\d+(\.\d+)?,-?\d+(\.\d+)?(,[\w.-]*)*$/.test(segment)) return '{coordinates}';
+    if (isOpaqueToken(segment)) return '{token}';
     return segment;
+}
+
+/**
+ * A long opaque token (issue #269): base64url-shaped, optionally padded and
+ * followed by `=<rendering options>` (`AFk9x...fN4=w387-h279-k-no`). The
+ * digit-ratio id rule misses these because random base64 is mostly letters.
+ *
+ * The bar is deliberately higher WITHOUT an options suffix, because mixed-case
+ * operation names (`GetOAuth2AuthorizationServerMetadata`) and titles
+ * (`My-Article-About-The-2026-Election`) are long, mixed case and carry a
+ * digit too -- and templating them would merge distinct operations into one
+ * group. Either way, a segment that reads as words is never a token.
+ */
+function isOpaqueToken(segment) {
+    const match = /^([A-Za-z0-9_-]+)(={1,2}[\w.-]*)?$/.exec(segment);
+    if (!match) return false;
+    const body = match[1];
+    const hasSuffix = match[2] !== undefined;
+    if (!/[A-Z]/.test(body) || !/[a-z]/.test(body) || !/\d/.test(body)) return false;
+    if (hasSuffix ? body.length < 24 : body.length < 40 || (body.match(/\d/g) || []).length < 3) return false;
+    return !looksLikeWords(body);
+}
+
+/** Hyphen/underscore-separated words, or mostly CamelCase word runs. */
+function looksLikeWords(body) {
+    const parts = body.split(/[-_]+/).filter(Boolean);
+    if (parts.length > 1 && parts.every((p) => /^[A-Za-z]+$|^\d+$/.test(p))) return true;
+    const wordChars = (body.match(/[A-Z]?[a-z]{3,}/g) || []).join('').length;
+    return wordChars / body.length >= 0.6;
 }
 
 /** `host/templated/path` for one entry, or null when the URL will not parse. */
