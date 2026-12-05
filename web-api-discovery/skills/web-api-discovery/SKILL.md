@@ -2177,7 +2177,11 @@ Implementation rules that mattered in practice:
   shape never starts inside a JSON escape** (#183): `<name@host` matched
   from the `u` and left an invalid `\user-...`, and the nested walk then
   re-encoded the whole broken body as one percent-encoded payload -- a break
-  reported at offset 0. **Form-field pieces are not yet held to one definition**:
+  reported at offset 0. **Text is one percent-encoded payload only when it
+  carries none of the characters every encoder escapes** (#249): whitespace,
+  quotes, brackets, braces, `<>`, `\`, `^`, a backtick, `|` or non-ASCII.
+  Google's guarded JSON (`)]}'`, a newline, a JSON array holding a `%2C`)
+  was decoded whole and written back escaped -- every line of the body gone. **Form-field pieces are not yet held to one definition**:
   the parity check and the number guard each decide which form fields are
   JSON, and they differ. A JSON-valued form field in a RESPONSE body, or a
   form field carved out of a request body that already parsed as JSON, can
@@ -2195,8 +2199,10 @@ Implementation rules that mattered in practice:
   and the profile and sign-in literals. One entry per value holds every
   spelling seen (letter case joins), every field NAME it was found under, the
   capture it came from and the ONE replacement it got; an operator merges two
-  entries ("same person") by moving the spellings into one. Every later scrub
-  loads it: a harvested value under a key the list does not name, in free
+  entries ("same person") by moving the spellings into one. The run that
+  finds a credential already sweeps it the way a later run would (#223), so
+  the first scrub's own gate -- which checks the store it just wrote -- finds
+  no copy it left behind. Every later scrub loads it: a harvested value under a key the list does not name, in free
   text, in a URL or in another letter case is swept with its remembered
   replacement, at a token edge and in every spelling (#194), and a value keeps
   its replacement across a salt change -- in any letter case, since every
