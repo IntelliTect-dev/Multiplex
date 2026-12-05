@@ -13,6 +13,9 @@
     <Project Path="services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
     <Project Path="services/GoogleFlights/tests/GoogleFlights.Tests/GoogleFlights.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/GoogleMaps/">
+    <Project Path="services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMaps.Multiplex.csproj" />
+  </Folder>
   <Folder Name="/services/LinkedIn/">
     <Project Path="services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
   </Folder>
