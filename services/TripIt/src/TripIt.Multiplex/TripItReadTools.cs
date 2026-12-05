@@ -179,6 +179,16 @@ public sealed class TripItReadTools(TripItToolContext tripIt)
         }
     }
 
+    [McpServerTool(Name = "tripit_find_misfiled_plans", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    [Description(
+        "Finds misfiled plans: bookings TripIt filed into an upcoming trip I travel on although I am not among " +
+        "their travelers (family members' flights I forwarded). For each it names the trip it belongs in, an existing " +
+        "trip I plan but do not travel on for the same people, or a new one named '<YYYY>-<MM>: <names> <destination>'. " +
+        "Plans it cannot place for sure are listed as skipped with the reason. Changes nothing; " +
+        "tripit_move_misfiled_plans moves them.")]
+    public Task<string> FindMisfiledPlans(CancellationToken ct = default)
+        => tripIt.RunAsync("tripit_find_misfiled_plans", ops => ops.ListMisfiledPlansAsync(ct), ct);
+
     // ── Diagnostics ──────────────────────────────────────────────────────────
 
     [McpServerTool(Name = "tripit_session_status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]

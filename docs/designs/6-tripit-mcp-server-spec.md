@@ -285,10 +285,10 @@ Served at `/tripit/mcp` (same names as TripItEx so existing prompts keep working
   `tripit_search_trips`, `tripit_get_trip`, `tripit_list_objects`, `tripit_get_object`,
   `tripit_get_profile`, `tripit_get_traveler_profile`, `tripit_list_alerts`,
   `tripit_get_purchased_products`, `tripit_lookup`, `tripit_lookup_flight`,
-  `tripit_describe_plan_fields`, `tripit_session_status`.
+  `tripit_describe_plan_fields`, `tripit_session_status`, `tripit_find_misfiled_plans`.
 - **Write**: `tripit_create_trip`, `tripit_update_trip`, `tripit_add_flight`,
   `tripit_add_lodging`, `tripit_add_note`, `tripit_add_plan`, `tripit_update_plan`,
-  `tripit_move_plan`, `tripit_change_participant_role`.
+  `tripit_move_plan`, `tripit_move_misfiled_plans`, `tripit_change_participant_role`.
 - **Write with confirm** (`destructiveHint`): `tripit_delete_trip`, `tripit_delete_plan`,
   `tripit_delete_segment`, `tripit_merge_trips`, `tripit_remove_participant`,
   `tripit_add_participants` (sends email).

@@ -77,6 +77,7 @@ Describe 'Module manifest' {
             'Set-TripItPlan',
             'Remove-TripItPlan',
             'Move-TripItPlan',
+            'Move-TripItMisfiledPlan',
             'Get-TripItPlanSchema',
             'Merge-TripItTrip',
             'Get-TripItParticipant',
@@ -154,7 +155,7 @@ Describe 'Write cmdlets' {
     It '<Name> supports -WhatIf' -ForEach @(
         @{ Name = 'New-TripItTrip' }, @{ Name = 'Set-TripItTrip' }, @{ Name = 'Remove-TripItTrip' },
         @{ Name = 'New-TripItPlan' }, @{ Name = 'Set-TripItPlan' }, @{ Name = 'Remove-TripItPlan' },
-        @{ Name = 'Move-TripItPlan' }
+        @{ Name = 'Move-TripItPlan' }, @{ Name = 'Move-TripItMisfiledPlan' }
     ) {
         (Get-Command $Name).Parameters.ContainsKey('WhatIf') | Should -BeTrue
     }

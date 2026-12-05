@@ -283,6 +283,31 @@ public sealed class MoveTripItPlanCommand : TripItCmdletBase
 }
 
 /// <summary>
+/// <para type="synopsis">Moves bookings for other people out of my trips into trips of their own.</para>
+/// <para type="description">Finds plans TripIt filed into an upcoming trip I travel on although I am
+/// not among their travelers (family members' flights I forwarded), and moves each into a trip I plan
+/// but do not travel on: an existing one for the same people whose dates overlap, else a new one
+/// named '&lt;YYYY&gt;-&lt;MM&gt;: &lt;names&gt; &lt;destination&gt;', shared with my Inner Circle. Plans it cannot
+/// place for sure are left where they are and reported in Skipped. -WhatIf moves nothing. Writes one
+/// result: Moved, NotMoved (declined, or -WhatIf) and Skipped (with the reason).</para>
+/// </summary>
+[Cmdlet(VerbsCommon.Move, "TripItMisfiledPlan", SupportsShouldProcess = true)]
+[OutputType(typeof(MisfiledPlanResult))]
+public sealed class MoveTripItMisfiledPlanCommand : TripItCmdletBase
+{
+    protected override void ProcessRecord()
+    {
+        var report = RunSync(ct => Operations.FindMisfiledPlansAsync(ct));
+        // Ask here, on the pipeline thread, before any change: ShouldProcess cannot run inside the async move.
+        var approved = report.Misfiled
+            .Where(p => ShouldProcess($"{p.Plan} ({string.Join(", ", p.People)})",
+                $"Move from '{p.From.Name}' to '{p.To.Name}'{(p.To.Uuid is null ? " (new trip)" : "")}"))
+            .ToList();
+        WriteObject(RunSync(ct => Operations.MoveMisfiledPlansAsync(report, approved, ct)));
+    }
+}
+
+/// <summary>
 /// <para type="synopsis">Lists the fields TripIt accepts for a plan type.</para>
 /// </summary>
 [Cmdlet(VerbsCommon.Get, "TripItPlanSchema")]

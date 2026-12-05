@@ -49,7 +49,7 @@ public sealed class TripItServiceTests : IDisposable
 
         Assert.DoesNotContain("tripit_raw_get", names);
         Assert.DoesNotContain("amazon_search", names);
-        Assert.Equal(29, names.Count); // spec section 6: 14 read, 9 write, 6 write-with-confirm
+        Assert.Equal(31, names.Count); // spec section 6: 15 read, 10 write, 6 write-with-confirm
         foreach (var tool in tools)
         {
             var name = tool.GetProperty("name").GetString();
