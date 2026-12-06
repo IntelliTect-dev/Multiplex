@@ -35,6 +35,11 @@ public partial class GoogleMapsFixtureScanTests
         { "a review photo's path", "gpms-c[s]" },
         { "a photo id", "CIHM0o[g]|CIABI[h][A-Za-z0-9_-]{10}" },
         { "a session token", "[A-Za-z0-9_-]{34}(?::|%3A)\\d{13}" },
+        { "an email address that is not a test one",
+            @"[A-Za-z0-9._%+-]+(?:@|\\u0040|\\x40|&#64;)(?!example\.(?:test|invalid)\b)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}" },
+        { "a client event id", "_[A-Za-z0-9_-]{19}-[A-Za-z0-9_-]{2}:[A-Za-z0-9_-]{4}" },
+        { "a real list's share link", @"maps\.app\.goo\.g[l]/(?!fake-)" },
+        { "a real list id", @"\[""(?!fake)[A-Za-z0-9_-]{22}"",[1-6]," },
     };
 
     [GeneratedRegex(@"^1000000000000000000\d\d$")]
@@ -77,5 +82,23 @@ public partial class GoogleMapsFixtureScanTests
     [InlineData("https://lh3.googleusercontent" + ".com/p/x", @"googleusercontent\.co[m]")]
     [InlineData("[\"CIHM0o" + "gAAAAAAAAAAAAAAAA\",10]", "CIHM0o[g]|CIABI[h][A-Za-z0-9_-]{10}")]
     [InlineData("[\"CIABI" + "hAAAAAAAAAAAAAAAA\",10]", "CIHM0o[g]|CIABI[h][A-Za-z0-9_-]{10}")]
+    [InlineData("AbcDefGhiJklMnoPqrStuVwxYz" + "01234567" + "%3A1700000000000", "[A-Za-z0-9_-]{34}(?::|%3A)\\d{13}")]
     public void TheScan_CatchesTheRealForms(string sample, string pattern) => Assert.Matches(pattern, sample);
+
+    // The new forbidden forms against made-up samples, split so this file holds none whole.
+    [Theory]
+    [InlineData("an email address that is not a test one", "\"sam" + "@gm" + "ail.com\"")]
+    [InlineData("an email address that is not a test one", "sam\\u00" + "40corp.example" + ".com")]
+    [InlineData("a client event id", "!1s_" + "AbCdEfGhIjKlMnOpQrS-tu:vwxy")]
+    [InlineData("a real list's share link", "https://maps.app.goo" + ".gl/AbCdEf")]
+    [InlineData("a real list id", "[[\"AbCdEfGhIjKlMnOp" + "QrStUv\",1,null]]")]
+    public void TheNewScans_CatchTheirForms(string what, string sample) =>
+        Assert.Matches(Forbidden.Single(row => (string)row[0] == what)[1].ToString()!, sample);
+
+    [Theory]
+    [InlineData("an email address that is not a test one", "someone@example.test")]
+    [InlineData("a real list's share link", "https://maps.app.goo.gl/fake-coffee-crawl")]
+    [InlineData("a real list id", "[[\"fakeOwnListId000000001\",1,null]]")]
+    public void TheNewScans_PassTheFakes(string what, string sample) =>
+        Assert.DoesNotMatch(Forbidden.Single(row => (string)row[0] == what)[1].ToString()!, sample);
 }

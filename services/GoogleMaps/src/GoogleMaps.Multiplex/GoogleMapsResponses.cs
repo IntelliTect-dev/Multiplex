@@ -8,7 +8,7 @@ namespace Multiplex.Web.Services.GoogleMaps;
 /// kind reads as null, so a shifted answer gives missing fields rather than an exception deep in a loop; an answer
 /// without its guard or its main block is a <see cref="SiteLayoutChangedException"/>.
 /// </summary>
-public static class GoogleMapsResponses
+public static partial class GoogleMapsResponses
 {
     private const string Site = "Google Maps";
     private const string Guard = ")]}'";
@@ -55,9 +55,11 @@ public static class GoogleMapsResponses
                 // [1] is the continuation for the next page (a non-empty string when there is one), [2] the reviews.
                 if (answer.RootElement is not { ValueKind: JsonValueKind.Array } page || page.GetArrayLength() < 3)
                     throw new SiteLayoutChangedException(Site, "the reviews payload");
+                var continuation = page.Str(1) is { Length: > 0 } c ? c : null;
                 return new GoogleMapsReviewsPage(
                     [.. page.Items(2).Select(r => r.At(0)).OfType<JsonElement>().Select(ReadReview)],
-                    MoreExist: page.Str(1) is { Length: > 0 });
+                    MoreExist: continuation is not null)
+                { Continuation = continuation };
             }
         }
         throw new SiteLayoutChangedException(Site, "the reviews (qv9Egd) frame");

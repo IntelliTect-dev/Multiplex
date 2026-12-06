@@ -60,10 +60,69 @@ public sealed record GoogleMapsSearchAnswer(string Query, IReadOnlyList<GoogleMa
 
 public sealed record GoogleMapsReview(string? Id, string? Author, int? Stars, string? When, DateTimeOffset? PublishedAt, string? Text);
 
-/// <summary>One page of reviews as Google sent it; <see cref="MoreExist"/> when it held a continuation for another page.</summary>
-public sealed record GoogleMapsReviewsPage(IReadOnlyList<GoogleMapsReview> Reviews, bool MoreExist);
+public sealed record GoogleMapsReviewsAnswer(string PlaceId, GoogleMapsReviewSort Sort, IReadOnlyList<GoogleMapsReview> Reviews, string Note)
+{
+    /// <summary>Signed in only: Google's continuation for the next page of reviews, to pass back as pageToken.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextPageToken { get; init; }
+}
 
-public sealed record GoogleMapsReviewsAnswer(string PlaceId, GoogleMapsReviewSort Sort, IReadOnlyList<GoogleMapsReview> Reviews, string Note);
+/// <summary>
+/// One page of reviews as Google sent it; <see cref="MoreExist"/> when it held a continuation for another page, which
+/// is <see cref="Continuation"/>.
+/// </summary>
+public sealed record GoogleMapsReviewsPage(IReadOnlyList<GoogleMapsReview> Reviews, bool MoreExist)
+{
+    public string? Continuation { get; init; }
+}
+
+/// <summary>
+/// What one load of the signed-in <c>/maps</c> page gives a later call: the page's <c>kEI</c> (the session id Maps
+/// sends in its list calls), the per-action write tokens from <c>APP_OPTIONS[28]</c> (each <c>&lt;token&gt;:&lt;ms&gt;</c>), and
+/// the batchexecute <c>at</c> value (<c>WIZ_global_data.SNlM0e</c>). None of them is ever baked in: each call loads the page.
+/// </summary>
+public sealed record GoogleMapsBootstrap(string Kei, IReadOnlyList<string?> WriteTokens, string? At)
+{
+    /// <summary>The write token at <c>APP_OPTIONS[28][index]</c>, or a layout-change error when the page has none there.</summary>
+    public string WriteToken(int index) =>
+        index < WriteTokens.Count && WriteTokens[index] is { Length: > 0 } token
+            ? token
+            : throw new SiteLayoutChangedException("Google Maps", $"the /maps page's write token APP_OPTIONS[28][{index}]");
+}
+
+/// <summary>
+/// A saved list, as both the list of lists (<c>mas</c> <c>[29][3]</c> and <c>[30][3]</c>) and one list (<c>getlist</c>
+/// <c>[0]</c>) describe it. <see cref="ListId"/> is this service's own handle: Google's id with the list's type and flags,
+/// which every later call about the list must send back.
+/// </summary>
+public sealed record GoogleMapsSavedList(
+    string ListId,
+    string Name,
+    string? Description,
+    int? PlaceCount,
+    string? Sharing,
+    bool? Owned,
+    string? ShareUrl,
+    DateTimeOffset? CreatedAt,
+    DateTimeOffset? UpdatedAt);
+
+public sealed record GoogleMapsListsAnswer(IReadOnlyList<GoogleMapsSavedList> Lists);
+
+/// <summary>A place saved in a list.</summary>
+public sealed record GoogleMapsListItem(
+    string? PlaceId,
+    string? Name,
+    string? Address,
+    double? Latitude,
+    double? Longitude,
+    string? Note,
+    DateTimeOffset? AddedAt);
+
+/// <summary>One page (up to 500) of a list's places; <see cref="NextPageToken"/> is null on the last page.</summary>
+public sealed record GoogleMapsListPage(GoogleMapsSavedList List, IReadOnlyList<GoogleMapsListItem> Places, string? NextPageToken);
+
+/// <summary>What a list change did, in words, with the list it changed.</summary>
+public sealed record GoogleMapsListChange(string Result, string ListId, string? Name = null, string? PlaceId = null);
 
 public sealed record GoogleMapsStop(string? Name, string? PlaceId, double? Latitude, double? Longitude);
 

@@ -308,6 +308,9 @@ internal sealed class FakeGoogleMaps : HttpMessageHandler
 
     public Func<HttpResponseMessage>? Next { get; set; }
 
+    /// <summary>Answers a request it recognises (by path, say) instead of the saved answer; null passes it on.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? When { get; set; }
+
     public IReadOnlyList<Request> Requests { get { lock (_lock) return [.. _requests]; } }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -316,13 +319,24 @@ internal sealed class FakeGoogleMaps : HttpMessageHandler
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
         lock (_lock) _requests.Add(new Request(request.Method, request.RequestUri!, headers, body));
         if (Next is { } next) return next();
+        if (When?.Invoke(request) is { } answer) return answer;
 
         var query = Uri.UnescapeDataString(request.RequestUri!.Query);
         var fixture = request.RequestUri.AbsolutePath switch
         {
             "/search" => query.Contains("Rockwood") ? "search-single.json" : "search-coffee.json",
             "/maps/preview/place" => "place-rockwood.json",
+            // Signed in (authuser is an email): a page with a continuation, then the last page.
+            "/maps/_/MapsWizUi/data/batchexecute" when query.Contains("authuser=") && body.Contains("fake-review-continuation-1") => "signedin-reviews-last.txt",
+            "/maps/_/MapsWizUi/data/batchexecute" when query.Contains("authuser=") => "signedin-reviews-page1.txt",
             "/maps/_/MapsWizUi/data/batchexecute" => "reviews-rockwood.txt",
+            "/maps" => "signedin-maps-page.html",
+            "/locationhistory/preview/mas" => "signedin-lists.json",
+            "/maps/preview/entitylist/getlist" when query.Contains("!5B") => "signedin-list-empty.json",
+            "/maps/preview/entitylist/getlist" => "signedin-list-page1.json",
+            "/maps/preview/entitylist/create" => "signedin-list-created.json",
+            "/maps/preview/entitylist/update" or "/maps/preview/entitylist/delete" or "/maps/preview/entitylist/createitem"
+                or "/maps/preview/entitylist/deleteitem" => "signedin-list-write.json",
             "/maps/preview/directions" when query.Contains("!1e3") => "directions-transit.json",
             "/maps/preview/directions" when query.Contains("Medical Lake") => "directions-multistop-avoid.json",
             "/maps/preview/directions" => "directions-driving.json",
