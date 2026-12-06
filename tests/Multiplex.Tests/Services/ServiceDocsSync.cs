@@ -15,7 +15,8 @@ internal sealed record DocsViolation(string File, int Line, string Message)
 /// <c>&lt;Service&gt;Docs</c> class: a <c>[Description(...)]</c> argument or a <c>[Parameter(HelpMessage = ...)]</c>
 /// value that is not a member of a type named <c>*Docs</c> (directly, or through a <c>using X = ...Docs</c> alias),
 /// a public constant of a Docs class that no [Description] or HelpMessage outside its own file uses, and a <c>*Docs</c>
-/// class a host keeps for itself (nested, or outside <c>services/&lt;Name&gt;/src/&lt;Name&gt;/&lt;Name&gt;Docs.cs</c>).
+/// class a host keeps for itself (nested, or outside <c>services/&lt;Name&gt;/src/&lt;Name&gt;/&lt;Name&gt;Docs.cs</c>, or its
+/// <c>&lt;Name&gt;.Multiplex</c> project when the service has no client library).
 /// </summary>
 internal static class ServiceDocsSync
 {
@@ -142,7 +143,8 @@ internal static class ServiceDocsSync
                 else if (!IsClientLibraryDocsFile(file, type, withClientLibrary))
                     violations.Add(new DocsViolation(file, Line(docs),
                         $"{type} is not the service's client-library Docs class: move its text to " +
-                        "services/<Name>/src/<Name>/<Name>Docs.cs."));
+                        "services/<Name>/src/<Name>/<Name>Docs.cs (or services/<Name>/src/<Name>.Multiplex/<Name>Docs.cs when the " +
+                        "service has no client library)."));
                 else
                     declared.Add(type);
             }

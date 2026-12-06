@@ -29,7 +29,8 @@ public static class AmazonDocs
         "pages reads up to 10 result pages in one call (about 4 seconds each); nextPage is the page to pass as " +
         "startPage to continue, and is null when there are no more. If a later page fails, the pages already read are " +
         "still returned, with a warning. " +
-        "An empty results list means nothing matched; when the minimums removed everything, note says which ones. " +
+        "An empty results list means nothing on the pages read matched (continue with nextPage when it is not null); " +
+        "when the minimums removed everything, note says which minimums were in force. " +
         "availableFilters lists Amazon's own filters for this search (brand, size and so on): pass a code back in " +
         "filters on the next call, one code per group. Every sortable value is a plain number. " +
         "If the answer has handOver, give the person its link and call again only after they say it is done. " +
@@ -53,7 +54,8 @@ public static class AmazonDocs
         "Lowest star rating, 3 to 5. Default 3 (4 for sort 'price'). When given, products with no rating are dropped.";
 
     public const string MinRatingsCount =
-        "Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'.";
+        "Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'. " +
+        "Sorts 'price' and 'rating' never return a product with no rating, even at 0.";
 
     public const string Filters =
         "Filter codes from availableFilters in an earlier answer, e.g. [\"p_123:3271\"]. At most 10, one per group. " +
