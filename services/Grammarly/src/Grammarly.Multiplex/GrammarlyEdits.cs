@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -51,6 +52,7 @@ public static class GrammarlyEdits
     /// wins and the other is skipped with the reason. Edits are applied from the end of the text backwards, so each
     /// one's positions still hold when its turn comes.
     /// </summary>
+    [Description(GrammarlyDocs.ApplyByIds)]
     public static GrammarlyApplyAnswer Apply(string text, IEnumerable<string> ids)
     {
         var skipped = new List<GrammarlySkipped>();

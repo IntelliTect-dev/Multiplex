@@ -14,9 +14,6 @@ public class ServiceDocsSyncTests
     /// </summary>
     private static readonly Dictionary<string, int> NotMigratedYet = new(StringComparer.Ordinal)
     {
-        // #312: GrammarlyDocs.
-        ["services/Grammarly/src/Grammarly.Multiplex/GrammarlyTools.cs"] = 312,
-        ["services/Grammarly/src/Grammarly.Multiplex/GrammarlyProTools.cs"] = 312,
         // #313: LinkedInDocs.
         ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInInvitationTools.cs"] = 313,
         ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInMessagingTools.cs"] = 313,

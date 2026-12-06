@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -49,6 +50,7 @@ public sealed class GrammarlyClient(
     private (string Token, DateTimeOffset ExpiresAt)? _guestToken;
 
     /// <summary>Checks <paramref name="text"/> as a guest and returns every suggestion Grammarly shows a guest.</summary>
+    [Description(GrammarlyDocs.Check)]
     public async Task<GrammarlyCheckAnswer> CheckAsync(string text, CancellationToken ct)
     {
         RequireText(text);
@@ -92,6 +94,7 @@ public sealed class GrammarlyClient(
     /// other checks are not held up by it.
     /// </para>
     /// </summary>
+    [Description(GrammarlyDocs.CheckSignedIn)]
     public async Task<GrammarlyCheckAnswer> CheckSignedInAsync(string text, GrammarlyProSession session,
         Func<GrammarlyProSession, CancellationToken, Task<GrammarlyProSession?>> renew, CancellationToken ct)
     {
@@ -138,10 +141,12 @@ public sealed class GrammarlyClient(
     }
 
     /// <summary>Checks <paramref name="text"/> as a guest and applies every correction that has a replacement.</summary>
+    [Description(GrammarlyDocs.ApplyAll)]
     public Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, CancellationToken ct) =>
         ApplyAllAsync(text, CheckAsync(text, ct));
 
     /// <summary>Applies every correction of <paramref name="checking"/> (a check of <paramref name="text"/>) that has a replacement.</summary>
+    [Description(GrammarlyDocs.ApplyAllChecked)]
     public static async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, Task<GrammarlyCheckAnswer> checking)
     {
         var check = await checking.ConfigureAwait(false);

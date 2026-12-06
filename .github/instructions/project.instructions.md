@@ -242,7 +242,7 @@ must say the same thing (#305).
   no client library); and on an unused public Docs
   constant. It does not check that every tool, parameter, cmdlet or client
   method has a description at all: review does. Files not migrated yet are on
-  its allowlist with their issue (#312-#313) and are exempt until migrated, so
+  its allowlist with their issue (#313) and are exempt until migrated, so
   do not add inline text to them. The list only shrinks: the test also fails
   when a listed file is already clean. Never add a file to it.
 
