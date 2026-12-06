@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Multiplex.Web.Services.GoogleMaps;
 
 /// <summary>
-/// One person's signed-in Google session, as the Google Maps - Signed In sign-in captured it: the Cookie header for
+/// One person's signed-in Google session, as the Google Maps - Signed In connector's sign-in captured it: the Cookie header for
 /// www.google.com, the account's email (sent as <c>authuser</c>, never an index: an index changes as accounts are
 /// added and removed, and Google silently falls back to the first account for an index it does not know), and when it
 /// was captured. The sign-in browser's user agent is not kept: the shared <see cref="GoogleMapsClient"/> sends the

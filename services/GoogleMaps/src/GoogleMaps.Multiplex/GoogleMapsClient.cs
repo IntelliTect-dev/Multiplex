@@ -201,7 +201,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         catch (GoogleMapsSignedOutException)
         {
             throw new SiteException("Google Maps did not accept the Google sign-in for this change, so it was not made, and it was " +
-                                    "not sent again. Ask again; if this repeats, reconnect Google Maps - Signed In.");
+                                    "not sent again. Ask again; if this repeats, reconnect the Google Maps - Signed In connector.");
         }
     }
 

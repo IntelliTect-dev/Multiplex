@@ -11,9 +11,9 @@ namespace Multiplex.Web.Services.GoogleMaps;
 public sealed class GoogleMapsProvider : IMultiplexProvider
 {
     public const string SignedOutWarning =
-        "Add this or Google Maps - Signed In, not both: this one needs no Google sign-in and offers search, place details, " +
-        "the first reviews and directions; Google Maps - Signed In adds your saved lists and fuller reviews. If both are " +
-        "added, use Google Maps - Signed In for anything needing your Google account and either one for everything else. " +
+        "Add this or the Google Maps - Signed In connector, not both: this one needs no Google sign-in and offers search, place details, " +
+        "the first reviews and directions; the Google Maps - Signed In connector adds your saved lists and fuller reviews. If both are " +
+        "added, use the Google Maps - Signed In connector for anything needing your Google account and either one for everything else. " +
         "It uses Google Maps' own web calls, which can change without notice, and Google may pause a network it thinks is automated.";
 
     public const string SignedInWarning =
