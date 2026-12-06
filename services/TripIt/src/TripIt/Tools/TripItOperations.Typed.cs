@@ -63,7 +63,7 @@ public sealed partial class TripItOperations
 
     /// <summary>An authenticated GET of any path under www.tripit.com, returning the raw body.</summary>
     /// <remarks>A developer tool for the PowerShell module. Not for an MCP tool: it would hand a model the whole site.</remarks>
-    [Description(TripItDocs.RawGet)]
+    [Description(TripItDocs.RawCommand)]
     public Task<string> RawGetAsync(string path, IEnumerable<KeyValuePair<string, string?>>? query, CancellationToken ct)
     {
         if (!path.StartsWith('/')) throw new ArgumentException("Path must start with '/'.", nameof(path));
