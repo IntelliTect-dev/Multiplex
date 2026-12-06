@@ -139,8 +139,13 @@ Tailscale Funnel, to the internet.
   (`~/.local/bin/cosign`) and Docker's buildx plugin; the installer lists what
   is missing. Its log: `journalctl --user -u multiplex-auto-deploy`. An
   executable `~/multiplex/notify-failure`, if you add one, is called with a
-  one-line message when a deploy fails. A manual deploy runs until the next
-  image from main.
+  one-line message when a deploy fails. An image that fails is not retried
+  until main moves on, or until you delete `~/multiplex/.auto-deploy-last`. A
+  manual deploy runs until the next image from main. The compose files and the
+  job itself come from the verified image, so whoever can push to main decides
+  what runs on the server: main's branch protection is the gate. The check
+  proves where an image was built, not that it is the newest; only workflows in
+  this repository can move the `main` tag.
 - **Chrome** is checked at the end of every deploy, started the way the TripIt
   sign-in starts it: as the server's own user, sandboxed, with a window on the
   virtual display (`deploy/linux/check-chrome.sh`). If it cannot start, the deploy

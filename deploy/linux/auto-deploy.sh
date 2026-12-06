@@ -2,16 +2,18 @@
 # Multiplex auto-deploy (#328). Runs on the Linux host as the deploy user, from a systemd user timer
 # (or cron) that scripts/Install-MultiplexAutoDeploy.ps1 installs. Each run:
 #   1. reads the digest of ghcr.io/intellitect-dev/multiplex-server:main, which the deploy-image
-#      workflow pushes after every green ci run on main; a digest already tried ends the run quietly;
+#      workflow tags after every green ci run on main; a digest already settled ends the run quietly;
 #   2. verifies the image's build provenance with cosign BEFORE running anything from it: it must be
 #      signed by this repository's deploy-image.yml on refs/heads/main through GitHub Actions' issuer;
 #   3. pulls it by digest, checks the installed providers with it (--check-providers), takes the
 #      compose files out of the image, points .env at the digest and runs docker compose up -d;
-#   4. checks /healthz and that Chrome starts; on failure puts the previous image and files back.
-# Nothing reaches into the host: it only reads from GitHub's registry and Sigstore.
-# A manual Deploy-MultiplexLinux.ps1 run stays in place until the next push to main.
+#   4. checks that the server runs that image, answers /healthz and can start Chrome; on failure puts
+#      the previous image and files back.
+# Nothing reaches into the host: it only reads from GitHub's registry and Sigstore. Whoever can push to
+# main (or change deploy-image.yml there) decides what runs here: main's branch protection is the gate.
+# A manual Deploy-MultiplexLinux.ps1 run stays in place until the next image from main.
 # identity.env is never written or read. ~/multiplex/notify-failure, when it exists and is executable,
-# is called with a one-line message on every failure that needs a person.
+# is called with a one-line message on a failure that needs a person (the same message at most daily).
 set -uo pipefail
 
 readonly IMAGE_REPO='ghcr.io/intellitect-dev/multiplex-server'
@@ -19,22 +21,44 @@ readonly SIGNER='https://github.com/IntelliTect-dev/Multiplex/.github/workflows/
 readonly ISSUER='https://token.actions.githubusercontent.com'
 readonly PREDICATE='https://slsa.dev/provenance/v1'
 readonly ROOT="$HOME/multiplex"
-# The last digest this job tried, whatever came of it, so a bad image is tried once, not every 5 minutes.
+# The last digest this job settled (deployed, or gave up on), so a bad image is tried once, not every run.
 readonly STATE="$ROOT/.auto-deploy-last"
+# Written while the running server is being switched; found at the start of a run, it means a run was
+# cut off half-way (reboot, kill), and the previous image is put back.
+readonly SWITCHING="$ROOT/.auto-deploy-switching"
+# Failures the next run may get past (network, registry, Sigstore): "<count>" and "<digest> <count>".
+readonly TRANSIENT="$ROOT/.auto-deploy-transient"
+readonly VERIFY_FAILS="$ROOT/.auto-deploy-verify-fails"
+readonly NOTIFIED="$ROOT/.auto-deploy-notified"
 readonly BACKUP="$ROOT/.auto-deploy-previous"
 readonly FILES='compose.yaml serve.json chrome-seccomp.json'
 readonly HEALTH_TRIES=40 HEALTH_INTERVAL=3
+# Transient failures in a row before a person hears of them (12 runs = about an hour).
+readonly TRANSIENT_NOTIFY_AFTER=12
+# Failed provenance checks of one digest before it is given up on (a Sigstore outage is not a forgery).
+readonly VERIFY_TRIES=3
 
 log() { printf '%s\n' "$*"; }
 notify() {
-    if [ -x "$ROOT/notify-failure" ]; then
-        "$ROOT/notify-failure" "$1" >/dev/null 2>&1 || log 'The failure hook (notify-failure) did not run cleanly.'
-    fi
+    [ -x "$ROOT/notify-failure" ] || return 0
+    # The same message at most once a day.
+    if [ "$(cat "$NOTIFIED" 2>/dev/null)" = "$1" ] && [ -n "$(find "$NOTIFIED" -mmin -1440 2>/dev/null)" ]; then return 0; fi
+    printf '%s' "$1" > "$NOTIFIED" 2>/dev/null
+    "$ROOT/notify-failure" "$1" >/dev/null 2>&1 || log 'The failure hook (notify-failure) did not run cleanly.'
 }
 # A failure that needs a person: logged, sent to the hook, and the run ends non-zero.
 fail() { log "FAILED: $1"; notify "Multiplex auto-deploy failed: $1"; exit 1; }
-# A failure the next run may get past by itself (network, registry): logged only.
-transient() { log "Not deployed this time: $1"; exit 1; }
+# As fail, and this digest is not tried again until main moves on (or $STATE is removed).
+give_up() { echo "$digest" > "$STATE"; rm -f "$VERIFY_FAILS"; fail "$1 To try it again: rm $STATE"; }
+# A failure the next run may get past by itself: logged; a person hears of it once it keeps happening.
+transient() {
+    local n
+    n=$(( $(cat "$TRANSIENT" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" > "$TRANSIENT"
+    log "Not deployed this time ($n in a row): $1"
+    [ "$n" -eq "$TRANSIENT_NOTIFY_AFTER" ] && notify "Multiplex auto-deploy has not reached the registry for $n runs: $1"
+    exit 1
+}
 
 cd "$ROOT" 2>/dev/null || fail "$ROOT does not exist; deploy once with Deploy-MultiplexLinux.ps1 first."
 { [ -f .env ] && [ -f multiplex.env ]; } || fail "$ROOT has no .env or multiplex.env; deploy once with Deploy-MultiplexLinux.ps1 first."
@@ -45,55 +69,12 @@ flock -n 9 || { log 'Another auto-deploy run is in progress; skipping this one.'
 staging=''
 trap '[ -n "$staging" ] && rm -rf "$staging"' EXIT
 
-digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.Manifest.Digest}}' 2>&1) \
-    || transient "could not read $IMAGE_REPO:main: $digest"
-[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
-[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && exit 0
+# The image .env names, quoted or not.
+image_in() { sed -n "s/^MULTIPLEX_IMAGE=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$1" 2>/dev/null; }
 
-new="$IMAGE_REPO@$digest"
-short="${digest:7:12}"
-log "New image on main: $new"
-
-if ! command -v cosign >/dev/null 2>&1; then
-    fail 'cosign is not installed, so no image can be verified; run scripts/Install-MultiplexAutoDeploy.ps1 again.'
-fi
-if ! out=$(cosign verify-attestation --type "$PREDICATE" --certificate-identity "$SIGNER" \
-        --certificate-oidc-issuer "$ISSUER" "$new" 2>&1 >/dev/null); then
-    log "$out"
-    echo "$digest" > "$STATE"
-    fail "image $short did not pass the provenance check, so nothing from it was run. To try it again: rm $STATE"
-fi
-log 'Provenance verified: built by deploy-image.yml on main.'
-
-docker pull -q "$new" >/dev/null 2>&1 || transient "could not pull $new."
-echo "$digest" > "$STATE"
-
-mkdir -p providers
-if ! out=$(docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check \
-        -e Multiplex__Providers__Path=/providers -v "$ROOT/providers:/providers:ro" \
-        "$new" /app/Multiplex.Web.dll --check-providers 2>&1); then
-    log "$out"
-    fail "image $short does not accept the installed providers; the running server was left as it was."
-fi
-log "$out"
-
-# The compose files come from the verified image, never from an upload.
-staging=$(mktemp -d "$ROOT/.incoming.XXXXXX")
-cid=$(docker create "$new") || fail "could not open image $short to take its compose files."
-for f in $FILES auto-deploy.sh; do
-    if ! docker cp "$cid:/deploy/$f" "$staging/$f" >/dev/null 2>&1; then
-        docker rm -f "$cid" >/dev/null 2>&1
-        fail "image $short has no /deploy/$f; the running server was left as it was."
-    fi
-done
-docker rm -f "$cid" >/dev/null 2>&1
-
-rm -rf "$BACKUP" && mkdir -p "$BACKUP"
-cp -p .env $FILES "$BACKUP/" 2>/dev/null
-previous=$(sed -n "s/^MULTIPLEX_IMAGE='\(.*\)'\$/\1/p" .env)
-
+# Whether the server runs image $1, answers /healthz and can start Chrome.
 healthy() {
-    local i
+    local i running cid
     for ((i = 0; i < HEALTH_TRIES; i++)); do
         docker compose exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz >/dev/null 2>&1 && break
         sleep "$HEALTH_INTERVAL"
@@ -103,6 +84,12 @@ healthy() {
         docker compose logs --no-color --tail 40 multiplex 2>&1
         return 1
     fi
+    cid=$(docker compose ps -q multiplex 2>/dev/null)
+    running=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null)
+    if [ "$running" != "$1" ]; then
+        log "The server runs '$running', not $1."
+        return 1
+    fi
     if ! out=$(docker compose exec -T multiplex sh /check-chrome.sh 2>&1); then
         log "$out"
         log 'Chrome does not start in the server container.'
@@ -110,30 +97,101 @@ healthy() {
     fi
 }
 
+# Puts back the image and files from $BACKUP, then reports with $1 as the cause.
 rollback() {
+    local previous
+    previous=$(image_in "$BACKUP/.env")
     log "Putting back ${previous:-the previous image}."
-    cp -p "$BACKUP/.env" .env
+    cp -p "$BACKUP/.env" .env || fail "$1, and the previous .env could not be put back: the server may be down."
     for f in $FILES; do [ -f "$BACKUP/$f" ] && cp -p "$BACKUP/$f" "$f"; done
-    if docker compose up -d --force-recreate 2>&1 && healthy; then
-        fail "image $short failed ($1); rolled back to the previous image, which is healthy."
+    rm -f "$SWITCHING"
+    if docker compose up -d --force-recreate 2>&1 && healthy "$previous"; then
+        give_up "$1; rolled back to the previous image, which is healthy."
     fi
-    fail "image $short failed ($1), and the previous image did not come back healthy either: the server is down."
+    give_up "$1, and the previous image did not come back healthy either: the server is down."
 }
 
+if [ -f "$SWITCHING" ]; then
+    digest=$(cat "$SWITCHING")
+    log "A run was cut off while switching to $digest."
+    rollback "an earlier run was cut off while switching to $IMAGE_REPO@$digest"
+fi
+
+digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.Manifest.Digest}}' 2>&1) \
+    || transient "could not read $IMAGE_REPO:main: $digest"
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
+rm -f "$TRANSIENT"
+[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && exit 0
+
+new="$IMAGE_REPO@$digest"
+short="${digest:7:12}"
+log "New image on main: $new"
+
+command -v cosign >/dev/null 2>&1 \
+    || fail 'cosign is not installed, so no image can be verified; run scripts/Install-MultiplexAutoDeploy.ps1 again.'
+if ! out=$(cosign verify-attestation --type "$PREDICATE" --certificate-identity "$SIGNER" \
+        --certificate-oidc-issuer "$ISSUER" "$new" 2>&1 >/dev/null); then
+    log "$out"
+    seen='' tries=''
+    [ -f "$VERIFY_FAILS" ] && read -r seen tries < "$VERIFY_FAILS"
+    [ "${seen:-}" = "$digest" ] || tries=0
+    tries=$(( ${tries:-0} + 1 ))
+    echo "$digest $tries" > "$VERIFY_FAILS"
+    [ "$tries" -ge "$VERIFY_TRIES" ] \
+        || transient "image $short did not pass the provenance check (try $tries of $VERIFY_TRIES); nothing from it was run."
+    give_up "image $short did not pass the provenance check $tries times, so nothing from it was run."
+fi
+rm -f "$VERIFY_FAILS"
+log 'Provenance verified: built by deploy-image.yml on main.'
+
+docker pull -q "$new" >/dev/null 2>&1 || transient "could not pull $new."
+
+mkdir -p providers
+if ! out=$(docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check \
+        -e Multiplex__Providers__Path=/providers -v "$ROOT/providers:/providers:ro" \
+        "$new" /app/Multiplex.Web.dll --check-providers 2>&1); then
+    log "$out"
+    give_up "image $short does not accept the installed providers; the running server was left as it was. Update or remove the provider first."
+fi
+log "$out"
+
+# The compose files and the next job come from the verified image, never from an upload.
+staging=$(mktemp -d "$ROOT/.incoming.XXXXXX") || fail "could not make a folder in $ROOT."
+cid=$(docker create "$new") || transient "could not open image $short to take its compose files."
+for f in $FILES auto-deploy.sh; do
+    if ! docker cp "$cid:/deploy/$f" "$staging/$f" >/dev/null 2>&1; then
+        docker rm -f "$cid" >/dev/null 2>&1
+        give_up "image $short has no /deploy/$f; the running server was left as it was."
+    fi
+done
+docker rm -f "$cid" >/dev/null 2>&1
+bash -n "$staging/auto-deploy.sh" 2>&1 || give_up "image $short carries an auto-deploy.sh that does not parse; the running server was left as it was."
+
+rm -rf "$BACKUP" && mkdir -p "$BACKUP" && cp -p .env "$BACKUP/" \
+    || fail "could not keep a copy of .env in $BACKUP; the running server was left as it was."
+for f in $FILES; do
+    [ ! -f "$f" ] || cp -p "$f" "$BACKUP/" || fail "could not keep a copy of $f in $BACKUP; the running server was left as it was."
+done
+previous=$(image_in .env)
+
+echo "$digest" > "$SWITCHING" || fail "could not write $SWITCHING; the running server was left as it was."
 recreate=''
 # The Tailscale device reads serve.json only when it is recreated.
 cmp -s serve.json "$staging/serve.json" || recreate='--force-recreate'
-for f in $FILES; do cp -f "$staging/$f" "$f"; done
-(umask 077 && printf "MULTIPLEX_IMAGE='%s'\n" "$new" > .env.tmp && mv -f .env.tmp .env)
+for f in $FILES; do cp -f "$staging/$f" "$f" || rollback "could not put $f in place"; done
+(umask 077 && printf "MULTIPLEX_IMAGE='%s'\n" "$new" > .env.tmp && mv -f .env.tmp .env) || rollback 'could not write .env'
 log "Starting $new."
-docker compose up -d $recreate 2>&1 || rollback 'docker compose up failed'
-healthy || rollback 'its health check failed'
+docker compose up -d $recreate 2>&1 || rollback "image $short did not start (docker compose up failed)"
+healthy "$new" || rollback "image $short failed its health check"
+echo "$digest" > "$STATE"
+rm -f "$SWITCHING"
 
 # The next run uses the job from this verified image.
-install -m 700 "$staging/auto-deploy.sh" "$ROOT/auto-deploy.sh.new" && mv -f "$ROOT/auto-deploy.sh.new" "$ROOT/auto-deploy.sh"
+install -m 700 "$staging/auto-deploy.sh" "$ROOT/auto-deploy.sh.new" && mv -f "$ROOT/auto-deploy.sh.new" "$ROOT/auto-deploy.sh" \
+    || fail "deployed $new, but could not update $ROOT/auto-deploy.sh."
 
 # Keep the running image and the one before it; this job's other images go.
 docker image ls --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_REPO" 2>/dev/null | while read -r ref; do
     [ "$ref" = "$new" ] || [ "$ref" = "$previous" ] || [[ "$ref" == *'<none>' ]] || docker image rm "$ref" >/dev/null 2>&1 || true
 done
-log "Deployed $new: /healthz answers and Chrome starts."
+log "Deployed $new: it runs, /healthz answers and Chrome starts."
