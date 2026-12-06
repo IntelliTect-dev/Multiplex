@@ -11,7 +11,8 @@ The package gives an app:
 - **sign-in to the app itself** with Microsoft (personal or work accounts), an email allowlist, and one access gate
   in front of every request;
 - **mirrored live site sign-in:** the person signs in on the site's own page, shown live, and the server keeps the
-  encrypted session per person and site account. The **account index** lists the accounts a person has connected;
+  encrypted session per person and site account. Passkeys (WebAuthn) are switched off in the sign-in browser, which
+  cannot reach the person's own device, so sites fall back to a password with a phone prompt or code. The **account index** lists the accounts a person has connected;
 - **an MCP server per service** at `/{slug}/mcp`, stateless over Streamable HTTP, each listing only its own tools,
   with its own name, website and icon;
 - **one Data Protection key ring** under `Multiplex:DataPath`, shared by everything above.
