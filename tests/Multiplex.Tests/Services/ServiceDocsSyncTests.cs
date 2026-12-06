@@ -14,8 +14,6 @@ public class ServiceDocsSyncTests
     /// </summary>
     private static readonly Dictionary<string, int> NotMigratedYet = new(StringComparer.Ordinal)
     {
-        // #311: AmazonDocs.
-        ["services/Amazon/src/Amazon.Multiplex/AmazonTools.cs"] = 311,
         // #312: GrammarlyDocs.
         ["services/Grammarly/src/Grammarly.Multiplex/GrammarlyTools.cs"] = 312,
         ["services/Grammarly/src/Grammarly.Multiplex/GrammarlyProTools.cs"] = 312,
@@ -269,6 +267,27 @@ public class ServiceDocsSyncTests
             ],
             misplaced.Select(v => (v.File, v.Line)).OrderBy(v => v.File.StartsWith("src/", StringComparison.Ordinal)).ThenBy(v => v.File.EndsWith("MoreTools.cs", StringComparison.Ordinal)));
         Assert.DoesNotContain(misplaced, v => v.Message.StartsWith("SomeDocs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_service_with_no_client_library_keeps_its_Docs_class_in_its_Multiplex_project()
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["services/Solo/src/Solo.Multiplex/SoloDocs.cs"] = "public static class SoloDocs { public const string Find = \"Finds a thing.\"; }",
+            ["services/Solo/src/Solo.Multiplex/SoloTools.cs"] = """
+                using System.ComponentModel;
+
+                public static class SoloTools { [Description(SoloDocs.Find)] public static string Find() => ""; }
+                """,
+            ["services/Pair/src/Pair/PairClient.cs"] = "public sealed class PairClient { }",
+            ["services/Pair/src/Pair.Multiplex/PairDocs.cs"] = "public static class PairDocs { public const string Find = \"Finds a thing.\"; }",
+        };
+
+        var misplaced = ServiceDocsSync.FindMisplacedDocs(sources);
+
+        var only = Assert.Single(misplaced);
+        Assert.Equal("services/Pair/src/Pair.Multiplex/PairDocs.cs", only.File);
     }
 
     [Fact]
