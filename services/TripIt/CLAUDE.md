@@ -154,7 +154,9 @@ binary module targets `net10.0` and will not load in 5.1 or 7.4.
   (`replacePlan` deletes legs left out).
 
 - **`list/trip` defaults to `traveler=true`** and silently hides trips the user is on but
-  not travelling on. Always send `traveler` (the client defaults to `all`).
+  not travelling on. Always send `traveler`. The client, tools and cmdlets default to `mine`
+  (the person's own trips, owner's call #325) and send it explicitly; code that must see every trip
+  (the misfiled-plans finder) asks for `all`.
 - **`create/trip` ignores `is_owner_traveler:"false"`**; `replace/trip` honours it, so
   `TripsClient.CreateAsync` follows up with a replace.
 - `v2/invite` uses real JSON booleans (not strings) and emails people. Live tests invite

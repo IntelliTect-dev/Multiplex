@@ -17,7 +17,8 @@ public enum TripTimeframe
 /// <summary>
 /// Whose trips to list. TripIt's own default (when the parameter is omitted) is
 /// <see cref="Mine"/>, which silently hides every trip the user is on but not travelling
-/// on (measured: 75 of 392 past trips). This client defaults to <see cref="All"/>.
+/// on (measured: 75 of 392 past trips). This client also defaults to <see cref="Mine"/>, the signed-in person's
+/// own trips (#325), but always sends it; pass <see cref="All"/> or <see cref="Others"/> for the rest.
 /// </summary>
 public enum TripTravelerFilter
 {
@@ -47,7 +48,7 @@ public sealed partial class TripsClient
         int? pageSize = null,
         int? pageNum = null,
         CancellationToken ct = default,
-        TripTravelerFilter traveler = TripTravelerFilter.All)
+        TripTravelerFilter traveler = TripTravelerFilter.Mine)
     {
         var q = BuildListQuery(timeframe == TripTimeframe.Past, pageSize, pageNum, null, TravelerParam(traveler), null, null);
         using var doc = await _client.GetJsonAsync("/api/v2/list/trip", q, ct).ConfigureAwait(false);
@@ -59,7 +60,7 @@ public sealed partial class TripsClient
         TripTimeframe timeframe = TripTimeframe.Upcoming,
         int pageSize = 100,
         [EnumeratorCancellation] CancellationToken ct = default,
-        TripTravelerFilter traveler = TripTravelerFilter.All)
+        TripTravelerFilter traveler = TripTravelerFilter.Mine)
     {
         for (var page = 1; ; page++)
         {
@@ -91,7 +92,7 @@ public sealed partial class TripsClient
         int? pageSize = null,
         int? pageNum = null,
         CancellationToken ct = default,
-        TripTravelerFilter traveler = TripTravelerFilter.All)
+        TripTravelerFilter traveler = TripTravelerFilter.Mine)
     {
         var q = BuildListQuery(timeframe == TripTimeframe.Past, pageSize, pageNum, null, TravelerParam(traveler), null, null);
         q.Add(new("include_objects", "true"));
@@ -127,7 +128,7 @@ public sealed partial class TripsClient
         bool includePast = true,
         int maxResults = 25,
         CancellationToken ct = default,
-        TripTravelerFilter traveler = TripTravelerFilter.All)
+        TripTravelerFilter traveler = TripTravelerFilter.Mine)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         var matches = new List<Trip>();
@@ -154,11 +155,11 @@ public sealed partial class TripsClient
         _ => "all",
     };
 
-    /// <summary>Parses "all" / "mine" / "others" (and true/false/yes/no), for tool and cmdlet input.</summary>
+    /// <summary>Parses "all" / "mine" / "others" (and true/false/yes/no), for tool and cmdlet input; empty means "mine".</summary>
     public static TripTravelerFilter ParseTravelerFilter(string? value) => value?.Trim().ToLowerInvariant() switch
     {
-        null or "" or "all" or "any" => TripTravelerFilter.All,
-        "mine" or "me" or "true" or "yes" or "traveling" or "travelling" => TripTravelerFilter.Mine,
+        "all" or "any" => TripTravelerFilter.All,
+        null or "" or "mine" or "me" or "true" or "yes" or "traveling" or "travelling" => TripTravelerFilter.Mine,
         "others" or "other" or "false" or "no" or "not_traveling" or "not-traveling" => TripTravelerFilter.Others,
         _ => throw new ArgumentException("traveler must be 'all', 'mine' (trips I travel on) or 'others' (trips I'm on but not travelling)."),
     };

@@ -55,7 +55,7 @@ public sealed class SharingAndMergeTests : IClassFixture<TripItSessionFixture>
             Assert.Contains(others.Trips, t => t.Uuid == trip.Uuid);
             var minesOnly = await client.Trips.ListAsync(TripTimeframe.Upcoming, 100, 1, default, TripTravelerFilter.Mine);
             Assert.DoesNotContain(minesOnly.Trips, t => t.Uuid == trip.Uuid);
-            var all = await client.Trips.ListAsync(TripTimeframe.Upcoming, 100, 1);
+            var all = await client.Trips.ListAsync(TripTimeframe.Upcoming, 100, 1, default, TripTravelerFilter.All);
             Assert.Contains(all.Trips, t => t.Uuid == trip.Uuid);
 
             var edited = await client.Trips.UpdateAsync(trip.Uuid!, t => t with { Description = "edited while not travelling" });

@@ -17,7 +17,7 @@ public sealed class GetTripItItineraryCommand : TripItCmdletBase
 
     [Parameter] public SwitchParameter IncludeWeather { get; set; }
 
-    [Parameter] [ValidateSet("All", "Mine", "Others")] public string Traveler { get; set; } = "All";
+    [Parameter] [ValidateSet("All", "Mine", "Others")] public string Traveler { get; set; } = "Mine";
 
     protected override void ProcessRecord()
     {
@@ -114,7 +114,7 @@ public sealed class SearchTripItTripCommand : TripItCmdletBase
 
     [Parameter] public SwitchParameter UpcomingOnly { get; set; }
     [Parameter] public int MaxResults { get; set; } = 25;
-    [Parameter] [ValidateSet("All", "Mine", "Others")] public string Traveler { get; set; } = "All";
+    [Parameter] [ValidateSet("All", "Mine", "Others")] public string Traveler { get; set; } = "Mine";
 
     protected override void ProcessRecord()
     {

@@ -345,6 +345,43 @@ public sealed class CmdletTests : IDisposable
         Assert.Contains("must start with '/'", ex.Message, StringComparison.Ordinal);
         Assert.Empty(_handler.Requests);
     }
+
+    // ── #325: the trip commands default to the signed-in person's own trips ─────────────
+
+    [Theory]
+    [InlineData("Get-TripItTrip")]
+    [InlineData("Get-TripItItinerary")]
+    public void A_trip_command_without_Traveler_asks_for_the_persons_own_trips(string command)
+    {
+        _handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
+
+        Run(command);
+
+        var list = Assert.Single(_handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/list/trip");
+        Assert.Contains("traveler=true", list.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Search_TripItTrip_without_Traveler_asks_for_the_persons_own_trips()
+    {
+        _handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
+
+        Run("Search-TripItTrip", ("Text", "nothing matches this"), ("UpcomingOnly", null));
+
+        Assert.All(_handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip"),
+            r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Traveler_All_still_lists_everyones_trips()
+    {
+        _handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
+
+        Run("Get-TripItTrip", ("Traveler", "All"));
+
+        var list = Assert.Single(_handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/list/trip");
+        Assert.Contains("traveler=all", list.Uri.Query, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>The cmdlet tests swap a static seam, so nothing else may run beside them.</summary>

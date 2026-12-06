@@ -28,7 +28,7 @@ public sealed class TripItTools(TripItClient client)
         [Description(Docs.Timeframe)] string timeframe = "upcoming",
         [Description(Docs.TripPageSize)] int pageSize = 25,
         [Description(Docs.PageNum)] int pageNum = 1,
-        [Description(Docs.Traveler)] string traveler = "all",
+        [Description(Docs.Traveler)] string traveler = "mine",
         CancellationToken ct = default)
         => _ops.ListTripsAsync(timeframe, pageSize, pageNum, traveler, ct);
 
@@ -38,7 +38,7 @@ public sealed class TripItTools(TripItClient client)
         [Description(Docs.SearchText)] string text,
         [Description(Docs.IncludePast)] bool includePast = true,
         [Description(Docs.MaxResults)] int maxResults = 25,
-        [Description(Docs.Traveler)] string traveler = "all",
+        [Description(Docs.Traveler)] string traveler = "mine",
         CancellationToken ct = default)
         => _ops.SearchTripsAsync(text, includePast, maxResults, traveler, ct);
 
@@ -56,7 +56,7 @@ public sealed class TripItTools(TripItClient client)
     public Task<string> GetUpcomingItinerary(
         [Description(Docs.WithinDays)] int withinDays = 0,
         [Description(Docs.IncludeWeather)] bool includeWeather = false,
-        [Description(Docs.Traveler)] string traveler = "all",
+        [Description(Docs.Traveler)] string traveler = "mine",
         CancellationToken ct = default)
         => _ops.GetUpcomingItineraryAsync(withinDays, includeWeather, traveler, ct);
 
