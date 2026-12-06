@@ -368,22 +368,41 @@ public sealed class CmdletTests : IDisposable
 
         Run("Search-TripItTrip", ("Text", "nothing matches this"), ("UpcomingOnly", null));
 
-        Assert.All(_handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip"),
-            r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
+        var lists = _handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip").ToList();
+        Assert.NotEmpty(lists);
+        Assert.All(lists, r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void Traveler_All_still_lists_everyones_trips()
+    [Theory]
+    [InlineData("Get-TripItTrip", "All", "traveler=all")]
+    [InlineData("Get-TripItItinerary", "All", "traveler=all")]
+    [InlineData("Search-TripItTrip", "All", "traveler=all")]
+    [InlineData("Get-TripItTrip", "Others", "traveler=false")]
+    public void Traveler_All_or_Others_still_reaches_TripIt(string command, string traveler, string expected)
     {
         _handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
 
-        Run("Get-TripItTrip", ("Traveler", "All"));
+        if (command == "Search-TripItTrip")
+            Run(command, ("Text", "nothing matches this"), ("UpcomingOnly", null), ("Traveler", traveler));
+        else
+            Run(command, ("Traveler", traveler));
 
-        var list = Assert.Single(_handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/list/trip");
-        Assert.Contains("traveler=all", list.Uri.Query, StringComparison.Ordinal);
+        var lists = _handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip").ToList();
+        Assert.NotEmpty(lists);
+        Assert.All(lists, r => Assert.Contains(expected, r.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Get_TripItItinerary_for_one_trip_reads_it_whoever_travels_on_it()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}/include_objects/true", Fixtures.TripWithObjects);
+
+        Run("Get-TripItItinerary", ("TripUuid", Fixtures.TripUuid));
+
+        Assert.Contains(_handler.Requests, r => r.Uri.AbsolutePath.StartsWith($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", StringComparison.Ordinal));
+        Assert.DoesNotContain(_handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/list/trip");
     }
 }
-
 /// <summary>The cmdlet tests swap a static seam, so nothing else may run beside them.</summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class CmdletCollection

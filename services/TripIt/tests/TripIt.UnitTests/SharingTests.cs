@@ -36,6 +36,8 @@ public sealed class TravelerFilterTests
         handler.OnJson("/api/v2/list/trip", Fixtures.ListTripSingle);
         await client.Trips.SearchAsync("nothing matches this", includePast: false);
         await client.Trips.ListWithObjectsAsync();
+        await foreach (var _ in client.Trips.ListAllAsync()) { }
+        Assert.Equal(3, handler.Requests.Count);
         Assert.All(handler.Requests, r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
     }
 

@@ -97,7 +97,7 @@ Measured 2026-11-06:
 
 - `page_size` is honoured at any size — `past=true&page_size=500` returned all 317 past
   trips in one page. Defaults are small (5 for past trips).
-- `traveler=all` equals the default; `traveler=false` returns no trips for an account that
+- `traveler=true` equals the default; `traveler=false` returns no trips for an account that
   travels on all of its own trips.
 - `v2/get/trip/id/${id}` answers **400** "you must specify an uuid" — the web API is
   UUID-only.
@@ -227,7 +227,7 @@ traveler = `is_traveler:true`.
 
 **Trips the user is not travelling on.** `list/trip` filters by `traveler`: `true` (TripIt's
 default when omitted), `false`, or `all`. On the test account the default hid 75 of 392
-past trips. The client defaults to `all`. The owner's travelling flag is
+past trips. The client defaults to `mine` too (#325) but always sends it; pass `all` for every trip. The owner's travelling flag is
 `is_owner_traveler` on the trip payload — **`create/trip` ignores `"false"` (the owner is
 always made a traveler) but `replace/trip` honours it**, so creating a non-travelling trip
 is create + replace. Editing, adding plans and deleting work the same on such trips.

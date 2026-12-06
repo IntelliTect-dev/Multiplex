@@ -39,8 +39,9 @@ public static class TripItDocs
     public const string SearchTrips =
         "Finds trips whose name, location, description or start date contains the text (case-insensitive), in upcoming " +
         "and, by default, past trips. Examples: 'Auckland', 'VSLive', '2025-06'. " + WhoseTrips + " Returns the query, a " +
-        "count and the trip summaries (as tripit_list_trips gives them) with their uuids; count 0 means no trip matched. " +
-        "Read-only. Pass a uuid to tripit_get_trip.";
+        "count and the trip summaries (as tripit_list_trips gives them) with their uuids; count 0 means no trip " +
+        "matched for that traveler choice: pass traveler='all' if the trip may be someone else's. Read-only. Pass a " +
+        "uuid to tripit_get_trip.";
 
     public const string GetTrip =
         "Gets one trip by uuid with everything in it: a chronological itinerary of flights (one line per leg, with seats " +
@@ -56,7 +57,8 @@ public static class TripItDocs
         "traveler='all' only when the person asks about someone else's travel too, such as a family member's flight. " +
         "A trip they travel on can still hold someone else's booking (see tripit_find_misfiled_plans). It covers the " +
         "first 100 upcoming trips. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list " +
-        "means no upcoming trip matches. Read-only. For one trip use tripit_get_trip; for the list without itineraries use tripit_list_trips.";
+        "means no upcoming trip matches for that traveler choice. Read-only. For one trip use tripit_get_trip; for " +
+        "the list without itineraries use tripit_list_trips.";
 
     // ── Travel objects ───────────────────────────────────────────────────────
 
