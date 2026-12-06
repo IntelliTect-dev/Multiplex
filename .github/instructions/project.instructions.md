@@ -232,7 +232,10 @@ The exceptions still apply. **Stop and ask only when:**
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps
-  (`services/Grammarly/src/Grammarly.Multiplex/README.md`).
+  (`services/Grammarly/src/Grammarly.Multiplex/README.md`). `/grammarly-pro/mcp`
+  uses the signed-in checker (`wss://capi.grammarly.com/freews`) with only the
+  person's `grauth` and `csrf-token` cookies from the live sign-in; it never
+  falls back to a guest check.
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its

@@ -29,6 +29,8 @@ public sealed class GrammarlyClient(
     public static readonly Uri TokenUrl = new("https://auth.grammarly.com/v4/api/oauth2/token");
     public static readonly Uri GuestSocketUrl = new("wss://capi.grammarly.com/fpws");
     public const string GuestOrigin = "https://www.grammarly.com";
+    public static readonly Uri SignedInSocketUrl = new("wss://capi.grammarly.com/freews");
+    public const string SignedInOrigin = "https://app.grammarly.com";
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CallDeadline = TimeSpan.FromSeconds(90);
     public static readonly TimeSpan FirstPause = TimeSpan.FromMinutes(15);
@@ -58,7 +60,7 @@ public sealed class GrammarlyClient(
             {
                 try
                 {
-                    return await CheckOnceAsync(text, await GuestTokenAsync(renew: false, token).ConfigureAwait(false), token).ConfigureAwait(false);
+                    return await CheckOnceAsync(text, Guest(await GuestTokenAsync(renew: false, token).ConfigureAwait(false)), token).ConfigureAwait(false);
                 }
                 catch (TokenRejectedException)
                 {
@@ -66,7 +68,7 @@ public sealed class GrammarlyClient(
                     log.LogInformation("Grammarly refused its guest token; asking for a new one.");
                     try
                     {
-                        return await CheckOnceAsync(text, await GuestTokenAsync(renew: true, token).ConfigureAwait(false), token).ConfigureAwait(false);
+                        return await CheckOnceAsync(text, Guest(await GuestTokenAsync(renew: true, token).ConfigureAwait(false)), token).ConfigureAwait(false);
                     }
                     catch (TokenRejectedException)
                     {
@@ -78,10 +80,50 @@ public sealed class GrammarlyClient(
         return answer;
     }
 
-    /// <summary>Checks <paramref name="text"/> and applies every correction that has a replacement.</summary>
-    public async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, CancellationToken ct)
+    /// <summary>
+    /// Checks <paramref name="text"/> as the signed-in account <paramref name="session"/> holds, with its plan's
+    /// suggestions. When Grammarly refuses the session, <paramref name="renew"/> is asked once for a renewed one (null:
+    /// there is none, the person must sign in again); a refused renewal ends the check too. It never falls back to a
+    /// guest check: a person who signed in asked for their own account's suggestions.
+    /// </summary>
+    public async Task<GrammarlyCheckAnswer> CheckSignedInAsync(string text, GrammarlyProSession session,
+        Func<GrammarlyProSession, CancellationToken, Task<GrammarlyProSession?>> renew, CancellationToken ct)
     {
-        var check = await CheckAsync(text, ct).ConfigureAwait(false);
+        RequireText(text);
+        ThrowIfPaused();
+        var answer = await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline, ThrowIfPaused,
+            async token =>
+            {
+                try
+                {
+                    return await CheckOnceAsync(text, SignedIn(session), token).ConfigureAwait(false);
+                }
+                catch (TokenRejectedException)
+                {
+                    log.LogInformation("Grammarly refused the session of account {Account}; renewing it.", session.AccountId);
+                    var renewed = await renew(session, token).ConfigureAwait(false) ?? throw new GrammarlySignInNeededException();
+                    try
+                    {
+                        return await CheckOnceAsync(text, SignedIn(renewed), token).ConfigureAwait(false);
+                    }
+                    catch (TokenRejectedException)
+                    {
+                        throw new GrammarlySignInNeededException();
+                    }
+                }
+            }, ct).ConfigureAwait(false);
+        _breaker.Succeeded();
+        return answer;
+    }
+
+    /// <summary>Checks <paramref name="text"/> as a guest and applies every correction that has a replacement.</summary>
+    public Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, CancellationToken ct) =>
+        ApplyAllAsync(text, CheckAsync(text, ct));
+
+    /// <summary>Applies every correction of <paramref name="checking"/> (a check of <paramref name="text"/>) that has a replacement.</summary>
+    public static async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, Task<GrammarlyCheckAnswer> checking)
+    {
+        var check = await checking.ConfigureAwait(false);
         var applied = GrammarlyEdits.Apply(text, check.Corrections.Where(c => c.Id is not null).Select(c => c.Id!));
         var noReplacement = check.Corrections.Where(c => c.Id is null)
             .Select(c => new GrammarlySkipped(null, c.Begin, c.End, $"Grammarly offered no replacement ({c.Title})."));
@@ -95,20 +137,31 @@ public sealed class GrammarlyClient(
             throw new SiteException($"The text is {text.Length:N0} characters; Grammarly is asked about at most {MaxTextLength:N0} at a time. Check it in parts.");
     }
 
-    private async Task<GrammarlyCheckAnswer> CheckOnceAsync(string text, string guestToken, CancellationToken ct)
+    /// <summary>One way into Grammarly's checker: its address, the handshake's headers, the <c>start</c> it is sent, and who checks.</summary>
+    private sealed record Checker(Uri Url, Dictionary<string, string> Headers, Func<string, string> Start, string Mode);
+
+    private static Checker Guest(string guestToken) => new(
+        new Uri($"{GuestSocketUrl}?accessToken={Uri.EscapeDataString(guestToken)}"),
+        new Dictionary<string, string> { ["Origin"] = GuestOrigin, ["User-Agent"] = UserAgent },
+        GrammarlyProtocol.Start,
+        "guest");
+
+    /// <summary>The signed-in editor's checker: the account's two cookies on the handshake, and nothing else of the session.</summary>
+    private static Checker SignedIn(GrammarlyProSession session) => new(
+        SignedInSocketUrl,
+        new Dictionary<string, string> { ["Origin"] = SignedInOrigin, ["User-Agent"] = UserAgent, ["Cookie"] = session.CookieHeader },
+        GrammarlyProtocol.StartSignedIn,
+        "account");
+
+    private async Task<GrammarlyCheckAnswer> CheckOnceAsync(string text, Checker checker, CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(CheckTimeout, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var token = linked.Token;
-        var url = new Uri($"{GuestSocketUrl}?accessToken={Uri.EscapeDataString(guestToken)}");
         IGrammarlySocket socket;
         try
         {
-            socket = await sockets.ConnectAsync(url, new Dictionary<string, string>
-            {
-                ["Origin"] = GuestOrigin,
-                ["User-Agent"] = UserAgent,
-            }, token).ConfigureAwait(false);
+            socket = await sockets.ConnectAsync(checker.Url, checker.Headers, token).ConfigureAwait(false);
         }
         catch (GrammarlyConnectException e)
         {
@@ -130,7 +183,7 @@ public sealed class GrammarlyClient(
         {
             try
             {
-                return await ConverseAsync(socket, text, token).ConfigureAwait(false);
+                return await ConverseAsync(socket, text, checker, token).ConfigureAwait(false);
             }
             catch (Exception e) when (e is System.Net.WebSockets.WebSocketException or IOException or InvalidDataException)
             {
@@ -148,9 +201,9 @@ public sealed class GrammarlyClient(
     /// <c>start</c>, then the text once Grammarly has answered it, then alerts (an alert may be sent again with the same
     /// id to update it, or withdrawn with <c>remove</c>) until <c>finished</c>.
     /// </summary>
-    private async Task<GrammarlyCheckAnswer> ConverseAsync(IGrammarlySocket socket, string text, CancellationToken ct)
+    private async Task<GrammarlyCheckAnswer> ConverseAsync(IGrammarlySocket socket, string text, Checker checker, CancellationToken ct)
     {
-        await socket.SendAsync(GrammarlyProtocol.Start(Guid.NewGuid().ToString()), ct).ConfigureAwait(false);
+        await socket.SendAsync(checker.Start(Guid.NewGuid().ToString()), ct).ConfigureAwait(false);
         var alerts = new Dictionary<long, JsonElement>();
         var submitted = false;
         while (true)
@@ -180,7 +233,7 @@ public sealed class GrammarlyClient(
                     alerts.Remove(id);
                     break;
                 case "finished" when submitted:
-                    return Answer(text, alerts.Values, root);
+                    return Answer(text, alerts.Values, root, checker.Mode);
                 case "error":
                     var error = GrammarlyProtocol.Str(root, "error");
                     if (error == "not_authorized") throw new TokenRejectedException();
@@ -194,16 +247,18 @@ public sealed class GrammarlyClient(
         }
     }
 
-    private GrammarlyCheckAnswer Answer(string text, IEnumerable<JsonElement> alerts, JsonElement finished)
+    private GrammarlyCheckAnswer Answer(string text, IReadOnlyCollection<JsonElement> alerts, JsonElement finished, string mode)
     {
         var corrections = alerts.Select(a => GrammarlyProtocol.Correction(a, text)).OfType<GrammarlyCorrection>()
             .OrderBy(c => c.Begin).ThenBy(c => c.End).ToList();
         var (overall, byOutcome, hiddenPremium) = GrammarlyProtocol.Finished(finished);
-        log.LogInformation("Grammarly checked {Length} characters: {Count} suggestions, {Hidden} paid ones not shown.", text.Length, corrections.Count, hiddenPremium);
-        return new GrammarlyCheckAnswer("guest", corrections, overall, byOutcome, hiddenPremium,
-            hiddenPremium > 0
-                ? $"Grammarly found {hiddenPremium} more suggestion{(hiddenPremium == 1 ? "" : "s")} that it shows only to paid Grammarly accounts; this service checks as a guest."
-                : null);
+        log.LogInformation("Grammarly checked {Length} characters ({Mode}): {Count} suggestions, {Dropped} it could not place, {Hidden} paid ones not shown.",
+            text.Length, mode, corrections.Count, alerts.Count - corrections.Count, hiddenPremium);
+        var more = $"{hiddenPremium} more suggestion{(hiddenPremium == 1 ? "" : "s")}";
+        return new GrammarlyCheckAnswer(mode, corrections, overall, byOutcome, hiddenPremium,
+            hiddenPremium == 0 ? null
+            : mode == "guest" ? $"Grammarly found {more} that it shows only to paid Grammarly accounts; this service checks as a guest."
+            : $"Grammarly found {more} that this Grammarly account's plan does not include.");
     }
 
     /// <summary>A guest token: the one in hand while it is good for <see cref="TokenMargin"/> more, else a new one.</summary>

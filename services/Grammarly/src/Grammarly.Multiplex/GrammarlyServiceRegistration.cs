@@ -7,6 +7,9 @@ public static class GrammarlyServiceRegistration
 {
     public const string Slug = "grammarly";
 
+    /// <summary>The signed-in connector: the same tools as the person's own Grammarly account.</summary>
+    public const string ProSlug = "grammarly-pro";
+
     /// <summary>
     /// Registers what the Grammarly service needs; its provider calls it. Its tools are served at <c>/grammarly/mcp</c>
     /// by <c>[McpEndpoint("grammarly")]</c>. It asks Grammarly for a guest token over plain HTTPS and checks text over
@@ -38,6 +41,8 @@ public static class GrammarlyServiceRegistration
             });
         services.TryAddSingleton<IGrammarlySocketFactory, ClientWebSocketFactory>();
         services.TryAddSingleton<GrammarlyClient>();
+        services.AddHttpContextAccessor();
+        services.TryAddSingleton<GrammarlyProSessions>();
         return services;
     }
 }

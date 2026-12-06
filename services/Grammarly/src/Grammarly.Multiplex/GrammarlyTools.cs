@@ -16,7 +16,8 @@ public static class GrammarlyTools
                  "title, a plain-text explanation, category, group, outcome (Correctness, Clarity and so on) and whether it is a " +
                  "whole-sentence rewrite. Also overallScore (out of 100, null for a very short text) and hiddenPremiumCount: " +
                  "suggestions Grammarly shows only to paid accounts. Pass ids to grammarly_apply to apply chosen corrections, " +
-                 "or call grammarly_apply with all=true to apply every one. At most 20,000 characters per call.")]
+                 "or call grammarly_apply with all=true to apply every one. At most 20,000 characters per call. " +
+                 "With a paid Grammarly account, the Grammarly Pro connector checks as that account, with its full-sentence and other Pro suggestions.")]
     public static Task<CallToolResult> Check(
         GrammarlyClient grammarly,
         [Description("The text to check, as plain text.")] string text,
@@ -36,10 +37,7 @@ public static class GrammarlyTools
         [Description("true to check the text and apply every correction. Default false.")] bool all = false,
         CancellationToken ct = default)
     {
-        if (all == (ids is { Length: > 0 }))
-            throw new McpException("Pass either ids (from grammarly_check) or all=true, not both and not neither.");
-        if (ids is { Length: > MaxIds })
-            throw new McpException($"Pass at most {MaxIds:N0} ids at a time.");
+        RequireIdsOrAll(ids, all);
         if (all) return Run(() => grammarly.ApplyAllAsync(text, ct));
         return Run(() =>
         {
@@ -51,7 +49,15 @@ public static class GrammarlyTools
     /// <summary>More ids than any check of the longest text Grammarly is given would return.</summary>
     public const int MaxIds = 2_000;
 
-    private static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
+    internal static void RequireIdsOrAll(string[]? ids, bool all)
+    {
+        if (all == (ids is { Length: > 0 }))
+            throw new McpException("Pass either ids (from the check) or all=true, not both and not neither.");
+        if (ids is { Length: > MaxIds })
+            throw new McpException($"Pass at most {MaxIds:N0} ids at a time.");
+    }
+
+    internal static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
     {
         try
         {
