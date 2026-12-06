@@ -11,6 +11,8 @@
         address filled in; you check them and click Continue, then sign in;
       - ChatGPT: opens ChatGPT's add page and, for a single service, copies its address; you
         add a custom MCP server, paste it, choose OAuth, then sign in.
+    Each connector is named after its service with "(Multiplex)" at the end, for example
+    "TripIt (Multiplex)", so it is told apart from a site's own connector.
     A connector added this way is on the account, so it appears in the phone apps as well.
     Claude and ChatGPT call the services from their own servers on the internet, so the Multiplex
     must be reachable from the internet (Tailscale Funnel or an open incoming port); one that only
