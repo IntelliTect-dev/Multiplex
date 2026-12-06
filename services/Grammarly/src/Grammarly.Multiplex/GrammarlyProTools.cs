@@ -36,7 +36,7 @@ public static class GrammarlyProTools
         IHttpContextAccessor http,
         IServiceProvider services,
         [Description(Docs.AppliedText)] string text,
-        [Description(Docs.Ids)] string[]? ids = null,
+        [Description(Docs.ProIds)] string[]? ids = null,
         [Description(Docs.All)] bool all = false,
         CancellationToken ct = default)
     {
