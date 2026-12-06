@@ -2188,59 +2188,105 @@ function Invoke-HarFollowUps {
         Write-Information "The capture browser is not open ($($plan.browser.note)), so each follow-up launches its own."
     }
 
+    # ONE LEVEL AT A TIME. Every follow-up picked here runs before any of them
+    # asks its own question, so a batch of ai picks runs through unattended,
+    # and the questions come together at the end.
+    $children = [System.Collections.Generic.List[string]]::new()
     $index = 0
     foreach ($item in $followUps) {
         $index++
-        Write-Information "Follow-up $index of $($followUps.Count) -- item $($item.n), $($item.kind): $($item.describe)"
-        $followArgs = @('start', '--uri', $item.uri, '--describe', $item.describe)
-        if ($item.attach) {
-            $followArgs += @('--attach', $item.attach)
+        # ONE FOLLOW-UP THAT FAILS IS A WARNING: the next still runs.
+        try {
+            # Its rows go to the output as they are read; the directory of a
+            # follow-up that recorded is added to $children.
+            Invoke-HarFollowUp -Item $item -Index $index -Count $followUps.Count -ParentDirectory $ParentDirectory -Children $children
         }
-        else {
-            if ($script:HarParentArgs.Port) { $followArgs += @('--port', $script:HarParentArgs.Port) }
-            if ($script:HarParentArgs.Profile) { $followArgs += @('--profile', $script:HarParentArgs.Profile) }
-            if ($item.kind -eq 'me') {
-                if ($script:HarParentArgs.Isolated) { $followArgs += '--isolated' }
-                if ($script:HarParentArgs.Browser) { $followArgs += @('--browser', $script:HarParentArgs.Browser) }
-            }
-        }
-        if ($item.kind -eq 'ai') {
-            $followArgs += '--ai'
-            if ($script:HarParentArgs.AITools) { $followArgs += @('--ai-tools', $script:HarParentArgs.AITools) }
-        }
-        if ($script:HarParentArgs.Pace) { $followArgs += @('--pace', $script:HarParentArgs.Pace) }
-        if ($VerbosePreference -ne 'SilentlyContinue') { $followArgs += @('--log-level', 'verbose') }
-
-        Write-Verbose "capture-har.js $($followArgs -join ' ')"
-        $followStdout = & node $captureJs @followArgs
-        $followExit = $LASTEXITCODE
-        $childDir = $null
-        $childCatalogue = $null
-        foreach ($line in @($followStdout)) {
-            if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
-            try { $report = $line | ConvertFrom-Json } catch { continue }
-            if ($report.PSObject.Properties['sessionDir'] -and $report.sessionDir) { $childDir = $report.sessionDir }
-            if ($report.PSObject.Properties['cataloguePath'] -and $report.cataloguePath) { $childCatalogue = $report.cataloguePath }
-        }
-        if ($followExit -notin 0, 5, 6, 7) {
-            Write-Warning "follow-up $($item.n) ended with exit $followExit; the recorder said why above."
-        }
-        elseif ($followExit -in 6, 7) {
-            Write-Warning "follow-up $($item.n) recorded, but its scrub or catalogue needs attention (exit $followExit); the recorder said why above."
-        }
-        if (-not $childDir -or -not (Test-Path -LiteralPath $childDir -PathType Container)) { continue }
-
-        $null = & node $followUpJs link $childDir $ParentDirectory $item.n
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "follow-up $($item.n) was recorded in $childDir but could not be linked to its parent (exit $LASTEXITCODE)."
-        }
-        if ($childCatalogue -and (Test-Path -LiteralPath $childCatalogue)) {
-            & (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $childCatalogue
-        }
-        if (Invoke-HarCoverageStep -Directory $childDir) {
-            Invoke-HarFollowUps -ParentDirectory $childDir
+        catch {
+            Write-Warning "follow-up $($item.n) did not finish: $_"
         }
     }
+    foreach ($childDir in $children) {
+        try {
+            if (Invoke-HarCoverageStep -Directory $childDir) {
+                Invoke-HarFollowUps -ParentDirectory $childDir
+            }
+        }
+        catch {
+            Write-Warning "the follow-ups of $childDir did not finish: $_"
+        }
+    }
+}
+
+# One follow-up: record it, link it to its parent, emit its rows. Its session
+# directory is added to -Children when it recorded something that can carry a
+# coverage list of its own -- added, not returned, because what this function
+# returns is the rows.
+function Invoke-HarFollowUp {
+    param(
+        [Parameter(Mandatory)][object]$Item,
+        [Parameter(Mandatory)][int]$Index,
+        [Parameter(Mandatory)][int]$Count,
+        [Parameter(Mandatory)][string]$ParentDirectory,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Children
+    )
+
+    $followUpJs = Join-Path $PSScriptRoot 'follow-up.js'
+    Write-Information "Follow-up $Index of $Count -- item $($Item.n), $($Item.kind): $($Item.describe)"
+    $followArgs = @('start', '--uri', $Item.uri, '--describe', $Item.describe)
+    if ($Item.attach) {
+        $followArgs += @('--attach', $Item.attach)
+    }
+    else {
+        if ($script:HarParentArgs.Port) { $followArgs += @('--port', $script:HarParentArgs.Port) }
+        if ($script:HarParentArgs.Profile) { $followArgs += @('--profile', $script:HarParentArgs.Profile) }
+        if ($Item.kind -eq 'me') {
+            if ($script:HarParentArgs.Isolated) { $followArgs += '--isolated' }
+            if ($script:HarParentArgs.Browser) { $followArgs += @('--browser', $script:HarParentArgs.Browser) }
+        }
+        elseif ($script:HarParentArgs.Isolated) {
+            # -AI cannot run isolated (the recorder refuses the pair): say so
+            # rather than let it pass unremarked.
+            Write-Information ("This capture ran -Isolated, but an -AI follow-up runs in an ordinary Chrome on the " +
+                'capture profile -- the recorder does not allow -AI with -Isolated.')
+        }
+    }
+    if ($Item.kind -eq 'ai') {
+        $followArgs += '--ai'
+        if ($script:HarParentArgs.AITools) { $followArgs += @('--ai-tools', $script:HarParentArgs.AITools) }
+    }
+    if ($script:HarParentArgs.Pace) { $followArgs += @('--pace', $script:HarParentArgs.Pace) }
+    if ($VerbosePreference -ne 'SilentlyContinue') { $followArgs += @('--log-level', 'verbose') }
+
+    Write-Verbose "capture-har.js $($followArgs -join ' ')"
+    $followStdout = & node $captureJs @followArgs
+    $followExit = $LASTEXITCODE
+    $childDir = $null
+    $childCatalogue = $null
+    foreach ($line in @($followStdout)) {
+        if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
+        try { $report = $line | ConvertFrom-Json } catch { continue }
+        if ($report.PSObject.Properties['sessionDir'] -and $report.sessionDir) { $childDir = $report.sessionDir }
+        if ($report.PSObject.Properties['cataloguePath'] -and $report.cataloguePath) { $childCatalogue = $report.cataloguePath }
+    }
+    $recorded = $followExit -in 0, 5, 6, 7
+    if (-not $recorded) {
+        Write-Warning "follow-up $($Item.n) ended with exit $followExit; the recorder said why above."
+    }
+    elseif ($followExit -in 6, 7) {
+        Write-Warning "follow-up $($Item.n) recorded, but its scrub or catalogue needs attention (exit $followExit); the recorder said why above."
+    }
+    if (-not $childDir -or -not (Test-Path -LiteralPath $childDir -PathType Container)) { return }
+
+    $null = & node $followUpJs link $childDir $ParentDirectory $Item.n
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning ("follow-up $($Item.n) was recorded in $childDir but could not be linked to its parent " +
+            "(exit $LASTEXITCODE). Link it with: node '$followUpJs' link '$childDir' '$ParentDirectory' $($Item.n)")
+    }
+    if ($childCatalogue -and (Test-Path -LiteralPath $childCatalogue)) {
+        & (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $childCatalogue
+    }
+    # Only a follow-up that recorded something has a coverage list to offer.
+    if ($recorded) { $Children.Add($childDir) }
 }
 
 if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
@@ -2254,8 +2300,15 @@ if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
         AITools  = if ($PSBoundParameters.ContainsKey('AITools')) { $(if ($AITools -eq 'BrowserOnly') { 'browser-only' } else { 'auto' }) } else { $null }
         Pace     = if ($PSBoundParameters.ContainsKey('Pace')) { $Pace } else { $null }
     }
-    if (Invoke-HarCoverageStep -Directory $sessionDir) {
-        Invoke-HarFollowUps -ParentDirectory $sessionDir
+    try {
+        if (Invoke-HarCoverageStep -Directory $sessionDir) {
+            Invoke-HarFollowUps -ParentDirectory $sessionDir
+        }
+    }
+    catch {
+        # NOTHING IN THE TAIL CAN COST THE CAPTURE: its rows are already out,
+        # and the exit code is set below whatever happened here.
+        Write-Warning "the coverage pass or its follow-ups did not finish: $_"
     }
 }
 

@@ -550,7 +550,7 @@ function buildGaps(input) {
         deepen.push({
             title: controlTitle(c), basis: 'control',
             detail: options.length ? `the page offers ${listed(options)}; no request carried it` : 'on the page; no request carried it',
-            control: c.name || c.label, options
+            control: c.name || c.label, controlKind: c.kind || null, label: c.label || c.name || null, options
         });
     }
 
@@ -580,7 +580,7 @@ function buildGaps(input) {
             if (!labelWords.length) continue;
             const pathWords = tokens((link.path || '').split('/').filter(Boolean).pop() || '');
             if (covered(labelWords, known) || covered(pathWords, known)) continue;
-            other.push({ title: label, basis: 'navigation', path: link.path || null });
+            other.push({ title: label, basis: 'navigation', path: link.path || null, host: link.host || null });
         }
     }
 

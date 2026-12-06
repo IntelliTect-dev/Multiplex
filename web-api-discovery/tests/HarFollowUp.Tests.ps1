@@ -81,7 +81,8 @@ s.listen(0, '127.0.0.1', () => require('fs').writeFileSync(process.argv[2], Stri
             [Parameter(Mandatory)][string]$Work,
             [Parameter(Mandatory)][string[]]$Reports,
             [Parameter(Mandatory)][int[]]$Codes,
-            [string]$PickedDir
+            [string]$PickedDir,
+            [hashtable]$Extra = @{ Browser = 'Native' }
         )
         $stubDir = Join-Path $Work 'stub'
         New-Item -ItemType Directory -Path $stubDir -Force | Out-Null
@@ -97,13 +98,14 @@ const [script, ...args] = process.argv.slice(2);
 if (path.basename(script) === 'capture-har.js') {
     const log = path.join(here, 'recorder-calls.jsonl');
     fs.appendFileSync(log, JSON.stringify(args) + '\n');
+    fs.appendFileSync(path.join(here, 'events.txt'), 'record\n');
     const k = fs.readFileSync(log, 'utf8').trim().split('\n').length - 1;
     const dir = config.reports[k];
     process.stdout.write(JSON.stringify({ capture: 'complete', sessionDir: dir, outputPath: dir,
         cataloguePath: path.join(dir, 'catalogue.json'), captureId: 'x' }) + '\n');
     process.exit(config.codes[k]);
 }
-fs.appendFileSync(path.join(here, 'coverage-calls.txt'), args[0] + '\n');
+fs.appendFileSync(path.join(here, 'events.txt'), 'coverage ' + path.basename(args[0]) + '\n');
 const picked = config.pickedDir && path.resolve(args[0]) === path.resolve(config.pickedDir);
 process.stdout.write(JSON.stringify({ picks: picked ? { ai: [{ n: 1 }], me: [{ n: 2 }] } : null }) + '\n');
 process.exit(0);
@@ -135,7 +137,7 @@ process.exit(0);
         $env:CI = 'true'
         try {
             $rows = @(& $script:InvokePs1 -Uri 'https://www.flights.example.test/' -Describe 'search one one-way flight' `
-                    -Browser Native 3> (Join-Path $Work 'warn.txt') 6> (Join-Path $Work 'info.txt') 2> $null)
+                    @Extra 3> (Join-Path $Work 'warn.txt') 6> (Join-Path $Work 'info.txt') 2> $null)
             $code = $LASTEXITCODE
         }
         finally {
@@ -148,6 +150,8 @@ process.exit(0);
             Code  = $code
             Calls = @(Get-Content -LiteralPath $callsFile | ForEach-Object { , @($_ | ConvertFrom-Json) })
             Info  = (Get-Content -LiteralPath (Join-Path $Work 'info.txt') -Raw)
+            Warnings = "$(Get-Content -LiteralPath (Join-Path $Work 'warn.txt') -Raw)"
+            Events = @(Get-Content -LiteralPath (Join-Path $stubDir 'events.txt'))
         }
     }
 
@@ -206,6 +210,45 @@ Describe 'Invoke-HarCapture runs the follow-ups the coverage pass picked' {
         $result.Rows.Action | Should -Be @('search', 'search-errors', 'search-cabins') -Because 'the follow-ups'' rows follow the capture''s'
         $result.Code | Should -Be 7 -Because 'the exit code is the capture''s own recorder''s'
         $result.Info | Should -Match 'Follow-up 1 of 2 -- item 2, me'
+        $result.Warnings | Should -Not -Match 'follow-up|did not finish' -Because 'only the capture''s own exit-7 warning'
+        # ONE LEVEL AT A TIME: both follow-ups are recorded before either asks
+        # its own question.
+        $result.Events | Should -Be @('record', 'coverage 2026-01-02-100000', 'record', 'record',
+            'coverage 2026-01-02-110000', 'coverage 2026-01-02-120000')
+    }
+
+    It 'a follow-up that breaks is a warning: the capture keeps its rows and code, and the next follow-up runs' {
+        $work = Join-Path $TestDrive 'broken'
+        $picks = [ordered]@{ raw = '1 ai 2 me'; ai = @(@{ n = 1; title = 'Every option of cabin' }); me = @(@{ n = 2; title = 'Error cases' }) }
+        $parent = New-FixtureCapture -Root $work -Stamp '2026-01-02-100000' -CaptureId 'cap-parent' -Action 'search' -Endpoint $script:Endpoint -Picks $picks
+        $broken = New-FixtureCapture -Root $work -Stamp '2026-01-02-110000' -CaptureId 'cap-me' -Action 'unused'
+        Set-Content -LiteralPath (Join-Path $broken 'catalogue.json') -Value 'not json'
+        $ai = New-FixtureCapture -Root $work -Stamp '2026-01-02-120000' -CaptureId 'cap-ai' -Action 'search-cabins'
+
+        $result = Invoke-WithStubs -Work $work -Reports @($parent, $broken, $ai) -Codes @(7, 0, 0) -PickedDir $parent
+
+        $result.Calls.Count | Should -Be 3 -Because 'the second follow-up still runs'
+        $result.Rows.Action | Should -Be @('search', 'search-cabins')
+        $result.Code | Should -Be 7
+        $result.Warnings | Should -Match 'follow-up 2 did not finish'
+    }
+
+    It 'an ai follow-up with no browser to attach to relaunches with this run''s -Port and -Profile, never -Isolated' {
+        $work = Join-Path $TestDrive 'relaunch-ai'
+        $picks = [ordered]@{ raw = '1 ai'; ai = @(@{ n = 1; title = 'Every option of cabin' }); me = @() }
+        $parent = New-FixtureCapture -Root $work -Stamp '2026-01-02-100000' -CaptureId 'cap-parent' -Action 'search' -Picks $picks
+        $ai = New-FixtureCapture -Root $work -Stamp '2026-01-02-120000' -CaptureId 'cap-ai' -Action 'search-cabins'
+
+        $result = Invoke-WithStubs -Work $work -Reports @($parent, $ai) -Codes @(0, 0) -PickedDir $parent `
+            -Extra @{ Port = 9444; Profile = 'invented-profile' }
+
+        $call = $result.Calls[1]
+        $call | Should -Contain '--ai'
+        $call | Should -Not -Contain '--attach'
+        $call | Should -Not -Contain '--isolated'
+        $call | Should -Not -Contain '--browser'
+        Get-ArgValue -Call $call -Name '--port' | Should -Be '9444'
+        Get-ArgValue -Call $call -Name '--profile' | Should -Be 'invented-profile'
     }
 
     It 'launches its own browser when the capture browser has closed' {
