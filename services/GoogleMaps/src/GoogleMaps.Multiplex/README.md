@@ -253,11 +253,16 @@ service: it is **unproven until the owner signs in once and the live test passes
     place, and deletes the list again, even when the test fails.
 
   **The Google test account.** The throwaway account is a standing test account, used only by the live tests of
-  Google-related services: Google Maps now, others later. Connect it once, from Claude Code on the owner's deploy PC
-  (add Google Maps (Signed In) there and sign in to the test account on the connect page). Never connect it from the
-  owner's own Claude or ChatGPT. Keep its stored sign-in after a run, because later Google live tests reuse it. Because
-  the sign-in is stored under the person who connected it, the connect page may offer it as "Continue as" when that
-  person later adds Google Maps (Signed In) elsewhere. Pick your own account there, not the test account.
+  Google-related services: Google Maps now, others later. One person connects it, once, from Claude Code on the owner's
+  deploy PC: add Google Maps (Signed In) there and sign in to the test account on the connect page. If a second person
+  stores a session for it, the live tests refuse to run. Never connect it from the owner's own Claude or ChatGPT.
+  - **Which server.** The sign-in is stored, encrypted with its keys, on the Multiplex server that connector points at.
+    Run the live tests on that server, with `Multiplex__DataPath` set to its data folder.
+  - **Keep it.** Keep its stored sign-in after a run, because later Google Maps live runs reuse it. Another Google
+    service stores its own sign-in, so connect the same test account once for that service too.
+  - **"Continue as".** The sign-in is stored under the person who connected it. The connect page may therefore offer it
+    as "Continue as" when that person later adds Google Maps (Signed In) elsewhere. Do not continue as the test account
+    there: choose your own account, or sign in with a different one.
 
   The read test lists the lists, reads one list and a second page of reviews. Each skips, saying why, when a setting is
   missing (`GoogleMapsSignedInLiveGateTests` checks that):
