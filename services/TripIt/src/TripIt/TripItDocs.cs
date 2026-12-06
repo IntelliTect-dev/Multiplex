@@ -18,16 +18,21 @@ public static class TripItDocs
     private const string ConfirmFirst = " It acts on the first call: confirm with the person before calling.";
 
     private const string WhoseTrips =
-        "Trips are the signed-in TripIt account's: by default every trip it can see, including trips it only plans, " +
-        "edits or follows for someone else (such as a family member's).";
+        "By default only the signed-in person's own trips: those they travel on. Trips the account only plans, edits " +
+        "or follows for someone else (such as a family member's) are left out unless traveler='all' (every trip) or " +
+        "'others' (only those) is passed.";
+
+    private const string WhoseTripsCommand =
+        "By default only the signed-in person's own trips: those they travel on. -Traveler All adds trips the account " +
+        "only plans, edits or follows for someone else (such as a family member's); -Traveler Others lists only those.";
 
     // ── Trips ────────────────────────────────────────────────────────────────
 
     public const string ListTrips =
-        "Lists TripIt trips, upcoming (default) or past, one page at a time. " + WhoseTrips + " Pass traveler='mine' " +
-        "for only the trips the person travels on. Returns each trip's uuid, name, dates, primary location, web URL and " +
-        "my_role (traveler, editor or viewer; owner or not), plus page_num, max_page and total_items; ask for the next " +
-        "pageNum while it is below max_page. An empty list means no trips in that timeframe. Read-only. Pass a uuid to " +
+        "Lists TripIt trips, upcoming (default) or past, one page at a time. " + WhoseTrips + " Returns each trip's " +
+        "uuid, name, dates, primary location, web URL and my_role (traveler, editor or viewer; owner or not), plus " +
+        "page_num, max_page and total_items; ask for the next pageNum while it is below max_page. An empty list means " +
+        "no trips for that traveler choice in that timeframe. Read-only. Pass a uuid to " +
         "tripit_get_trip for the trip's flights, hotels and other plans; to find a trip by name or place, use " +
         "tripit_search_trips.";
 
@@ -47,12 +52,11 @@ public static class TripItDocs
 
     public const string GetUpcomingItinerary =
         "Returns every upcoming trip with its full chronological itinerary (flights with seats and status, hotels, cars " +
-        "and other plans, confirmation numbers, local times with time zones) in one call. " + WhoseTrips + " For " +
-        "questions about the person's own travel, such as 'what is my next flight?', 'where am I staying next week?' or " +
-        "'what is my confirmation number for ...', pass traveler='mine', or the answer may be a family member's " +
-        "flight, not the person's own; a trip they travel on can still hold someone else's booking (see " +
-        "tripit_find_misfiled_plans). It covers the first 100 upcoming trips. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list means no upcoming trip " +
-        "matches. Read-only. For one trip use tripit_get_trip; for the list without itineraries use tripit_list_trips.";
+        "and other plans, confirmation numbers, local times with time zones) in one call. " + WhoseTrips + " Use " +
+        "traveler='all' only when the person asks about someone else's travel too, such as a family member's flight. " +
+        "A trip they travel on can still hold someone else's booking (see tripit_find_misfiled_plans). It covers the " +
+        "first 100 upcoming trips. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list " +
+        "means no upcoming trip matches. Read-only. For one trip use tripit_get_trip; for the list without itineraries use tripit_list_trips.";
 
     // ── Travel objects ───────────────────────────────────────────────────────
 
@@ -256,9 +260,9 @@ public static class TripItDocs
     public const string TripPageSize = "Trips per page. Default 25. TripIt accepts large values (e.g. 500).";
     public const string PageNum = "1-based page number. Default 1.";
     public const string Traveler =
-        "Whose trips: 'all' (default): every trip the account can see, including trips it only plans, edits or follows " +
-        "for someone else; 'mine': only trips the person travels on; 'others': only trips they plan, edit or follow but " +
-        "don't travel on.";
+        "Whose trips: 'mine' (default): only trips the signed-in person travels on; 'all': every trip the account can " +
+        "see, including trips it only plans, edits or follows for someone else; 'others': only trips they plan, edit " +
+        "or follow but don't travel on.";
     public const string SearchText = "Text to look for in a trip's name, location, description or start date.";
     public const string IncludePast = "Also search past trips. Default true.";
     public const string MaxResults = "Most trips to return, upcoming first; a count equal to it means more may match. Default 25.";
@@ -372,21 +376,21 @@ public static class TripItDocs
         "redress numbers, passport and license details, and seat and meal preferences, as TripIt stores them. " + "Document and membership numbers are returned in full, not masked. Read-only.";
     public const string GetTripCommand =
         "Lists TripIt trips, or gets one trip with all of its plans. Without -Uuid it lists upcoming trips (past trips " +
-        "with -Past), one page at a time; -All pages through every trip. " + WhoseTrips + " -Traveler Mine keeps only " +
-        "the trips the person travels on. With -Uuid it returns a TripDetail whose Itinerary lists flights, lodging, " +
-        "cars and other plans in order. Read-only.";
+        "with -Past), one page at a time; -All pages through every trip. " + WhoseTripsCommand + " With -Uuid it " +
+        "returns a TripDetail whose Itinerary lists flights, lodging, cars and other plans in order, whoever travels " +
+        "on it. Read-only.";
     public const string GetItineraryCommand =
         "Gets the chronological itinerary of a trip, or of every upcoming trip: one ItineraryItem per flight leg, hotel " +
         "stay, car rental, note and so on, with local times, time zones and confirmation numbers, each with TripName and " +
-        "TripUuid. " + WhoseTrips + " -Traveler Mine keeps only the person's own trips. Pipe Get-TripItTrip output in " +
-        "to scope it to those trips. Read-only.";
+        "TripUuid. " + WhoseTripsCommand + " A trip piped in from Get-TripItTrip, or named by -TripUuid, is read " +
+        "whoever travels on it. Read-only.";
     public const string GetObjectCommand =
         "Gets TripIt travel objects (flights, lodging, cars, notes, ...). -Type and -Uuid get one object with every " +
         "field TripIt holds; -TripUuid lists a trip's objects; -Unfiled lists Unfiled Items. Objects come back as " +
         "PSCustomObjects (empty fields removed) with an added ObjectType property. Read-only.";
     public const string SearchTripCommand =
         "Searches trips by name, location, description or start date (case-insensitive), in upcoming and, unless " +
-        "-UpcomingOnly, past trips. " + WhoseTrips + " -Traveler Mine keeps only the person's own trips. Read-only.";
+        "-UpcomingOnly, past trips. " + WhoseTripsCommand + " Read-only.";
     public const string FindReferenceCommand =
         "Looks up airports, airlines, places, countries, states or street addresses with TripIt's own autocomplete. " +
         "Read-only.";

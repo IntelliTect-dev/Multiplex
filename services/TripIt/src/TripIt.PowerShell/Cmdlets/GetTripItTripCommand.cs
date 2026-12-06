@@ -25,7 +25,7 @@ public sealed class GetTripItTripCommand : TripItCmdletBase
     /// <summary>All (default), Mine (trips I travel on) or Others (trips I'm on but not travelling).</summary>
     [Parameter(ParameterSetName = ListSet)]
     [ValidateSet("All", "Mine", "Others")]
-    public string Traveler { get; set; } = "All";
+    public string Traveler { get; set; } = "Mine";
     [Parameter(ParameterSetName = ListSet)] public string? ExcludeTypes { get; set; }
     [Parameter(ParameterSetName = ListSet)] public SwitchParameter SortByDate { get; set; }
 

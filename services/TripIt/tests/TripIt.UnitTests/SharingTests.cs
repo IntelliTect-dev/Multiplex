@@ -20,19 +20,31 @@ public sealed class TravelerFilterTests
     }
 
     [Fact]
-    public async Task List_defaults_to_all_trips_not_TripIts_travelling_only_default()
+    public async Task List_defaults_to_the_signed_in_persons_own_trips()
     {
-        // TripIt's own default (no parameter) hides trips the user is on but not travelling on.
+        // #325: a caller that names no traveler gets only the trips the person travels on, sent explicitly.
         var (client, handler, _) = FakeTripIt.Create();
         handler.OnJson("/api/v2/list/trip", Fixtures.ListTripSingle);
         await client.Trips.ListAsync();
-        Assert.Contains("traveler=all", handler.Requests.Single().Uri.Query, StringComparison.Ordinal);
+        Assert.Contains("traveler=true", handler.Requests.Single().Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Search_and_list_with_objects_default_to_the_signed_in_persons_own_trips()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        handler.OnJson("/api/v2/list/trip", Fixtures.ListTripSingle);
+        await client.Trips.SearchAsync("nothing matches this", includePast: false);
+        await client.Trips.ListWithObjectsAsync();
+        Assert.All(handler.Requests, r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
     }
 
     [Theory]
     [InlineData("others", TripTravelerFilter.Others)]
     [InlineData("MINE", TripTravelerFilter.Mine)]
-    [InlineData(null, TripTravelerFilter.All)]
+    [InlineData("all", TripTravelerFilter.All)]
+    [InlineData(null, TripTravelerFilter.Mine)]
+    [InlineData("", TripTravelerFilter.Mine)]
     public void ParseTravelerFilter_accepts_friendly_names(string? input, TripTravelerFilter expected)
         => Assert.Equal(expected, TripsClient.ParseTravelerFilter(input));
 
@@ -192,6 +204,38 @@ public sealed class McpSharingToolsTests
         var share = JsonNode.Parse(handler.Requests.First(r => r.Uri.AbsolutePath == "/api/v2/invite").Body!)!["Invitation"]!;
         Assert.Equal(2, share["EmailAddresses"]!["email_address"]!.AsArray().Count);
         Assert.True((bool)share["TripShare"]!["is_traveler"]!);
+    }
+
+    [Fact]
+    public async Task The_trip_tools_default_to_the_signed_in_persons_own_trips()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
+        var tools = new TripItTools(client);
+
+        await tools.ListTrips();
+        await tools.SearchTrips("nothing matches this", includePast: false);
+        await tools.GetUpcomingItinerary();
+
+        var lists = handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip").ToList();
+        Assert.Equal(3, lists.Count);
+        Assert.All(lists, r => Assert.Contains("traveler=true", r.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_trip_tools_still_return_everyones_trips_when_asked()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        handler.OnJson("/api/v2/list/trip", Fixtures.TripWithObjects);
+        var tools = new TripItTools(client);
+
+        await tools.ListTrips(traveler: "all");
+        await tools.SearchTrips("nothing matches this", includePast: false, traveler: "all");
+        await tools.GetUpcomingItinerary(traveler: "all");
+
+        var lists = handler.Requests.Where(r => r.Uri.AbsolutePath == "/api/v2/list/trip").ToList();
+        Assert.Equal(3, lists.Count);
+        Assert.All(lists, r => Assert.Contains("traveler=all", r.Uri.Query, StringComparison.Ordinal));
     }
 
     [Fact]
