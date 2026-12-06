@@ -38,6 +38,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Multiplex.Web\Multiplex.Web.csproj" />
     <ProjectReference Include="..\..\services\GoogleFlights\src\GoogleFlights.PowerShell\GoogleFlights.PowerShell.csproj" />
+    <!-- The Google test account's local sign-in (#335), tested against the stub login site. -->
+    <ProjectReference Include="..\Multiplex.GoogleTestSignIn\Multiplex.GoogleTestSignIn.csproj" />
     <!-- Installed providers under test (#186): built first, never referenced; their output is copied below. -->
     <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" ReferenceOutputAssembly="false" />

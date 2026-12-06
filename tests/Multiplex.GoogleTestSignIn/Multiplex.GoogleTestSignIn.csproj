@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Google test account's local, test-only sign-in (#335). The owner runs it on his own PC: it opens a fresh browser
+    profile of its own at Google's sign-in page, waits while he signs in to the test account himself, captures the
+    session exactly as Google Maps (Signed In)'s sign-in definition does, and saves it to a file outside the repository
+    that only his Windows account can read. The live tests load that file (GOOGLEMAPS_TEST_SESSION_FILE); no Multiplex
+    server, connector or Multiplex identity is involved. With push-secret it copies that file into the repository's
+    GitHub Actions secrets for the workflow_dispatch-only live-test workflow. Never part of the server.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\services\GoogleMaps\src\GoogleMaps.Multiplex\GoogleMaps.Multiplex.csproj" />
+  </ItemGroup>
+
+</Project>

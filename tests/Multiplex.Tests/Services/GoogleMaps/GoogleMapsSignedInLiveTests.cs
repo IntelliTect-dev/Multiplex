@@ -1,35 +1,38 @@
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Multiplex.Server.SignIn;
 using Multiplex.Web.Services.GoogleMaps;
 using Xunit.Abstractions;
 
 namespace Multiplex.Tests.Services.GoogleMaps;
 
 /// <summary>
-/// A live Google Maps (Signed In) test, against the real Google Maps with a session stored by connecting the connector
-/// once. It runs only when every one of these test-only settings (read here, never by the service) is set:
+/// A live Google Maps (Signed In) test, against the real Google Maps with the Google test account's session snapshot,
+/// saved on the owner's PC by the local test sign-in (<c>tests/Multiplex.GoogleTestSignIn</c>, #335) or written from the
+/// <c>GOOGLEMAPS_TEST_SESSION</c> secret by the workflow_dispatch-only live-test workflow. No Multiplex server, session
+/// store or connector is involved. It runs only when every one of these test-only settings (read here, never by the
+/// service) is set:
 /// <list type="bullet">
 /// <item><c>MULTIPLEX_LIVE_TESTS=1</c>;</item>
-/// <item><c>Multiplex__DataPath</c>, the server's own data folder, where the session is stored;</item>
+/// <item><c>GOOGLEMAPS_TEST_SESSION_FILE</c>, the snapshot file;</item>
 /// <item><c>GOOGLEMAPS_TEST_ACCOUNT</c>, the email of the Google account to use. It must be a separate throwaway Google
-/// account, never the person's main account: Google may lock an account it thinks is automated, with no recourse.</item>
+/// account, never the person's main account: Google may lock an account it thinks is automated, with no recourse.
+/// The snapshot must be signed in as it, or every test fails.</item>
 /// </list>
-/// Exactly one person must have stored a session for that account; nothing ever falls back to "the first stored" one.
 /// <see cref="Writes"/> also needs <c>GOOGLEMAPS_ALLOW_WRITES=1</c>.
 /// </summary>
 public sealed class GoogleMapsSignedInLiveFactAttribute : FactAttribute
 {
     public const string LiveVariable = "MULTIPLEX_LIVE_TESTS";
-    public const string DataPathVariable = "Multiplex__DataPath";
+    public const string SessionFileVariable = "GOOGLEMAPS_TEST_SESSION_FILE";
     public const string AccountVariable = "GOOGLEMAPS_TEST_ACCOUNT";
     public const string WritesVariable = "GOOGLEMAPS_ALLOW_WRITES";
 
     private const string Throwaway =
         "It must be a separate throwaway Google account, never your main one: Google may lock an account it thinks is automated.";
 
-    public GoogleMapsSignedInLiveFactAttribute() => Skip = SkipReason(Environment.GetEnvironmentVariable, writes: false, StoredOwners);
+    private const string SignInCommand = "dotnet run --project tests/Multiplex.GoogleTestSignIn";
+
+    public GoogleMapsSignedInLiveFactAttribute() => Skip = SkipReason(Environment.GetEnvironmentVariable, writes: false, File.Exists);
 
     /// <summary>Also needs <c>GOOGLEMAPS_ALLOW_WRITES=1</c>: the test changes the account's lists.</summary>
     public bool Writes
@@ -38,53 +41,51 @@ public sealed class GoogleMapsSignedInLiveFactAttribute : FactAttribute
         set
         {
             _writes = value;
-            Skip = SkipReason(Environment.GetEnvironmentVariable, value, StoredOwners);
+            Skip = SkipReason(Environment.GetEnvironmentVariable, value, File.Exists);
         }
     }
 
     private bool _writes;
 
     /// <summary>Why the live test cannot run with these settings, or null when it can.</summary>
-    public static string? SkipReason(Func<string, string?> setting, bool writes, Func<string, string, IReadOnlyList<string>> storedOwners)
+    public static string? SkipReason(Func<string, string?> setting, bool writes, Func<string, bool> fileExists)
     {
         if (setting(LiveVariable) != "1")
-            return $"Live test against Google Maps signed in. Set {LiveVariable}=1, {DataPathVariable} and {AccountVariable} to run it. {Throwaway}";
+            return $"Live test against Google Maps signed in. Set {LiveVariable}=1, {SessionFileVariable} and {AccountVariable} to run it. {Throwaway}";
         if (setting(AccountVariable) is not { Length: > 0 } account || !account.Contains('@'))
             return $"Set {AccountVariable} to the email of the Google account to test with. {Throwaway}";
         if (writes && setting(WritesVariable) != "1")
             return $"Set {WritesVariable}=1 to run the live write test (it makes, changes and deletes a throwaway list). {Throwaway}";
-        var dataPath = setting(DataPathVariable) ?? "";
-        return storedOwners(dataPath, account.Trim().ToLowerInvariant()).Count switch
-        {
-            0 => $"No Google Maps (Signed In) session for {AccountVariable} is stored under {DataPathVariable} ({dataPath}): point it at the " +
-                 "server's data folder and connect the connector once with that account.",
-            1 => null,
-            _ => $"More than one person has stored a Google Maps (Signed In) session for {AccountVariable}; refusing to pick one.",
-        };
+        if (setting(SessionFileVariable) is not { Length: > 0 } file)
+            return $"No Google test session given. Sign in to the test account once with `{SignInCommand}` and set {SessionFileVariable} to the file it saves.";
+        if (!fileExists(file))
+            return $"{SessionFileVariable} names a file that does not exist. Sign in to the test account again with `{SignInCommand}`.";
+        return null;
     }
+}
 
-    /// <summary>The people (owner ids) who have stored a session for <paramref name="account"/> under <paramref name="dataPath"/>.</summary>
-    public static IReadOnlyList<string> StoredOwners(string dataPath, string account)
+/// <summary>The Google test account's saved session, loaded for the live tests only.</summary>
+public static class GoogleMapsTestSession
+{
+    /// <summary>
+    /// Reads the snapshot in <paramref name="path"/> and checks it is signed in as <paramref name="account"/>. Throws
+    /// otherwise, never naming the account the snapshot holds: it could be a real one.
+    /// </summary>
+    public static GoogleMapsSession Load(string path, string account)
     {
-        if (dataPath.Length == 0) return [];
-        var paths = Paths(dataPath);
-        if (!Directory.Exists(paths.UsersDirectory)) return [];
-        return [.. Directory.GetDirectories(paths.UsersDirectory)
-            .Select(Path.GetFileName)
-            .OfType<string>()
-            .Where(owner =>
-            {
-                try { return File.Exists(paths.SessionFile(owner, GoogleMapsServiceRegistration.SignedInSlug, account)); }
-                catch (ArgumentException) { return false; }
-            })];
+        var session = GoogleMapsSession.FromSnapshotJson(File.ReadAllText(path))
+            ?? throw new InvalidOperationException(
+                $"{GoogleMapsSignedInLiveFactAttribute.SessionFileVariable} does not hold a Google Maps (Signed In) session snapshot.");
+        if (!string.Equals(session.Email, account.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"The session in {GoogleMapsSignedInLiveFactAttribute.SessionFileVariable} is not signed in as " +
+                $"{GoogleMapsSignedInLiveFactAttribute.AccountVariable}. Refusing to run live tests against it.");
+        return session;
     }
-
-    public static SignInPaths Paths(string dataPath) =>
-        new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Multiplex:DataPath"] = dataPath }).Build());
 }
 
 /// <summary>
-/// The signed-in calls against the real Google Maps with the session stored for <c>GOOGLEMAPS_TEST_ACCOUNT</c>, which must
+/// The signed-in calls against the real Google Maps with the saved session of <c>GOOGLEMAPS_TEST_ACCOUNT</c>, which must
 /// be a separate throwaway Google account, never the person's main one (Google may lock an account it thinks is
 /// automated). Reads: the lists, one list, a second page of reviews. Writes (with <c>GOOGLEMAPS_ALLOW_WRITES=1</c>): a
 /// throwaway list made, given a place, emptied and deleted, deleted even when the test fails. Assertions are on structure.
@@ -93,18 +94,13 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
 {
     private const string RockwoodBakery = "Rockwood Bakery Spokane WA";
 
-    private static async Task<(WebApplicationFactory<Program> Factory, GoogleMapsClient Client, GoogleMapsSession Session)> SignedInAsync()
+    private static Task<(WebApplicationFactory<Program> Factory, GoogleMapsClient Client, GoogleMapsSession Session)> SignedInAsync()
     {
-        var account = Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.AccountVariable)!.Trim().ToLowerInvariant();
-        var dataPath = Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.DataPathVariable)!;
-        var owner = Assert.Single(GoogleMapsSignedInLiveFactAttribute.StoredOwners(dataPath, account));
+        var session = GoogleMapsTestSession.Load(
+            Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.SessionFileVariable)!,
+            Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.AccountVariable)!);
         var factory = new WebApplicationFactory<Program>();
-        var json = await factory.Services.GetRequiredService<ISiteSessionStore>()
-            .GetAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, account, CancellationToken.None);
-        var session = GoogleMapsSession.FromSnapshotJson(json);
-        Assert.True(session is not null, "The stored session could not be read with this server's keys.");
-        Assert.Equal(account, session.Email);
-        return (factory, factory.Services.GetRequiredService<GoogleMapsClient>(), session);
+        return Task.FromResult((factory, factory.Services.GetRequiredService<GoogleMapsClient>(), session));
     }
 
     [GoogleMapsSignedInLiveFact]
@@ -156,25 +152,24 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
     }
 }
 
-/// <summary>When the live tests may run: never without the named test account, and writes never without their own opt-in.</summary>
+/// <summary>When the live tests may run: never without the named test account and its saved session, and writes never without their own opt-in.</summary>
 public sealed class GoogleMapsSignedInLiveGateTests
 {
     private static readonly Dictionary<string, string?> AllSet = new()
     {
         ["MULTIPLEX_LIVE_TESTS"] = "1",
-        ["Multiplex__DataPath"] = "C:/data",
+        ["GOOGLEMAPS_TEST_SESSION_FILE"] = "C:/sessions/google.json",
         ["GOOGLEMAPS_TEST_ACCOUNT"] = "throwaway@example.test",
         ["GOOGLEMAPS_ALLOW_WRITES"] = "1",
     };
 
-    private static string? Reason(bool writes, string? without = null, int owners = 1) =>
-        GoogleMapsSignedInLiveFactAttribute.SkipReason(name => name == without ? null : AllSet[name], writes,
-            (_, _) => [.. Enumerable.Range(0, owners).Select(i => $"u{i:x32}")]);
+    private static string? Reason(bool writes, string? without = null, bool fileExists = true) =>
+        GoogleMapsSignedInLiveFactAttribute.SkipReason(name => name == without ? null : AllSet[name], writes, _ => fileExists);
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void WithEverySetting_AndOnePersonsSession_ItRuns(bool writes) => Assert.Null(Reason(writes));
+    public void WithEverySetting_AndTheSavedSession_ItRuns(bool writes) => Assert.Null(Reason(writes));
 
     [Theory]
     [InlineData(false)]
@@ -198,32 +193,27 @@ public sealed class GoogleMapsSignedInLiveGateTests
     [Fact]
     public void WithoutLiveTestsOn_NothingRuns() => Assert.NotNull(Reason(writes: false, without: "MULTIPLEX_LIVE_TESTS"));
 
-    [Theory]
-    [InlineData(0, "No Google Maps (Signed In) session")]
-    [InlineData(2, "More than one person")]
-    public void UnlessExactlyOnePersonStoredTheAccount_NothingRuns(int owners, string expected) =>
-        Assert.Contains(expected, Reason(writes: false, owners: owners));
+    [Fact]
+    public void WithoutASessionFile_NothingRuns_AndItSaysHowToSignIn()
+    {
+        var reason = Reason(writes: false, without: "GOOGLEMAPS_TEST_SESSION_FILE");
+
+        Assert.NotNull(reason);
+        Assert.Contains("GOOGLEMAPS_TEST_SESSION_FILE", reason);
+        Assert.Contains("dotnet run --project tests/Multiplex.GoogleTestSignIn", reason);
+    }
 
     [Fact]
-    public void TheStoredOwners_AreThoseWithASessionFileForThatAccount()
-    {
-        var dataPath = Path.Combine(Path.GetTempPath(), "multiplex-tests", "live-gate-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var paths = GoogleMapsSignedInLiveFactAttribute.Paths(dataPath);
-            const string Owner = "u0123456789abcdef0123456789abcdef";
-            var file = paths.SessionFile(Owner, GoogleMapsServiceRegistration.SignedInSlug, "throwaway@example.test");
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, "x");
-            Directory.CreateDirectory(Path.Combine(paths.UsersDirectory, "u" + new string('f', 32)));
+    public void WithASessionFileThatIsGone_NothingRuns() =>
+        Assert.Contains("does not exist", Reason(writes: false, fileExists: false));
 
-            Assert.Equal([Owner], GoogleMapsSignedInLiveFactAttribute.StoredOwners(dataPath, "throwaway@example.test"));
-            Assert.Empty(GoogleMapsSignedInLiveFactAttribute.StoredOwners(dataPath, "other@example.test"));
-        }
-        finally
-        {
-            Directory.Delete(dataPath, recursive: true);
-        }
+    [Fact]
+    public void TheLiveTest_NoLongerReadsAServersStore()
+    {
+        var source = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Services", "GoogleMaps",
+            "GoogleMapsSignedInLiveTests.cs")));
+        Assert.DoesNotContain("Multiplex" + "__DataPath", source);
+        Assert.DoesNotContain("ISiteSession" + "Store", source);
     }
 
     [Fact]
@@ -234,8 +224,48 @@ public sealed class GoogleMapsSignedInLiveGateTests
 
         var readers = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(f => File.ReadAllText(f) is var text && (text.Contains("GOOGLEMAPS_TEST_ACCOUNT") || text.Contains("GOOGLEMAPS_ALLOW_WRITES")));
+            .Where(f => File.ReadAllText(f) is var text && (text.Contains("GOOGLEMAPS_TEST_ACCOUNT") || text.Contains("GOOGLEMAPS_ALLOW_WRITES")
+                || text.Contains("GOOGLEMAPS_TEST_SESSION")));
 
         Assert.Empty(readers);
     }
+}
+
+/// <summary>The saved session is used only when it is the named test account's.</summary>
+public sealed class GoogleMapsTestSessionTests : IDisposable
+{
+    private readonly string _file = Path.Combine(Path.GetTempPath(), "multiplex-tests", "google-session-" + Guid.NewGuid().ToString("N") + ".json");
+
+    public GoogleMapsTestSessionTests() => Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+
+    [Fact]
+    public void TheTestAccountsSnapshot_IsLoaded()
+    {
+        File.WriteAllText(_file, GoogleMapsSession.ToSnapshotJson("throwaway@example.test", "SID=fake", DateTimeOffset.UnixEpoch));
+
+        var session = GoogleMapsTestSession.Load(_file, " Throwaway@Example.test ");
+
+        Assert.Equal("throwaway@example.test", session.Email);
+        Assert.Equal("SID=fake", session.Cookie);
+    }
+
+    [Fact]
+    public void AnotherAccountsSnapshot_IsRefused_WithoutNamingIt()
+    {
+        File.WriteAllText(_file, GoogleMapsSession.ToSnapshotJson("someone-else@example.test", "SID=fake", DateTimeOffset.UnixEpoch));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => GoogleMapsTestSession.Load(_file, "throwaway@example.test"));
+
+        Assert.Contains("not signed in as GOOGLEMAPS_TEST_ACCOUNT", ex.Message);
+        Assert.DoesNotContain("someone-else", ex.Message);
+    }
+
+    [Fact]
+    public void AFileThatIsNotASnapshot_IsRefused()
+    {
+        File.WriteAllText(_file, "{}");
+        Assert.Throws<InvalidOperationException>(() => GoogleMapsTestSession.Load(_file, "throwaway@example.test"));
+    }
+
+    public void Dispose() => File.Delete(_file);
 }
