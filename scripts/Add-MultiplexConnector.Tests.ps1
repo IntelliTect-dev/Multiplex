@@ -204,9 +204,11 @@ Describe 'adding the services to your accounts' {
         $printed = Add-MultiplexConnector -BaseUrl $Base 6>&1 | Out-String
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt%20%28Multiplex%29&*' }
         $printed | Should -Match ([regex]::Escape("TripIt (Multiplex): $Base/tripit/mcp"))
+        $one = Add-MultiplexConnector -BaseUrl $Base -Service tripit -Agent ChatGPT 6>&1 | Out-String
+        $one | Should -Match ([regex]::Escape('Name it TripIt (Multiplex).'))
     }
 
-    It 'adds only the service asked for its name or its short name, and copies its address for ChatGPT' {
+    It 'adds only the service asked for, by its name or its short name, and copies its address for ChatGPT' {
         Add-MultiplexConnector -BaseUrl $Base -Service 'linkedin' 6>$null
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*claude.ai*' }
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 0 -Exactly -ParameterFilter { $Url -like '*tripit*' }

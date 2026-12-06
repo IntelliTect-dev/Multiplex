@@ -63,7 +63,7 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
             Assert.Equal("https://claude.ai/customize/connectors", href.GetLeftPart(UriPartial.Path));
             var query = QueryHelpers.ParseQuery(href.Query);
             Assert.Equal("add-custom-connector", query["modal"].ToString());
-            Assert.Equal(service.DisplayName, query["connectorName"].ToString());
+            Assert.Equal($"{service.DisplayName} (Multiplex)", query["connectorName"].ToString());
             Assert.Equal(service.Resource, query["connectorUrl"].ToString());
             Assert.Equal("_blank", Attribute(link, "target"));
             Assert.Contains("noopener", Attribute(link, "rel"));

@@ -20,7 +20,10 @@ public class IndexModel(AuthenticatedEndpoints endpoints) : PageModel
     /// <summary>Every service, with its full public address, in registration order.</summary>
     public IReadOnlyList<AuthenticatedEndpoint> Services => endpoints.All;
 
-    /// <summary>Claude's own "Add custom connector" dialog, with the service's name and address filled in (as #99 found).</summary>
+    /// <summary>The name a connector is given in Claude or ChatGPT: the service's name with "(Multiplex)" after it, so it is told apart from a site's own connector (#331).</summary>
+    public static string ConnectorName(AuthenticatedEndpoint service) => $"{service.DisplayName} (Multiplex)";
+
+    /// <summary>Claude's own "Add custom connector" dialog, with the connector's name and the service's address filled in (as #99 found).</summary>
     public static string ClaudeAddLink(AuthenticatedEndpoint service) =>
-        $"{ClaudeConnectorsPage}?modal=add-custom-connector&connectorName={Uri.EscapeDataString(service.DisplayName)}&connectorUrl={Uri.EscapeDataString(service.Resource)}";
+        $"{ClaudeConnectorsPage}?modal=add-custom-connector&connectorName={Uri.EscapeDataString(ConnectorName(service))}&connectorUrl={Uri.EscapeDataString(service.Resource)}";
 }
