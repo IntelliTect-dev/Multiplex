@@ -295,8 +295,9 @@ dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret
 ```
 
 Then run the **googlemaps live tests** workflow (`.github/workflows/googlemaps-live.yml`) from the Actions tab (Run
-workflow), or `gh workflow run googlemaps-live.yml`; tick `allow_writes` (`-f allow_writes=true`) to run the write test
-too. It runs only when started by hand, never on a pull request or push, because the repository is public.
+workflow), or `gh workflow run googlemaps-live.yml`. It runs only when started by hand, never on a pull request or push,
+because the repository is public. Like TripIt's functional tests it takes no inputs, and it runs the read tests only:
+the write test runs locally, with `GOOGLEMAPS_ALLOW_WRITES=1`.
 
 **When Google's session expires** (the live tests then fail as signed out), sign in again with the same command, and
 push it to CI again with `--push-secret`.
