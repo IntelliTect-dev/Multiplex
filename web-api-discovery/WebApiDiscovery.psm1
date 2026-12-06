@@ -9,10 +9,10 @@
 # Because the binding is COPIED rather than restated, a ShouldProcess-gated
 # parameter is on a command exactly when its script declares it: -WhatIf and
 # -Confirm reach Invoke-SanitizeHar and Remove-HarCapture, the two that declare
-# SupportsShouldProcess, and none of the other five. Declaring it on a script is
+# SupportsShouldProcess, and none of the other six. Declaring it on a script is
 # the whole of adding -WhatIf to the command. The rest of the common parameters
 # are not gated that way -- -Verbose, -Debug and -ErrorAction ride along with
-# [CmdletBinding()] itself, so they are on all seven.
+# [CmdletBinding()] itself, so they are on all eight.
 #
 # The module sits at the repository root because that is where the managed
 # profile block Install.ps1 writes expects the manifest -- it probes
@@ -30,6 +30,7 @@ $script:EntryPoints = [ordered]@{
     'Get-HarCapture'           = 'scripts/capture/Get-HarCapture.ps1'
     'Remove-HarCapture'        = 'scripts/capture/Remove-HarCapture.ps1'
     'Invoke-HarCatalogue'      = 'scripts/capture/Invoke-HarCatalogue.ps1'
+    'Invoke-HarCoverage'       = 'scripts/capture/Invoke-HarCoverage.ps1'
     'Stop-HarRecording'        = 'scripts/capture/Stop-HarRecording.ps1'
     'ConvertFrom-HarCatalogue' = 'scripts/capture/ConvertFrom-HarCatalogue.ps1'
     'Invoke-SanitizeHar'       = 'scripts/har/Invoke-SanitizeHar.ps1'
@@ -44,6 +45,26 @@ foreach ($name in $script:EntryPoints.Keys) {
     $params = [System.Management.Automation.ProxyCommand]::GetParamBlock($metadata)
     $quoted = $path.Replace("'", "''")
 
+    # A SCRIPT THAT TAKES PIPELINE INPUT gets a steppable pipeline, so every
+    # piped item reaches the script's own process block -- a plain body would
+    # run once, after the pipeline, with only the last item bound
+    # (`Get-HarCapture | Invoke-HarCoverage`, #306). The others keep the plain
+    # body they have always had.
+    $piped = @($metadata.Parameters.Values | Where-Object {
+            $_.ParameterSets.Values | Where-Object { $_.ValueFromPipeline -or $_.ValueFromPipelineByPropertyName }
+        }).Count -gt 0
+    $body = if ($piped) {
+        @"
+begin {
+    `$steppable = { & '$quoted' @PSBoundParameters }.GetSteppablePipeline(`$MyInvocation.CommandOrigin)
+    `$steppable.Begin(`$PSCmdlet)
+}
+process { `$steppable.Process(`$_) }
+end { `$steppable.End() }
+"@
+    }
+    else { "& '$quoted' @PSBoundParameters" }
+
     $definition = @"
 <#
 .FORWARDHELPTARGETNAME $path
@@ -51,7 +72,7 @@ foreach ($name in $script:EntryPoints.Keys) {
 #>
 $binding
 param($params)
-& '$quoted' @PSBoundParameters
+$body
 "@
     Set-Item -Path "function:script:$name" -Value ([scriptblock]::Create($definition))
 }

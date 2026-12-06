@@ -192,7 +192,8 @@ same host from replacing the first:
 ├── scrubbed.har
 ├── scrub-findings.json
 ├── digest.json
-└── catalogue.json
+├── catalogue.json
+└── gaps.json        <- the coverage pass: what the capture missed
 ```
 
 The **host alone** names the folder, never the full URL: a magic-link,
@@ -289,6 +290,104 @@ captures. The known exceptions, each way:
   `sudo`) standing between the session and the recorder.
 
 So list a run and read the rows before acting on them.
+
+### The coverage pass: what the capture missed
+
+A capture records exactly what the operator did, and that is usually narrow --
+"search one one-way flight to one city". So **the last step of every
+recording, after the catalogue, is a coverage pass** (#306) that lists what the
+capture did not reach, while the operator can still do something about it:
+
+```
+Deepen what you did (search one one-way flight):
+   1. Every option of tripType -- seen ONE_WAY; the page also offers ROUND_TRIP, MULTI_CITY
+   2. Other values of cabin -- seen ECONOMY
+   3. Other counts for adults -- seen 1
+   4. Every option of "Sort by" -- the page offers Price, Duration; no request carried it
+   5. Filters, sorting and paging of the results -- ...
+   6. Detail and breakdown pages -- ...
+   7. Error cases -- ...
+   8. Guest vs signed in -- ...
+Other features on this site:
+   9. Price alerts  (/alerts)
+  10. Seat maps  (/seatmaps)
+Pick (e.g. "1-8 ai  10 me"; numbers alone mean ai), or Enter to skip:
+```
+
+For a capture made earlier, run it on its own:
+
+```powershell
+Get-HarCapture .har-captures/www.example.com | Invoke-HarCoverage
+Invoke-HarCoverage .har-captures/www.example.com/2026-01-02-143000
+```
+
+**Deepen** is the discovery checklist (`scripts/capture/discovery-checklist.md`)
+applied to what this capture shows: every request parameter it sent to its own
+site's API -- with the values seen and, where a control on the page has the
+same name, the options nobody chose -- every choice control on the pages used
+that no request carried, and the checklist's standing items (paging and
+filters, detail pages, error cases, guest vs signed in). **Other features** are
+links in the site's navigation, header, footer and menus with no row in this
+run's `catalogue.json` or the host's committed
+`docs/har-reference/<host>/catalogue.json`; legal and account boilerplate
+(privacy, terms, sign in) is left out.
+
+**What it reads.** `session.json` (the site, the description, the browser
+endpoint), the two catalogues, and `scrubbed.har` -- of which it keeps only
+parameter names and short, choice-like values (`ONE_WAY`, `2`, `true`); an id,
+a pseudonym or free text is reduced to the parameter's name, and noise or
+credential-named parameters (`utm_*`, `_`, `csrf*`, `*token*`, `session*`) are
+not listed at all. **It never opens `raw.har`, `raw.ndjson` or
+`agent-stream.jsonl`**: they hold live session cookies.
+
+**The site itself is read only in a capture browser that is still open** --
+`-Browser Native` and `-Attach` leave it running. Each tab on the capture's
+site is read once, by one evaluation that reads the DOM: control labels,
+names and options, and navigation links (path only, never the query). **No
+click, no navigation, no form input, and no value anyone typed**; fields for
+personal data (name, email, phone, address, card) are not listed. Then the
+pass detaches, leaving the browser and its tabs exactly as they were. When no
+browser answers at the capture's endpoint -- the Playwright default closes it
+when the recording ends -- the lists come from the catalogues and the observed
+parameters alone, **"Other features" is not looked for, and the run says so.**
+
+**`gaps.json`**, in the capture's directory (gitignored with the rest of the
+store):
+
+```json
+{
+  "version": 1,
+  "generatedUtc": "2026-01-02T10:06:00.000Z",
+  "capture": { "site": "example.com", "stamp": "2026-01-02-100000", "captureId": "...", "describe": "..." },
+  "sources": {
+    "runCatalogue": "<path>", "hostCatalogue": "<path> or null",
+    "observedParameters": "scrubbed.har or null", "observedParametersNote": null,
+    "browser": { "read": true, "endpoint": "http://127.0.0.1:9333", "pages": 2, "note": "..." }
+  },
+  "deepen": [ { "n": 1, "title": "...", "basis": "parameter | control | checklist", "detail": "...",
+                "parameter": "tripType", "where": "query", "observed": ["ONE_WAY"], "options": ["ROUND_TRIP"] } ],
+  "other":  [ { "n": 9, "title": "Price alerts", "basis": "navigation", "path": "/alerts" } ],
+  "prompted": true,
+  "notPromptedBecause": null,
+  "picks": { "raw": "1-8 ai 10 me", "ai": [ { "n": 1, "title": "..." } ], "me": [ { "n": 10, "title": "..." } ],
+             "pickedUtc": "..." }
+}
+```
+
+The items are numbered as one sequence, deepen first. A pick names numbers and
+ranges, each claimed by the `ai` or `me` that follows it; numbers with no owner
+after them go to `ai`. A pick that cannot be read is asked again (three times
+at most). The pass only **records** picks -- driving them is the follow-up
+capture's job.
+
+**Non-interactive -- stdin redirected or piped, or `CI` set: nothing is asked.**
+`gaps.json` is written with `prompted: false` and `notPromptedBecause`, the
+lists are printed, and the pass exits 0. Its lines go to stderr; stdout carries
+one line of JSON naming `gaps.json`.
+
+**It can never cost the capture.** Inside `Invoke-HarCapture` a pass that fails
+is a warning naming the `Invoke-HarCoverage` command to re-run it; the
+catalogue rows and the exit code are the recorder's either way.
 
 ### Re-running one phase on a capture that already exists
 

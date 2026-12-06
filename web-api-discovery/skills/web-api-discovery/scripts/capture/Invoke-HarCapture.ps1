@@ -79,6 +79,18 @@
     printing the ready-to-paste har/extract-har-reference.js command, with the
     provider, the action and the destination filled in.
 
+    THE LAST STEP IS A COVERAGE PASS (#306): what the recording MISSED. Once
+    the catalogue exists, two numbered lists are printed and written to
+    gaps.json in the session directory -- variations of what you did (other
+    values of each request parameter observed, every option of the form
+    controls on the pages you used, paging, error cases), and features of the
+    site with no row in this run's or the host's committed catalogue. The site
+    is read only in a capture browser that is still open (-Browser Native,
+    -Attach), read-only, and never from the raw capture. At a terminal it asks
+    which to pursue ("1-8 ai  10 me") and records the picks in gaps.json;
+    without one it asks nothing. It never changes the exit code or the rows.
+    Invoke-HarCoverage runs it on an earlier capture.
+
     RE-RUNNING ONE PHASE. `-Scrub` and `-Catalogue` run on a capture that
     ALREADY EXISTS and record nothing -- no browser, no new session directory:
 
@@ -1998,10 +2010,12 @@ $cataloguePath = $null
 $pauses = $null
 $agentNoPageAction = $false
 $identity = $null
+$sessionDir = $null
 foreach ($line in @($recorderStdout)) {
     if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
     try { $report = $line | ConvertFrom-Json } catch { continue }
     if ($report.cataloguePath) { $cataloguePath = $report.cataloguePath }
+    if ($report.PSObject.Properties['sessionDir'] -and $report.sessionDir) { $sessionDir = $report.sessionDir }
     if ($report.PSObject.Properties['pauses']) { $pauses = $report.pauses }
     if ($report.PSObject.Properties['agentNoPageAction'] -and $report.agentNoPageAction) { $agentNoPageAction = $true }
     if ($report.PSObject.Properties['captureId']) { $identity = $report }
@@ -2062,6 +2076,25 @@ if (-not (Test-Path -LiteralPath $cataloguePath)) {
 
 $rows = @(& (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $cataloguePath)
 
+# THE COVERAGE PASS (#306), the last step: what this capture MISSED. Two
+# numbered lists -- variations of what was recorded, and features of the site
+# no catalogue has a row for -- written to gaps.json in the session directory,
+# with a question for picks only when a person is at a terminal. It reads the
+# scrubbed capture and the catalogues, and the capture browser only when it is
+# still open; never the raw. coverage.js owns all of that; this only runs it.
+#
+# IT CAN NEVER COST THE CAPTURE. Its output is advice: a failure is a warning,
+# the rows below are emitted either way, and the exit code is the recorder's.
+# Its stdout (one line of JSON) is discarded so the success stream stays the
+# catalogue rows; its lists and question are on stderr.
+if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
+    $null = & node (Join-Path $PSScriptRoot 'coverage.js') $sessionDir
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning ("the coverage pass did not finish (exit $LASTEXITCODE); the capture is unaffected. " +
+            "Run it again with: Invoke-HarCoverage '$($sessionDir.Replace("'", "''"))'")
+    }
+}
+
 # NO SECOND RENDERING OF THE CATALOGUE HERE (#377), deliberately, and for the
 # reason this script already gives about the closing notice: the recorder is the
 # process that wrote the files, it prints the table in-process, and a table
@@ -2076,3 +2109,6 @@ $rows = @(& (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $cata
 # already read.
 
 $rows
+
+# The recorder's code, whatever the coverage pass above answered.
+exit $exit

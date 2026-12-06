@@ -11,6 +11,7 @@
         'Get-HarCapture'
         'Remove-HarCapture'
         'Invoke-HarCatalogue'
+        'Invoke-HarCoverage'
         'Stop-HarRecording'
         'ConvertFrom-HarCatalogue'
         'Invoke-SanitizeHar'

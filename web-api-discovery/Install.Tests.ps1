@@ -372,7 +372,7 @@ Describe 'WebApiDiscovery module' {
         try {
             $module.ExportedFunctions.Keys | Sort-Object | Should -Be @(
                 'ConvertFrom-HarCatalogue', 'Get-HarCapture', 'Invoke-HarCapture', 'Invoke-HarCatalogue',
-                'Invoke-SanitizeHar', 'Remove-HarCapture', 'Stop-HarRecording')
+                'Invoke-HarCoverage', 'Invoke-SanitizeHar', 'Remove-HarCapture', 'Stop-HarRecording')
             (Get-Command Invoke-HarCapture).Parameters.Keys | Should -Contain 'Describe'
             (Get-Command Invoke-SanitizeHar).Parameters.Keys | Should -Contain 'WhatIf'
             # The generated proxy has to carry ShouldProcess through, or the

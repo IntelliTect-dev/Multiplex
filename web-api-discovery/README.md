@@ -130,6 +130,7 @@ To see what you have recorded, and to remove one recording:
 
 ```powershell
 Get-HarCapture                                                 # the whole store
+Get-HarCapture .har-captures/example.com | Invoke-HarCoverage  # what each capture missed
 Remove-HarCapture example.com/2026-01-02-143000 -WhatIf        # say it, do nothing
 Remove-HarCapture example.com/2026-01-02-143000                # ask, then delete
 ```
