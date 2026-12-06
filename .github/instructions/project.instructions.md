@@ -67,7 +67,7 @@ with the catalog of services, is `spec/product.md`.
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
-  Amazon and Google Maps are laid out this way; Multiplex.Web references their projects and names
+  Amazon, Google Maps and Grammarly are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights and Delta have their
   libraries here and their host pieces still in the web app.
@@ -229,6 +229,10 @@ The exceptions still apply. **Stop and ask only when:**
   reviews RPC and directions; public, signed out, no cookies, direct HTTPS) for
   `/googlemaps/mcp`. Pause on any refusal, as for Google Flights
   (`services/GoogleMaps/src/GoogleMaps.Multiplex/README.md`).
+- Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
+  (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
+  `/grammarly/mcp`. Pause on any refusal, as for Google Maps
+  (`services/Grammarly/src/Grammarly.Multiplex/README.md`).
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its

@@ -1,0 +1,291 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Text.Json;
+
+namespace Multiplex.Web.Services.Grammarly;
+
+/// <summary>The Grammarly service's own <see cref="SiteGate"/>: one for the whole host.</summary>
+public sealed record GrammarlyGate(SiteGate Gate);
+
+/// <summary>
+/// Checks text with Grammarly's own checker, as its free grammar-check page does: a guest token from Grammarly's
+/// sign-in service, then one WebSocket per check that is given the text and answers with an alert per suggestion and
+/// a <c>finished</c>. No browser, no cookies, no Grammarly account. Each check goes through the
+/// <see cref="GrammarlyGate"/>; a refusal (HTTP 403 or 429) pauses every check for a while, doubling with each refusal
+/// in a row, and nothing is retried at once. The guest token and the pause belong to the process, never to an MCP
+/// session.
+/// </summary>
+public sealed class GrammarlyClient(
+    IHttpClientFactory http,
+    IGrammarlySocketFactory sockets,
+    GrammarlyGate gate,
+    TimeProvider time,
+    ILogger<GrammarlyClient> log)
+{
+    public const string HttpClientName = "grammarly";
+    public const string InfoUrl = "https://github.com/IntelliTect-dev/Multiplex/tree/main/services/Grammarly";
+    public const int MaxTextLength = 20_000;
+    public static readonly Uri TokenUrl = new("https://auth.grammarly.com/v4/api/oauth2/token");
+    public static readonly Uri GuestSocketUrl = new("wss://capi.grammarly.com/fpws");
+    public const string GuestOrigin = "https://www.grammarly.com";
+    public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan CallDeadline = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan FirstPause = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan LongestPause = TimeSpan.FromHours(6);
+
+    /// <summary>A guest token is used until this long before Grammarly says it expires.</summary>
+    public static readonly TimeSpan TokenMargin = TimeSpan.FromMinutes(5);
+
+    /// <summary>Chrome's form, then this service's name and link in the conventional <c>(compatible; ...)</c> comment.</summary>
+    public static string UserAgent { get; } =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 "
+        + $"(compatible; Multiplex-Grammarly/{typeof(GrammarlyClient).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0"}; +{InfoUrl})";
+
+    private readonly CircuitBreaker _breaker = new(time, FirstPause, LongestPause);
+    private readonly SemaphoreSlim _tokenLock = new(1, 1);
+    private (string Token, DateTimeOffset ExpiresAt)? _guestToken;
+
+    /// <summary>Checks <paramref name="text"/> as a guest and returns every suggestion Grammarly shows a guest.</summary>
+    public async Task<GrammarlyCheckAnswer> CheckAsync(string text, CancellationToken ct)
+    {
+        RequireText(text);
+        ThrowIfPaused();
+        var answer = await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline,
+            // Checked again at the front of the queue: the check ahead may have met a refusal.
+            ThrowIfPaused,
+            async token =>
+            {
+                try
+                {
+                    return await CheckOnceAsync(text, await GuestTokenAsync(renew: false, token).ConfigureAwait(false), token).ConfigureAwait(false);
+                }
+                catch (TokenRejectedException)
+                {
+                    // A guest token can be withdrawn before it expires; one new one, then give up.
+                    log.LogInformation("Grammarly refused its guest token; asking for a new one.");
+                    try
+                    {
+                        return await CheckOnceAsync(text, await GuestTokenAsync(renew: true, token).ConfigureAwait(false), token).ConfigureAwait(false);
+                    }
+                    catch (TokenRejectedException)
+                    {
+                        throw new SiteUnavailableException("Grammarly refused a new guest token as well; try again later.");
+                    }
+                }
+            }, ct).ConfigureAwait(false);
+        _breaker.Succeeded();
+        return answer;
+    }
+
+    /// <summary>Checks <paramref name="text"/> and applies every correction that has a replacement.</summary>
+    public async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, CancellationToken ct)
+    {
+        var check = await CheckAsync(text, ct).ConfigureAwait(false);
+        var applied = GrammarlyEdits.Apply(text, check.Corrections.Where(c => c.Id is not null).Select(c => c.Id!));
+        var noReplacement = check.Corrections.Where(c => c.Id is null)
+            .Select(c => new GrammarlySkipped(null, c.Begin, c.End, $"Grammarly offered no replacement ({c.Title})."));
+        return applied with { Skipped = [.. applied.Skipped, .. noReplacement] };
+    }
+
+    public static void RequireText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw new SiteException("Give the text to check.");
+        if (text.Length > MaxTextLength)
+            throw new SiteException($"The text is {text.Length:N0} characters; Grammarly is asked about at most {MaxTextLength:N0} at a time. Check it in parts.");
+    }
+
+    private async Task<GrammarlyCheckAnswer> CheckOnceAsync(string text, string guestToken, CancellationToken ct)
+    {
+        using var deadline = new CancellationTokenSource(CheckTimeout, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var token = linked.Token;
+        var url = new Uri($"{GuestSocketUrl}?accessToken={Uri.EscapeDataString(guestToken)}");
+        IGrammarlySocket socket;
+        try
+        {
+            socket = await sockets.ConnectAsync(url, new Dictionary<string, string>
+            {
+                ["Origin"] = GuestOrigin,
+                ["User-Agent"] = UserAgent,
+            }, token).ConfigureAwait(false);
+        }
+        catch (GrammarlyConnectException e)
+        {
+            log.LogWarning("Grammarly's checker did not open the connection ({Status}).", e.Status is { } s ? (int)s : 0);
+            throw e.Status switch
+            {
+                HttpStatusCode.Unauthorized => new TokenRejectedException(),
+                HttpStatusCode.Forbidden => Pause("it refused the connection to its checker (HTTP 403)"),
+                HttpStatusCode.TooManyRequests => Pause("it said there were too many requests (HTTP 429)"),
+                _ => new SiteUnavailableException("Grammarly's checker could not be reached; try again in a few minutes."),
+            };
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new SiteUnavailableException("Grammarly's checker did not answer; try again in a few minutes.");
+        }
+
+        await using (socket.ConfigureAwait(false))
+        {
+            try
+            {
+                return await ConverseAsync(socket, text, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw new SiteUnavailableException($"Grammarly did not finish checking within {CheckTimeout.TotalSeconds:0} seconds; try again, or check a shorter text.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>start</c>, then the text once Grammarly has answered it, then alerts (an alert may be sent again with the same
+    /// id to update it, or withdrawn with <c>remove</c>) until <c>finished</c>.
+    /// </summary>
+    private async Task<GrammarlyCheckAnswer> ConverseAsync(IGrammarlySocket socket, string text, CancellationToken ct)
+    {
+        await socket.SendAsync(GrammarlyProtocol.Start(Guid.NewGuid().ToString()), ct).ConfigureAwait(false);
+        var alerts = new Dictionary<long, JsonElement>();
+        var submitted = false;
+        while (true)
+        {
+            var message = await socket.ReceiveAsync(ct).ConfigureAwait(false)
+                ?? throw new SiteUnavailableException("Grammarly closed the connection before it finished checking; try again in a few minutes.");
+            JsonElement root;
+            try
+            {
+                root = JsonDocument.Parse(message).RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            switch (GrammarlyProtocol.Action(root))
+            {
+                case "start" when !submitted:
+                    await socket.SendAsync(GrammarlyProtocol.Submit(text), ct).ConfigureAwait(false);
+                    submitted = true;
+                    break;
+                case "alert" when GrammarlyProtocol.Id(root) is { } id:
+                    alerts[id] = root;
+                    break;
+                case "remove" when GrammarlyProtocol.Id(root) is { } id:
+                    alerts.Remove(id);
+                    break;
+                case "finished" when submitted:
+                    return Answer(text, alerts.Values, root);
+                case "error":
+                    var error = root.TryGetProperty("error", out var e) ? e.GetString() : null;
+                    if (error == "not_authorized") throw new TokenRejectedException();
+                    // A warning answers one message the checker did not take; the check itself goes on.
+                    if (root.TryGetProperty("severity", out var severity) && severity.GetString() == "warn") break;
+                    log.LogWarning("Grammarly's checker answered with error '{Error}'.", error);
+                    throw new SiteUnavailableException($"Grammarly's checker answered with an error ({error ?? "unnamed"}); try again in a few minutes.");
+            }
+        }
+    }
+
+    private GrammarlyCheckAnswer Answer(string text, IEnumerable<JsonElement> alerts, JsonElement finished)
+    {
+        var corrections = alerts.Select(a => GrammarlyProtocol.Correction(a, text)).OfType<GrammarlyCorrection>()
+            .OrderBy(c => c.Begin).ThenBy(c => c.End).ToList();
+        var (overall, byOutcome, hiddenPremium) = GrammarlyProtocol.Finished(finished);
+        log.LogInformation("Grammarly checked {Length} characters: {Count} suggestions, {Hidden} paid ones not shown.", text.Length, corrections.Count, hiddenPremium);
+        return new GrammarlyCheckAnswer("guest", corrections, overall, byOutcome, hiddenPremium,
+            hiddenPremium > 0
+                ? $"Grammarly found {hiddenPremium} more suggestion{(hiddenPremium == 1 ? "" : "s")} that it shows only to paid Grammarly accounts; this service checks as a guest."
+                : null);
+    }
+
+    /// <summary>A guest token: the one in hand while it is good for <see cref="TokenMargin"/> more, else a new one.</summary>
+    private async Task<string> GuestTokenAsync(bool renew, CancellationToken ct)
+    {
+        await _tokenLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!renew && _guestToken is { } held && held.ExpiresAt - time.GetUtcNow() > TokenMargin) return held.Token;
+            _guestToken = null;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, TokenUrl)
+            {
+                // The free checker's own request for a guest token.
+                Content = JsonContent.Create(new { client_id = "funnel", grant_type = "urn:ietf:params:oauth:grant-type:origin" }),
+            };
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            request.Headers.TryAddWithoutValidation("Origin", GuestOrigin);
+            request.Headers.TryAddWithoutValidation("Referer", GuestOrigin + "/");
+            request.Headers.TryAddWithoutValidation("Accept", "application/json");
+            HttpResponseMessage response;
+            try
+            {
+                response = await http.CreateClient(HttpClientName).SendAsync(request, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException
+                                      || (e is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                log.LogWarning("Grammarly's guest token: no answer ({Reason}).", e.GetType().Name);
+                throw new SiteUnavailableException("Grammarly could not be reached; try again in a few minutes.");
+            }
+
+            using (response)
+            {
+                log.LogInformation("Grammarly guest token: {Status}.", (int)response.StatusCode);
+                switch (response.StatusCode)
+                {
+                    case HttpStatusCode.OK:
+                        break;
+                    case HttpStatusCode.Forbidden:
+                        throw Pause("it refused a guest token (HTTP 403)");
+                    case HttpStatusCode.TooManyRequests:
+                        throw Pause("it said there were too many requests (HTTP 429)");
+                    case >= HttpStatusCode.InternalServerError:
+                        throw new SiteUnavailableException($"Grammarly had a server error (HTTP {(int)response.StatusCode}); try again in a few minutes.");
+                    default:
+                        throw new SiteUnavailableException($"Grammarly answered HTTP {(int)response.StatusCode} where a guest token was expected.");
+                }
+
+                GuestTokenResponse? body;
+                try
+                {
+                    body = await response.Content.ReadFromJsonAsync<GuestTokenResponse>(ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    body = null;
+                }
+                if (string.IsNullOrEmpty(body?.access_token))
+                    throw new SiteUnavailableException("Grammarly's answer had no guest token in it; its sign-in service may have changed.");
+                _guestToken = (body.access_token, time.GetUtcNow() + TimeSpan.FromSeconds(Math.Max(body.expires_in, 0)));
+                return body.access_token;
+            }
+        }
+        finally
+        {
+            _tokenLock.Release();
+        }
+    }
+
+    private SiteBlockedException Pause(string reason)
+    {
+        var until = _breaker.Trip(reason);
+        log.LogWarning("Grammarly checks are paused until {Until:HH:mm} UTC: {Reason}.", until, reason);
+        return new SiteBlockedException(PausedMessage(_breaker.Pause!.Value.Reason, until));
+    }
+
+    private void ThrowIfPaused()
+    {
+        if (_breaker.Pause is { } pause) throw new SiteBlockedException(PausedMessage(pause.Reason, pause.Until));
+    }
+
+    private static string PausedMessage(string reason, DateTimeOffset until) =>
+        $"Grammarly refused this service's requests ({reason}). Grammarly checks are paused until {until:HH:mm} UTC, so this network is not blocked for longer.";
+
+    // The token service's own field names.
+#pragma warning disable IDE1006
+    private sealed record GuestTokenResponse(string? access_token, int expires_in);
+#pragma warning restore IDE1006
+
+    private sealed class TokenRejectedException : Exception;
+}

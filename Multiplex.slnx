@@ -16,6 +16,9 @@
   <Folder Name="/services/GoogleMaps/">
     <Project Path="services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMaps.Multiplex.csproj" />
   </Folder>
+  <Folder Name="/services/Grammarly/">
+    <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
+  </Folder>
   <Folder Name="/services/LinkedIn/">
     <Project Path="services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
   </Folder>

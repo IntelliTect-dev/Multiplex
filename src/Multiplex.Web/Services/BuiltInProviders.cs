@@ -3,6 +3,7 @@ using Multiplex.Web.Services.Amazon;
 using Multiplex.Web.Services.Delta;
 using Multiplex.Web.Services.GoogleFlights;
 using Multiplex.Web.Services.GoogleMaps;
+using Multiplex.Web.Services.Grammarly;
 using Multiplex.Web.Services.LinkedIn;
 using Multiplex.Web.Services.TripIt;
 
@@ -15,6 +16,7 @@ using Multiplex.Web.Services.TripIt;
 [assembly: MultiplexProvider(typeof(GoogleFlightsProvider))]
 [assembly: MultiplexProvider(typeof(DeltaProvider))]
 [assembly: MultiplexProvider(typeof(GoogleMapsProvider))]
+[assembly: MultiplexProvider(typeof(GrammarlyProvider))]
 
 namespace Multiplex.Web.Services;
 
