@@ -136,6 +136,7 @@ public static class ConnectHtml
               </form>
             </div>
             {hint}
+            <p id="passkey-hint" class="hint muted">If {E(site.DisplayName)} asks for a passkey or security key, choose “Try another way” and use your password with a phone prompt or authenticator code.</p>
             <script type="application/json" id="cfg">{config}</script>
             """, LiveScript, bodyClass: "live");
     }

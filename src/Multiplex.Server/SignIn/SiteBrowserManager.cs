@@ -78,10 +78,78 @@ public sealed class SiteBrowserManager(
             },
             Timeout = 60_000,
         });
+        try
+        {
+            browser.TargetCreated += (_, e) => _ = DisablePasskeysAsync(e.Target);
+            foreach (var page in await browser.PagesAsync()) await DisablePasskeysAsync(page);
+        }
+        catch
+        {
+            await CloseAsync(browser);
+            throw;
+        }
         logger.LogInformation("Launched {Mode} browser for {Site} on profile {Profile}.",
             headless ? "headless" : "visible", site, Path.GetFileName(dir));
         return browser;
     }
+
+    /// <summary>
+    /// Runs in every document of every page the sign-in browser opens, before the site's own
+    /// scripts. The browser runs on this server, so a passkey or security key on the person's
+    /// own device can never answer it: a site that asks for one waits forever (#340). With
+    /// WebAuthn gone (<c>PublicKeyCredential</c> undefined, and a public-key
+    /// <c>navigator.credentials.get</c>/<c>create</c> refused at once with
+    /// <c>NotAllowedError</c>, as when the person cancels), sites offer their other ways in:
+    /// password, phone prompt, authenticator code. Other kinds of credential are left alone.
+    /// </summary>
+    internal const string DisablePasskeysScript = """
+        (() => {
+          try {
+            try { delete window.PublicKeyCredential; } catch (e) { }
+            if ('PublicKeyCredential' in window) {
+              Object.defineProperty(window, 'PublicKeyCredential', { value: undefined, configurable: true, writable: true });
+            }
+            const proto = window.CredentialsContainer && window.CredentialsContainer.prototype;
+            if (!proto) return;
+            for (const name of ['get', 'create']) {
+              const original = proto[name];
+              if (typeof original !== 'function') continue;
+              Object.defineProperty(proto, name, {
+                configurable: true, writable: true,
+                value: function (options) {
+                  if (options && options.publicKey) {
+                    return Promise.reject(new DOMException('Passkeys and security keys are not available in this browser.', 'NotAllowedError'));
+                  }
+                  return original.apply(this, arguments);
+                },
+              });
+            }
+          } catch (e) { }
+        })();
+        """;
+
+    /// <summary>
+    /// A page opened after launch (a new tab, or a popup the site opens). Chrome may already be
+    /// loading its first document by the time the page is reported, so the script also runs in
+    /// whatever document is there now; every later document gets it before the site's scripts.
+    /// </summary>
+    private async Task DisablePasskeysAsync(ITarget target)
+    {
+        if (target.Type != TargetType.Page) return;
+        try
+        {
+            if (await target.PageAsync() is not { } page) return;
+            await DisablePasskeysAsync(page);
+            await page.EvaluateExpressionAsync(DisablePasskeysScript);
+        }
+        catch (Exception ex) when (ex is PuppeteerException or ObjectDisposedException)
+        {
+            // The page closed, or its document was replaced mid-way (the next one has the script); nothing to do.
+            logger.LogDebug("Could not switch off passkeys on a new page: {Error}", ex.GetType().Name);
+        }
+    }
+
+    private static Task DisablePasskeysAsync(IPage page) => page.EvaluateExpressionOnNewDocumentAsync(DisablePasskeysScript);
 
     /// <summary>
     /// The browser is started the way a person starts Chrome on a profile of its own, as the
