@@ -5,9 +5,9 @@ Two connectors from one provider, sharing one client, one request builder, one p
 
 - **Google Maps** -- `/googlemaps/mcp`: place search, place details, reviews and directions, signed out, over plain
   HTTPS with no browser and no cookies. **Beta.**
-- **Google Maps (Signed In)** -- `/googlemaps-signedin/mcp`: the same four tools signed in to the person's own Google
+- **Google Maps - Signed In** -- `/googlemaps-signedin/mcp`: the same four tools signed in to the person's own Google
   account, every page of a place's reviews, and the person's saved lists. **Beta: unproven until the owner signs in
-  once and the live test passes.** See [Google Maps (Signed In)](#google-maps-signed-in).
+  once and the live test passes.** See [Google Maps - Signed In](#google-maps---signed-in).
 
 **Add one or the other.** The signed-out connector needs no Google account and keeps nothing; the signed-in one needs
 a Google sign-in and adds saved lists and fuller reviews. A person who needs neither should add Google Maps.
@@ -15,7 +15,7 @@ a Google sign-in and adds saved lists and fuller reviews. A person who needs nei
 **Adding both.** Nothing stops a person adding both, and they then work side by side without conflict: each has its
 own address, its own tool names (`googlemaps_*` and `googlemaps-signedin_*`) and its own grant, and only the signed-in
 one ever sends the Google session. They share the pacing, so together they never call Google faster than one does.
-Each one's description tells an agent to use Google Maps (Signed In) for anything that needs the account (saved
+Each one's description tells an agent to use Google Maps - Signed In for anything that needs the account (saved
 lists, more than the first reviews) and either one for everything else. The tool names differ because the host keeps
 one tool collection for the whole server, keyed by name; identical names would need a small host change.
 
@@ -44,7 +44,7 @@ way in both, apart from saying whether it is signed in and naming its own connec
 - **Review paging.** Signed out, `qv9Egd` answers 5 reviews per sort order and no continuation token, whatever the
   page size asked for, with or without an anonymous page load's `kEI` and `NID` cookie (tried 2026-12-05). The tool
   says so in its `note`; asking with another sort gives other reviews. Paging (10 a page, token at payload `[1]`)
-  needs the Google sign-in: Google Maps (Signed In) pages them.
+  needs the Google sign-in: Google Maps - Signed In pages them.
 - **Autocomplete.** `/s?tbm=map&suggest=p` answers signed out, but only with query suggestions, never places, so it is
   left out: `googlemaps_search` covers looking a place up.
 - **Price band.** Not in the signed-out answers seen so far.
@@ -111,7 +111,7 @@ longitude -180 to 180, the query and each stop at most 500 characters, and times
 
 Both connectors go through the same gate and the same pause: a block either one meets pauses both.
 
-## Google Maps (Signed In)
+## Google Maps - Signed In
 
 ### Tools
 
@@ -270,7 +270,7 @@ dotnet run --project tests/Multiplex.GoogleTestSignIn
 It opens Chrome on a fresh profile of its own (under `%LOCALAPPDATA%\Multiplex\test-signin-profiles\`, never your own
 browser profile) at Google's sign-in page. Sign in to the test account yourself; it never types, reads or keeps a
 password. When Google Maps shows the account signed in, it captures the session with the same rules as the server's
-Google Maps (Signed In) sign-in (`SignIn/GoogleMapsSignInDefinition.cs`: Google's `SID` cookie set on Google Maps, the
+Google Maps - Signed In sign-in (`SignIn/GoogleMapsSignInDefinition.cs`: Google's `SID` cookie set on Google Maps, the
 account read from the page, and every cookie for `https://www.google.com/` saved as the Cookie header), refuses any
 account other than `GOOGLEMAPS_TEST_ACCOUNT`, closes the browser with CDP `Browser.close`, and deletes the profile. It
 prints no cookie and no email. The session is saved, readable only by your Windows account, to
@@ -304,11 +304,11 @@ from a GitHub runner's address, and the recovery is to sign in again and push th
 **When Google's session expires** (the live tests then fail as signed out), sign in again with the same command, and
 push it to CI again with `--push-secret`.
 
-**Other Google services.** The snapshot is what Google Maps (Signed In)'s sign-in captures: the cookies Chrome sends to
+**Other Google services.** The snapshot is what Google Maps - Signed In's sign-in captures: the cookies Chrome sends to
 `https://www.google.com/`, which include Google's account-wide `.google.com` cookies, and the account's email. Another
 Google service whose sign-in captures that same set can use this same file. One that captures different cookies (for
 another host, such as `mail.google.com`, or more than the Cookie header) needs a snapshot of its own, captured with its
-own sign-in definition. Today Google Maps (Signed In) is the only Google service that signs in.
+own sign-in definition. Today Google Maps - Signed In is the only Google service that signs in.
 ### Test fixtures
 
 `tests/Multiplex.Tests/Services/GoogleMaps/Fixtures/` holds answers this service's own request shapes got from Google,

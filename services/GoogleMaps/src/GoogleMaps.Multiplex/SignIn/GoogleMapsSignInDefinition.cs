@@ -5,7 +5,7 @@ using PuppeteerSharp;
 namespace Multiplex.Web.Services.GoogleMaps.SignIn;
 
 /// <summary>
-/// How Google's sign-in looks to the generic connect machinery, for the Google Maps (Signed In) connector. The owner
+/// How Google's sign-in looks to the generic connect machinery, for the Google Maps - Signed In connector. The owner
 /// approved the mirrored browser for this connector's Google sign-in and session renewal only (2026-12-06, issue #96).
 /// The person signs in on Google's own page, shown live; the password never reaches Multiplex. Signed in means: the page
 /// is Google Maps (<c>www.google.com/maps</c>), Google's session cookie is set, and the page names the account's email.

@@ -492,7 +492,7 @@ public sealed class GoogleMapsLiveWorkflowTests
     {
         var text = string.Join('\n', s_lines);
         Assert.Contains("LogFileName=googlemaps-live.trx", text);
-        Assert.Contains("No Google Maps (Signed In) live test passed", text);
+        Assert.Contains("No Google Maps - Signed In live test passed", text);
     }
 
     [Fact]

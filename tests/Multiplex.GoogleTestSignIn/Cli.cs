@@ -20,7 +20,7 @@ public sealed class CliHost
 
     public required GhRunner Gh { get; init; }
 
-    /// <summary>The real machine: Chrome at Google's sign-in with Google Maps (Signed In)'s sign-in definition, and the real gh.</summary>
+    /// <summary>The real machine: Chrome at Google's sign-in with Google Maps - Signed In's sign-in definition, and the real gh.</summary>
     public static CliHost ForThisMachine() => new()
     {
         Setting = Environment.GetEnvironmentVariable,
@@ -155,10 +155,10 @@ public static class Cli
         return 0;
     }
 
-    /// <summary>Why <paramref name="snapshot"/> is not a Google Maps (Signed In) session of <paramref name="account"/>, or null. Never names the account found.</summary>
+    /// <summary>Why <paramref name="snapshot"/> is not a Google Maps - Signed In session of <paramref name="account"/>, or null. Never names the account found.</summary>
     internal static string? Check(string snapshot, string account) =>
         GoogleMapsSession.FromSnapshotJson(snapshot) is not { } session
-            ? "The session is not a Google Maps (Signed In) session snapshot."
+            ? "The session is not a Google Maps - Signed In session snapshot."
             : !string.Equals(session.Email, account.Trim(), StringComparison.OrdinalIgnoreCase)
                 ? $"The session is not signed in as {TestSessionFile.AccountVariable}."
                 : null;
