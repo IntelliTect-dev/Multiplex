@@ -130,7 +130,7 @@ function variations(item) {
     if (item.basis === 'parameter') {
         const name = site(item.parameter);
         const seen = (item.observed || []).slice(0, MAX_OPTIONS).map((o) => site(o)).filter(Boolean);
-        if (options.length) return `${name} through every value the page offers: ${[...seen, ...options].join(', ')}`;
+        if (options.length) return `${name} through every value the page offers: ${[...seen, ...options].slice(0, MAX_OPTIONS).join(', ')}`;
         if (seen.length) return `${name} beyond the values seen (${seen.join(', ')})`;
         return `${name}`;
     }
@@ -164,7 +164,7 @@ function goalFor(item, list, kind, parentDescribe) {
         // The item's own detail line is the coverage pass's wording around
         // site values; only a checklist item's is all ours, and for the others
         // variations() says the same with the site's part bracketed.
-        const vary = item.basis === 'checklist' ? '' : `Repeat it, varying ${variations(item)}, plus paging of the results and error cases. `;
+        const vary = item.basis === 'checklist' ? '' : `Repeat it with paging of the results and error cases, varying ${variations(item)}. `;
         const detail = item.basis === 'checklist' ? ` -- ${plain(item.detail, MAX_DETAIL_LENGTH)}. Repeat it that way` : '';
         return bounded(`${note}${PLAN_FIRST.replace('{plan}', 'variation plan')} ` +
             `Deepen the recorded action (${action}): ${title}${detail}. ${vary}`.trimEnd());

@@ -193,14 +193,21 @@ test('F9: a follow-up of a follow-up repeats the ROOT action, and keeps its item
     followUp.linkFollowUp(child, root, 1);
     const second = (await followUp.planFollowUps(child, closed)).followUps.find((f) => f.n === 1);
     assert.match(second.describe, /Deepen the recorded action \(search one one-way flight\)/, 'the root action, not the generated goal');
-    assert.match(second.describe, /\[FIRST\], plus paging of the results and error cases/);
+    assert.match(second.describe, /paging of the results and error cases, varying \[cabin\].*\[FIRST\]/);
     assert.match(second.describe, /print your variation plan and an estimate/);
 
     // And an action that is long on its own still leaves room for the item.
     const long = followUp.goalFor({ n: 1, title: 'Every option of cabin', basis: 'parameter', parameter: 'cabin',
         observed: ['ECONOMY'], options: ['BUSINESS', 'FIRST'] }, 'deepen', 'ai', 'x '.repeat(400));
     assert.match(long, /print your variation plan/);
-    assert.match(long, /\[FIRST\], plus paging/);
+    assert.match(long, /paging of the results and error cases, varying \[cabin\].*\[FIRST\]/);
+
+    // However many options, the fixed clause survives the bound.
+    const many = followUp.goalFor({ n: 1, title: 'Every option of cabin', basis: 'parameter', parameter: 'cabin',
+        observed: Array.from({ length: 8 }, (_, i) => `Seen option number ${i} with a long label`),
+        options: Array.from({ length: 8 }, (_, i) => `Offered option number ${i} with a long label`) }, 'deepen', 'ai', DESCRIBE);
+    assert.match(many, /paging of the results and error cases/);
+    assert.ok(many.length <= followUp.MAX_GOAL_LENGTH);
 });
 
 test('F5: a pick whose item changed or is gone is skipped with the reason; no picks, no follow-ups', async () => {
