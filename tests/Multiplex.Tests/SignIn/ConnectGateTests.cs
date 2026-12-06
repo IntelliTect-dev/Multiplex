@@ -96,6 +96,19 @@ public sealed class ConnectGateTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Live_page_says_to_try_another_way_when_a_site_asks_for_a_passkey()
+    {
+        _host.Completer.Add("p1", "stub");
+        var client = await SignedInAsync();
+        var (started, _) = await client.StartSignInAsync("p1");
+
+        var (_, html) = await client.GetAsync(started.Headers.Location!.OriginalString);
+
+        // The sign-in browser runs on this server and cannot reach the person's passkey (#340).
+        Assert.Contains("""<p id="passkey-hint" class="hint muted">If Stub Site asks for a passkey or security key, choose “Try another way” and use your password with a phone prompt or authenticator code.</p>""", html);
+    }
+
+    [Fact]
     public async Task Client_name_is_html_encoded()
     {
         _host.Completer.Add("p1", "stub", clientName: "<script>alert(1)</script>");
