@@ -215,25 +215,31 @@ must say the same thing (#305).
   (`services/<Name>/src/<Name>/<Name>Docs.cs`) holds every description an AI or a
   person reads: each MCP tool's and parameter's `[Description]`, each cmdlet's
   `[Description]` and `HelpMessage`, and the `[Description(<Service>Docs.X)]` on
-  the C# client method behind each tool. A host refers to it, usually through
-  `using Docs = <Namespace>.<Service>Docs;`, and writes `[Description(Docs.X)]`.
+  the C# client method behind each tool (the tool's own text when the method does
+  what the tool does; a client-only entry when it does only part of it). A host
+  refers to it as `Docs.X` through `using Docs = <Namespace>.<Service>Docs;`, or
+  as `<Service>Docs.X`; no other form (no `using static`, no nested groups).
 - **Hosts define no description text of their own**: no string literal, no
-  concatenation, no host-local constant. Text only one host needs (such as the
-  `confirm_token` parameter of a two-step tool, or a cmdlet's wording where it
-  differs from the tool's) goes in the Docs class too, named for what it
-  describes.
-- **Every Docs constant is used** somewhere outside the Docs file; remove one
-  nothing reads.
+  concatenation, no host-local constant, and no `*Docs` class of their own. Text
+  only one host needs (such as the `confirm_token` parameter of a two-step tool,
+  or a cmdlet's wording where it differs from the tool's) goes in the Docs class
+  too, named for what it describes.
+- **Every public Docs constant is used** by a `[Description]` or `HelpMessage`
+  outside the Docs file. A fragment only composed into other constants is
+  `private`; remove a constant nothing reads.
 - **A PowerShell module's MAML help is generated** from the cmdlets' Docs text
   (`MamlHelp.Generate()`); regenerate the committed help file when the text
   changes, or its Pester test fails.
-- **`ServiceDocsSyncTests`** (in `tests/Multiplex.Tests/Services/`) enforces this:
-  it parses every `.cs` under `services/*/src` and `src/Multiplex.Web/Services`
-  and fails, naming `file:line`, on a `[Description]` or `HelpMessage` that is
-  not a `*Docs` member, and on an unused Docs constant. Files not migrated yet
-  are on its allowlist with their issue (#310-#314). The list only shrinks: the
-  test also fails when a listed file is already clean. Never add a file to it.
-
+- **`ServiceDocsSyncTests`** (in `tests/Multiplex.Tests/Services/`) parses every
+  `.cs` under `services/*/src` and `src/Multiplex.Web/Services` and fails, naming
+  `file:line`, on a `[Description]` or `HelpMessage` that is not a `*Docs`
+  member; on a `*Docs` class that is nested or not at
+  `services/<Name>/src/<Name>/<Name>Docs.cs`; and on an unused public Docs
+  constant. It does not check that every tool, parameter, cmdlet or client
+  method has a description at all: review does. Files not migrated yet are on
+  its allowlist with their issue (#310-#314) and are exempt until migrated, so
+  do not add inline text to them. The list only shrinks: the test also fails
+  when a listed file is already clean. Never add a file to it.
 ### Reviewing service descriptions
 
 Code review and the independent review read the Docs text as AI-facing text, not

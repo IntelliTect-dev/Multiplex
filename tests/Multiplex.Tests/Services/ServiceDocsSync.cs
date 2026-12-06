@@ -37,51 +37,57 @@ internal static class ServiceDocsSync
     public static string Relative(string repoRoot, string file) =>
         Path.GetRelativePath(repoRoot, file).Replace('\\', '/');
 
-    /// <summary>Description and HelpMessage values in <paramref name="source"/> that are not a Docs member.</summary>
-    public static IReadOnlyList<DocsViolation> FindInlineText(string file, string source)
+    /// <summary>
+    /// Every place a file puts AI-facing text: the first positional argument of a <c>[Description]</c> and the
+    /// <c>HelpMessage</c> of a <c>[Parameter]</c>, however the attribute is named (qualified, with or without its
+    /// <c>Attribute</c> suffix, or through a using alias).
+    /// </summary>
+    private static IEnumerable<(string What, ExpressionSyntax Value)> TextSlots(CompilationUnitSyntax root, IReadOnlyDictionary<string, string> aliases)
     {
-        var root = CSharpSyntaxTree.ParseText(source, path: file).GetCompilationUnitRoot();
-        var aliases = Aliases(root);
-        var violations = new List<DocsViolation>();
-
         foreach (var attribute in root.DescendantNodes().OfType<AttributeSyntax>())
         {
             var arguments = attribute.ArgumentList?.Arguments ?? default;
-            switch (AttributeName(attribute))
+            switch (AttributeName(attribute, aliases))
             {
                 case "Description":
-                    if (arguments.FirstOrDefault(a => a.NameEquals is null && a.NameColon is null) is { } text)
-                        Check(text.Expression, "[Description]");
+                    if (arguments.FirstOrDefault(a => a.NameEquals is null) is { } text)
+                        yield return ("[Description]", text.Expression);
                     break;
                 case "Parameter":
                     if (arguments.FirstOrDefault(a => a.NameEquals?.Name.Identifier.ValueText == "HelpMessage") is { } help)
-                        Check(help.Expression, "HelpMessage");
+                        yield return ("HelpMessage", help.Expression);
                     break;
             }
         }
-        return violations;
-
-        void Check(ExpressionSyntax value, string what)
-        {
-            if (DocsMember(value, aliases) is not null) return;
-            var line = value.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-            violations.Add(new DocsViolation(file, line,
-                $"{what} is {Describe(value)}, not a member of the service's *Docs class."));
-        }
     }
 
-    /// <summary>Public constants of a <c>*Docs</c> class that no other file in <paramref name="sources"/> uses.</summary>
+    /// <summary>Description and HelpMessage values in <paramref name="source"/> that are not a Docs member.</summary>
+    public static IReadOnlyList<DocsViolation> FindInlineText(string file, string source)
+    {
+        var root = Parse(file, source);
+        var aliases = Aliases(root);
+        return TextSlots(root, aliases)
+            .Where(slot => DocsMember(slot.Value, aliases) is null)
+            .Select(slot => new DocsViolation(file, Line(slot.Value),
+                $"{slot.What} is {Describe(slot.Value)}, not a member of the service's *Docs class."))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Public constants of a <c>*Docs</c> class that no <c>[Description]</c> or <c>HelpMessage</c> in another file of
+    /// <paramref name="sources"/> uses. A fragment only composed into other constants is private, so it is not listed.
+    /// </summary>
     public static IReadOnlyList<DocsViolation> FindUnusedDocs(IReadOnlyDictionary<string, string> sources)
     {
-        var trees = sources.ToDictionary(s => s.Key, s => CSharpSyntaxTree.ParseText(s.Value, path: s.Key).GetCompilationUnitRoot());
+        var trees = sources.ToDictionary(s => s.Key, s => Parse(s.Key, s.Value));
 
         var used = new HashSet<(string File, string Type, string Member)>();
         foreach (var (file, root) in trees)
         {
             var aliases = Aliases(root);
-            foreach (var access in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+            foreach (var (_, value) in TextSlots(root, aliases))
             {
-                if (DocsMember(access, aliases) is { } member)
+                if (DocsMember(value, aliases) is { } member)
                     used.Add((file, member.Type, member.Member));
             }
         }
@@ -89,7 +95,7 @@ internal static class ServiceDocsSync
         var violations = new List<DocsViolation>();
         foreach (var (file, root) in trees)
         {
-            foreach (var docs in root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c => IsDocsName(c.Identifier.ValueText)))
+            foreach (var docs in DocsClasses(root))
             {
                 var type = docs.Identifier.ValueText;
                 var constants = docs.Members.OfType<FieldDeclarationSyntax>()
@@ -99,14 +105,73 @@ internal static class ServiceDocsSync
                 {
                     var name = variable.Identifier.ValueText;
                     if (used.Any(u => u.Type == type && u.Member == name && u.File != file)) continue;
-                    var line = variable.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                    violations.Add(new DocsViolation(file, line,
-                        $"{type}.{name} is never used outside its own file: use it, or remove it."));
+                    violations.Add(new DocsViolation(file, Line(variable),
+                        $"{type}.{name} is never used by a [Description] or HelpMessage outside its own file: use it, " +
+                        "make it private if it is only part of another text, or remove it."));
                 }
             }
         }
         return violations;
     }
+
+    /// <summary>
+    /// <c>*Docs</c> classes a host could use to keep its own text: one that is nested, or declared anywhere but
+    /// <c>services/&lt;Name&gt;/src/&lt;Name&gt;/&lt;Name&gt;Docs.cs</c> (the service's client library); and a
+    /// <c>[Description]</c> or <c>HelpMessage</c> naming a <c>*Docs</c> type that no such file declares.
+    /// </summary>
+    public static IReadOnlyList<DocsViolation> FindMisplacedDocs(IReadOnlyDictionary<string, string> sources)
+    {
+        var trees = sources.ToDictionary(s => s.Key, s => Parse(s.Key, s.Value));
+        var violations = new List<DocsViolation>();
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var (file, root) in trees)
+        {
+            foreach (var docs in DocsClasses(root))
+            {
+                var type = docs.Identifier.ValueText;
+                if (docs.Parent is TypeDeclarationSyntax)
+                    violations.Add(new DocsViolation(file, Line(docs),
+                        $"{type} is nested in another type: a service's descriptions live in one top-level <Service>Docs class."));
+                else if (!IsClientLibraryDocsFile(file, type))
+                    violations.Add(new DocsViolation(file, Line(docs),
+                        $"{type} is not the service's client-library Docs class: move its text to " +
+                        "services/<Name>/src/<Name>/<Name>Docs.cs."));
+                else
+                    declared.Add(type);
+            }
+        }
+
+        foreach (var (file, root) in trees)
+        {
+            var aliases = Aliases(root);
+            foreach (var (what, value) in TextSlots(root, aliases))
+            {
+                if (DocsMember(value, aliases) is { } member && !declared.Contains(member.Type))
+                    violations.Add(new DocsViolation(file, Line(value),
+                        $"{what} uses {member.Type}, which is not a service's client-library Docs class."));
+            }
+        }
+        return violations;
+    }
+
+    /// <summary><c>services/Delta/src/Delta/DeltaDocs.cs</c> declaring <c>DeltaDocs</c>.</summary>
+    private static bool IsClientLibraryDocsFile(string file, string type)
+    {
+        var parts = file.Split('/');
+        return parts is ["services", var service, "src", var library, var name]
+            && library == service
+            && type == service + Suffix
+            && name == type + ".cs";
+    }
+
+    private static IEnumerable<ClassDeclarationSyntax> DocsClasses(CompilationUnitSyntax root) =>
+        root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c => IsDocsName(c.Identifier.ValueText));
+
+    private static CompilationUnitSyntax Parse(string file, string source) =>
+        CSharpSyntaxTree.ParseText(source, path: file).GetCompilationUnitRoot();
+
+    private static int Line(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
 
     /// <summary><c>Docs.X</c> or <c>Some.Namespace.ServiceDocs.X</c>, resolved through a using alias, else null.</summary>
     private static (string Type, string Member)? DocsMember(ExpressionSyntax value, IReadOnlyDictionary<string, string> aliases)
@@ -145,9 +210,10 @@ internal static class ServiceDocsSync
         _ => name.ToString(),
     };
 
-    private static string AttributeName(AttributeSyntax attribute)
+    private static string AttributeName(AttributeSyntax attribute, IReadOnlyDictionary<string, string> aliases)
     {
         var name = LastName(attribute.Name);
+        if (attribute.Name is IdentifierNameSyntax && aliases.TryGetValue(name, out var target)) name = target;
         return name.EndsWith("Attribute", StringComparison.Ordinal) ? name[..^"Attribute".Length] : name;
     }
 

@@ -67,14 +67,16 @@ public static class DeltaDocs
 
     // The client's own wording, where a client method does only part of what a tool does.
     public const string States =
-        "The state or province codes Delta's reimbursement form takes for a country, US or CA. Read-only.";
+        "The state or province codes Delta's reimbursement form takes for a country code (US by default; the form " +
+        "is for US and CA residents). Read-only.";
     public const string FormLimits =
         "What Delta's reimbursement form accepts: currencies, the most expenses per request, and receipt file types and " +
         "sizes. Read-only.";
     public const string SubmitReimbursement =
-        "Files a REAL reimbursement claim with Delta through its own form: uploads each receipt, opens a case and " +
-        "returns its number; Delta writes to the claimant's email address. There is no confirm step here, so confirm " +
-        "with the person first, and never send the same request twice.";
+        "Files a REAL reimbursement claim with Delta through its own form: checks the request first and sends nothing " +
+        "when a rule is broken, then uploads each receipt, opens a case and returns its number; Delta writes to the " +
+        "claimant's email address. There is no confirm step here, so confirm with the person first. Never send the " +
+        "same request twice: when the error says Delta may have filed it, have the person check their email instead.";
 
     // The PowerShell commands' own wording, where a command differs from the tool.
     public const string NewExpenseCommand =
