@@ -127,6 +127,20 @@ Tailscale Funnel, to the internet.
   the last three images (`docker image ls multiplex-server`); to go back to one of
   them, set `MULTIPLEX_IMAGE` in `~/multiplex/.env` on the server and run
   `docker compose up -d` in `~/multiplex`.
+- **Deploying every build of main by itself** (#328): after the first deploy, run
+  `./scripts/Install-MultiplexAutoDeploy.ps1 -Target me@192.168.1.20` once.
+  After every green `ci` run on a push to main, the `deploy-image` workflow
+  pushes the server image to `ghcr.io/intellitect-dev/multiplex-server` with a
+  build-provenance attestation. A timer on the server checks every 5 minutes,
+  verifies with cosign that this repository's `deploy-image.yml` on main built
+  the new image before running anything from it, checks the installed providers
+  with it, starts it, and puts the previous image back if `/healthz` or Chrome
+  fails. Nothing reaches into the server. It needs cosign for the SSH user
+  (`~/.local/bin/cosign`) and Docker's buildx plugin; the installer lists what
+  is missing. Its log: `journalctl --user -u multiplex-auto-deploy`. An
+  executable `~/multiplex/notify-failure`, if you add one, is called with a
+  one-line message when a deploy fails. A manual deploy runs until the next
+  image from main.
 - **Chrome** is checked at the end of every deploy, started the way the TripIt
   sign-in starts it: as the server's own user, sandboxed, with a window on the
   virtual display (`deploy/linux/check-chrome.sh`). If it cannot start, the deploy

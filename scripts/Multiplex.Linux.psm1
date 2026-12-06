@@ -360,5 +360,118 @@ To go back to an earlier image: on the server, set MULTIPLEX_IMAGE in ~/multiple
     return [pscustomobject]@{ BaseUrl = $baseUrl; Image = $image }
 }
 
+function Get-MultiplexAutoDeployProblem {
+    <#
+    Everything that stops the auto-deploy (#328) from running on the server, all at once, or nothing
+    when it can. -Facts is the auto-deploy check step's output: the deploy check's lines (arch, docker,
+    compose) plus buildx=<version>|buildxerr=..., cosign=<path>|cosign=, installed=yes|no and
+    scheduler=systemd|cron|none.
+    #>
+    [CmdletBinding()] [OutputType([string[]])]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Facts)
+    $f = @{}
+    foreach ($line in $Facts -split "`r?`n") { if ($line -match '^(\w+)=(.*)$') { $f[$Matches[1]] = $Matches[2].Trim() } }
+    $problems = [System.Collections.Generic.List[string]]::new()
+    if ($server = Get-MultiplexLinuxServerProblem -Facts $Facts) { $problems.Add($server) }
+    elseif (-not $f['buildx']) {
+        $problems.Add("The server's Docker has no buildx plugin, which reads the image's digest from the registry. Install the docker-buildx-plugin package. ($($f['buildxerr']))")
+    }
+    if (-not $f['cosign']) {
+        $problems.Add('cosign is not installed, so the server cannot verify where an image was built. Install it for the SSH user, without sudo: download cosign-linux-amd64 from https://github.com/sigstore/cosign/releases, check it against that release''s cosign_checksums.txt, and save it as ~/.local/bin/cosign (mode 755).')
+    }
+    if ($f['installed'] -ne 'yes') {
+        $problems.Add('Multiplex has not been deployed to this server yet (~/multiplex/.env and multiplex.env are missing). Deploy it once with Deploy-MultiplexLinux.ps1 -Target ..., which also adds the Tailscale device; then run this again.')
+    }
+    if ($f['scheduler'] -notin 'systemd', 'cron') {
+        $problems.Add('The server has neither a systemd user session nor crontab, so nothing can run the auto-deploy on a schedule.')
+    }
+    return [string[]]$problems
+}
+
+function Invoke-MultiplexAutoDeployInstall {
+    <#
+    Installs the auto-deploy (#328) on a server Multiplex already runs on. Re-running it is safe and
+    updates the job:
+      1. checks everything the job needs, and lists every missing piece at once -- nothing changes before this passes;
+      2. writes ~/multiplex/auto-deploy.sh from -DeployFolder;
+      3. installs a systemd user timer that runs it every 5 minutes (with lingering, so it runs while
+         nobody is signed in) and starts a first run; where lingering cannot be turned on, a crontab
+         line does the same and logs to the journal through logger.
+    -Remote runs a bash script on the server and returns @{ ExitCode; Output }. Returns how it is
+    scheduled (systemd or cron).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [scriptblock] $Remote,
+        [string] $DeployFolder = (Join-Path $PSScriptRoot '..' 'deploy' 'linux'))
+    $root = $script:RemoteRoot
+
+    Write-Host 'Checking the server...'
+    $check = Invoke-MultiplexLinuxStep $Remote 'auto-check' -AllowFailure -Body @"
+set +e
+export PATH="`$HOME/.local/bin:`$PATH"
+echo "arch=`$(uname -m)"
+if v=`$(docker version --format '{{.Server.Version}}' 2>&1); then echo "docker=`$v"; else echo "dockererr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
+if v=`$(docker compose version --short 2>&1); then echo "compose=`$v"; else echo "composeerr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
+if v=`$(docker buildx version 2>&1); then echo "buildx=`$v"; else echo "buildxerr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
+echo "cosign=`$(command -v cosign)"
+if [ -f '$root/.env' ] && [ -f '$root/multiplex.env' ]; then echo installed=yes; else echo installed=no; fi
+export XDG_RUNTIME_DIR="`${XDG_RUNTIME_DIR:-/run/user/`$(id -u)}"
+if systemctl --user show-environment >/dev/null 2>&1; then echo scheduler=systemd; elif command -v crontab >/dev/null 2>&1; then echo scheduler=cron; else echo scheduler=none; fi
+"@
+    $problems = Get-MultiplexAutoDeployProblem -Facts "$($check.Output)"
+    if ($problems) { throw "The server is not ready for the auto-deploy:`n- $($problems -join "`n- ")" }
+
+    $job = (Get-Content -Raw -LiteralPath (Join-Path $DeployFolder 'auto-deploy.sh')) -replace "`r`n", "`n"
+    $service = @'
+[Unit]
+Description=Multiplex auto-deploy: runs the newest attested image from main (#328)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/multiplex/auto-deploy.sh
+TimeoutStartSec=20min
+'@ -replace "`r`n", "`n"
+    $timer = @'
+[Unit]
+Description=Runs the Multiplex auto-deploy every 5 minutes (#328)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
+'@ -replace "`r`n", "`n"
+
+    Write-Host 'Installing the auto-deploy job...'
+    $units = '.config/systemd/user'
+    $install = Invoke-MultiplexLinuxStep $Remote 'auto-install' -Failure 'Could not install the auto-deploy.' -Body @"
+$(New-MultiplexRemoteFileScript -Path "$root/auto-deploy.sh" -Content $job)
+chmod 700 "`$HOME/$root/auto-deploy.sh"
+export XDG_RUNTIME_DIR="`${XDG_RUNTIME_DIR:-/run/user/`$(id -u)}"
+if loginctl enable-linger "`$(id -un)" >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+mkdir -p "`$HOME/$units"
+$(New-MultiplexRemoteFileScript -Path "$units/multiplex-auto-deploy.service" -Content $service)
+$(New-MultiplexRemoteFileScript -Path "$units/multiplex-auto-deploy.timer" -Content $timer)
+crontab -l 2>/dev/null | grep -v 'multiplex/auto-deploy.sh' | crontab - 2>/dev/null || true
+systemctl --user daemon-reload
+systemctl --user enable --now multiplex-auto-deploy.timer 2>&1
+systemctl --user start --no-block multiplex-auto-deploy.service
+echo mode=systemd
+else
+(crontab -l 2>/dev/null | grep -v 'multiplex/auto-deploy.sh'; echo "*/5 * * * * PATH=`$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin `$HOME/$root/auto-deploy.sh 2>&1 | logger -t multiplex-auto-deploy") | crontab -
+echo mode=cron
+fi
+"@
+    $mode = if ("$($install.Output)" -match '(?m)^mode=(\w+)') { $Matches[1] } else { 'unknown' }
+    return [pscustomobject]@{ Mode = $mode }
+}
+
 Export-ModuleMember -Function ConvertTo-MultiplexEnvFile, Get-MultiplexLinuxServerEnvironment, ConvertFrom-MultiplexTailscaleStatus,
-    Get-MultiplexLinuxServerProblem, Test-MultiplexSshTarget, Get-MultiplexRemoteInvocation, Get-MultiplexTool, New-MultiplexRemoteFileScript, Invoke-MultiplexLinuxDeploy
+    Get-MultiplexLinuxServerProblem, Test-MultiplexSshTarget, Get-MultiplexRemoteInvocation, Get-MultiplexTool, New-MultiplexRemoteFileScript, Invoke-MultiplexLinuxDeploy,
+    Get-MultiplexAutoDeployProblem, Invoke-MultiplexAutoDeployInstall

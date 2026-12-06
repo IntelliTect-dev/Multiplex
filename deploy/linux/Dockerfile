@@ -1,6 +1,7 @@
 # The Multiplex server for a Linux host (issue #97). scripts/Deploy-MultiplexLinux.ps1 publishes the
 # server on the deploying PC into ./app, uploads this folder, and builds the image on the server, so
-# the server needs only Docker. x64 only: Google Chrome is built for x64 only on Linux.
+# the server needs only Docker. The deploy-image workflow builds the same image in GitHub Actions
+# after every green ci run on main, and the host's auto-deploy runs it (#328). x64 only: Google Chrome is built for x64 only on Linux.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
 # Google Chrome for the sign-in browsers (the packaged Chrome; PuppeteerSharp's download is never
@@ -33,6 +34,9 @@ RUN mkdir -p /data /home/app /tmp/.X11-unix && chown app:app /data /home/app && 
 COPY app/ /app/
 COPY entrypoint.sh /entrypoint.sh
 COPY check-chrome.sh /check-chrome.sh
+# The compose files and the auto-deploy job travel inside the image (#328): the host's auto-deploy
+# takes them from an image whose provenance it has verified, never from an unsigned upload.
+COPY compose.yaml serve.json chrome-seccomp.json auto-deploy.sh /deploy/
 
 USER app
 WORKDIR /app
