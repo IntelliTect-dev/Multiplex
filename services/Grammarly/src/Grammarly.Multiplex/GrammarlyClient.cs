@@ -96,15 +96,28 @@ public sealed class GrammarlyClient(
         Func<GrammarlyProSession, CancellationToken, Task<GrammarlyProSession?>> renew, CancellationToken ct)
     {
         RequireText(text);
+        bool forbidden;
         try
         {
             return await CheckSignedInOnceAsync(text, session, forbiddenEndsSession: true, ct).ConfigureAwait(false);
         }
-        catch (TokenRejectedException)
+        catch (TokenRejectedException e)
         {
+            forbidden = e is ForbiddenException;
             log.LogInformation("Grammarly refused the session of account {Account}; renewing it.", session.AccountId);
         }
-        var renewed = await renew(session, ct).ConfigureAwait(false) ?? throw new GrammarlySignInNeededException();
+        GrammarlyProSession? renewed;
+        try
+        {
+            renewed = await renew(session, ct).ConfigureAwait(false);
+        }
+        catch (SiteUnavailableException) when (forbidden)
+        {
+            // No other session to try (the same cookies, a renewal moments ago, a failed refresh): the 403 was not the
+            // session ending, so it is a refusal like any other, and every check pauses.
+            throw Pause("it refused the connection to its checker (HTTP 403)");
+        }
+        if (renewed is null) throw new GrammarlySignInNeededException();
         try
         {
             return await CheckSignedInOnceAsync(text, renewed, forbiddenEndsSession: false, ct).ConfigureAwait(false);
@@ -177,7 +190,7 @@ public sealed class GrammarlyClient(
             throw e.Status switch
             {
                 HttpStatusCode.Unauthorized => new TokenRejectedException(),
-                HttpStatusCode.Forbidden when forbiddenEndsSession => new TokenRejectedException(),
+                HttpStatusCode.Forbidden when forbiddenEndsSession => new ForbiddenException(),
                 HttpStatusCode.Forbidden => Pause("it refused the connection to its checker (HTTP 403)"),
                 HttpStatusCode.TooManyRequests => Pause("it said there were too many requests (HTTP 429)"),
                 _ => new SiteUnavailableException("Grammarly's checker could not be reached; try again in a few minutes."),
@@ -364,5 +377,8 @@ public sealed class GrammarlyClient(
     private sealed record GuestTokenResponse(string? access_token, int expires_in);
 #pragma warning restore IDE1006
 
-    private sealed class TokenRejectedException : Exception;
+    private class TokenRejectedException : Exception;
+
+    /// <summary>The signed-in checker answered HTTP 403: the session ending, or a block of this network.</summary>
+    private sealed class ForbiddenException : TokenRejectedException;
 }
