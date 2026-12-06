@@ -49,7 +49,7 @@ public static partial class GrammarlyProtocol
             : null;
 
     public static long? Id(JsonElement message) =>
-        message.TryGetProperty("id", out var id) && id.TryGetInt64(out var value) ? value : null;
+        message.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value) ? value : null;
 
     /// <summary>
     /// An <c>alert</c> as a correction of <paramref name="text"/>, or null when its span is not inside the text (an
@@ -62,6 +62,11 @@ public static partial class GrammarlyProtocol
         var begin = Int(alert, "begin") ?? Int(alert, "highlightBegin");
         var end = Int(alert, "end") ?? Int(alert, "highlightEnd");
         if (begin is not { } b || end is not { } e || b < 0 || e < b || e > text.Length) return null;
+        // Grammarly repeats the underlined text; when it is not at those positions here, Grammarly counted the text
+        // differently, and every position in the alert would edit the wrong characters.
+        if (Str(alert, "highlightText") is { } underlined && Int(alert, "highlightBegin") is { } hb && Int(alert, "highlightEnd") is { } he
+            && (hb < 0 || he < hb || he > text.Length || text[hb..he] != underlined))
+            return null;
         var replacements = alert.TryGetProperty("replacements", out var r) && r.ValueKind == JsonValueKind.Array
             ? r.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList()
             : [];
@@ -160,9 +165,9 @@ public static partial class GrammarlyProtocol
         Spaces().Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), " ").Trim();
 
     private static int? Int(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.TryGetInt32(out var i) ? i : null;
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
 
-    private static string? Str(JsonElement e, string name) =>
+    internal static string? Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     [GeneratedRegex("<[^>]*>")]

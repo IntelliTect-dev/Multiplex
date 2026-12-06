@@ -38,6 +38,8 @@ public static class GrammarlyTools
     {
         if (all == (ids is { Length: > 0 }))
             throw new McpException("Pass either ids (from grammarly_check) or all=true, not both and not neither.");
+        if (ids is { Length: > MaxIds })
+            throw new McpException($"Pass at most {MaxIds:N0} ids at a time.");
         if (all) return Run(() => grammarly.ApplyAllAsync(text, ct));
         return Run(() =>
         {
@@ -45,6 +47,9 @@ public static class GrammarlyTools
             return Task.FromResult(GrammarlyEdits.Apply(text, ids!));
         });
     }
+
+    /// <summary>More ids than any check of the longest text Grammarly is given would return.</summary>
+    public const int MaxIds = 2_000;
 
     private static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
     {

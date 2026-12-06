@@ -267,6 +267,72 @@ public sealed class GrammarlyMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_SkipsAnAlertWithFieldsOfTheWrongKind_AndOneThatDoesNotLineUpWithTheText()
+    {
+        _grammarly.Check = text =>
+        [
+            """{"action":"alert","id":"not-a-number","begin":4,"end":8,"replacements":["x"]}""",
+            """{"action":"alert","id":5,"begin":null,"end":{"a":1},"replacements":["x"]}""",
+            """{"action":"alert","id":6,"begin":4,"end":8,"highlightBegin":4,"highlightEnd":8,"highlightText":"rain","replacements":["x"]}""",
+            FakeGrammarly.Alert(1, text, "dont", ["doesn't"]),
+            """{"action":"error","error":{"odd":true},"severity":"warn"}""",
+            FakeGrammarly.Finished(),
+        ];
+
+        var answer = await CheckAsync();
+
+        Assert.Equal("dont", Assert.Single(answer.GetProperty("corrections").EnumerateArray()).GetProperty("original").GetString());
+    }
+
+    [Fact]
+    public async Task Check_WhenTheCheckerSendsALongError_ReportsOnlyAShortPlainName()
+    {
+        _grammarly.Check = _ => [FakeGrammarly.Error("server_busy <script>" + new string('x', 500))];
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_check", new { text = Text });
+
+        Assert.True(isError);
+        Assert.Contains("(server_busyscript", text);
+        Assert.DoesNotContain("<", text);
+        Assert.DoesNotContain(new string('x', 100), text);
+    }
+
+    [Fact]
+    public async Task Check_WhenTheConnectionFailsWhileSending_SaysSo()
+    {
+        _grammarly.FailSends = true;
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_check", new { text = Text });
+
+        Assert.True(isError);
+        Assert.Contains("connection to Grammarly's checker failed", text);
+    }
+
+    [Fact]
+    public async Task Apply_WithMoreIdsThanAnyCheckReturns_FailsAtOnce()
+    {
+        var ids = Enumerable.Range(0, GrammarlyTools.MaxIds + 1).Select(i => $"g1.{i}").ToArray();
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_apply", new { text = Text, ids });
+
+        Assert.True(isError);
+        Assert.Contains("at most", text);
+    }
+
+    [Fact]
+    public async Task Apply_ThroughTheTool_SkipsACorrectionWhoseTextChanged()
+    {
+        var id = (await CheckAsync()).GetProperty("corrections")[0].GetProperty("id").GetString();
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_apply", new { text = "She does not like rain.", ids = new[] { id } });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal("She does not like rain.", answer.GetProperty("text").GetString());
+        Assert.Contains("check the text again", answer.GetProperty("skipped")[0].GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public async Task Check_KeepsTheLatestVersionOfAnAlert_DropsARemovedOne_AndIgnoresAWarning()
     {
         _grammarly.Check = text =>
