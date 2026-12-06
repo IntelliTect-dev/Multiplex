@@ -25,8 +25,10 @@ public sealed class GrammarlyProSessions(TimeProvider time, ILogger<GrammarlyPro
     }
 
     /// <summary>
-    /// Called after Grammarly refused <paramref name="rejected"/>: a session with other cookies to try, or null when
-    /// there is none (signed out, or renewed too recently). Never a guest.
+    /// Called after Grammarly refused <paramref name="rejected"/>: a session with other cookies to try, or null only when
+    /// the refresher found the person signed out of Grammarly. Anything that leaves the answer open (no refresher, a
+    /// renewal moments ago, a refresh that failed, a snapshot that cannot be used) throws
+    /// <see cref="SiteUnavailableException"/> instead: the person is not told to sign in again for it. Never a guest.
     /// </summary>
     public async Task<GrammarlyProSession?> RenewAsync(IServiceProvider services, string owner, string accountId,
         GrammarlyProSession rejected, CancellationToken ct)
@@ -43,13 +45,13 @@ public sealed class GrammarlyProSessions(TimeProvider time, ILogger<GrammarlyPro
             if (services.GetService<ISiteSessionRefresher>() is not { } refresher)
             {
                 log.LogWarning("Grammarly refused the session of account {Account}, and no session refresher is registered.", accountId);
-                return null;
+                throw new SiteUnavailableException("Grammarly refused the saved session, and this server cannot renew Grammarly sessions; reconnect the Grammarly Pro connector.");
             }
             var now = time.GetUtcNow();
             if (state.LastRefresh is { } last && now - last < RefreshCooldown)
             {
                 log.LogWarning("Grammarly refused the session of account {Account} again within {Cooldown}; not renewing yet.", accountId, RefreshCooldown);
-                return null;
+                throw new SiteUnavailableException("Grammarly refused the session again moments after it was renewed; try again in a minute.");
             }
             state.LastRefresh = now;
 
@@ -62,7 +64,7 @@ public sealed class GrammarlyProSessions(TimeProvider time, ILogger<GrammarlyPro
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 log.LogError("Renewing the Grammarly session of account {Account} failed ({Error}).", accountId, ex.GetType().Name);
-                return null;
+                throw new SiteUnavailableException("Grammarly refused the saved session and it could not be renewed just now; try again in a few minutes.");
             }
             if (json is null)
             {
@@ -70,10 +72,15 @@ public sealed class GrammarlyProSessions(TimeProvider time, ILogger<GrammarlyPro
                 log.LogWarning("Grammarly account {Account} is signed out; the connector must reconnect.", accountId);
                 return null;
             }
-            var renewed = Parse(accountId, json, "renewed");
-            if (renewed is null) return null;
+            var renewed = Parse(accountId, json, "renewed")
+                          ?? throw new SiteUnavailableException("Grammarly's session could not be renewed just now; try again in a few minutes.");
             await store.SetAsync(owner, Site, accountId, json, ct).ConfigureAwait(false);
-            return renewed.CookieHeader != rejected.CookieHeader ? renewed : null;
+            if (renewed.CookieHeader == rejected.CookieHeader)
+            {
+                log.LogWarning("Renewing the Grammarly session of account {Account} gave back the refused cookies.", accountId);
+                throw new SiteUnavailableException("Grammarly refused the session, and renewing it gave back the same one; try again in a few minutes.");
+            }
+            return renewed;
         }
         finally
         {

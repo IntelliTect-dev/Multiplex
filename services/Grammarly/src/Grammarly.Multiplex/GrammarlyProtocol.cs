@@ -29,6 +29,10 @@ public static partial class GrammarlyProtocol
         ["clientSupports"] = new JsonArray("alerts_changes", "alerts_update", "full_sentence_rewrite_card", "text_info"),
     }.ToJsonString();
 
+    /// <summary>Grammarly's editor as it names itself to the checker and to <c>/auth/v3/user</c>.</summary>
+    public const string EditorClient = "denali_editor";
+    public const string EditorClientVersion = "1.5.43-6978+master";
+
     /// <summary>
     /// The <c>start</c> Grammarly's own editor (<c>app.grammarly.com</c>) sends a signed-in account's checker, with the
     /// abilities it names: the account's plan then decides which suggestions come back.
@@ -37,9 +41,9 @@ public static partial class GrammarlyProtocol
     {
         ["id"] = 0,
         ["action"] = "start",
-        ["client"] = "denali_editor",
+        ["client"] = EditorClient,
         ["clientSubtype"] = "general",
-        ["clientVersion"] = "1.5.43-6978+master",
+        ["clientVersion"] = EditorClientVersion,
         ["dialect"] = "american",
         ["docid"] = docId,
         ["documentContext"] = new JsonObject(),

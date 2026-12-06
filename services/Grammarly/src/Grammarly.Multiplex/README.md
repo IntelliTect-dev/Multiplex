@@ -85,12 +85,20 @@ passes through this server.
   (`id.superhuman.com/signin`) and back. The browser counts as signed in on `app.grammarly.com` with both cookies
   set and `GET https://auth.grammarly.com/auth/v3/user` (asked from the page, with the `csrf-token` cookie as
   `x-csrf-token`) naming a non-anonymous user; its `id` is the account, `name` and `email` show who it is. The
-  sign-in hosts allowed are Grammarly's, Superhuman's, and Google's, Microsoft's and Apple's sign-in pages.
-- **What is kept.** Only `grauth` and `csrf-token`, with the account id, in the host's encrypted per-person session
-  store. A cookie that could break the `Cookie` header (`;`, a line break) is refused.
-- **Expiry.** When Grammarly refuses the session, it is renewed once through the host's refresher (one renewal per
-  account at a time, then a 60-second cool-down) and the check retried. If the account is signed out, or the renewed
-  session is refused too, the tool asks the person to reconnect Grammarly Pro. It never falls back to a guest check.
+  sign-in hosts allowed are Grammarly's, Superhuman's, and Google's, Microsoft's and Apple's sign-in pages;
+  `Multiplex:Sites:grammarly-pro:AllowedNavigationHosts` replaces them when set. A renewal counts the person as
+  signed out only on a `/signin` page that has loaded and shows its sign-in form, never on the address alone: a
+  still-valid Superhuman session passes through `/signin` on its way back to the editor.
+- **What is kept.** Checks replay only `grauth` and `csrf-token`, kept with the account id in the host's encrypted
+  per-person session store. A cookie that could break the `Cookie` header (`;`, a line break) is refused. As for
+  every live sign-in, the host also keeps the signed-in browser profile to renew the session, until disconnect.
+- **Expiry.** When Grammarly refuses the session (HTTP 401 or 403 on the handshake, or `not_authorized`), it is
+  renewed once through the host's refresher (one renewal per account at a time, then a 60-second cool-down) and the
+  check retried. A first 403 counts as the session ending, not as a block, so one person's expiry does not pause
+  everyone; a 403 to the renewed session pauses as usual. The renewal runs between two turns of the gate, so other
+  checks do not wait on its browser. If the account is signed out, or the renewed session is refused too, the tool
+  asks the person to reconnect Grammarly Pro; if the renewal could not tell (it failed, or ran moments ago), it says
+  to try again. It never falls back to a guest check.
 - **Pacing** is the same `SiteGate` and pause as the guest checks, shared by both connectors.
 
 Not yet proven live (needs a real sign-in): that the page's request for `/auth/v3/user` answers as the capture did,
@@ -113,7 +121,8 @@ Grammarly accepted it on 2026-12-06.
   answers in Grammarly's shapes with invented text, ids and tokens only.
 - Grammarly Pro: both tools over `/grammarly-pro/mcp` behind the real sign-in protection, with an in-memory session
   store and a scripted refresher: the cookies sent, renewal, signed out, no session (`GrammarlyProTests`); reading
-  the account, the sign-in pages and the kept cookies (`GrammarlyProSignInTests`).
+  the account, the sign-in pages and the kept cookies (`GrammarlyProSignInTests`); renewal choices
+  (`GrammarlyProSessionsTests`).
 - `GrammarlyLiveTests` (`[GrammarlyLiveFact]`): one guest check against the real Grammarly, then the corrections
   applied. Opt in with `MULTIPLEX_LIVE_TESTS=1`:
 
