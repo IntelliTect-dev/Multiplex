@@ -81,7 +81,7 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
-    public async Task No_services_connector_name_carries_more_than_one_parenthesized_part()
+    public async Task Each_services_connector_name_has_exactly_one_parenthesized_part_the_trailing_Multiplex()
     {
         var html = await _client.GetStringAsync("/");
 
@@ -89,7 +89,19 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
         {
             var link = TagWithText(ItemFor(html, service.Slug), "a", "Add to Claude");
             var name = QueryHelpers.ParseQuery(new Uri(Attribute(link, "href")!).Query)["connectorName"].ToString();
-            Assert.True(name.Count(c => c == '(') == 1, $"connector name \"{name}\" carries more than one parenthesized part (#339)");
+            Assert.True(name.Count(c => c == '(') == 1 && name.EndsWith(" (Multiplex)", StringComparison.Ordinal),
+                $"connector name \"{name}\" must carry exactly one parenthesized part, the trailing \"(Multiplex)\" (#339)");
+        }
+    }
+
+    [Fact]
+    public void No_registered_services_display_name_contains_a_parenthesis()
+    {
+        Assert.True(Services.Count >= 2, "the app registers more than one service");
+        foreach (var service in Services)
+        {
+            Assert.False(service.DisplayName.Contains('(') || service.DisplayName.Contains(')'),
+                $"service {service.Slug} is named \"{service.DisplayName}\"; display names carry no parentheses, so connector names never get two (#339)");
         }
     }
 

@@ -44,7 +44,7 @@ public static class GoogleMapsDocs
     public const string GetReviews =
         "Reads a place's Google reviews (signed out): author, stars, when, and text. Signed out, Google gives only the " +
         "first few reviews (about 5) in each order and no further pages; ask with another sort for others. The note says " +
-        "whether Google holds more. Google Maps - Signed In pages through all of them. Read-only.";
+        "whether Google holds more. The Google Maps - Signed In connector pages through all of them. Read-only.";
 
     public const string GetDirections = "Gets directions from Google Maps (signed out)" + DirectionsBody;
 

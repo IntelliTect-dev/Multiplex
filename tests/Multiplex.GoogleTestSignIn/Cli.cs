@@ -20,7 +20,7 @@ public sealed class CliHost
 
     public required GhRunner Gh { get; init; }
 
-    /// <summary>The real machine: Chrome at Google's sign-in with Google Maps - Signed In's sign-in definition, and the real gh.</summary>
+    /// <summary>The real machine: Chrome at Google's sign-in with the Google Maps - Signed In connector's sign-in definition, and the real gh.</summary>
     public static CliHost ForThisMachine() => new()
     {
         Setting = Environment.GetEnvironmentVariable,
