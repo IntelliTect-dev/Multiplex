@@ -240,6 +240,7 @@ must say the same thing (#305).
   its allowlist with their issue (#310-#314) and are exempt until migrated, so
   do not add inline text to them. The list only shrinks: the test also fails
   when a listed file is already clean. Never add a file to it.
+
 ### Reviewing service descriptions
 
 Code review and the independent review read the Docs text as AI-facing text, not
