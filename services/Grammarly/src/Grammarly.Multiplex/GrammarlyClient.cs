@@ -85,33 +85,41 @@ public sealed class GrammarlyClient(
     /// suggestions. When Grammarly refuses the session, <paramref name="renew"/> is asked once for a renewed one (null:
     /// there is none, the person must sign in again); a refused renewal ends the check too. It never falls back to a
     /// guest check: a person who signed in asked for their own account's suggestions.
+    /// <para>
+    /// A first refusal of the session (HTTP 401 or 403 on the handshake, or <c>not_authorized</c>) is taken as the
+    /// session ending, not as a block, so one person's expiry does not pause everyone; only a 403 to the renewed
+    /// session pauses. The renewal (which can start a browser) runs between two turns of the gate, not inside one, so
+    /// other checks are not held up by it.
+    /// </para>
     /// </summary>
     public async Task<GrammarlyCheckAnswer> CheckSignedInAsync(string text, GrammarlyProSession session,
         Func<GrammarlyProSession, CancellationToken, Task<GrammarlyProSession?>> renew, CancellationToken ct)
     {
         RequireText(text);
+        try
+        {
+            return await CheckSignedInOnceAsync(text, session, forbiddenEndsSession: true, ct).ConfigureAwait(false);
+        }
+        catch (TokenRejectedException)
+        {
+            log.LogInformation("Grammarly refused the session of account {Account}; renewing it.", session.AccountId);
+        }
+        var renewed = await renew(session, ct).ConfigureAwait(false) ?? throw new GrammarlySignInNeededException();
+        try
+        {
+            return await CheckSignedInOnceAsync(text, renewed, forbiddenEndsSession: false, ct).ConfigureAwait(false);
+        }
+        catch (TokenRejectedException)
+        {
+            throw new GrammarlySignInNeededException();
+        }
+    }
+
+    private async Task<GrammarlyCheckAnswer> CheckSignedInOnceAsync(string text, GrammarlyProSession session, bool forbiddenEndsSession, CancellationToken ct)
+    {
         ThrowIfPaused();
         var answer = await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline, ThrowIfPaused,
-            async token =>
-            {
-                try
-                {
-                    return await CheckOnceAsync(text, SignedIn(session), token).ConfigureAwait(false);
-                }
-                catch (TokenRejectedException)
-                {
-                    log.LogInformation("Grammarly refused the session of account {Account}; renewing it.", session.AccountId);
-                    var renewed = await renew(session, token).ConfigureAwait(false) ?? throw new GrammarlySignInNeededException();
-                    try
-                    {
-                        return await CheckOnceAsync(text, SignedIn(renewed), token).ConfigureAwait(false);
-                    }
-                    catch (TokenRejectedException)
-                    {
-                        throw new GrammarlySignInNeededException();
-                    }
-                }
-            }, ct).ConfigureAwait(false);
+            token => CheckOnceAsync(text, SignedIn(session), token, forbiddenEndsSession), ct).ConfigureAwait(false);
         _breaker.Succeeded();
         return answer;
     }
@@ -153,7 +161,7 @@ public sealed class GrammarlyClient(
         GrammarlyProtocol.StartSignedIn,
         "account");
 
-    private async Task<GrammarlyCheckAnswer> CheckOnceAsync(string text, Checker checker, CancellationToken ct)
+    private async Task<GrammarlyCheckAnswer> CheckOnceAsync(string text, Checker checker, CancellationToken ct, bool forbiddenEndsSession = false)
     {
         using var deadline = new CancellationTokenSource(CheckTimeout, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -169,6 +177,7 @@ public sealed class GrammarlyClient(
             throw e.Status switch
             {
                 HttpStatusCode.Unauthorized => new TokenRejectedException(),
+                HttpStatusCode.Forbidden when forbiddenEndsSession => new TokenRejectedException(),
                 HttpStatusCode.Forbidden => Pause("it refused the connection to its checker (HTTP 403)"),
                 HttpStatusCode.TooManyRequests => Pause("it said there were too many requests (HTTP 429)"),
                 _ => new SiteUnavailableException("Grammarly's checker could not be reached; try again in a few minutes."),

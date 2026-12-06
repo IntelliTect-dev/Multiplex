@@ -144,6 +144,61 @@ public sealed class GrammarlyProTests : IClassFixture<GrammarlyProTests.App>, ID
         Assert.Equal(2, Grammarly.Connections.Count);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task ASessionRefusedAtTheHandshake_IsRenewed_NotTakenAsABlock(HttpStatusCode refusal)
+    {
+        Grammarly.ConnectRefusals.Enqueue(refusal);
+        _app.Refresher.Next = () => new GrammarlyProSession("invented-grauth-2", "invented-csrf-2", Member, null).ToSnapshotJson();
+
+        var answer = await CheckAsync();
+
+        Assert.Equal("account", answer.GetProperty("mode").GetString());
+        Assert.Equal(1, _app.Refresher.Calls);
+        Assert.Equal(["invented-grauth-1", "invented-grauth-2"], Grammarly.Connections.Select(c => c.Token));
+    }
+
+    [Fact]
+    public async Task ARenewalThatFails_SaysToTryAgain_NotToSignInAgain_AndNeverChecksAsAGuest()
+    {
+        Grammarly.RejectedTokens.Add("invented-grauth-1");
+        _app.Refresher.Next = () => throw new InvalidOperationException("the site browser could not be started");
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_pro_check", new { text = Text });
+
+        Assert.True(isError);
+        Assert.Contains("try again", text);
+        Assert.DoesNotContain("sign in again", text);
+        Assert.Empty(Grammarly.TokenRequests);
+    }
+
+    [Fact]
+    public async Task ASecondRefusalMomentsAfterARenewal_DoesNotRenewAgain()
+    {
+        Grammarly.RejectedTokens.UnionWith(["invented-grauth-1", "invented-grauth-2"]);
+        _app.Refresher.Next = () => new GrammarlyProSession("invented-grauth-2", "invented-csrf-2", Member, null).ToSnapshotJson();
+
+        await _mcp.CallAsync("grammarly_pro_check", new { text = Text });
+        var (isError, text) = await _mcp.CallAsync("grammarly_pro_check", new { text = Text });
+
+        Assert.True(isError);
+        Assert.Contains("try again in a minute", text);
+        Assert.Equal(1, _app.Refresher.Calls);
+    }
+
+    [Fact]
+    public async Task ApplyingAll_ForASignedOutAccount_AsksToSignInAgain_AndNeverChecksAsAGuest()
+    {
+        Grammarly.RejectedTokens.Add("invented-grauth-1");
+
+        var (isError, text) = await _mcp.CallAsync("grammarly_pro_apply", new { text = Text, all = true });
+
+        Assert.True(isError);
+        Assert.Contains("sign in again", text);
+        Assert.Empty(Grammarly.TokenRequests);
+    }
+
     [Fact]
     public async Task NoStoredSession_OrOneForAnotherAccount_AsksToSignInAgain_WithoutAskingGrammarly()
     {

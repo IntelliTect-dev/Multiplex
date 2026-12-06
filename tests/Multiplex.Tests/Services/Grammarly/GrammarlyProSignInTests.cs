@@ -18,6 +18,17 @@ public sealed class GrammarlyProSignInTests
         Assert.Equal(["pat@example.invalid"], account.Emails);
     }
 
+    [Fact]
+    public void Account_AcceptsANumericId() =>
+        Assert.Equal("123456", GrammarlyProSignInDefinition.Account("""{"id":123456,"anonymous":false}""")!.AccountId);
+
+    [Theory]
+    [InlineData("https://id.superhuman.com/signin", true, true)]
+    [InlineData("https://id.superhuman.com/signin", false, false)]
+    [InlineData("https://app.grammarly.com/", true, false)]
+    public void SignedOut_NeedsTheSignInFormShown_NotJustTheAddress(string url, bool formShown, bool signedOut) =>
+        Assert.Equal(signedOut, GrammarlyProSignInDefinition.IsSignedOut(url, formShown));
+
     [Theory]
     [InlineData("""{"id":"123456","anonymous":true}""")]
     [InlineData("""{"id":"123456"}""")]
