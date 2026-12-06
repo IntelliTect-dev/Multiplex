@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -92,6 +93,7 @@ public sealed partial class AmazonClient
 
     // ---- search ------------------------------------------------------------------------------
 
+    [Description(AmazonDocs.Search)]
     public async Task<AmazonSearchAnswer> SearchAsync(AmazonSearchRequest request, CancellationToken ct)
     {
         var plan = AmazonSearch.Plan(request);
@@ -153,6 +155,7 @@ public sealed partial class AmazonClient
 
     // ---- product -----------------------------------------------------------------------------
 
+    [Description(AmazonDocs.GetProduct)]
     public async Task<(AmazonProduct Product, AmazonImage? Image)> GetProductAsync(string product, CancellationToken ct)
     {
         var asin = ParseAsin(product);

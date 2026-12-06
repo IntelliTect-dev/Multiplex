@@ -215,8 +215,9 @@ three ways (the C# client, the PowerShell commands and the MCP tools), and they
 must say the same thing (#305).
 
 - **One `public static class <Service>Docs`** in the service's client library
-  (`services/<Name>/src/<Name>/<Name>Docs.cs`) holds every description an AI or a
-  person reads: each MCP tool's and parameter's `[Description]`, each cmdlet's
+  (`services/<Name>/src/<Name>/<Name>Docs.cs`; a service with no client library,
+  only a Multiplex project, keeps it there: `services/<Name>/src/<Name>.Multiplex/<Name>Docs.cs`)
+  holds every description an AI or a person reads: each MCP tool's and parameter's `[Description]`, each cmdlet's
   `[Description]` and `HelpMessage`, and the `[Description(<Service>Docs.X)]` on
   the C# client method behind each tool (the tool's own text when the method does
   what the tool does; a client-only entry when it does only part of it). A host
@@ -237,10 +238,11 @@ must say the same thing (#305).
   `.cs` under `services/*/src` and `src/Multiplex.Web/Services` and fails, naming
   `file:line`, on a `[Description]` or `HelpMessage` that is not a `*Docs`
   member; on a `*Docs` class that is nested or not at
-  `services/<Name>/src/<Name>/<Name>Docs.cs`; and on an unused public Docs
+  `services/<Name>/src/<Name>/<Name>Docs.cs` (or its Multiplex project when there is
+  no client library); and on an unused public Docs
   constant. It does not check that every tool, parameter, cmdlet or client
   method has a description at all: review does. Files not migrated yet are on
-  its allowlist with their issue (#310-#314) and are exempt until migrated, so
+  its allowlist with their issue (#311-#314) and are exempt until migrated, so
   do not add inline text to them. The list only shrinks: the test also fails
   when a listed file is already clean. Never add a file to it.
 

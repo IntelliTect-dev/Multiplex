@@ -117,7 +117,7 @@ internal static class ServiceDocsSync
 
     /// <summary>
     /// <c>*Docs</c> classes a host could use to keep its own text: one that is nested, or declared anywhere but
-    /// <c>services/&lt;Name&gt;/src/&lt;Name&gt;/&lt;Name&gt;Docs.cs</c> (the service's client library); and a
+    /// <c>services/&lt;Name&gt;/src/&lt;Name&gt;/&lt;Name&gt;Docs.cs</c> (the service's client library, or its Multiplex project when it has no client library); and a
     /// <c>[Description]</c> or <c>HelpMessage</c> naming a <c>*Docs</c> type that no such file declares.
     /// </summary>
     public static IReadOnlyList<DocsViolation> FindMisplacedDocs(IReadOnlyDictionary<string, string> sources)
@@ -125,6 +125,11 @@ internal static class ServiceDocsSync
         var trees = sources.ToDictionary(s => s.Key, s => Parse(s.Key, s.Value));
         var violations = new List<DocsViolation>();
         var declared = new HashSet<string>(StringComparer.Ordinal);
+        var withClientLibrary = sources.Keys
+            .Select(file => file.Split('/'))
+            .Where(parts => parts is ["services", var service, "src", var library, ..] && library == service && parts.Length >= 5)
+            .Select(parts => parts[1])
+            .ToHashSet(StringComparer.Ordinal);
 
         foreach (var (file, root) in trees)
         {
@@ -134,7 +139,7 @@ internal static class ServiceDocsSync
                 if (docs.Parent is TypeDeclarationSyntax)
                     violations.Add(new DocsViolation(file, Line(docs),
                         $"{type} is nested in another type: a service's descriptions live in one top-level <Service>Docs class."));
-                else if (!IsClientLibraryDocsFile(file, type))
+                else if (!IsClientLibraryDocsFile(file, type, withClientLibrary))
                     violations.Add(new DocsViolation(file, Line(docs),
                         $"{type} is not the service's client-library Docs class: move its text to " +
                         "services/<Name>/src/<Name>/<Name>Docs.cs."));
@@ -156,12 +161,16 @@ internal static class ServiceDocsSync
         return violations;
     }
 
-    /// <summary><c>services/Delta/src/Delta/DeltaDocs.cs</c> declaring <c>DeltaDocs</c>.</summary>
-    private static bool IsClientLibraryDocsFile(string file, string type)
+    /// <summary>
+    /// <c>services/Delta/src/Delta/DeltaDocs.cs</c> declaring <c>DeltaDocs</c>. A service with no client library
+    /// (no <c>services/&lt;Name&gt;/src/&lt;Name&gt;/</c> project, only its Multiplex host) keeps it in that host
+    /// instead: <c>services/Amazon/src/Amazon.Multiplex/AmazonDocs.cs</c>.
+    /// </summary>
+    private static bool IsClientLibraryDocsFile(string file, string type, IReadOnlySet<string> withClientLibrary)
     {
         var parts = file.Split('/');
         return parts is ["services", var service, "src", var library, var name]
-            && library == service
+            && (library == service || (library == service + ".Multiplex" && !withClientLibrary.Contains(service)))
             && type == service + Suffix
             && name == type + ".cs";
     }
