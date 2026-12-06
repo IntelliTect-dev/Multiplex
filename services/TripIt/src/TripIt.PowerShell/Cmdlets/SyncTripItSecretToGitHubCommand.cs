@@ -1,24 +1,16 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Management.Automation;
 using TripIt.Auth;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">
-/// Pushes the currently-stored TripIt session cookie + CSRF token to a GitHub repository as
-/// Actions secrets via the <c>gh</c> CLI.
-/// </para>
-/// <para type="description">
-/// Requires the <c>gh</c> CLI to be installed and authenticated (<c>gh auth status</c>).
-/// Sets <c>TRIPIT_COOKIE</c> and <c>TRIPIT_CSRF</c> as repository secrets.
-/// </para>
-/// </summary>
+[Description(TripItDocs.SyncSecretCommand)]
 [Cmdlet(VerbsData.Sync, "TripItSecretToGitHub", SupportsShouldProcess = true)]
 [OutputType(typeof(string))]
 public sealed class SyncTripItSecretToGitHubCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.RepositoryParameter)]
     [ValidateNotNullOrEmpty]
     public string Repository { get; set; } = "";
 

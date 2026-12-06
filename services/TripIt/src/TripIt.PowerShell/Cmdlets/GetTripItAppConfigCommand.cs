@@ -1,10 +1,9 @@
+using System.ComponentModel;
 using System.Management.Automation;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Gets the TripIt SPA app config / feature flags.</para>
-/// </summary>
+[Description(TripItDocs.AppConfigCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItAppConfig")]
 [OutputType(typeof(TripIt.Models.AppConfig))]
 public sealed class GetTripItAppConfigCommand : TripItCmdletBase

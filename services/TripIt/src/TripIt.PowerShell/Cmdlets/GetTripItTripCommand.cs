@@ -1,14 +1,10 @@
+using System.ComponentModel;
 using System.Management.Automation;
 using TripIt.Models;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Lists TripIt trips, or gets one trip with all of its objects.</para>
-/// <para type="description">Without -Uuid, lists upcoming trips (or past trips with -Past).
-/// -All pages through every trip. With -Uuid, returns a TripDetail whose Itinerary property
-/// lists flights, lodging, cars and other plans in chronological order.</para>
-/// </summary>
+[Description(TripItDocs.GetTripCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItTrip", DefaultParameterSetName = ListSet)]
 [OutputType(typeof(Trip), ParameterSetName = [ListSet])]
 [OutputType(typeof(TripDetail), ParameterSetName = [UuidSet])]
@@ -17,7 +13,7 @@ public sealed class GetTripItTripCommand : TripItCmdletBase
     private const string ListSet = "List";
     private const string UuidSet = "Uuid";
 
-    [Parameter(ParameterSetName = UuidSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = UuidSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)]
     [ValidateNotNullOrEmpty]
     public string? Uuid { get; set; }
 

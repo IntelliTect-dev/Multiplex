@@ -1,11 +1,10 @@
+using System.ComponentModel;
 using System.Management.Automation;
 using TripIt.Models;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Lists active TripIt Pro alerts.</para>
-/// </summary>
+[Description(TripItDocs.ProAlertCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItProAlert")]
 [OutputType(typeof(ProAlert))]
 public sealed class GetTripItProAlertCommand : TripItCmdletBase

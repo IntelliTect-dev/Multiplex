@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using TripIt.Json;
@@ -282,6 +283,7 @@ public sealed partial class TripItOperations
     }
 
     /// <summary>The MCP form of <see cref="FindMisfiledPlansAsync"/>: what would move where, and what is skipped. Changes nothing.</summary>
+    [Description(TripItDocs.FindMisfiledPlans)]
     public async Task<string> ListMisfiledPlansAsync(CancellationToken ct)
     {
         var report = await FindMisfiledPlansAsync(ct).ConfigureAwait(false);
@@ -293,6 +295,7 @@ public sealed partial class TripItOperations
     }
 
     /// <summary>The MCP form of <see cref="MoveMisfiledPlansAsync(MisfiledPlanReport, IReadOnlyCollection{MisfiledPlan}, CancellationToken)"/>: finds and moves every misfiled plan.</summary>
+    [Description(TripItDocs.MoveMisfiledPlans)]
     public async Task<string> MoveMisfiledPlansAsync(CancellationToken ct)
     {
         var report = await FindMisfiledPlansAsync(ct).ConfigureAwait(false);

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -22,6 +23,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Trips ────────────────────────────────────────────────────────────────
 
+    [Description(TripItDocs.ListTrips)]
     public async Task<string> ListTripsAsync(string timeframe, int pageSize, int pageNum, string traveler, CancellationToken ct)
     {
         var tf = ParseTimeframe(timeframe);
@@ -39,6 +41,7 @@ public sealed partial class TripItOperations(TripItClient client)
         });
     }
 
+    [Description(TripItDocs.SearchTrips)]
     public async Task<string> SearchTripsAsync(string text, bool includePast, int maxResults, string traveler, CancellationToken ct)
     {
         var trips = await FindTripsAsync(text, includePast, maxResults, traveler, ct).ConfigureAwait(false);
@@ -46,6 +49,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return ToJson(new { query = text, count = trips.Count, trips = trips.Select(t => Summarize(t, me)) });
     }
 
+    [Description(TripItDocs.GetTrip)]
     public async Task<string> GetTripAsync(string tripUuid, bool includeRaw, bool includeWeather, CancellationToken ct)
     {
         var detail = await ReadTripAsync(tripUuid, ct).ConfigureAwait(false);
@@ -53,6 +57,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return ToJson(DescribeTrip(detail, includeRaw, includeWeather, me));
     }
 
+    [Description(TripItDocs.GetUpcomingItinerary)]
     public async Task<string> GetUpcomingItineraryAsync(int withinDays, bool includeWeather, string traveler, CancellationToken ct)
     {
         var trips = await ReadItinerariesAsync(tripUuid: null, traveler, ct).ConfigureAwait(false);
@@ -66,6 +71,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Travel objects ───────────────────────────────────────────────────────
 
+    [Description(TripItDocs.ListObjects)]
     public async Task<string> ListObjectsAsync(string? tripUuid, bool unfiledOnly, string? type, int pageSize, int pageNum,
         bool includeRaw, CancellationToken ct)
     {
@@ -84,6 +90,7 @@ public sealed partial class TripItOperations(TripItClient client)
         });
     }
 
+    [Description(TripItDocs.GetObject)]
     public async Task<string> GetObjectAsync(string type, string uuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
@@ -98,6 +105,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Account ──────────────────────────────────────────────────────────────
 
+    [Description(TripItDocs.GetProfile)]
     public async Task<string> GetProfileAsync(CancellationToken ct)
     {
         using var doc = await client.GetJsonAsync("/api/v2/get/profile", null, ct).ConfigureAwait(false);
@@ -105,6 +113,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return ToJson(profile.ValueKind == JsonValueKind.Object ? TripItJson.Prune(profile) : null);
     }
 
+    [Description(TripItDocs.GetTravelerProfile)]
     public async Task<string> GetTravelerProfileAsync(bool revealNumbers, CancellationToken ct)
     {
         using var doc = await client.GetJsonAsync("/api/v2/travelerProfile/get", [new("exclude_templates", "true")], ct)
@@ -146,12 +155,14 @@ public sealed partial class TripItOperations(TripItClient client)
         }
     }
 
+    [Description(TripItDocs.ListAlerts)]
     public async Task<string> ListAlertsAsync(CancellationToken ct)
     {
         using var doc = await client.GetJsonAsync("/api/v2/listProAlerts", null, ct).ConfigureAwait(false);
         return ToJson(TripItJson.Prune(doc.RootElement));
     }
 
+    [Description(TripItDocs.GetPurchasedProducts)]
     public async Task<string> GetPurchasedProductsAsync(CancellationToken ct)
     {
         using var doc = await client.GetJsonAsync("/api/v2/purchasedProductInfo", null, ct).ConfigureAwait(false);
@@ -160,12 +171,14 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Lookups ──────────────────────────────────────────────────────────────
 
+    [Description(TripItDocs.Lookup)]
     public async Task<string> LookupAsync(string kind, string query, CancellationToken ct)
     {
         var results = await FindReferencesAsync(kind, query, ct).ConfigureAwait(false);
         return ToJson(results.Select(r => new { id = r.Id, label = r.Label }));
     }
 
+    [Description(TripItDocs.LookupFlight)]
     public async Task<string> LookupFlightAsync(string airlineCode, string flightNumber, string date, CancellationToken ct)
     {
         var sched = await client.Lookup.FlightAsync(airlineCode, flightNumber, date, ct).ConfigureAwait(false);
@@ -190,6 +203,7 @@ public sealed partial class TripItOperations(TripItClient client)
         });
     }
 
+    [Description(TripItDocs.DescribePlanFields)]
     public static string DescribePlanFields(string type)
     {
         var t = TripItObjectTypes.Parse(type);
@@ -242,6 +256,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Trip writes ──────────────────────────────────────────────────────────
 
+    [Description(TripItDocs.CreateTrip)]
     public async Task<string> CreateTripAsync(string destination, string startDate, string endDate, string? name,
         string? description, bool shareWithInnerCircle, string purpose, bool iAmTraveling, CancellationToken ct)
     {
@@ -253,6 +268,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return ToJson(new { created = Summarize(trip, me) });
     }
 
+    [Description(TripItDocs.UpdateTrip)]
     public async Task<string> UpdateTripAsync(string tripUuid, string? name, string? destination, string? startDate,
         string? endDate, string? description, bool? shareWithInnerCircle, string? purpose, bool? iAmTraveling,
         CancellationToken ct)
@@ -271,6 +287,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return DeleteTripPreview(current);
     }
 
+    [Description(TripItDocs.DeleteTripStdio)]
     public async Task<string> DeleteTripAsync(string tripUuid, string confirmName, CancellationToken ct)
     {
         var current = await DeleteNamedTripAsync(tripUuid, confirmName, "confirmName", ct).ConfigureAwait(false);
@@ -286,6 +303,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return MergeTripsPreview(source, into);
     }
 
+    [Description(TripItDocs.MergeTripsStdio)]
     public async Task<string> MergeTripsAsync(string sourceTripUuid, string destinationTripUuid, string confirmSourceName,
         CancellationToken ct)
     {
@@ -364,6 +382,7 @@ public sealed partial class TripItOperations(TripItClient client)
                (string.IsNullOrWhiteSpace(message) ? "." : $", with the message \"{message}\".");
     }
 
+    [Description(TripItDocs.AddParticipantsStdio)]
     public async Task<string> AddParticipantsAsync(string tripUuid, string emails, string role, string? message,
         CancellationToken ct)
     {
@@ -374,6 +393,7 @@ public sealed partial class TripItOperations(TripItClient client)
             .ConfigureAwait(false);
     }
 
+    [Description(TripItDocs.ChangeParticipantRole)]
     public async Task<string> ChangeParticipantRoleAsync(string tripUuid, string profileRef, string role, CancellationToken ct)
     {
         var r = TripsClient.ParseRole(role);
@@ -389,6 +409,7 @@ public sealed partial class TripItOperations(TripItClient client)
                $"from trip '{detail.Trip.DisplayName}' ({Dates(detail.Trip)}); they will no longer see it.";
     }
 
+    [Description(TripItDocs.RemoveParticipantStdio)]
     public async Task<string> RemoveParticipantAsync(string tripUuid, string profileRef, CancellationToken ct)
     {
         var (_, target) = await RemovableParticipantAsync(tripUuid, profileRef, ct).ConfigureAwait(false);
@@ -445,6 +466,7 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Plans ────────────────────────────────────────────────────────────────
 
+    [Description(TripItDocs.AddFlight)]
     public async Task<string> AddFlightAsync(string legsJson, string? tripUuid, string? confirmation, string? bookingSite,
         string? totalCost, string? travelersJson, string? notes, CancellationToken ct)
     {
@@ -520,6 +542,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return Describe(result, looked.Count == 0 ? null : looked, assumptions);
     }
 
+    [Description(TripItDocs.AddLodging)]
     public async Task<string> AddLodgingAsync(string name, string checkInDate, string checkOutDate, string? tripUuid,
         string? checkInTime, string? checkOutTime, string? address, string? confirmation, string? phone, string? roomType,
         int? guests, string? totalCost, string? notes, CancellationToken ct)
@@ -541,6 +564,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return Describe(result);
     }
 
+    [Description(TripItDocs.AddNote)]
     public async Task<string> AddNoteAsync(string tripUuid, string title, string? text, string? date, string? time,
         string? address, string? url, CancellationToken ct)
     {
@@ -553,6 +577,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return Describe(result);
     }
 
+    [Description(TripItDocs.AddPlan)]
     public async Task<string> AddPlanAsync(string type, string fieldsJson, string? tripUuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
@@ -560,6 +585,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return Describe(result);
     }
 
+    [Description(TripItDocs.UpdatePlan)]
     public async Task<string> UpdatePlanAsync(string type, string uuid, string changesJson, string? segmentUuid,
         CancellationToken ct)
     {
@@ -580,6 +606,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return $"Will permanently delete this {t.ToDisplayName()} ({(lines.Count > 1 ? $"{lines.Count} legs: " : "")}{what}).";
     }
 
+    [Description(TripItDocs.DeletePlanStdio)]
     public async Task<string> DeletePlanAsync(string type, string uuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
@@ -613,6 +640,7 @@ public sealed partial class TripItOperations(TripItClient client)
     }
 
     /// <summary>Deletes one leg by its uuid alone, without checking which plan it belongs to.</summary>
+    [Description(TripItDocs.DeleteSegmentStdio)]
     public async Task<string> DeleteSegmentAsync(string segmentUuid, CancellationToken ct)
     {
         await client.Objects.DeleteSegmentAsync(segmentUuid, ct).ConfigureAwait(false);
@@ -647,6 +675,7 @@ public sealed partial class TripItOperations(TripItClient client)
         return $"the {type.ToDisplayName()} plan {uuid}" + (details.Count == 0 ? "" : $" ({string.Join(", ", details)})");
     }
 
+    [Description(TripItDocs.MovePlan)]
     public async Task<string> MovePlanAsync(string type, string uuid, string? tripUuid, CancellationToken ct)
     {
         var t = TripItObjectTypes.Parse(type);
