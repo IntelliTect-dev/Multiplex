@@ -439,7 +439,8 @@ Get-HarCapture | Where-Object ParentSession -eq '<captureId>'   # one capture's 
 then does each follow-up get its own coverage pass and question, so a batch of
 `ai` picks runs through without stopping. Picks made there become follow-ups of
 that follow-up, whose goals repeat the *original* recorded action; Enter at the
-question ends the chain. Each follow-up's catalogue rows are emitted after the
+question ends the chain. (Asked last, a follow-up's coverage pass reads the
+capture browser as the later follow-ups left it.) Each follow-up's catalogue rows are emitted after the
 capture's (the rows carry no capture of their own -- `Get-HarCapture` is where
 to tell them apart), and the exit code stays the capture's own. A follow-up
 that fails is a warning and the next one still runs; a pick whose item has

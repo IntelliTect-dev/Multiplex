@@ -2280,7 +2280,8 @@ function Invoke-HarFollowUp {
     $null = & node $followUpJs link $childDir $ParentDirectory $Item.n
     if ($LASTEXITCODE -ne 0) {
         Write-Warning ("follow-up $($Item.n) was recorded in $childDir but could not be linked to its parent " +
-            "(exit $LASTEXITCODE). Link it with: node '$followUpJs' link '$childDir' '$ParentDirectory' $($Item.n)")
+            "(exit $LASTEXITCODE). Link it with: node '$($followUpJs.Replace("'", "''"))' link " +
+            "'$($childDir.Replace("'", "''"))' '$($ParentDirectory.Replace("'", "''"))' $($Item.n)")
     }
     if ($childCatalogue -and (Test-Path -LiteralPath $childCatalogue)) {
         & (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $childCatalogue
