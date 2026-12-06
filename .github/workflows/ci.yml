@@ -54,6 +54,15 @@ jobs:
       - name: Test
         run: dotnet test Multiplex.slnx --no-build
 
+      # The Linux host's auto-deploy job (#328) replaces itself from every image it deploys, so a broken
+      # one on main would stop the next deploy: its behavior tests run here, with fake docker and cosign.
+      - name: Test the Linux auto-deploy
+        shell: pwsh
+        run: |
+          Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser -SkipPublisherCheck
+          $result = Invoke-Pester -Path scripts/Install-MultiplexAutoDeploy.Tests.ps1 -Output Detailed -PassThru
+          if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0 -or $result.SkippedCount -gt 0) { exit 1 }
+
       # hosting-package.yml packs and publishes Multiplex.Hosting on main; a packing error shows here first.
       - name: Pack Multiplex.Hosting
         run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Debug --no-build -o out   # pack defaults to Release; the build above is Debug

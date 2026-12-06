@@ -18,7 +18,7 @@ BeforeDiscovery {
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'Multiplex.Linux.psm1') -Force
     $script:DeployFolder = Join-Path $PSScriptRoot '..' 'deploy' 'linux'
-    $script:Ready = "arch=x86_64`ndocker=29.9.1`ncompose=5.6.0`nbuildx=github.com/docker/buildx v0.38.0`ncosign=/home/me/.local/bin/cosign`ninstalled=yes`nscheduler=systemd"
+    $script:Ready = "arch=x86_64`ndocker=29.9.1`ncompose=5.6.0`nbuildx=github.com/docker/buildx v0.38.0`ncosign=v3.1.6`ninstalled=yes`nscheduler=systemd`nregistry=ok"
 
     # A fake server for the installer: answers each "# step: <name>" script and records it.
     function New-FakeAutoServer {
@@ -53,11 +53,11 @@ BeforeAll {
     # A host with Multiplex deployed by hand, and fake docker, cosign, flock and sleep on PATH. Files in
     # $HOME/fake change how the fakes answer; every call is logged in $HOME/calls.log.
     function New-FakeHost {
-        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve')
+        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve', [string] $EnvLine = "MULTIPLEX_IMAGE='multiplex-server:manual'")
         $root = Join-Path ([IO.Path]::GetTempPath()) "mx-auto-$([guid]::NewGuid().ToString('N'))"
         $h = [pscustomobject]@{ Root = $root; Home = (Join-Path $root 'home'); Bin = (Join-Path $root 'bin') }
         $mx = Join-Path $h.Home 'multiplex'
-        Set-LfFile (Join-Path $mx '.env') "MULTIPLEX_IMAGE='multiplex-server:manual'`n"
+        Set-LfFile (Join-Path $mx '.env') "$EnvLine`n"
         Set-LfFile (Join-Path $mx 'multiplex.env') "Multiplex__PublicBaseUrl='https://multiplex.example.ts.net'`n"
         Set-LfFile (Join-Path $mx 'identity.env') "secret`n"
         Set-LfFile (Join-Path $mx 'compose.yaml') "old compose`n"
@@ -78,13 +78,16 @@ case "$*" in
   "pull "*) [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
   "run --rm --entrypoint dotnet"*) [ -f "$F/providers-fail" ] && { echo "provider 'polarsteps' does not fit"; exit 1; }; echo 'built in: tripit' ;;
   "create "*) echo cid123 ;;
-  "cp cid123:/deploy/"*) f="${2#cid123:/deploy/}"; printf 'from image: %s\n' "$f" > "$3" ;;
+  "cp cid123:/deploy/"*) f="${2#cid123:/deploy/}"; [ -f "$F/missing-$f" ] && exit 1
+    if [ "$f" = auto-deploy.sh ] && [ -f "$F/bad-job" ]; then echo 'if then fi (' > "$3"; else printf 'from image: %s\n' "$f" > "$3"; fi ;;
   "rm -f cid123") ;;
   "compose up"*) ;;
-  "compose exec -T tailscale wget"*) grep -q "$(cat "$F/digest")" "$HOME/multiplex/.env" && [ -f "$F/new-unhealthy" ] && exit 1; exit 0 ;;
+  "compose exec -T tailscale wget"*) [ -f "$F/all-unhealthy" ] && exit 1; grep -q "$(cat "$F/digest")" "$HOME/multiplex/.env" && [ -f "$F/new-unhealthy" ] && exit 1; exit 0 ;;
+  "compose ps -q multiplex") echo cid-mx ;;
+  "inspect --format {{.Config.Image}} cid-mx") [ -f "$F/wrong-image" ] && { echo multiplex-server:other; exit 0; }; sed -n "s/^MULTIPLEX_IMAGE=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$HOME/multiplex/.env" ;;
   "compose exec -T multiplex sh /check-chrome.sh") ;;
   "compose logs"*) echo 'multiplex-1 | boom' ;;
-  "image ls"*) printf '%s\n' "ghcr.io/intellitect-dev/multiplex-server@$(cat "$F/digest")" 'ghcr.io/intellitect-dev/multiplex-server@sha256:0ld' 'ghcr.io/intellitect-dev/multiplex-server@<none>' ;;
+  "image ls"*) printf '%s\n' "ghcr.io/intellitect-dev/multiplex-server@$(cat "$F/digest")" 'ghcr.io/intellitect-dev/multiplex-server@sha256:0ld' 'ghcr.io/intellitect-dev/multiplex-server@sha256:01d' 'ghcr.io/intellitect-dev/multiplex-server@<none>' ;;
   "image rm"*) ;;
   *) echo "fake docker: unexpected $*" >&2; exit 99 ;;
 esac
@@ -136,6 +139,19 @@ Describe 'Get-MultiplexAutoDeployProblem' {
         $problems -join "`n" | Should -Match 'schedule'
     }
 
+    It 'says how to make the image public when the server may not read it' {
+        Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'registry=ok', 'registry=denied') |
+            Should -Match 'private.*https://github.com/orgs/IntelliTect-dev/packages/container/multiplex-server/settings'
+    }
+
+    It 'accepts a registry that has no image from main yet' {
+        Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'registry=ok', 'registry=absent') | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a cosign too old to read GitHub''s attestations' {
+        Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'cosign=v3.1.6', 'cosign=v2.2.4') | Should -Match '3\.0 or newer'
+    }
+
     It 'reports an old Docker Compose the way the manual deploy does' {
         Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'compose=5.6.0', 'compose=2.20.2') | Should -Match '2\.24 or newer'
     }
@@ -161,7 +177,9 @@ Describe 'Invoke-MultiplexAutoDeployInstall' {
         $install | Should -Match 'chmod 700 "\$HOME/multiplex/auto-deploy.sh"'
         $install | Should -Match '# file: \.config/systemd/user/multiplex-auto-deploy\.timer'
         $install | Should -Match 'loginctl enable-linger'
-        $install | Should -Match 'systemctl --user enable --now multiplex-auto-deploy.timer'
+        $install | Should -Match 'systemctl --user enable multiplex-auto-deploy.timer'
+        # A re-install applies a changed timer.
+        $install | Should -Match 'systemctl --user restart multiplex-auto-deploy.timer'
         $install | Should -Match 'systemctl --user start --no-block multiplex-auto-deploy.service'
         $install | Should -Not -Match 'identity\.env'
     }
@@ -215,17 +233,32 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
     }
 
-    It 'runs nothing from an image that fails the provenance check, and says so once' {
+    It 'runs nothing from an image that fails the provenance check, and gives up on it after three tries' {
         $script:FakeHost = New-FakeHost -Flags 'unsigned'
+        foreach ($try in 1..2) {
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 1
+            $r.Notified | Should -BeNullOrEmpty -Because 'a Sigstore or network hiccup is not a forgery'
+            $r.Last | Should -BeNullOrEmpty
+        }
         $r = Invoke-AutoDeploy $script:FakeHost
         $r.ExitCode | Should -Be 1
         $r.Calls | Where-Object { $_ -match '^docker (pull|run|create|compose)' } | Should -BeNullOrEmpty
         $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
         $r.Notified | Should -HaveCount 1
-        $r.Notified[0] | Should -Match 'did not pass the provenance check'
+        $r.Notified[0] | Should -Match 'did not pass the provenance check 3 times.*rm .*auto-deploy-last'
         $r.Last | Should -Be $script:Digest
         # The next run does not try it again.
         (Invoke-AutoDeploy $script:FakeHost).Notified | Should -HaveCount 1
+    }
+
+    It 'deploys an image whose provenance check failed once and then passed' {
+        $script:FakeHost = New-FakeHost -Flags 'unsigned'
+        (Invoke-AutoDeploy $script:FakeHost).ExitCode | Should -Be 1
+        Remove-Item (Join-Path $script:FakeHost.Home 'fake' 'unsigned')
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Last | Should -Be $script:Digest
     }
 
     It 'refuses to deploy without cosign' {
@@ -276,6 +309,71 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         $r.ExitCode | Should -Be 1
         $r.Notified | Should -BeNullOrEmpty
         $r.Last | Should -BeNullOrEmpty
+    }
+
+    It 'says so when the previous image does not come back healthy either' {
+        $script:FakeHost = New-FakeHost -Flags 'all-unhealthy'
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
+        $r.Notified[0] | Should -Match 'did not come back healthy either'
+    }
+
+    It 'rolls back when the server does not run the image it was given' {
+        $script:FakeHost = New-FakeHost -Flags 'wrong-image'
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "runs 'multiplex-server:other'"
+        $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
+    }
+
+    It 'leaves the running server alone when the image lacks a compose file' {
+        $script:FakeHost = New-FakeHost -Flags 'missing-serve.json'
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        $r.Calls | Where-Object { $_ -match '^docker compose up' } | Should -BeNullOrEmpty
+        & $r.File 'compose.yaml' | Should -Be 'old compose'
+        $r.Notified[0] | Should -Match 'has no /deploy/serve.json'
+    }
+
+    It 'never installs a next job that does not parse' {
+        $script:FakeHost = New-FakeHost -Flags 'bad-job'
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        & $r.File 'auto-deploy.sh' | Should -Be 'old job'
+        $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
+        $r.Notified[0] | Should -Match 'does not parse'
+    }
+
+    It 'keeps the image it replaced for rollback, reading .env with or without quotes' {
+        $script:FakeHost = New-FakeHost -EnvLine "MULTIPLEX_IMAGE=$($script:Repo)@sha256:0ld"
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Calls | Should -Not -Contain "docker image rm $($script:Repo)@sha256:0ld"
+        $r.Calls | Should -Contain "docker image rm $($script:Repo)@sha256:01d"
+    }
+
+    It 'puts the previous image back when an earlier run was cut off while switching' {
+        $script:FakeHost = New-FakeHost -EnvLine "MULTIPLEX_IMAGE='$($script:Repo)@$($script:Digest)'"
+        $mx = Join-Path $script:FakeHost.Home 'multiplex'
+        Set-LfFile (Join-Path $mx '.auto-deploy-switching') $script:Digest
+        Set-LfFile (Join-Path $mx '.auto-deploy-previous' '.env') "MULTIPLEX_IMAGE='multiplex-server:manual'`n"
+        Set-LfFile (Join-Path $mx '.auto-deploy-previous' 'compose.yaml') "older compose`n"
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'"
+        & $r.File 'compose.yaml' | Should -Be 'older compose'
+        $r.Notified[0] | Should -Match 'cut off while switching'
+        $r.Last | Should -Be $script:Digest
+        Test-Path (Join-Path $mx '.auto-deploy-switching') | Should -BeFalse
+    }
+
+    It 'tells a person once the registry has been unreachable for an hour of runs' {
+        $script:FakeHost = New-FakeHost -Flags 'registry-down'
+        foreach ($run in 1..11) { (Invoke-AutoDeploy $script:FakeHost).Notified | Should -BeNullOrEmpty }
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.Notified | Should -HaveCount 1
+        $r.Notified[0] | Should -Match 'has not reached the registry for 12 runs'
     }
 
     It 'skips the run while another one holds the lock' {

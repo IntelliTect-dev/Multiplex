@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      checks: read
       packages: write
       id-token: write
       attestations: write
@@ -61,17 +62,23 @@ jobs:
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
       # :main must only ever move forward: a ci run that finishes after a newer commit reached main
-      # builds nothing, and the newer commit's own run deploys.
+      # builds nothing (that commit's own green run deploys it; a red one deploys nothing). A manual run
+      # deploys main's head only when ci passed on it.
       - name: Build and push
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
           head=$(gh api "repos/$REPO/commits/main" --jq .sha)
           if [ "$head" != "$COMMIT" ]; then
-            echo "main is at $head now, past $COMMIT; its own run deploys it." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "main is at $head now, past $COMMIT, so this commit is not deployed." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          if [ "$EVENT" = workflow_dispatch ]; then
+            ci=$(gh api "repos/$REPO/commits/$COMMIT/check-runs?check_name=ci%20%2F%20build%20and%20test" --jq '[.check_runs[].conclusion] | first // "none"')
+            [ "$ci" = success ] || { echo "ci has not passed on $COMMIT ($ci); not deploying it."; exit 1; }
           fi
           docker buildx build --pull --provenance=false --sbom=false \
             --build-arg REFRESH="$(date -u +%F)" \

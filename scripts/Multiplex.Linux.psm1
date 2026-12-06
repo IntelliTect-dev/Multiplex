@@ -364,8 +364,8 @@ function Get-MultiplexAutoDeployProblem {
     <#
     Everything that stops the auto-deploy (#328) from running on the server, all at once, or nothing
     when it can. -Facts is the auto-deploy check step's output: the deploy check's lines (arch, docker,
-    compose) plus buildx=<version>|buildxerr=..., cosign=<path>|cosign=, installed=yes|no and
-    scheduler=systemd|cron|none.
+    compose) plus buildx=<version>|buildxerr=..., cosign=<version>|cosign= (as the job's own PATH finds
+    it), installed=yes|no, scheduler=systemd|cron|none and registry=ok|absent|denied|error: <message>.
     #>
     [CmdletBinding()] [OutputType([string[]])]
     param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Facts)
@@ -376,8 +376,19 @@ function Get-MultiplexAutoDeployProblem {
     elseif (-not $f['buildx']) {
         $problems.Add("The server's Docker has no buildx plugin, which reads the image's digest from the registry. Install the docker-buildx-plugin package. ($($f['buildxerr']))")
     }
+    $getCosign = 'Install it for the SSH user, without sudo: download cosign-linux-amd64 from https://github.com/sigstore/cosign/releases, check it against that release''s cosign_checksums.txt, and save it as ~/.local/bin/cosign (mode 755).'
     if (-not $f['cosign']) {
-        $problems.Add('cosign is not installed, so the server cannot verify where an image was built. Install it for the SSH user, without sudo: download cosign-linux-amd64 from https://github.com/sigstore/cosign/releases, check it against that release''s cosign_checksums.txt, and save it as ~/.local/bin/cosign (mode 755).')
+        $problems.Add("cosign is not installed where the job looks (~/.local/bin, /usr/local/bin, /usr/bin, /bin), so the server cannot verify where an image was built. $getCosign")
+    }
+    elseif (-not ($f['cosign'] -match '^v?(\d+)\.') -or [int]$Matches[1] -lt 3) {
+        # GitHub's attestations are Sigstore bundles in the registry, which cosign reads by default from 3.0 on.
+        $problems.Add("The server's cosign is $($f['cosign']); the job needs 3.0 or newer to read GitHub's attestations. $getCosign")
+    }
+    if ($f['registry'] -eq 'denied') {
+        $problems.Add('The server may not read ghcr.io/intellitect-dev/multiplex-server: the package is private. Make it public (it holds no secrets) at https://github.com/orgs/IntelliTect-dev/packages/container/multiplex-server/settings, Danger Zone, Change visibility.')
+    }
+    elseif ($f['registry'] -like 'error*') {
+        $problems.Add("The server could not reach ghcr.io/intellitect-dev/multiplex-server: $($f['registry'] -replace '^error:\s*', '')")
     }
     if ($f['installed'] -ne 'yes') {
         $problems.Add('Multiplex has not been deployed to this server yet (~/multiplex/.env and multiplex.env are missing). Deploy it once with Deploy-MultiplexLinux.ps1 -Target ..., which also adds the Tailscale device; then run this again.')
@@ -414,7 +425,11 @@ echo "arch=`$(uname -m)"
 if v=`$(docker version --format '{{.Server.Version}}' 2>&1); then echo "docker=`$v"; else echo "dockererr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
 if v=`$(docker compose version --short 2>&1); then echo "compose=`$v"; else echo "composeerr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
 if v=`$(docker buildx version 2>&1); then echo "buildx=`$v"; else echo "buildxerr=`$(printf '%s' "`$v" | tr '\n' ' ')"; fi
-echo "cosign=`$(command -v cosign)"
+v=`$(PATH="`$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" cosign version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]]*//p'); echo "cosign=`$v"
+if v=`$(docker buildx imagetools inspect ghcr.io/intellitect-dev/multiplex-server:main --format '{{.Manifest.Digest}}' 2>&1); then echo registry=ok
+elif printf '%s' "`$v" | grep -qiE 'denied|unauthorized|forbidden'; then echo registry=denied
+elif printf '%s' "`$v" | grep -qiE 'not found|manifest unknown'; then echo registry=absent
+else echo "registry=error: `$(printf '%s' "`$v" | tr '\n' ' ')"; fi
 if [ -f '$root/.env' ] && [ -f '$root/multiplex.env' ]; then echo installed=yes; else echo installed=no; fi
 export XDG_RUNTIME_DIR="`${XDG_RUNTIME_DIR:-/run/user/`$(id -u)}"
 if systemctl --user show-environment >/dev/null 2>&1; then echo scheduler=systemd; elif command -v crontab >/dev/null 2>&1; then echo scheduler=cron; else echo scheduler=none; fi
@@ -426,8 +441,6 @@ if systemctl --user show-environment >/dev/null 2>&1; then echo scheduler=system
     $service = @'
 [Unit]
 Description=Multiplex auto-deploy: runs the newest attested image from main (#328)
-Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=oneshot
@@ -440,7 +453,7 @@ TimeoutStartSec=20min
 Description=Runs the Multiplex auto-deploy every 5 minutes (#328)
 
 [Timer]
-OnBootSec=2min
+OnStartupSec=2min
 OnUnitActiveSec=5min
 RandomizedDelaySec=30s
 
@@ -460,10 +473,12 @@ $(New-MultiplexRemoteFileScript -Path "$units/multiplex-auto-deploy.service" -Co
 $(New-MultiplexRemoteFileScript -Path "$units/multiplex-auto-deploy.timer" -Content $timer)
 crontab -l 2>/dev/null | grep -v 'multiplex/auto-deploy.sh' | crontab - 2>/dev/null || true
 systemctl --user daemon-reload
-systemctl --user enable --now multiplex-auto-deploy.timer 2>&1
+systemctl --user enable multiplex-auto-deploy.timer 2>&1
+systemctl --user restart multiplex-auto-deploy.timer
 systemctl --user start --no-block multiplex-auto-deploy.service
 echo mode=systemd
 else
+command -v crontab >/dev/null 2>&1 || { echo "Lingering could not be turned on for `$(id -un) (as root: loginctl enable-linger `$(id -un)), and there is no crontab to fall back on."; exit 1; }
 (crontab -l 2>/dev/null | grep -v 'multiplex/auto-deploy.sh'; echo "*/5 * * * * PATH=`$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin `$HOME/$root/auto-deploy.sh 2>&1 | logger -t multiplex-auto-deploy") | crontab -
 echo mode=cron
 fi
