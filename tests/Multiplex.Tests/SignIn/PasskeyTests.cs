@@ -85,8 +85,9 @@ public sealed class PasskeyTests
             await first.EvaluateExpressionAsync($"window.open({System.Text.Json.JsonSerializer.Serialize(new Uri(site.BaseUrl, "/help").ToString())}, '_blank')");
             var popup = await popupTask.Task.WaitAsync(TimeSpan.FromSeconds(30));
             // Its first document too, which Chrome starts loading before the page is reported.
+            // The catch-up runs from an event handler, so wait for it rather than race it.
             await popup.WaitForSelectorAsync("#help");
-            Assert.Equal("undefined", await popup.EvaluateExpressionAsync<string>("typeof window.PublicKeyCredential"));
+            await popup.WaitForExpressionAsync("typeof window.PublicKeyCredential === 'undefined'", new WaitForFunctionOptions { Timeout = 10_000 });
             await popup.GoToAsync(login);
             AssertNoPasskeys(await ProbeAsync(popup), "popup");
         }

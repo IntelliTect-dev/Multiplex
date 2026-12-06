@@ -132,6 +132,9 @@ public sealed class SiteBrowserManager(
     /// A page opened after launch (a new tab, or a popup the site opens). Chrome may already be
     /// loading its first document by the time the page is reported, so the script also runs in
     /// whatever document is there now; every later document gets it before the site's scripts.
+    /// Accepted race: a site script in that first document that runs before this catch-up
+    /// evaluation, or a document that replaces it between the two calls, still sees WebAuthn.
+    /// Puppeteer has no public hook to set up a popup before Chrome resumes it.
     /// </summary>
     private async Task DisablePasskeysAsync(ITarget target)
     {
@@ -142,9 +145,10 @@ public sealed class SiteBrowserManager(
             await DisablePasskeysAsync(page);
             await page.EvaluateExpressionAsync(DisablePasskeysScript);
         }
-        catch (Exception ex) when (ex is PuppeteerException or ObjectDisposedException)
+        catch (Exception ex)
         {
-            // The page closed, or its document was replaced mid-way (the next one has the script); nothing to do.
+            // Fire-and-forget from TargetCreated, so nothing may escape. Usually the page closed, or its
+            // document was replaced mid-way (the next one has the script).
             logger.LogDebug("Could not switch off passkeys on a new page: {Error}", ex.GetType().Name);
         }
     }

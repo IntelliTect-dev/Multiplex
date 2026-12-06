@@ -105,7 +105,7 @@ public sealed class ConnectGateTests : IAsyncLifetime
         var (_, html) = await client.GetAsync(started.Headers.Location!.OriginalString);
 
         // The sign-in browser runs on this server and cannot reach the person's passkey (#340).
-        Assert.Contains("""<p id="passkey-hint" class="hint muted">If Stub Site asks for a passkey or security key, choose “Try another way” and use your password with a phone prompt or authenticator code.</p>""", html);
+        Assert.Contains("""<p id="passkey-hint" class="hint muted">If Stub Site asks for a passkey or security key, choose another way to sign in (on Google, “Try another way”) and use your password with a phone prompt or authenticator code.</p>""", html);
     }
 
     [Fact]
