@@ -136,6 +136,9 @@ const LIVE = 'AbCdEfGhIjKl012345';
     ];
     const HISTORICAL_HEADERS = [
         'x-fb-lsd', 'x-asbd-id', 'x-ig-app-id', 'x-instagram-rupload-params',
+        // ADDED with WebSocket capture (issue #262): a page authenticates a socket
+        // with new WebSocket(url, ['bearer', token]), which travels here.
+        'sec-websocket-protocol',
         // ADDED with the scrubber's structural-node stage (issue #297). The
         // corpus measurement found a live `x-csrftoken` in a "scrubbed"
         // artifact: the CSRF token's cookie spelling was on the field list and
