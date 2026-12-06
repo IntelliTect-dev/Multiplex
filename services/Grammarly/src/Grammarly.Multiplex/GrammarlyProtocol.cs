@@ -30,6 +30,29 @@ public static partial class GrammarlyProtocol
     }.ToJsonString();
 
     /// <summary>
+    /// The <c>start</c> Grammarly's own editor (<c>app.grammarly.com</c>) sends a signed-in account's checker, with the
+    /// abilities it names: the account's plan then decides which suggestions come back.
+    /// </summary>
+    public static string StartSignedIn(string docId) => new JsonObject
+    {
+        ["id"] = 0,
+        ["action"] = "start",
+        ["client"] = "denali_editor",
+        ["clientSubtype"] = "general",
+        ["clientVersion"] = "1.5.43-6978+master",
+        ["dialect"] = "american",
+        ["docid"] = docId,
+        ["documentContext"] = new JsonObject(),
+        ["isDemoDoc"] = false,
+        ["clientSupports"] = new JsonArray(
+            "text_info", "free_inline_advanced_alerts", "readability_check", "sentence_variety_check", "filler_words_check",
+            "alerts_update", "alerts_changes", "free_clarity_alerts", "super_alerts", "consistency_check", "vox_check",
+            "tone_cards", "alternative_deletes_card", "full_sentence_rewrite_card", "turn_to_list_card", "mute_quoted_alerts",
+            "user_mutes", "transform_with_button_card", "gap_transform_card", "enclosing_highlight", "drilldown_card",
+            "free_occasional_premium_alerts", "formatting"),
+    }.ToJsonString();
+
+    /// <summary>
     /// The whole text as the document's first revision: a Quill delta inserting it, with the line break every Quill
     /// document ends with. Grammarly's positions then count from the text's first character.
     /// </summary>

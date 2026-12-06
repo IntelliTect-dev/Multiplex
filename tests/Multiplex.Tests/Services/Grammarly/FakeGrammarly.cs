@@ -78,7 +78,12 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
         public List<JsonElement> Sent { get; } = [];
         public bool Disposed { get; private set; }
 
-        public string Token => System.Web.HttpUtility.ParseQueryString(Url.Query)["accessToken"] ?? "";
+        /// <summary>What the connection was opened with: a guest's access token, or a signed-in account's <c>grauth</c> cookie.</summary>
+        public string Token =>
+            System.Web.HttpUtility.ParseQueryString(Url.Query)["accessToken"]
+            ?? (Headers.TryGetValue("Cookie", out var cookie)
+                ? cookie.Split("; ").FirstOrDefault(c => c.StartsWith("grauth=", StringComparison.Ordinal))?["grauth=".Length..] ?? ""
+                : "");
 
         public Task SendAsync(string message, CancellationToken ct)
         {

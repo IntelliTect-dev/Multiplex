@@ -1,9 +1,15 @@
 # Grammarly service
 
-`/grammarly/mcp` -- checks text with Grammarly and applies its suggestions, as a guest: Grammarly's free
-suggestions, from Grammarly's own checker connection, with no browser, no cookies and no Grammarly account. **Beta.**
-Part 1 of [#270](https://github.com/IntelliTect-dev/Multiplex/issues/270); part 2 (checking with the person's own
-Grammarly account, which brings the paid suggestions) is not built yet.
+Two connectors, both **Beta**, from [#270](https://github.com/IntelliTect-dev/Multiplex/issues/270):
+
+- **Grammarly**, `/grammarly/mcp` -- checks text with Grammarly and applies its suggestions, as a guest: Grammarly's
+  free suggestions, from Grammarly's own checker connection, with no browser, no cookies and no Grammarly account.
+- **Grammarly Pro**, `/grammarly-pro/mcp` -- the same checks as the person's own signed-in Grammarly account, so
+  their plan's suggestions (full-sentence rewrites and the other paid ones) come back. Connecting signs in to
+  Grammarly through the live sign-in, as TripIt does. See [Grammarly Pro](#grammarly-pro).
+
+A person adds one of the two. The paired-connector rule (the same as Google Maps): the signed-in connector offers
+every tool the no-account one does, with the same shapes, so it works on its own.
 
 It talks to Grammarly as Grammarly's free grammar-check page does. The protocol was found with the
 `web-api-discovery` skill (captures of 2026-12-06, signed in and signed out, both kept out of the repository) and
@@ -61,8 +67,34 @@ Names and shapes only; no captured value is kept anywhere in the repository.
 5. **Errors**: `error: "not_authorized"` means the token was withdrawn: the service asks for a new one once, then
    gives up. Any other error without `severity: "warn"` ends the check.
 
-Signed in (part 2), Grammarly's editor uses `wss://capi.grammarly.com/freews` with the `grauth` and `csrf-token`
-cookies and `Origin: https://app.grammarly.com`; both cookies are needed. Not built yet.
+Signed in, Grammarly's editor uses `wss://capi.grammarly.com/freews` with the `grauth` and `csrf-token` cookies and
+`Origin: https://app.grammarly.com`, and starts as `client: "denali_editor"`; see [Grammarly Pro](#grammarly-pro).
+
+## Grammarly Pro
+
+`/grammarly-pro/mcp` needs a Grammarly sign-in: connecting it opens Grammarly's own sign-in in the live mirror,
+where the person signs in (with a password, or Google, Apple or Microsoft). The sign-in hint warns that what they type
+passes through this server.
+
+- **Tools.** `grammarly_pro_check` and `grammarly_pro_apply`, with exactly the shapes of `grammarly_check` and
+  `grammarly_apply` and the same client, edits and ids underneath; `mode` is `"account"`. The names differ only
+  because the host keeps one tool list keyed by name for every connector, so two connectors cannot both offer a
+  tool called `grammarly_check`. With both connectors added, an agent sees two differently named pairs and the
+  descriptions say which one checks as the person's account.
+- **Sign-in.** `app.grammarly.com` sends a signed-out browser through `auth.grammarly.com` to Superhuman's sign-in
+  (`id.superhuman.com/signin`) and back. The browser counts as signed in on `app.grammarly.com` with both cookies
+  set and `GET https://auth.grammarly.com/auth/v3/user` (asked from the page, with the `csrf-token` cookie as
+  `x-csrf-token`) naming a non-anonymous user; its `id` is the account, `name` and `email` show who it is. The
+  sign-in hosts allowed are Grammarly's, Superhuman's, and Google's, Microsoft's and Apple's sign-in pages.
+- **What is kept.** Only `grauth` and `csrf-token`, with the account id, in the host's encrypted per-person session
+  store. A cookie that could break the `Cookie` header (`;`, a line break) is refused.
+- **Expiry.** When Grammarly refuses the session, it is renewed once through the host's refresher (one renewal per
+  account at a time, then a 60-second cool-down) and the check retried. If the account is signed out, or the renewed
+  session is refused too, the tool asks the person to reconnect Grammarly Pro. It never falls back to a guest check.
+- **Pacing** is the same `SiteGate` and pause as the guest checks, shared by both connectors.
+
+Not yet proven live (needs a real sign-in): that the page's request for `/auth/v3/user` answers as the capture did,
+and that `freews` accepts the start message as sent.
 
 ## Pacing and blocks
 
@@ -79,6 +111,9 @@ Grammarly accepted it on 2026-12-06.
   (`GrammarlyProtocolTests`), token renewal, timeouts and pauses over time (`GrammarlyClientTests`), and both tools
   over `/grammarly/mcp` on the real host with a fake Grammarly behind it (`GrammarlyMcpTests`). `FakeGrammarly`
   answers in Grammarly's shapes with invented text, ids and tokens only.
+- Grammarly Pro: both tools over `/grammarly-pro/mcp` behind the real sign-in protection, with an in-memory session
+  store and a scripted refresher: the cookies sent, renewal, signed out, no session (`GrammarlyProTests`); reading
+  the account, the sign-in pages and the kept cookies (`GrammarlyProSignInTests`).
 - `GrammarlyLiveTests` (`[GrammarlyLiveFact]`): one guest check against the real Grammarly, then the corrections
   applied. Opt in with `MULTIPLEX_LIVE_TESTS=1`:
 
@@ -91,4 +126,4 @@ Grammarly accepted it on 2026-12-06.
 `src/Multiplex.Web/wwwroot/icons/grammarly.png` is Grammarly's own icon: the 256x256 PNG that `app.grammarly.com`
 declares as its `shortcut icon` (`sizes=256x256`),
 <https://static.grammarly.com/assets/files/c90d149dfc1236fdbd16758517b01c2c/android-chrome-256x256.png>, used as is
-(9 KB).
+(9 KB). `grammarly-pro.png` is the same file.
