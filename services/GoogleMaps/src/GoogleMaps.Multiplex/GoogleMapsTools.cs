@@ -65,7 +65,7 @@ public static class GoogleMapsTools
         Run(() => maps.GetDirectionsAsync(new GoogleMapsDirectionsRequest(stops ?? [], travelMode,
             LocalTime(departAt, nameof(departAt)), LocalTime(arriveBy, nameof(arriveBy)), avoidHighways, avoidTolls), ct));
 
-    private static DateTime? LocalTime(string? text, string name)
+    internal static DateTime? LocalTime(string? text, string name)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         string[] formats = ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm"];
@@ -75,7 +75,7 @@ public static class GoogleMapsTools
                 $"{name} '{text}' is not a local date and time: give a local time with no time zone, such as 2026-12-07T09:00, the clock time where the trip {(name == "arriveBy" ? "ends" : "starts")}.");
     }
 
-    private static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
+    internal static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
     {
         try
         {

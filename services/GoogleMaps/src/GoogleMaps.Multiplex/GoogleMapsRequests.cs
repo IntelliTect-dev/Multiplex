@@ -18,7 +18,12 @@ public static partial class GoogleMapsRequests
     public const int MaxResults = 20;
     public const int MaxText = 500;
 
-    private const string Common = "authuser=0&hl=en&gl=us";
+    /// <summary>
+    /// The query every call sends: signed out <c>authuser=0</c>; signed in, the account's email, never an index (Google
+    /// falls back silently to the first signed-in account for an index it does not know).
+    /// </summary>
+    private static string Common(string? authUser) =>
+        $"authuser={(authUser is null ? "0" : Uri.EscapeDataString(authUser))}&hl=en&gl=us";
 
     /// <summary>The middle of the contiguous United States, used when a search names no place to look around.</summary>
     private static readonly GoogleMapsPoint UnitedStates = new(39.8283, -98.5795);
@@ -50,7 +55,7 @@ public static partial class GoogleMapsRequests
     private static partial Regex FeatureId();
 
     /// <summary>A place search: up to <paramref name="count"/> places for <paramref name="query"/>, around <paramref name="near"/>.</summary>
-    public static Uri Search(string query, int count, GoogleMapsPoint? near)
+    public static Uri Search(string query, int count, GoogleMapsPoint? near, string? authUser = null)
     {
         if (string.IsNullOrWhiteSpace(query)) throw new McpException("query is empty: say what to search for, e.g. \"coffee near Pike Place Market\".");
         RequireLength(query, "query");
@@ -63,27 +68,47 @@ public static partial class GoogleMapsRequests
         var span = near is null ? 5_000_000 : 50_000;
         var pb = $"!4m12!1m3!1d{Number(span)}!2d{Number(center.Longitude)}!3d{Number(center.Latitude)}"
                  + $"!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!7i{count}{SearchFields}";
-        return new Uri($"{Origin}/search?tbm=map&{Common}&q={Uri.EscapeDataString(query.Trim())}&pb={Uri.EscapeDataString(pb)}");
+        return new Uri($"{Origin}/search?tbm=map&{Common(authUser)}&q={Uri.EscapeDataString(query.Trim())}&pb={Uri.EscapeDataString(pb)}");
     }
 
     /// <summary>One place's details, by its feature id (<c>0x...:0x...</c>).</summary>
-    public static Uri Place(string placeId) =>
-        new($"{Origin}/maps/preview/place?{Common}&pb={Uri.EscapeDataString("!1m1!1s" + RequirePlaceId(placeId))}");
+    public static Uri Place(string placeId, string? authUser = null) =>
+        new($"{Origin}/maps/preview/place?{Common(authUser)}&pb={Uri.EscapeDataString("!1m1!1s" + RequirePlaceId(placeId))}");
 
-    /// <summary>The body of the reviews call (<c>qv9Egd</c>): the first page in <paramref name="sort"/> order, no <c>at</c>.</summary>
-    public static string ReviewsBody(string placeId, GoogleMapsReviewSort sort)
+    /// <summary>The reviews call's address signed in: the same, plus the account's <c>authuser</c>.</summary>
+    public static Uri ReviewsUrlFor(string? authUser) =>
+        authUser is null ? ReviewsUrl : new($"{ReviewsUrl.AbsoluteUri}&authuser={Uri.EscapeDataString(authUser)}");
+
+    /// <summary>
+    /// The body of the reviews call (<c>qv9Egd</c>) in <paramref name="sort"/> order. Signed out it is the first page with
+    /// no <c>kEI</c> and no <c>at</c>. Signed in it carries the page's <paramref name="kei"/> at <c>[4][0]</c>, the
+    /// <paramref name="continuation"/> from the previous page at <c>[1][1]</c>, and the page's <paramref name="at"/>.
+    /// </summary>
+    public static string ReviewsBody(string placeId, GoogleMapsReviewSort sort, string? continuation = null, string? kei = null, string? at = null)
     {
-        // The Maps page's own request; only the feature id (checked, so it needs no escaping) and the sort change.
-        // Page size 10 at [1][0], continuation "" at [1][1], and the kEI slot at [4][0] left empty.
-        var inner = $"[[[\"{RequirePlaceId(placeId)}\"],null,null,null,null,[null,null,null,[[1],[3]]]],[10,\"\"],null,null,"
-                    + "[null,null,null,null,null,null,81],null,null,[null,1,1,null,1,null,1,null,null,null,null,[1,1,null,[[1]]]],"
+        // The Maps page's own request; only the feature id (checked, so it needs no escaping), the sort, the page's
+        // kEI and the continuation change. Page size 10 at [1][0].
+        var inner = $"[[[\"{RequirePlaceId(placeId)}\"],null,null,null,null,[null,null,null,[[1],[3]]]],[10,{JsonSerializer.Serialize(continuation ?? "")}],null,null,"
+                    + $"[{(kei is null ? "null" : JsonSerializer.Serialize(kei))},null,null,null,null,null,81],null,null,[null,1,1,null,1,null,1,null,null,null,null,[1,1,null,[[1]]]],"
                     + $"null,null,[3,1,null,null,null,[2]],null,[{(int)sort}]]";
         var freq = JsonSerializer.Serialize(new object?[] { new object?[] { new object?[] { "qv9Egd", inner, null, "generic" } } });
-        return "f.req=" + Uri.EscapeDataString(freq);
+        return "f.req=" + Uri.EscapeDataString(freq) + (at is null ? "" : "&at=" + Uri.EscapeDataString(at));
     }
 
+    /// <summary>A review page token from this service, checked before it reaches a request: Google's own, of base64 characters.</summary>
+    public static string RequireReviewsToken(string? token)
+    {
+        var t = token?.Trim() ?? "";
+        return ReviewsToken().IsMatch(t)
+            ? t
+            : throw new McpException("pageToken is not a reviews page token from this service: pass nextPageToken from the previous answer, or leave it out for the first page.");
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9+/=_-]{8,512}$")]
+    private static partial Regex ReviewsToken();
+
     /// <summary>Directions through every stop in order, with the travel mode, time and avoid options.</summary>
-    public static Uri Directions(GoogleMapsDirectionsRequest request)
+    public static Uri Directions(GoogleMapsDirectionsRequest request, string? authUser = null)
     {
         var stops = request.Stops ?? [];
         if (stops.Count is < 2 or > MaxStops)
@@ -112,7 +137,7 @@ public static partial class GoogleMapsRequests
         options.Add($"!20m2!1e{(int)request.Mode}!2e3");
         pb.Append("!6m").Append(options.Sum(o => o.Count(c => c == '!'))).Append(string.Concat(options));
 
-        return new Uri($"{Origin}/maps/preview/directions?{Common}&pb={Uri.EscapeDataString(pb.ToString())}");
+        return new Uri($"{Origin}/maps/preview/directions?{Common(authUser)}&pb={Uri.EscapeDataString(pb.ToString())}");
     }
 
     /// <summary>The feature id a place is known by, checked so nothing else reaches a <c>pb</c>.</summary>

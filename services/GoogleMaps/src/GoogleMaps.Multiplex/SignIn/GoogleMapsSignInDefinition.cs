@@ -1,0 +1,130 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using PuppeteerSharp;
+
+namespace Multiplex.Web.Services.GoogleMaps.SignIn;
+
+/// <summary>
+/// How Google's sign-in looks to the generic connect machinery, for the Google Maps (Signed In) connector. The owner
+/// approved the mirrored browser for this connector's Google sign-in and session renewal only (2026-12-06, issue #96).
+/// The person signs in on Google's own page, shown live; the password never reaches Multiplex. Signed in means: the page
+/// is Google Maps (<c>www.google.com/maps</c>), Google's session cookie is set, and the page names the account's email.
+/// Unproven until the owner signs in once: Google may refuse a browser it thinks is automated.
+/// </summary>
+public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
+{
+    public const string SiteSlug = GoogleMapsServiceRegistration.SignedInSlug;
+    internal const string WebOrigin = "https://www.google.com";
+
+    /// <summary>
+    /// Google's own sign-in and Google Maps, nothing else. <c>accounts.youtube.com</c> is Google's sign-in setting its
+    /// session on its other domain, a hop its sign-in makes at the top level before it returns to Maps.
+    /// </summary>
+    public static readonly IReadOnlyList<string> AllowedHosts =
+        ["accounts.google.com", "www.google.com", "google.com", "accounts.youtube.com"];
+
+    /// <summary>Reads, without navigating, the account email the page shows: Google's page data first, then the account button's label.</summary>
+    private const string AccountScript =
+        """
+        (() => {
+          const wiz = window.WIZ_global_data && typeof window.WIZ_global_data.oPEP7c === 'string' ? window.WIZ_global_data.oPEP7c : '';
+          const label = [...document.querySelectorAll('a[aria-label], button[aria-label]')]
+            .map(e => e.getAttribute('aria-label') || '')
+            .find(l => /\([^()\s]+@[^()\s]+\)/.test(l)) || '';
+          return JSON.stringify({ wiz, label });
+        })()
+        """;
+
+    public string Slug => SiteSlug;
+
+    public string DisplayName => GoogleMapsServiceRegistration.SignedInDisplayName;
+
+    public Uri SignInStartUrl { get; } =
+        new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(WebOrigin + "/maps?hl=en"));
+
+    public Uri RefreshUrl { get; } = new(WebOrigin + "/maps?hl=en");
+
+    public string? SignInHint =>
+        "Sign in to your Google account on Google's own page. Google may refuse a browser it thinks is automated. "
+        + "The saved sign-in covers your whole Google account, not just Maps.";
+
+    public IReadOnlyCollection<string> AllowedNavigationHosts => AllowedHosts;
+
+    public async Task<SiteAccount?> TryGetSignedInAccountAsync(IPage page, CancellationToken ct)
+    {
+        if (!IsMapsPage(page.Url)) return null;
+        if (!HasSessionCookie(await page.GetCookiesAsync(WebOrigin + "/").ConfigureAwait(false))) return null;
+        return await ReadAccountAsync(page).ConfigureAwait(false);
+    }
+
+    /// <summary>Google's sign-in page, or Google Maps loaded without Google's session cookie: a positive signed-out signal.</summary>
+    public async Task<bool> IsSignedOutAsync(IPage page) =>
+        IsSignInPage(page.Url)
+        || (IsMapsPage(page.Url) && !HasSessionCookie(await page.GetCookiesAsync(WebOrigin + "/").ConfigureAwait(false)));
+
+    public async Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct)
+    {
+        var cookies = await page.GetCookiesAsync(WebOrigin + "/").ConfigureAwait(false);
+        if (!HasSessionCookie(cookies))
+            throw new InvalidOperationException("Google's session cookie disappeared before it could be captured.");
+        var account = await ReadAccountAsync(page).ConfigureAwait(false)
+                      ?? throw new InvalidOperationException("Google Maps did not say which account is signed in.");
+        return GoogleMapsSession.ToSnapshotJson(account.AccountId, string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}")),
+            DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// The account from what the page shows: <paramref name="wiz"/> (Google's page data, the email alone) or the account
+    /// button's label, <c>Google Account: &lt;name&gt; (&lt;email&gt;)</c>. The account id is the email, lower-cased: every
+    /// signed-in call names the account by it.
+    /// </summary>
+    internal static SiteAccount? ParseAccount(string? wiz, string? label)
+    {
+        var fromLabel = label is null ? null : LabelPattern().Match(label);
+        var email = IsEmail(wiz) ? wiz!.Trim() : fromLabel is { Success: true } ? fromLabel.Groups["email"].Value : null;
+        if (email is null) return null;
+        var name = fromLabel is { Success: true } ? fromLabel.Groups["name"].Value.Trim() : "";
+        email = email.ToLowerInvariant();
+        return new SiteAccount(SiteSlug, email, [email], name);
+    }
+
+    /// <summary>Google's own sign-in pages, where a signed-out profile lands.</summary>
+    internal static bool IsSignInPage(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)
+        && (uri.AbsolutePath.StartsWith("/ServiceLogin", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.StartsWith("/signin", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.StartsWith("/v3/signin", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsMapsPage(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Host.Equals("www.google.com", StringComparison.OrdinalIgnoreCase)
+        && (uri.AbsolutePath.Equals("/maps", StringComparison.OrdinalIgnoreCase) || uri.AbsolutePath.StartsWith("/maps/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Google's session cookie: set only while an account is signed in.</summary>
+    internal static bool HasSessionCookie(IEnumerable<CookieParam> cookies) => cookies.Any(c => c.Name == "SID" && !string.IsNullOrEmpty(c.Value));
+
+    private static async Task<SiteAccount?> ReadAccountAsync(IPage page)
+    {
+        var json = await page.EvaluateExpressionAsync<string>(AccountScript).ConfigureAwait(false);
+        try
+        {
+            using var document = JsonDocument.Parse(json ?? "{}");
+            var root = document.RootElement;
+            string? Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            return ParseAccount(Str("wiz"), Str("label"));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsEmail(string? s) => s is not null && EmailPattern().IsMatch(s.Trim());
+
+    [GeneratedRegex(@"^[^@\s()]+@[^@\s()]+\.[^@\s()]+$")]
+    private static partial Regex EmailPattern();
+
+    [GeneratedRegex(@":\s*(?<name>[^()]*?)\s*\((?<email>[^@\s()]+@[^@\s()]+\.[^@\s()]+)\)")]
+    private static partial Regex LabelPattern();
+}

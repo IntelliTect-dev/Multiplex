@@ -7,10 +7,16 @@ public static class GoogleMapsServiceRegistration
 {
     public const string Slug = "googlemaps";
 
+    /// <summary>The signed-in connector: every Google Maps tool plus the person's saved lists (#283).</summary>
+    public const string SignedInSlug = "googlemaps-signedin";
+
+    public const string SignedInDisplayName = "Google Maps (Signed In)";
+
     /// <summary>
-    /// Registers what the Google Maps service needs; its provider calls it. Its tools are served at
-    /// <c>/googlemaps/mcp</c> by <c>[McpEndpoint("googlemaps")]</c>. It calls www.google.com over plain HTTPS, signed
-    /// out and without cookies, and uses no browser.
+    /// Registers what both Google Maps connectors need; their provider calls it. The signed-out tools are served at
+    /// <c>/googlemaps/mcp</c> and the signed-in ones at <c>/googlemaps-signedin/mcp</c>. Both use one
+    /// <see cref="GoogleMapsClient"/> over plain HTTPS and one <see cref="GoogleMapsGate"/>: they send from the same address.
+    /// Only the signed-in connector's sign-in and session renewal use a browser (approved by the owner 2026-12-06).
     /// </summary>
     public static IServiceCollection AddGoogleMapsService(this IServiceCollection services)
     {
@@ -27,13 +33,20 @@ public static class GoogleMapsServiceRegistration
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {
-                // A redirect is how Google says "unusual traffic": the client must see it, never follow it. No cookies:
-                // every request stands alone, as signed out.
+                // A redirect is how Google says "unusual traffic" or "sign in again": the client must see it, never follow
+                // it. No cookie jar: a signed-out request carries none, and a signed-in one carries its own Cookie header.
                 UseCookies = false,
                 AllowAutoRedirect = false,
                 AutomaticDecompression = DecompressionMethods.All,
             });
         services.TryAddSingleton<GoogleMapsClient>();
+
+        // The signed-in connector: sessions from the host's store, renewed by its refresher, resolved per request.
+        services.AddHttpContextAccessor();
+        services.AddMultiplexDataProtection();
+        services.TryAddSingleton<ConfirmTokens>();
+        services.TryAddSingleton<IGoogleMapsSessions, GoogleMapsSessions>();
+        services.TryAddScoped<GoogleMapsSignedInContext>();
         return services;
     }
 }
