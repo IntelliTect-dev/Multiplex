@@ -22,7 +22,7 @@ public sealed class GetTripItTripCommand : TripItCmdletBase
     [Parameter(ParameterSetName = ListSet)] public int? PageSize { get; set; }
     [Parameter(ParameterSetName = ListSet)] public int? PageNum { get; set; }
     [Parameter(ParameterSetName = ListSet)] public string? TripPermissionFilter { get; set; }
-    /// <summary>All (default), Mine (trips I travel on) or Others (trips I'm on but not travelling).</summary>
+    /// <summary>Mine (default: trips I travel on), All or Others (trips I'm on but not travelling).</summary>
     [Parameter(ParameterSetName = ListSet)]
     [ValidateSet("All", "Mine", "Others")]
     public string Traveler { get; set; } = "Mine";

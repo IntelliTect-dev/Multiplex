@@ -30,8 +30,10 @@ at all. See the provenance section of `docs/api-surface.md`.
 ## Trips you are not travelling on
 
 TripIt's trip list hides, by default, every trip you are on but not travelling on (on the
-test account: 75 of 392 past trips). TripItEx lists **all** trips by default; the list,
-search and itinerary tools take `traveler` = `all` | `mine` | `others`, and every trip
+test account: 75 of 392 past trips). TripItEx also lists only the trips you travel on by
+default, but sends `traveler=true` explicitly (#325). The list, search and itinerary tools
+take `traveler` = `mine` (default) | `all` | `others` (`-Traveler Mine | All | Others` in
+PowerShell): `all` adds the trips you only plan or follow, `others` lists only those. Every trip
 summary carries `i_am_traveling` and `my_role`. Such trips can be edited, planned and
 deleted like any other; `tripit_create_trip` / `New-TripItTrip` take `i_am_traveling` /
 `-NotTraveling` to create one, and `tripit_update_trip` / `Set-TripItTrip -IAmTraveling`
