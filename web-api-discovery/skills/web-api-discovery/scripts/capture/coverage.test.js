@@ -512,7 +512,8 @@ test('B1: a real browser -- the site is read with no click, no typed value, and 
         const page = await driver.contexts()[0].newPage();
         await page.goto(pageUrl);
 
-        const result = await coverage.readSitePages(endpoint, site, { playwright });
+        // A generous attach bound: a cold CI runner is slower than the product's 10 s.
+        const result = await coverage.readSitePages(endpoint, site, { playwright, connectTimeoutMs: 60000 });
         assert.strictEqual(result.read, true, result.note);
         assert.strictEqual(result.pages.length, 1);
         const shape = result.pages[0];
