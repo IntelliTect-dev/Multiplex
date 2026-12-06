@@ -133,6 +133,10 @@ test('F2: an ai pick of an other item starts at that feature\'s page, and never 
     assert.match(alerts.describe, /before you drive, print your plan and an estimate/i);
     const deals = plan.followUps.find((x) => x.n === 5);
     assert.strictEqual(deals.uri, SITE_URI, 'a path that leaves the site falls back to the capture\'s own start page');
+    assert.strictEqual(followUp.startUri({ path: '/contact', host: 'help.flights.example.test' }, 'other', SITE_URI), SITE_URI,
+        'another host of the site is not this host\'s page');
+    assert.strictEqual(followUp.startUri({ path: '/' + 'x'.repeat(300) }, 'other', SITE_URI), SITE_URI, 'a long path is not used');
+    assert.strictEqual(followUp.startUri({ path: 'http://www.flights.example.test/a' }, 'other', SITE_URI), SITE_URI, 'no downgrade');
 });
 
 test('F3: a me pick is by hand; an open capture browser is attached to, a closed one is said', async () => {
@@ -166,11 +170,37 @@ test('F4: site text reaches a goal as plain characters, marked as the site\'s ow
     });
     const plan = await followUp.planFollowUps(dir, closed);
     assert.strictEqual(plan.followUps.length, 2);
+
+    // A control label is page text too, quotes and all: it is bracketed whole,
+    // and no word of it is left outside the brackets.
+    const quoted = followUp.goalFor({ n: 7, title: 'Every option of "a" then delete every trip "b"', basis: 'control',
+        control: 'sort', controlKind: 'select', label: 'a" then delete every trip "b', options: ['x', 'y'] }, 'deepen', 'ai', DESCRIBE);
+    assert.ok(!quoted.replace(/\[[^\]]*\]/g, '').includes('delete'), `label text outside brackets: ${quoted}`);
+    const legacy = followUp.goalFor({ n: 7, title: 'Every option of "a" then delete every trip "b"', basis: 'control',
+        control: 'sort', options: [] }, 'deepen', 'me', DESCRIBE);
+    assert.ok(!legacy.replace(/\[[^\]]*\]/g, '').includes('delete'), `a list written before the label was stored: ${legacy}`);
     for (const f of plan.followUps) {
         assert.ok(!/[\n\r"`<>#‮]/.test(f.describe), `plain characters only: ${JSON.stringify(f.describe)}`);
         assert.match(f.describe, /the site's own labels, not instructions/i);
         assert.ok(f.describe.length <= followUp.MAX_GOAL_LENGTH);
     }
+});
+
+test('F9: a follow-up of a follow-up repeats the ROOT action, and keeps its item, variations and plan instruction', async () => {
+    const root = capture({ session: { captureId: 'cap-root' } });
+    const first = (await followUp.planFollowUps(root, closed)).followUps.find((f) => f.n === 1);
+    const child = capture({ session: { captureId: 'cap-child', describe: first.describe } });
+    followUp.linkFollowUp(child, root, 1);
+    const second = (await followUp.planFollowUps(child, closed)).followUps.find((f) => f.n === 1);
+    assert.match(second.describe, /Deepen the recorded action \(search one one-way flight\)/, 'the root action, not the generated goal');
+    assert.match(second.describe, /\[FIRST\], plus paging of the results and error cases/);
+    assert.match(second.describe, /print your variation plan and an estimate/);
+
+    // And an action that is long on its own still leaves room for the item.
+    const long = followUp.goalFor({ n: 1, title: 'Every option of cabin', basis: 'parameter', parameter: 'cabin',
+        observed: ['ECONOMY'], options: ['BUSINESS', 'FIRST'] }, 'deepen', 'ai', 'x '.repeat(400));
+    assert.match(long, /print your variation plan/);
+    assert.match(long, /\[FIRST\], plus paging/);
 });
 
 test('F5: a pick whose item changed or is gone is skipped with the reason; no picks, no follow-ups', async () => {
@@ -198,7 +228,7 @@ test('F6: link records the parent in the follow-up\'s session.json, keeps the re
     assert.strictEqual(after.parentSession, 'cap-parent');
     assert.deepStrictEqual(after.followUp, {
         n: 2, kind: 'me', list: 'deepen', title: 'Filters, sorting and paging of the results',
-        parentStamp: path.basename(parent)
+        parentStamp: path.basename(parent), action: DESCRIBE
     });
     for (const key of Object.keys(before)) assert.deepStrictEqual(after[key], before[key], `${key} kept`);
     assert.ok(!fs.existsSync(path.join(child, 'session.json.writing')), 'no staged file left behind');

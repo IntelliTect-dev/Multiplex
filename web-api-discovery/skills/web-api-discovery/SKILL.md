@@ -409,8 +409,10 @@ the capture it came from:
 Native`, `-Attach` and `-AI` leave it running), every follow-up **attaches**
 to it: no relaunch, the same tabs, the same sign-in. When it has closed, the
 run says so and each follow-up launches its own with this run's `-Port` and
-`-Profile` (and, by hand, `-Browser` and `-Isolated`). `-OutputPath` is not
-passed on: each follow-up gets its own stamped session directory.
+`-Profile` (and, by hand, `-Browser` and `-Isolated`; an `-AI` follow-up never
+runs isolated, because the recorder refuses `-AI` with `-Isolated`, and the run
+says so). `-OutputPath` is not passed on: each follow-up gets its own stamped
+session directory.
 
 **Every `-AI` rule still applies.** A follow-up is an ordinary `-AI` run with a
 generated goal: it stops at payment and personal-details pages, at sign-in
@@ -433,10 +435,15 @@ promotion lands its rows in the same host catalogue.
 Get-HarCapture | Where-Object ParentSession -eq '<captureId>'   # one capture's follow-ups
 ```
 
-A follow-up ends with its own coverage pass, so its picks become follow-ups of
-*it*; Enter at the question ends the chain. Each follow-up's catalogue rows are
-emitted after the capture's, and the exit code stays the capture's own. A pick
-whose item has changed since it was made is skipped, with the reason.
+**One level at a time.** All of one question's picks are recorded first; only
+then does each follow-up get its own coverage pass and question, so a batch of
+`ai` picks runs through without stopping. Picks made there become follow-ups of
+that follow-up, whose goals repeat the *original* recorded action; Enter at the
+question ends the chain. Each follow-up's catalogue rows are emitted after the
+capture's (the rows carry no capture of their own -- `Get-HarCapture` is where
+to tell them apart), and the exit code stays the capture's own. A follow-up
+that fails is a warning and the next one still runs; a pick whose item has
+changed since it was made is skipped, with the reason.
 
 **Non-interactive: no picks, so no follow-ups.** Without a terminal the
 coverage pass asks nothing, nothing is picked, and nothing more is recorded.
