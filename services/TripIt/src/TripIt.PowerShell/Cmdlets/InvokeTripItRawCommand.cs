@@ -9,7 +9,7 @@ namespace TripIt.PowerShell;
 [OutputType(typeof(string))]
 public sealed class InvokeTripItRawCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.RawPathParameter)]
     [ValidateNotNullOrEmpty]
     public string Path { get; set; } = "";
 

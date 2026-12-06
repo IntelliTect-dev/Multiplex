@@ -54,7 +54,7 @@ public sealed class AddTripItParticipantCommand : TripItCmdletBase
 public sealed class SetTripItParticipantCommand : TripItCmdletBase
 {
     [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string TripUuid { get; set; } = "";
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRef)] public string ProfileRef { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRefParameter)] public string ProfileRef { get; set; } = "";
     [Parameter(Mandatory = true, HelpMessage = TripItDocs.NewParticipantRole)] [ValidateSet("Viewer", "Editor", "Traveler")] public string Role { get; set; } = "Viewer";
 
     protected override void ProcessRecord()
@@ -69,7 +69,7 @@ public sealed class SetTripItParticipantCommand : TripItCmdletBase
 public sealed class RemoveTripItParticipantCommand : TripItCmdletBase
 {
     [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string TripUuid { get; set; } = "";
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRef)] public string ProfileRef { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRefParameter)] public string ProfileRef { get; set; } = "";
 
     protected override void ProcessRecord()
     {

@@ -49,8 +49,9 @@ public static class TripItDocs
         "Returns every upcoming trip with its full chronological itinerary (flights with seats and status, hotels, cars " +
         "and other plans, confirmation numbers, local times with time zones) in one call. " + WhoseTrips + " For " +
         "questions about the person's own travel, such as 'what is my next flight?', 'where am I staying next week?' or " +
-        "'what is my confirmation number for ...', pass traveler='mine', or a family member's flight may come back as " +
-        "theirs. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list means no upcoming trip " +
+        "'what is my confirmation number for ...', pass traveler='mine', or the answer may be a family member's " +
+        "flight, not the person's own; a trip they travel on can still hold someone else's booking (see " +
+        "tripit_find_misfiled_plans). It covers the first 100 upcoming trips. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list means no upcoming trip " +
         "matches. Read-only. For one trip use tripit_get_trip; for the list without itineraries use tripit_list_trips.";
 
     // ── Travel objects ───────────────────────────────────────────────────────
@@ -82,7 +83,7 @@ public static class TripItDocs
 
     public const string ListAlerts =
         "Lists the signed-in account's TripIt Pro alerts and account notices (flight changes, check-in reminders, " +
-        "premium and account alerts), with the count of new alerts. An empty list means no alerts. Read-only.";
+        "premium and account alerts), with the count of new alerts. No alert entries in the result means no alerts. Read-only.";
 
     public const string GetPurchasedProducts =
         "Gets the signed-in account's TripIt subscription status: Pro tier, entitlements and expiry. Read-only.";
@@ -97,7 +98,7 @@ public static class TripItDocs
 
     public const string LookupFlight =
         "Looks up a scheduled flight by airline code, flight number and date: its origin and destination airports and " +
-        "local departure and arrival times. tripit_add_flight does this itself for a leg given without a route. " +
+        "local departure and arrival times (found: true), or found: false with a message when TripIt has no schedule. " + "tripit_add_flight does this itself for a leg given without a route. " +
         "Read-only.";
 
     public const string DescribePlanFields =
@@ -171,7 +172,7 @@ public static class TripItDocs
 
     public const string ChangeParticipantRole =
         "Changes someone's role on a trip to 'viewer', 'editor' or 'traveler'. Take the profile_ref from the " +
-        "participants tripit_get_trip lists.";
+        "participants tripit_get_trip lists. It acts on the first call (no confirm step): confirm with the person " + "first. Returns the trip's participants with their roles.";
 
     public const string RemoveParticipant =
         "Removes someone from a trip so they no longer see it. Take the profile_ref from the participants tripit_get_trip " +
@@ -188,10 +189,11 @@ public static class TripItDocs
         "and date; the route and scheduled times are looked up (as tripit_lookup_flight does) when from, to and the " +
         "times are left out. TripIt then fills in airport names, time zones, aircraft and duration. Legs of one booking " +
         "(such as outbound and return on one confirmation) belong in one call. Without tripUuid TripIt files it in a " +
-        "trip by date. The result lists any assumption made (for example an unknown arrival date).";
+        "trip whose dates match, or leaves it in Unfiled Items. The result lists any assumption made (for example an unknown arrival date).";
 
     public const string AddLodging =
-        "Adds a hotel or other stay and returns it. Without tripUuid TripIt files it in a trip by date. For other plan " +
+        "Adds a hotel or other stay and returns it. Without tripUuid TripIt files it in a trip whose dates match, or " +
+        "leaves it in Unfiled Items. For other plan " +
         "types use tripit_add_plan.";
 
     public const string AddNote =
@@ -201,7 +203,7 @@ public static class TripItDocs
         "Adds any kind of plan (car rental, train, ground transport, cruise, restaurant, activity, parking, map, " +
         "directions, or flight, lodging or note) from TripIt field names, and returns it. Call tripit_describe_plan_fields " +
         "first for the type's fields; for flights and hotels tripit_add_flight and tripit_add_lodging are simpler. " +
-        "Without tripUuid TripIt files it in a trip by date. Example car: {\"supplier_name\":\"Hertz\"," +
+        "Without tripUuid TripIt files it in a trip whose dates match, or leaves it in Unfiled Items. Example car: {\"supplier_name\":\"Hertz\"," +
         "\"supplier_conf_num\":\"K123\",\"StartDateTime\":{\"date\":\"2027-01-18\",\"time\":\"09:00\"}," +
         "\"EndDateTime\":{\"date\":\"2027-01-21\",\"time\":\"12:00\"},\"start_location_name\":\"KEF Airport\"}.";
 
@@ -259,17 +261,17 @@ public static class TripItDocs
         "don't travel on.";
     public const string SearchText = "Text to look for in a trip's name, location, description or start date.";
     public const string IncludePast = "Also search past trips. Default true.";
-    public const string MaxResults = "Most trips to return. Default 25.";
+    public const string MaxResults = "Most trips to return, upcoming first; a count equal to it means more may match. Default 25.";
     public const string TripUuidFromList = "The trip uuid (from tripit_list_trips or tripit_search_trips).";
     public const string IncludeRaw = "Also include the complete TripIt objects (empty fields removed). Default false.";
     public const string IncludeWeather =
         "Include TripIt's typical weather for the destination: historical climate averages (average high, low and " +
         "precipitation for those dates), not a forecast. Default false.";
-    public const string WithinDays = "Only trips starting within this many days from today; 0 (default) means no limit.";
+    public const string WithinDays = "Only trips starting within this many days from today, including trips already under way; 0 (default) means no limit.";
     public const string ListTripUuid = "The trip uuid whose objects to list. Leave out with unfiledOnly=true.";
     public const string UnfiledOnly = "List Unfiled Items instead of a trip's objects. Default false.";
     public const string TypeFilter = "Optional type filter, applied to each page: " + PlanTypes + ".";
-    public const string ObjectPageSize = "Objects per page. Default 50.";
+    public const string ObjectPageSize = "Objects per page, at most 100. Default 50.";
     public const string PlanType = "The plan type: " + PlanTypes + ".";
     public const string ObjectUuid = "The plan's object uuid (object_uuid in an itinerary line).";
     public const string RevealNumbers = "Return full document and membership numbers instead of masked ones. Default false.";
@@ -317,7 +319,7 @@ public static class TripItDocs
         " optional \"from\":\"SEA\",\"to\":\"KEF\",\"depart_time\":\"14:35\",\"arrive_date\":\"2027-01-19\"," +
         "\"arrive_time\":\"06:15\",\"seats\":\"12A\",\"service_class\":\"Economy\"}. Dates are yyyy-MM-dd and times " +
         "HH:mm, local to the airport.";
-    public const string FileInTrip = "The trip uuid to file it in. Left out, TripIt files it in a trip by date.";
+    public const string FileInTrip = "The trip uuid to file it in. Left out, TripIt files it in a trip whose dates match, or leaves it in Unfiled Items.";
     public const string FlightConfirmation = "Airline confirmation number (record locator).";
     public const string BookingSite = "Where it was booked, e.g. 'Delta' or 'Expedia'.";
     public const string FlightCost = "Total cost as text, with its currency, e.g. '$412.30'.";
@@ -362,12 +364,12 @@ public static class TripItDocs
         "password. The cookie and CSRF token are saved in the chosen -StoreLocation.";
     public const string AppConfigCommand = "Gets the TripIt web app's configuration and feature flags. Read-only.";
     public const string GtmDataCommand = "Gets the TripIt web app's Google Tag Manager (analytics) data layer. Read-only.";
-    public const string ProAlertCommand = ListAlerts;
+    public const string ProAlertCommand = "Lists the signed-in account's TripIt Pro alerts and account notices. Read-only.";
     public const string ProfileCommand = GetProfile;
     public const string PurchasedProductCommand = GetPurchasedProducts;
     public const string TravelerProfileCommand =
         "Gets the signed-in account's own traveler profile: loyalty and frequent-traveler programs, known traveler and " +
-        "redress numbers, passport and license details, and seat and meal preferences, as TripIt stores them. Read-only.";
+        "redress numbers, passport and license details, and seat and meal preferences, as TripIt stores them. " + "Document and membership numbers are returned in full, not masked. Read-only.";
     public const string GetTripCommand =
         "Lists TripIt trips, or gets one trip with all of its plans. Without -Uuid it lists upcoming trips (past trips " +
         "with -Past), one page at a time; -All pages through every trip. " + WhoseTrips + " -Traveler Mine keeps only " +
@@ -384,7 +386,7 @@ public static class TripItDocs
         "PSCustomObjects (empty fields removed) with an added ObjectType property. Read-only.";
     public const string SearchTripCommand =
         "Searches trips by name, location, description or start date (case-insensitive), in upcoming and, unless " +
-        "-UpcomingOnly, past trips. " + WhoseTrips + " Read-only.";
+        "-UpcomingOnly, past trips. " + WhoseTrips + " -Traveler Mine keeps only the person's own trips. Read-only.";
     public const string FindReferenceCommand =
         "Looks up airports, airlines, places, countries, states or street addresses with TripIt's own autocomplete. " +
         "Read-only.";
@@ -428,8 +430,8 @@ public static class TripItDocs
         "filed into an upcoming trip the person travels on although they are not among the plan's travelers (family " +
         "members' flights they forwarded), and moves each into a trip they plan but do not travel on: an existing one " +
         "for the same people whose dates overlap, else a new one named '<YYYY>-<MM>: <names> <destination>', shared with " +
-        "their Inner Circle. Plans it cannot place for sure are left where they are and reported in Skipped. Asks for " +
-        "each move; -WhatIf moves nothing. Writes one result: Moved, NotMoved (declined, or -WhatIf) and Skipped.";
+        "their Inner Circle. Plans it cannot place for sure are left where they are and reported in Skipped. It moves " +
+        "without asking unless -Confirm is given; -WhatIf moves nothing. Writes one result: Moved, NotMoved (declined, or -WhatIf) and Skipped.";
     public const string PlanSchemaCommand =
         "Lists the fields TripIt accepts for a plan type, or for every type without -Type. Needs no TripIt call.";
     public const string RawCommand =
@@ -442,6 +444,8 @@ public static class TripItDocs
 
     // ── PowerShell parameters ────────────────────────────────────────────────
 
+    public const string ProfileRefParameter = "The participant's ProfileRef, from Get-TripItParticipant.";
+    public const string RawPathParameter = "Path on www.tripit.com starting with '/', e.g. '/api/v2/list/trip'.";
     public const string RepositoryParameter = "The GitHub repository, owner/name.";
     public const string ParticipantEmailParameter = "Email addresses to invite. Each gets an invitation email from TripIt.";
     public const string SearchTextParameter = SearchText;
