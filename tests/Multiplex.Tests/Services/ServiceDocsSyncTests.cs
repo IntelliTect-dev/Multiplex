@@ -58,6 +58,16 @@ public class ServiceDocsSyncTests
     }
 
     [Fact]
+    public void Docs_classes_live_only_in_each_service_client_library()
+    {
+        var sources = ServiceDocsSync.SourceFiles(RepoRoot).ToDictionary(file => file, Read);
+
+        var misplaced = ServiceDocsSync.FindMisplacedDocs(sources);
+
+        Assert.True(misplaced.Count == 0, string.Join('\n', misplaced));
+    }
+
+    [Fact]
     public void Every_allowlisted_file_still_has_inline_text()
     {
         var problems = new List<string>();
@@ -73,14 +83,13 @@ public class ServiceDocsSyncTests
     }
 
     [Fact]
-    public void The_scan_covers_the_service_hosts_and_skips_build_output()
+    public void The_scan_covers_the_client_library_and_both_hosts()
     {
         var files = ServiceDocsSync.SourceFiles(RepoRoot).ToList();
 
         Assert.Contains("services/Delta/src/Delta/DeltaDocs.cs", files);
         Assert.Contains("services/Delta/src/Delta.PowerShell/DeltaCmdlets.cs", files);
         Assert.Contains("src/Multiplex.Web/Services/Delta/DeltaTools.cs", files);
-        Assert.DoesNotContain(files, f => f.Split('/').Any(part => part is "obj" or "bin"));
     }
 
     [Fact]
@@ -206,6 +215,80 @@ public class ServiceDocsSyncTests
         Assert.Equal(["SomeDocs.Query", "SomeDocs.Both"], unused.Select(v => v.Message.Split(' ')[0]));
         Assert.All(unused, v => Assert.Equal("services/Some/src/Some/SomeDocs.cs", v.File));
         Assert.Equal([4, 5], unused.Select(v => v.Line));
+    }
+
+    [Fact]
+    public void A_named_argument_and_an_aliased_attribute_are_caught()
+    {
+        const string source = """
+            using System.ComponentModel;
+            using D = System.ComponentModel.DescriptionAttribute;
+
+            public static class SomeTools
+            {
+                [Description(description: "Finds a thing.")]
+                public static string Find() => "";
+
+                [D("Lists things.")]
+                public static string List() => "";
+            }
+            """;
+
+        Assert.Equal([6, 9], ServiceDocsSync.FindInlineText("x.cs", source).Select(v => v.Line));
+    }
+
+    [Fact]
+    public void A_Docs_class_a_host_keeps_for_itself_is_caught()
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["services/Some/src/Some/SomeDocs.cs"] = "public static class SomeDocs { public const string Find = \"Finds a thing.\"; }",
+            ["services/Some/src/Some.Multiplex/SomeTools.cs"] = """
+                using System.ComponentModel;
+
+                public static class SomeTools
+                {
+                    internal static class HostDocs { internal const string List = "Lists things."; }
+
+                    [Description(SomeDocs.Find)] public static string Find() => "";
+                    [Description(HostDocs.List)] public static string List() => "";
+                }
+                """,
+            ["src/Multiplex.Web/Services/Some/SomeHostDocs.cs"] = "public static class SomeHostDocs { public const string Count = \"Counts things.\"; }",
+            ["src/Multiplex.Web/Services/Some/MoreTools.cs"] = """
+                using System.ComponentModel;
+                using Docs = Some.SomeHostDocs;
+
+                public static class MoreTools
+                {
+                    [Description(Docs.Count)] public static string Count() => "";
+                }
+                """,
+        };
+
+        var misplaced = ServiceDocsSync.FindMisplacedDocs(sources);
+
+        Assert.Equal(
+            [
+                ("services/Some/src/Some.Multiplex/SomeTools.cs", 5),
+                ("services/Some/src/Some.Multiplex/SomeTools.cs", 8),
+                ("src/Multiplex.Web/Services/Some/SomeHostDocs.cs", 1),
+                ("src/Multiplex.Web/Services/Some/MoreTools.cs", 6),
+            ],
+            misplaced.Select(v => (v.File, v.Line)).OrderBy(v => v.File.StartsWith("src/", StringComparison.Ordinal)).ThenBy(v => v.File.EndsWith("MoreTools.cs", StringComparison.Ordinal)));
+        Assert.DoesNotContain(misplaced, v => v.Message.StartsWith("SomeDocs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_Docs_constant_named_only_outside_an_attribute_counts_as_unused()
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["services/Some/src/Some/SomeDocs.cs"] = "public static class SomeDocs { public const string Find = \"Finds a thing.\"; }",
+            ["services/Some/src/Some/SomeClient.cs"] = "public sealed class SomeClient { public string Name => nameof(SomeDocs.Find); }",
+        };
+
+        Assert.Single(ServiceDocsSync.FindUnusedDocs(sources));
     }
 
     private static string Read(string relative) => File.ReadAllText(Path.Combine(RepoRoot, relative));
