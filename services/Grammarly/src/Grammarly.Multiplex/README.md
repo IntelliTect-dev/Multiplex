@@ -1,0 +1,94 @@
+# Grammarly service
+
+`/grammarly/mcp` -- checks text with Grammarly and applies its suggestions, as a guest: Grammarly's free
+suggestions, from Grammarly's own checker connection, with no browser, no cookies and no Grammarly account. **Beta.**
+Part 1 of [#270](https://github.com/IntelliTect-dev/Multiplex/issues/270); part 2 (checking with the person's own
+Grammarly account, which brings the paid suggestions) is not built yet.
+
+It talks to Grammarly as Grammarly's free grammar-check page does. The protocol was found with the
+`web-api-discovery` skill (captures of 2026-12-06, signed in and signed out, both kept out of the repository) and
+then checked from a plain client with no cookies on 2026-12-06.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `grammarly_check` | Checks up to 20,000 characters and returns every suggestion Grammarly shows a guest, in text order: `id`, `begin`/`end` (UTF-16 positions in the text), `original`, `replacement`, `alternatives` (each with its own id), `title`, a plain-text `explanation`, `category`, `group`, `outcome` (Correctness, Clarity, ...), `fullSentenceRewrite` and `premium`. Also `overallScore` (out of 100; null for a text too short to score), `outcomeScores`, and `hiddenPremiumCount`: suggestions Grammarly found but shows only to paid accounts |
+| `grammarly_apply` | Applies suggestions to the text and returns the corrected text, what was applied and what was skipped with the reason. Either `ids` from `grammarly_check` (an alternative's id applies that alternative), which asks Grammarly nothing, or `all=true`, which checks the text and applies every suggestion that has a replacement |
+
+Both are read-only: nothing is saved at Grammarly or here. A suggestion with no replacement (a hint to rephrase, say)
+has a null `id`; `all=true` lists it as skipped.
+
+### Correction ids
+
+A correction's id carries its own edit: `g1.` then Base64Url of `[begin, end, replacement, fingerprint]`, where the
+fingerprint is the first 16 hex digits of the SHA-256 of the text the edit replaces. Applying needs no second check
+and the server keeps nothing between calls. An id whose span no longer holds the checked text (the text changed) is
+skipped and the answer says to check again.
+
+Edits are applied from the end of the text backwards, so every position still holds when its turn comes. When two
+edits overlap (share a character, or both insert at the same point) the one listed first is applied and the other
+skipped; an insertion at the edge of another edit does not clash.
+
+## Protocol
+
+Names and shapes only; no captured value is kept anywhere in the repository.
+
+1. **Guest token.** `POST https://auth.grammarly.com/v4/api/oauth2/token`, JSON body
+   `{"client_id":"funnel","grant_type":"urn:ietf:params:oauth:grant-type:origin"}`, `Origin: https://www.grammarly.com`.
+   The answer is an OAuth token answer: `access_token`, `expires_in` (3600 seconds). The page also sends
+   `x-client-type`, `x-client-version`, `x-container-id` and `x-csrf-token`; Grammarly answers without them. The
+   token is kept for the process and used until 5 minutes before it expires.
+2. **Checker.** `wss://capi.grammarly.com/fpws?accessToken=<token>`, `Origin: https://www.grammarly.com`. One
+   connection per check. Every message is a JSON object whose `action` names it.
+   - send `start`: `docid` (a new GUID), `client: "funnel"`, `clientSubtype: "general"`, `clientVersion`, `dialect:
+     "american"`, `isDemoDoc: false`, `clientSupports` (`alerts_changes`, `alerts_update`,
+     `full_sentence_rewrite_card`, `text_info`). The page also sends a `containerId` and `clientConfigs`; Grammarly
+     answers without them.
+   - receive `start`, then send `submit_ot` with `rev: 0`, `doc_len: 0` and one Quill delta inserting the whole text
+     plus the line break every Quill document ends with.
+   - receive `alert` (one per suggestion; the same `id` again replaces it), `remove` (withdraws one), `error` with
+     `severity: "warn"` (a message the checker did not take; the check goes on), until `finished`.
+3. **An alert**: `begin`/`end` is what it changes; `highlightBegin`/`highlightEnd` is only what the card underlines
+   (for a missing comma, the word after it). `replacements` are labels and can be just a mark (`","`); the exact edit
+   for each is `transformJson.alternatives[i].ops`, Quill operations (`retain`, `delete`, `insert`) from
+   `transformJson.context.s`. The service reads the edit from the operations, spanning the first change to the last,
+   and falls back to `begin`..`end` and the replacement when there are none or they do not fit the text. `free:
+   false` marks a paid suggestion; `extra_properties.full_sentence_rewrite: "true"` a whole-sentence rewrite;
+   `minicardTitle` / `title` and `explanation` are short HTML.
+4. **`finished`**: `generalScore` (-1 when the text is too short), `outcomeScores` (0 to 1 by outcome, with a
+   `GeneralScore` the service leaves out) and `premiumAlertsCount`.
+5. **Errors**: `error: "not_authorized"` means the token was withdrawn: the service asks for a new one once, then
+   gives up. Any other error without `severity: "warn"` ends the check.
+
+Signed in (part 2), Grammarly's editor uses `wss://capi.grammarly.com/freews` with the `grauth` and `csrf-token`
+cookies and `Origin: https://app.grammarly.com`; both cookies are needed. Not built yet.
+
+## Pacing and blocks
+
+Every check goes through one `SiteGate` for the whole host: one at a time, 1 to 2 seconds apart, at most 120 an hour
+and 600 a day, waiting at most 60 seconds in line. HTTP 403 or 429 from the token service or the checker pauses every
+check for 15 minutes, doubling with each refusal in a row up to 6 hours (`CircuitBreaker`); nothing is retried at once.
+A check that has not finished in 60 seconds gives up and closes its connection. No answer at all is an error to try
+again, not a block. The user agent is Chrome's form with `(compatible; Multiplex-Grammarly/<version>; +<this folder>)`;
+Grammarly accepted it on 2026-12-06.
+
+## Tests
+
+- `tests/Multiplex.Tests/Services/Grammarly/`: applying ids (`GrammarlyEditsTests`), reading alerts and scores
+  (`GrammarlyProtocolTests`), token renewal, timeouts and pauses over time (`GrammarlyClientTests`), and both tools
+  over `/grammarly/mcp` on the real host with a fake Grammarly behind it (`GrammarlyMcpTests`). `FakeGrammarly`
+  answers in Grammarly's shapes with invented text, ids and tokens only.
+- `GrammarlyLiveTests` (`[GrammarlyLiveFact]`): one guest check against the real Grammarly, then the corrections
+  applied. Opt in with `MULTIPLEX_LIVE_TESTS=1`:
+
+  ```powershell
+  $env:MULTIPLEX_LIVE_TESTS = '1'; dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GrammarlyLiveTests"
+  ```
+
+## Icon
+
+`src/Multiplex.Web/wwwroot/icons/grammarly.png` is Grammarly's own icon: the 256x256 PNG that `app.grammarly.com`
+declares as its `shortcut icon` (`sizes=256x256`),
+<https://static.grammarly.com/assets/files/c90d149dfc1236fdbd16758517b01c2c/android-chrome-256x256.png>, used as is
+(9 KB).
