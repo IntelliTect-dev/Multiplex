@@ -288,6 +288,7 @@ public class ServiceDocsSyncTests
 
         var only = Assert.Single(misplaced);
         Assert.Equal("services/Pair/src/Pair.Multiplex/PairDocs.cs", only.File);
+        Assert.StartsWith("PairDocs is not", only.Message);
     }
 
     [Fact]
