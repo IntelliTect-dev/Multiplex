@@ -322,6 +322,13 @@ function withTimeout(promise, ms, what) {
     ]).finally(() => clearTimeout(timer));
 }
 
+/** Is `endpoint` a browser on THIS machine? Only those are ever contacted. */
+function isLoopbackEndpoint(endpoint) {
+    let host = null;
+    try { host = new URL(endpoint).hostname.replace(/^\[|\]$/g, ''); } catch (e) { void e; }
+    return ['127.0.0.1', 'localhost', '::1'].includes(host);
+}
+
 async function browserAnswers(endpoint) {
     try {
         const controller = new AbortController();
@@ -343,9 +350,7 @@ async function readSitePages(endpoint, site, opts = {}) {
     }
     // LOOPBACK ONLY. The endpoint comes from session.json, and the capture
     // browser is always on this machine; anything else is not that browser.
-    let endpointHost = null;
-    try { endpointHost = new URL(endpoint).hostname.replace(/^\[|\]$/g, ''); } catch (e) { void e; }
-    if (!['127.0.0.1', 'localhost', '::1'].includes(endpointHost)) {
+    if (!isLoopbackEndpoint(endpoint)) {
         return { read: false, endpoint, pages: [], note: `${endpoint} is not a browser on this machine, so it was not read` };
     }
     if (!(await browserAnswers(endpoint))) {
@@ -850,6 +855,8 @@ module.exports = {
     observedParameters,
     extractPageShape,
     readSitePages,
+    isLoopbackEndpoint,
+    browserAnswers,
     buildGaps,
     parsePicks,
     formatLists,
