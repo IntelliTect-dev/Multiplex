@@ -24,11 +24,6 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
 {
     internal const string RequestTool = "delta_request_reimbursement";
 
-    private const string ConfirmTokenHelp =
-        "Leave empty on the first call: nothing is sent to Delta and you get a preview plus a confirm_token. Show the " +
-        "preview to the person; only if they agree, call again with exactly the same arguments and that confirm_token " +
-        "(valid 5 minutes).";
-
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -114,7 +109,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         [Description(Docs.TicketNumber)] string? ticket_number = null,
         [Description(Docs.Airline)] string airline = "DL",
         [Description(Docs.PassengersAffected)] int passengers_affected = 1,
-        [Description(ConfirmTokenHelp)] string? confirm_token = null,
+        [Description(Docs.ConfirmToken)] string? confirm_token = null,
         CancellationToken ct = default) =>
         RunAsync(async () =>
         {
@@ -199,23 +194,23 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
 /// <summary>One expense as a tool caller sends it; <see cref="ReimbursementInput"/> reads it.</summary>
 public sealed class ExpenseInput
 {
-    [Description("Hotel, Transportation or Meal.")]
+    [Description(Docs.ExpenseType)]
     [JsonPropertyName("type")]
     public string Type { get; set; } = "";
 
-    [Description("The amount, positive, with at most two decimal places.")]
+    [Description(Docs.ExpenseAmount)]
     [JsonPropertyName("amount")]
     public decimal Amount { get; set; }
 
-    [Description("Three-letter currency code, such as USD.")]
+    [Description(Docs.ExpenseCurrency)]
     [JsonPropertyName("currency")]
     public string Currency { get; set; } = "USD";
 
-    [Description("The receipt's file name, with its extension (pdf, jpg, png, ...).")]
+    [Description(Docs.ReceiptFileName)]
     [JsonPropertyName("file_name")]
     public string FileName { get; set; } = "";
 
-    [Description("The receipt file's bytes, base64-encoded.")]
+    [Description(Docs.ReceiptContentBase64)]
     [JsonPropertyName("content_base64")]
     public string ContentBase64 { get; set; } = "";
 
