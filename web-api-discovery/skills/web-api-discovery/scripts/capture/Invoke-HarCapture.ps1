@@ -2076,25 +2076,6 @@ if (-not (Test-Path -LiteralPath $cataloguePath)) {
 
 $rows = @(& (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $cataloguePath)
 
-# THE COVERAGE PASS (#306), the last step: what this capture MISSED. Two
-# numbered lists -- variations of what was recorded, and features of the site
-# no catalogue has a row for -- written to gaps.json in the session directory,
-# with a question for picks only when a person is at a terminal. It reads the
-# scrubbed capture and the catalogues, and the capture browser only when it is
-# still open; never the raw. coverage.js owns all of that; this only runs it.
-#
-# IT CAN NEVER COST THE CAPTURE. Its output is advice: a failure is a warning,
-# the rows below are emitted either way, and the exit code is the recorder's.
-# Its stdout (one line of JSON) is discarded so the success stream stays the
-# catalogue rows; its lists and question are on stderr.
-if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
-    $null = & node (Join-Path $PSScriptRoot 'coverage.js') $sessionDir
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning ("the coverage pass did not finish (exit $LASTEXITCODE); the capture is unaffected. " +
-            "Run it again with: Invoke-HarCoverage '$($sessionDir.Replace("'", "''"))'")
-    }
-}
-
 # NO SECOND RENDERING OF THE CATALOGUE HERE (#377), deliberately, and for the
 # reason this script already gives about the closing notice: the recorder is the
 # process that wrote the files, it prints the table in-process, and a table
@@ -2110,5 +2091,34 @@ if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
 
 $rows
 
-# The recorder's code, whatever the coverage pass above answered.
-exit $exit
+# THE COVERAGE PASS (#306), the last step: what this capture MISSED. Two
+# numbered lists -- variations of what was recorded, and features of the site
+# no catalogue has a row for -- written to gaps.json in the session directory,
+# with a question for picks only when a person is at a terminal. It reads the
+# scrubbed capture and the catalogues, and the capture browser only when it is
+# still open; never the raw. coverage.js owns all of that; this only runs it.
+#
+# IT CAN NEVER COST THE CAPTURE. It runs AFTER the rows are emitted, so a pass
+# that hangs or is interrupted at its question has already handed them on; a
+# failure is a warning; and $LASTEXITCODE is put back to the recorder's. Its
+# stdout (one line of JSON) is discarded; its lists and question are on stderr.
+#
+# -NonInteractive is honoured with stdin closed, so the pass sees no terminal
+# to ask on even when one is attached.
+if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
+    $coverageJs = Join-Path $PSScriptRoot 'coverage.js'
+    if ([Environment]::GetCommandLineArgs() -contains '-NonInteractive') {
+        $null = $null | & node $coverageJs $sessionDir
+    }
+    else {
+        $null = & node $coverageJs $sessionDir
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning ("the coverage pass did not finish (exit $LASTEXITCODE); the capture is unaffected. " +
+            "Run it again with: Invoke-HarCoverage '$($sessionDir.Replace("'", "''"))'")
+    }
+}
+
+# The recorder's code, whatever the coverage pass above answered. Set, not
+# `exit`ed: a run with `pwsh -File` ends as it always has.
+$global:LASTEXITCODE = $exit

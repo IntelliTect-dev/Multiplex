@@ -51,17 +51,20 @@ BeforeAll {
 
 Describe 'Invoke-HarCoverage' {
 
+    # CI IS SET for every case that is not about the question, so none of them
+    # can stop at a prompt when the suite is run from a terminal.
     BeforeEach {
         $script:SavedCI = $env:CI
-        Remove-Item Env:CI -ErrorAction SilentlyContinue
+        $env:CI = 'true'
     }
     AfterEach {
-        if ($null -ne $script:SavedCI) { $env:CI = $script:SavedCI }
+        if ($null -ne $script:SavedCI) { $env:CI = $script:SavedCI } else { Remove-Item Env:CI -ErrorAction SilentlyContinue }
     }
 
     It 'with stdin redirected: asks nothing, writes gaps.json, exits 0' {
         $dir = New-FixtureCapture -Root (Join-Path $TestDrive 'redirected') -Stamp '2026-01-02-100000'
         $errFile = Join-Path $TestDrive 'redirected.err'
+        Remove-Item Env:CI -ErrorAction SilentlyContinue  # this case is about stdin alone
 
         # A pick on stdin that nobody should read: a prompt would consume it.
         '1-2 ai' | & $script:Pwsh -NoProfile -NonInteractive -File $script:CoveragePs1 $dir 2> $errFile | Out-Null
@@ -145,7 +148,7 @@ Describe 'Invoke-HarCapture ends with the coverage pass' {
             $savedPath = $env:PATH
             $savedCI = $env:CI
             $env:PATH = $stubDir + [System.IO.Path]::PathSeparator + $savedPath
-            Remove-Item Env:CI -ErrorAction SilentlyContinue
+            $env:CI = 'true'
             try {
                 $rows = @(& $script:InvokePs1 -Uri 'https://www.flights.example.test/' -Describe 'pester fixture' `
                         3> $warnFile 6> $null 2> $null)
@@ -153,7 +156,7 @@ Describe 'Invoke-HarCapture ends with the coverage pass' {
             }
             finally {
                 $env:PATH = $savedPath
-                if ($null -ne $savedCI) { $env:CI = $savedCI }
+                if ($null -ne $savedCI) { $env:CI = $savedCI } else { Remove-Item Env:CI -ErrorAction SilentlyContinue }
             }
             return [pscustomobject]@{ Rows = $rows; Code = $code; Warnings = (Get-Content -LiteralPath $warnFile -Raw) }
         }

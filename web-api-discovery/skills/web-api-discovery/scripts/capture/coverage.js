@@ -250,9 +250,12 @@ function extractPageShape() {
         if (clean(el.getAttribute('placeholder'))) return clean(el.getAttribute('placeholder'));
         return clean(el.getAttribute('name') || el.id || '');
     };
-    const personal = /(name|email|tel|phone|address|postal|zip|cc-|card|birth|bday|password|username|one-time)/i;
+    // A control that holds the person's own data -- saved cards, travellers,
+    // addresses -- is not a variation to try, and its options are account data.
+    const personal = /(name|email|tel|phone|address|postal|zip|cc-|card|payment|wallet|saved|travel+er|birth|bday|password|username|one-time|account|profile)/i;
     const controls = [];
     for (const s of document.querySelectorAll('select')) {
+        if (personal.test(`${s.getAttribute('autocomplete') || ''} ${s.getAttribute('name') || ''} ${s.id} ${labelOf(s)}`)) continue;
         controls.push({
             kind: 'select', name: s.getAttribute('name') || s.id || null, label: labelOf(s),
             options: Array.from(s.options).slice(0, 40).map((o) => ({ label: clean(o.textContent), value: clean(o.getAttribute('value') ?? o.textContent) }))
@@ -272,7 +275,9 @@ function extractPageShape() {
         }
         radios.get(name).options.push({ label: labelOf(r), value: clean(r.getAttribute('value')) });
     }
-    controls.push(...radios.values());
+    for (const group of radios.values()) {
+        if (!personal.test(`${group.name || ''} ${group.label || ''}`)) controls.push(group);
+    }
     for (const group of document.querySelectorAll('[role=radiogroup],[role=tablist]')) {
         if (group.querySelector('input[type=radio]')) continue;
         const items = group.querySelectorAll('[role=radio],[role=tab]');
@@ -336,6 +341,13 @@ async function readSitePages(endpoint, site, opts = {}) {
     if (!endpoint) {
         return { read: false, endpoint: null, pages: [], note: 'the capture records no browser endpoint' };
     }
+    // LOOPBACK ONLY. The endpoint comes from session.json, and the capture
+    // browser is always on this machine; anything else is not that browser.
+    let endpointHost = null;
+    try { endpointHost = new URL(endpoint).hostname.replace(/^\[|\]$/g, ''); } catch (e) { void e; }
+    if (!['127.0.0.1', 'localhost', '::1'].includes(endpointHost)) {
+        return { read: false, endpoint, pages: [], note: `${endpoint} is not a browser on this machine, so it was not read` };
+    }
     if (!(await browserAnswers(endpoint))) {
         return {
             read: false, endpoint, pages: [],
@@ -353,7 +365,16 @@ async function readSitePages(endpoint, site, opts = {}) {
     let browser = null;
     const pages = [];
     try {
-        browser = await withTimeout(playwright.chromium.connectOverCDP(endpoint), CONNECT_TIMEOUT_MS, 'attaching to the browser');
+        // Bounded twice: Playwright's own timeout, and ours. An attach that
+        // completes after ours gave up is detached at once, or its open socket
+        // would keep this process -- and the capture waiting on it -- alive.
+        const connecting = playwright.chromium.connectOverCDP(endpoint, { timeout: CONNECT_TIMEOUT_MS });
+        try {
+            browser = await withTimeout(connecting, CONNECT_TIMEOUT_MS + 1000, 'attaching to the browser');
+        } catch (e) {
+            connecting.then((late) => late.close()).catch(() => {});
+            throw e;
+        }
         for (const context of browser.contexts()) {
             for (const page of context.pages()) {
                 if (!onSite(site, page.url())) continue;
@@ -385,6 +406,9 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'your', 'our', 'with', 'all', '
 // Links that are not features of the site: legal, corporate and account
 // boilerplate every site carries.
 const BOILERPLATE = /^(home|sign ?in|log ?in|sign ?up|register|log ?out|sign ?out|privacy|privacy policy|terms|terms of (use|service)|cookies?( policy| settings| preferences)?|accessibility|sitemap|site map|careers|jobs|press|newsroom|investors?|contact( us)?|about( us)?|legal|help|support|faq|skip to (main )?content|menu|close|back|english|language)$/i;
+
+// A signed-in header greets the person by name ("Hi, Jo"); that is not a feature.
+const GREETING = /^(hi|hello|hey|welcome)\b|'s (account|profile|trips)$/i;
 
 function tokens(text) {
     return String(text || '')
@@ -421,13 +445,34 @@ function listed(values) {
     return shown.join(', ') + (values.length > shown.length ? `, +${values.length - shown.length} more` : '');
 }
 
-/** One control per kind/name/label across every page read. */
+/**
+ * A page label short and plain enough to be a choice ("Round trip", "Economy")
+ * rather than account data ("Visa ending 1234", "jo@example.test").
+ */
+function choiceLabel(label) {
+    const v = String(label || '').trim();
+    if (!v || v.length > 30 || /@/.test(v) || /\d{3,}/.test(v)) return null;
+    return v;
+}
+
+/**
+ * One control per kind/name/label across every page read. The page is LIVE,
+ * not scrubbed, so its option values pass the same test request values do,
+ * and a label that is not choice-like is dropped.
+ */
 function mergeControls(pages) {
     const seen = new Map();
     for (const page of pages) {
         for (const c of page.controls || []) {
             const key = `${c.kind}|${c.name || ''}|${c.label || ''}`.toLowerCase();
-            if (!seen.has(key)) seen.set(key, { ...c, options: [...(c.options || [])] });
+            if (seen.has(key)) continue;
+            // An option whose LABEL is account data ("Visa ending 4242") is
+            // dropped whole: its value is that account's id, however short.
+            const options = (c.options || [])
+                .filter((o) => o && (!String(o.label || '').trim() || choiceLabel(o.label)))
+                .map((o) => ({ label: choiceLabel(o.label), value: choiceValue(o.value) }))
+                .filter((o) => o.label || o.value);
+            seen.set(key, { ...c, label: choiceLabel(c.label) || choiceLabel(c.name), options });
         }
     }
     return [...seen.values()];
@@ -520,7 +565,7 @@ function buildGaps(input) {
         for (const link of page.nav || []) {
             if (other.length >= MAX_OTHER_ITEMS) break;
             const label = String(link.label || '').trim();
-            if (!label || label.length > 40 || /@|\d{3,}/.test(label) || BOILERPLATE.test(label)) continue;
+            if (!label || label.length > 40 || /@|\d{3,}/.test(label) || BOILERPLATE.test(label) || GREETING.test(label)) continue;
             if (!onSite(input.site, link.host)) continue;
             const key = label.toLowerCase();
             if (seenLabels.has(key)) continue;
@@ -716,9 +761,18 @@ async function runCoverage(dir, opts = {}) {
         other: lists.other,
         prompted: false,
         notPromptedBecause: null,
-        picks: null
+        picks: null,
+        earlierPicks: []
     };
     const gapsPath = path.join(dir, GAPS_FILE);
+    // PICKS ARE NEVER LOST TO A RE-RUN. A person's earlier picks are carried
+    // forward, with the titles they picked -- the numbers belong to the list
+    // they were picked from, which this run may number differently.
+    const prior = readJson(gapsPath);
+    if (prior && typeof prior === 'object') {
+        if (Array.isArray(prior.earlierPicks)) gaps.earlierPicks.push(...prior.earlierPicks);
+        if (prior.picks) gaps.earlierPicks.push(Object.assign({ listGeneratedUtc: prior.generatedUtc || null }, prior.picks));
+    }
     fs.writeFileSync(gapsPath, JSON.stringify(gaps, null, 2) + '\n', 'utf8');
     return { gaps, gapsPath };
 }
@@ -777,10 +831,12 @@ async function main(argv, io = {}) {
             ? `Recorded: ai ${picks.ai.join(' ') || '-'}; me ${picks.me.join(' ') || '-'} -- in ${gapsPath}\n`
             : `Skipped. The lists are in ${gapsPath}\n`);
     }
-    stdout.write(JSON.stringify({
+    const line = JSON.stringify({
         gapsPath, deepen: gaps.deepen.length, other: gaps.other.length,
         browserRead: gaps.sources.browser.read, prompted: gaps.prompted, picks: gaps.picks
-    }) + '\n');
+    }) + '\n';
+    // Flushed before returning: the caller exits the process straight after.
+    await new Promise((resolve) => stdout.write(line, resolve));
     return 0;
 }
 
@@ -805,8 +861,10 @@ module.exports = {
 };
 
 if (require.main === module) {
-    main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
+    // process.exit, not exitCode: a handle something left open (a browser
+    // socket) must not keep the pass -- and the capture behind it -- running.
+    main(process.argv.slice(2)).then((code) => process.exit(code), (e) => {
         process.stderr.write(`coverage: ${e && e.stack || e}\n`);
-        process.exitCode = 1;
+        process.exit(1);
     });
 }

@@ -304,6 +304,48 @@ test('G6: one numbered sequence, deepen first, then other', async () => {
     assert.match(printed, new RegExp(`\\n\\s*${gaps.other[0].n}\\. Price alerts`));
 });
 
+test('G7: live page data that is not a choice -- saved cards, a greeting, an id value -- never reaches the lists', () => {
+    const page = {
+        path: '/checkout',
+        controls: [
+            { kind: 'select', name: 'tripType', label: 'Trip type', options: [
+                { label: 'One way', value: 'ONE_WAY' }, { label: 'Round trip', value: 'ROUND_TRIP' }, { label: 'Visa ending 4242', value: 'pm_8f3k2j1h9g7f6d5s' },
+                { label: 'jo@example.test', value: 'x' }] }
+        ],
+        nav: [
+            { label: 'Hi, Jo', host: SITE_HOST, path: '/account' },
+            { label: "Jo's trips", host: SITE_HOST, path: '/trips' },
+            { label: 'Price alerts', host: SITE_HOST, path: '/alerts' }
+        ]
+    };
+    const gaps = coverage.buildGaps({ site: 'flights.example.test', params: [], pages: [page] });
+    const text = JSON.stringify(gaps);
+    for (const value of ['4242', 'pm_8f3k2j1h9g7f6d5s', 'jo@example.test', 'Hi, Jo', "Jo's trips"]) {
+        assert.ok(!text.includes(value), `the lists must not carry ${value}`);
+    }
+    const trip = gaps.deepen.find((i) => i.basis === 'control');
+    assert.deepStrictEqual(trip.options, ['One way', 'Round trip'], 'the choices survive; the account data does not');
+    assert.deepStrictEqual(gaps.other.map((i) => i.title), ['Price alerts']);
+});
+
+test('G8: a re-run keeps the picks a person made earlier', async () => {
+    const { repo, dir } = fixtureCapture('g8');
+    await coverage.main([dir], { stdin: ttyStream('1 me\n'), stderr: sink(), stdout: sink(), env: {}, cwd: repo, readPages: withPage });
+    const picked = JSON.parse(fs.readFileSync(path.join(dir, 'gaps.json'), 'utf8'));
+    await coverage.main([dir], { stdin: pipeStream(), stderr: sink(), stdout: sink(), env: {}, cwd: repo, readPages: noBrowser });
+    const again = JSON.parse(fs.readFileSync(path.join(dir, 'gaps.json'), 'utf8'));
+    assert.strictEqual(again.picks, null);
+    assert.strictEqual(again.earlierPicks.length, 1);
+    assert.deepStrictEqual(again.earlierPicks[0].me, picked.picks.me);
+    assert.strictEqual(again.earlierPicks[0].listGeneratedUtc, picked.generatedUtc);
+});
+
+test('G9: a browser endpoint that is not on this machine is never contacted', async () => {
+    const result = await coverage.readSitePages('http://192.0.2.10:9333', 'flights.example.test');
+    assert.strictEqual(result.read, false);
+    assert.match(result.note, /not a browser on this machine/);
+});
+
 test('P1: picks parse -- ranges, owners, numbers alone mean ai; what cannot be read is refused', () => {
     assert.deepStrictEqual(coverage.parsePicks('1-8 ai  10 me', 12),
         { ai: [1, 2, 3, 4, 5, 6, 7, 8], me: [10], errors: [] });
