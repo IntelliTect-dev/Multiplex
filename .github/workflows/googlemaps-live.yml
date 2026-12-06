@@ -21,14 +21,16 @@ concurrency:
 jobs:
   live-tests:
     name: googlemaps live / signed in
+    # Only main's workflow and tests ever see the secrets, never a branch's.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: "10.0.x"
 
@@ -51,7 +53,20 @@ jobs:
         env:
           MULTIPLEX_LIVE_TESTS: "1"
           GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
-        run: dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests" --logger "console;verbosity=normal"
+        run: >-
+          dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=googlemaps-live.trx" --results-directory "$RUNNER_TEMP/live-results"
+
+      # A run where every live test skipped (a setting missing) proves nothing: it fails.
+      - name: Require a live test to have passed
+        run: |
+          trx="$RUNNER_TEMP/live-results/googlemaps-live.trx"
+          passed=$(grep -o '<Counters [^>]*' "$trx" | grep -o ' passed="[0-9]*"' | grep -o '[0-9]\+' || echo 0)
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::No Google Maps (Signed In) live test passed (all skipped?). Check the secrets and settings."
+            exit 1
+          fi
+          echo "$passed live test(s) passed."
 
       - name: Remove the test session file
         if: always()

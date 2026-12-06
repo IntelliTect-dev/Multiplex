@@ -68,8 +68,12 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
             var page = (await browser.PagesAsync()).FirstOrDefault() ?? await browser.NewPageAsync();
             await page.GoToAsync(definition.SignInStartUrl.AbsoluteUri);
             log.WriteLine($"Sign in to the test account ({TestSessionFile.AccountVariable}) in the browser window that opened. Waiting up to {Timeout.TotalMinutes:0} minutes.");
-            _ = Person?.Invoke(page);
-            return await WaitForSignInAsync(browser, expectedAccount, ct);
+            var person = Person?.Invoke(page);
+            return await WaitForSignInAsync(browser, expectedAccount, person, ct);
+        }
+        catch (PuppeteerException)
+        {
+            return TestSignInResult.Failed(BrowserClosed);
         }
         finally
         {
@@ -78,12 +82,18 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         }
     }
 
-    private async Task<TestSignInResult> WaitForSignInAsync(IBrowser browser, string expectedAccount, CancellationToken ct)
+    /// <summary>What it says when the browser went away (closed by the person, or crashed) before anyone signed in.</summary>
+    public const string BrowserClosed = "The browser was closed before sign-in finished. Nothing was saved.";
+
+    private async Task<TestSignInResult> WaitForSignInAsync(IBrowser browser, string expectedAccount, Task? person, CancellationToken ct)
     {
         var deadline = DateTimeOffset.UtcNow + Timeout;
         while (DateTimeOffset.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
+            if (person is { IsFaulted: true }) await person; // a test's person step failed: surface its error
+            if (!browser.IsConnected || BrowserProcess is { HasExited: true })
+                return TestSignInResult.Failed(BrowserClosed);
             foreach (var page in await browser.PagesAsync())
             {
                 SiteAccount? account;
