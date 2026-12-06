@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Collections;
 using System.Management.Automation;
 using System.Text.Json;
@@ -69,18 +70,14 @@ internal static class PSJson
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Creates a TripIt trip.</para>
-/// <para type="description">The trip is private (not shared with the Inner Circle) unless
-/// -ShareWithInnerCircle is given.</para>
-/// </summary>
+[Description(TripItDocs.NewTripCommand)]
 [Cmdlet(VerbsCommon.New, "TripItTrip", SupportsShouldProcess = true)]
 [OutputType(typeof(Trip))]
 public sealed class NewTripItTripCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)] public string Destination { get; set; } = "";
-    [Parameter(Mandatory = true)] public DateTime StartDate { get; set; }
-    [Parameter(Mandatory = true)] public DateTime EndDate { get; set; }
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.Destination)] public string Destination { get; set; } = "";
+    [Parameter(Mandatory = true, HelpMessage = TripItDocs.StartDate)] public DateTime StartDate { get; set; }
+    [Parameter(Mandatory = true, HelpMessage = TripItDocs.EndDate)] public DateTime EndDate { get; set; }
     [Parameter] public string? Name { get; set; }
     [Parameter] public string? Description { get; set; }
     [Parameter] public SwitchParameter ShareWithInnerCircle { get; set; }
@@ -98,14 +95,12 @@ public sealed class NewTripItTripCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Changes a trip's name, destination, dates, description or sharing.</para>
-/// </summary>
+[Description(TripItDocs.SetTripCommand)]
 [Cmdlet(VerbsCommon.Set, "TripItTrip", SupportsShouldProcess = true)]
 [OutputType(typeof(Trip))]
 public sealed class SetTripItTripCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)] public string Uuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string Uuid { get; set; } = "";
     [Parameter] public string? Name { get; set; }
     [Parameter] public string? Destination { get; set; }
     [Parameter] public DateTime? StartDate { get; set; }
@@ -125,16 +120,11 @@ public sealed class SetTripItTripCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Permanently deletes a trip and every plan in it.</para>
-/// <para type="description">Asks first, naming the trip, its dates and how many plans go with it
-/// (-Confirm:$false skips the question; -WhatIf only describes). The trip is read again just
-/// before the delete, and nothing is deleted if its name has changed since it was shown.</para>
-/// </summary>
+[Description(TripItDocs.RemoveTripCommand)]
 [Cmdlet(VerbsCommon.Remove, "TripItTrip", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 public sealed class RemoveTripItTripCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)] public string Uuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string Uuid { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -144,21 +134,16 @@ public sealed class RemoveTripItTripCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Adds a plan (flight, hotel, car, note, …) using TripIt field names.</para>
-/// <para type="description">-Fields takes a hashtable, object or JSON string with TripIt's field
-/// names, e.g. @{ supplier_name='Hotel Borg'; StartDateTime=@{date='2027-01-18';time='15:00'};
-/// EndDateTime=@{date='2027-01-21'} }. Get-TripItPlanSchema lists the fields per type.</para>
-/// </summary>
+[Description(TripItDocs.NewPlanCommand)]
 [Cmdlet(VerbsCommon.New, "TripItPlan", SupportsShouldProcess = true)]
 [OutputType(typeof(PSObject))]
 public sealed class NewTripItPlanCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.PlanType)]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
     public string Type { get; set; } = "";
 
-    [Parameter(Mandatory = true, Position = 1)] public object? Fields { get; set; }
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = TripItDocs.PlanFieldsParameter)] public object? Fields { get; set; }
 
     [Parameter(ValueFromPipelineByPropertyName = true)] public string? TripUuid { get; set; }
 
@@ -171,26 +156,21 @@ public sealed class NewTripItPlanCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Changes fields of a plan; everything not mentioned is kept.</para>
-/// <para type="description">Nested objects merge (@{StartDateTime=@{time='16:00'}} changes only
-/// the time); $null removes a field. -SegmentUuid targets one leg of a flight, train, transfer
-/// or cruise.</para>
-/// </summary>
+[Description(TripItDocs.SetPlanCommand)]
 [Cmdlet(VerbsCommon.Set, "TripItPlan", SupportsShouldProcess = true)]
 [OutputType(typeof(PSObject))]
 public sealed class SetTripItPlanCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.PlanType)]
     [Alias("ObjectType")]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
     public string Type { get; set; } = "";
 
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ObjectUuid)]
     [Alias("ObjectUuid")]
     public string Uuid { get; set; } = "";
 
-    [Parameter(Mandatory = true, Position = 2)] public object? Changes { get; set; }
+    [Parameter(Mandatory = true, Position = 2, HelpMessage = TripItDocs.PlanChangesParameter)] public object? Changes { get; set; }
 
     [Parameter(ValueFromPipelineByPropertyName = true)] public string? SegmentUuid { get; set; }
 
@@ -203,11 +183,7 @@ public sealed class SetTripItPlanCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Permanently deletes a plan, or one segment (leg) of it.</para>
-/// <para type="description">-SegmentUuid deletes one leg of the plan named by -Type and -Uuid, and
-/// only if the leg belongs to that plan. A piped itinerary item supplies -Type and -Uuid.</para>
-/// </summary>
+[Description(TripItDocs.RemovePlanCommand)]
 [Cmdlet(VerbsCommon.Remove, "TripItPlan", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High,
     DefaultParameterSetName = PlanSet)]
 public sealed class RemoveTripItPlanCommand : TripItCmdletBase
@@ -216,18 +192,18 @@ public sealed class RemoveTripItPlanCommand : TripItCmdletBase
     private const string SegmentSet = "Segment";
 
     // Type and Uuid name the plan in both sets: a segment is deleted only if it is a leg of that plan.
-    [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
-    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.PlanType)]
+    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.PlanType)]
     [Alias("ObjectType")]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
     public string Type { get; set; } = "";
 
-    [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
-    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = PlanSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ObjectUuid)]
+    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ObjectUuid)]
     [Alias("ObjectUuid")]
     public string Uuid { get; set; } = "";
 
-    [Parameter(ParameterSetName = SegmentSet, Mandatory = true)]
+    [Parameter(ParameterSetName = SegmentSet, Mandatory = true, HelpMessage = TripItDocs.SegmentToDeleteParameter)]
     public string? SegmentUuid { get; set; }
 
     protected override void ProcessRecord()
@@ -251,9 +227,7 @@ public sealed class RemoveTripItPlanCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Moves a plan to another trip, or to Unfiled Items.</para>
-/// </summary>
+[Description(TripItDocs.MovePlanCommand)]
 [Cmdlet(VerbsCommon.Move, "TripItPlan", SupportsShouldProcess = true, DefaultParameterSetName = ToTripSet)]
 [OutputType(typeof(PSObject))]
 public sealed class MoveTripItPlanCommand : TripItCmdletBase
@@ -261,17 +235,17 @@ public sealed class MoveTripItPlanCommand : TripItCmdletBase
     private const string ToTripSet = "ToTrip";
     private const string UnfiledSet = "Unfiled";
 
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.PlanType)]
     [Alias("ObjectType")]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
     public string Type { get; set; } = "";
 
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ObjectUuid)]
     [Alias("ObjectUuid")]
     public string Uuid { get; set; } = "";
 
-    [Parameter(ParameterSetName = ToTripSet, Mandatory = true)] public string? DestinationTripUuid { get; set; }
-    [Parameter(ParameterSetName = UnfiledSet, Mandatory = true)] public SwitchParameter Unfiled { get; set; }
+    [Parameter(ParameterSetName = ToTripSet, Mandatory = true, HelpMessage = TripItDocs.MoveDestinationParameter)] public string? DestinationTripUuid { get; set; }
+    [Parameter(ParameterSetName = UnfiledSet, Mandatory = true, HelpMessage = TripItDocs.UnfiledParameter)] public SwitchParameter Unfiled { get; set; }
 
     protected override void ProcessRecord()
     {
@@ -282,15 +256,7 @@ public sealed class MoveTripItPlanCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Moves bookings for other people out of my trips into trips of their own.</para>
-/// <para type="description">Finds plans TripIt filed into an upcoming trip I travel on although I am
-/// not among their travelers (family members' flights I forwarded), and moves each into a trip I plan
-/// but do not travel on: an existing one for the same people whose dates overlap, else a new one
-/// named '&lt;YYYY&gt;-&lt;MM&gt;: &lt;names&gt; &lt;destination&gt;', shared with my Inner Circle. Plans it cannot
-/// place for sure are left where they are and reported in Skipped. -WhatIf moves nothing. Writes one
-/// result: Moved, NotMoved (declined, or -WhatIf) and Skipped (with the reason).</para>
-/// </summary>
+[Description(TripItDocs.MoveMisfiledPlanCommand)]
 [Cmdlet(VerbsCommon.Move, "TripItMisfiledPlan", SupportsShouldProcess = true)]
 [OutputType(typeof(MisfiledPlanResult))]
 public sealed class MoveTripItMisfiledPlanCommand : TripItCmdletBase
@@ -307,9 +273,7 @@ public sealed class MoveTripItMisfiledPlanCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Lists the fields TripIt accepts for a plan type.</para>
-/// </summary>
+[Description(TripItDocs.PlanSchemaCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItPlanSchema")]
 [OutputType(typeof(PlanSchema.TypeSchema))]
 public sealed class GetTripItPlanSchemaCommand : PSCmdlet

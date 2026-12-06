@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
+using Docs = TripIt.TripItDocs;
 using TripIt;
 
 namespace TripItMcp;
@@ -15,14 +16,11 @@ public sealed class TripItRawTools(TripItClient client)
     private const string Prefix = "/api/v2/";
 
     [McpServerTool(Name = "tripit_raw_get", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description(
-        "Escape hatch: authenticated GET against a TripIt web API path (must start with " +
-        "'/api/v2/') returning the raw JSON. Some TripIt GETs change data (e.g. v2/move), so treat " +
-        "it as a write. Use only when no dedicated tool covers the data.")]
+    [Description(Docs.RawGet)]
     public Task<string> RawGet(
-        [Description("Path beginning with '/api/v2/', e.g. '/api/v2/list/trip'. No '..', percent-encoding, '?' or '#'.")]
+        [Description(Docs.RawPath)]
         string path,
-        [Description("Optional query parameters as a JSON object, e.g. {\"past\":\"true\"}.")] string? queryJson = null,
+        [Description(Docs.RawQueryJson)] string? queryJson = null,
         CancellationToken ct = default)
     {
         var checkedPath = ValidatePath(path);

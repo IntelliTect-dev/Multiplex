@@ -14,12 +14,6 @@ public class ServiceDocsSyncTests
     /// </summary>
     private static readonly Dictionary<string, int> NotMigratedYet = new(StringComparer.Ordinal)
     {
-        // #310: one TripItDocs for both MCP hosts, PowerShell and the client.
-        ["services/TripIt/src/TripIt.Multiplex/TripItReadTools.cs"] = 310,
-        ["services/TripIt/src/TripIt.Multiplex/TripItWriteTools.cs"] = 310,
-        ["services/TripIt/src/TripItMcp/TripItRawTools.cs"] = 310,
-        ["services/TripIt/src/TripItMcp/TripItTools.cs"] = 310,
-        ["services/TripIt/src/TripItMcp/TripItWriteTools.cs"] = 310,
         // #311: AmazonDocs.
         ["services/Amazon/src/Amazon.Multiplex/AmazonTools.cs"] = 311,
         // #312: GrammarlyDocs.

@@ -1,20 +1,10 @@
+using System.ComponentModel;
 using System.Collections;
 using System.Management.Automation;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">
-/// Performs an authenticated GET against an arbitrary path on www.tripit.com and
-/// returns the raw JSON body as a string.
-/// </para>
-/// <para type="description">
-/// Escape hatch for endpoints that do not yet have a typed cmdlet. Pipe the result through
-/// <c>ConvertFrom-Json</c> if you want PSCustomObject access:
-///
-///   Invoke-TripItRaw -Path '/api/v2/list/trip' | ConvertFrom-Json
-/// </para>
-/// </summary>
+[Description(TripItDocs.RawCommand)]
 [Cmdlet(VerbsLifecycle.Invoke, "TripItRaw")]
 [OutputType(typeof(string))]
 public sealed class InvokeTripItRawCommand : TripItCmdletBase

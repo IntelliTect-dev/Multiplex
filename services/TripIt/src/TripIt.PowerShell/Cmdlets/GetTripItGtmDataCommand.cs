@@ -1,10 +1,9 @@
+using System.ComponentModel;
 using System.Management.Automation;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Gets the GTM/analytics data layer payload.</para>
-/// </summary>
+[Description(TripItDocs.GtmDataCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItGtmData")]
 [OutputType(typeof(TripIt.Models.GtmData))]
 public sealed class GetTripItGtmDataCommand : TripItCmdletBase

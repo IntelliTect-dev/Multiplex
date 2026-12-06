@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Management.Automation;
 using System.Text.Json;
 using TripIt.Json;
@@ -5,12 +6,7 @@ using TripIt.Models;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Gets the chronological itinerary of a trip, or of every upcoming trip.</para>
-/// <para type="description">Emits one ItineraryItem per flight leg, hotel stay, car rental, note
-/// and so on, with local times, time zones and confirmation numbers. Each item also carries
-/// TripName and TripUuid. Pipe Get-TripItTrip output in to scope it to those trips.</para>
-/// </summary>
+[Description(TripItDocs.GetItineraryCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItItinerary")]
 [OutputType(typeof(ItineraryItem))]
 public sealed class GetTripItItineraryCommand : TripItCmdletBase
@@ -39,12 +35,7 @@ public sealed class GetTripItItineraryCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Gets TripIt travel objects (flights, lodging, cars, notes, …).</para>
-/// <para type="description">-Type and -Uuid get one object with every field TripIt holds.
-/// -TripUuid lists a trip's objects; -Unfiled lists Unfiled Items. Objects are emitted as
-/// PSCustomObjects (empty fields removed) with an added ObjectType property.</para>
-/// </summary>
+[Description(TripItDocs.GetObjectCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItObject", DefaultParameterSetName = ByUuidSet)]
 [OutputType(typeof(PSObject))]
 public sealed class GetTripItObjectCommand : TripItCmdletBase
@@ -53,20 +44,20 @@ public sealed class GetTripItObjectCommand : TripItCmdletBase
     private const string ByTripSet = "ByTrip";
     private const string UnfiledSet = "Unfiled";
 
-    [Parameter(ParameterSetName = ByUuidSet, Mandatory = true, Position = 0)]
+    [Parameter(ParameterSetName = ByUuidSet, Mandatory = true, Position = 0, HelpMessage = TripItDocs.PlanType)]
     [Parameter(ParameterSetName = ByTripSet)]
     [Parameter(ParameterSetName = UnfiledSet)]
     [ArgumentCompleter(typeof(ObjectTypeCompleter))]
     public string? Type { get; set; }
 
-    [Parameter(ParameterSetName = ByUuidSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = ByUuidSet, Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ObjectUuid)]
     [Alias("ObjectUuid")]
     public string? Uuid { get; set; }
 
-    [Parameter(ParameterSetName = ByTripSet, Mandatory = true, ValueFromPipelineByPropertyName = true)]
+    [Parameter(ParameterSetName = ByTripSet, Mandatory = true, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)]
     public string? TripUuid { get; set; }
 
-    [Parameter(ParameterSetName = UnfiledSet, Mandatory = true)]
+    [Parameter(ParameterSetName = UnfiledSet, Mandatory = true, HelpMessage = TripItDocs.UnfiledParameter)]
     public SwitchParameter Unfiled { get; set; }
 
     [Parameter(ParameterSetName = ByTripSet)]
@@ -112,14 +103,12 @@ public sealed class ObjectTypeCompleter : IArgumentCompleter
             .Select(p => new CompletionResult(p));
 }
 
-/// <summary>
-/// <para type="synopsis">Searches trips by name, location, description or start date.</para>
-/// </summary>
+[Description(TripItDocs.SearchTripCommand)]
 [Cmdlet(VerbsCommon.Search, "TripItTrip")]
 [OutputType(typeof(Trip))]
 public sealed class SearchTripItTripCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.SearchTextParameter)]
     [ValidateNotNullOrEmpty]
     public string Text { get; set; } = "";
 
@@ -134,18 +123,16 @@ public sealed class SearchTripItTripCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Looks up airports, airlines, places, countries, states or addresses.</para>
-/// </summary>
+[Description(TripItDocs.FindReferenceCommand)]
 [Cmdlet(VerbsCommon.Find, "TripItReference")]
 [OutputType(typeof(LookupResult))]
 public sealed class FindTripItReferenceCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.LookupKind)]
     [ValidateSet("Airport", "Airline", "Place", "Country", "State", "Address")]
     public string Kind { get; set; } = "Airport";
 
-    [Parameter(Mandatory = true, Position = 1)]
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = TripItDocs.LookupQuery)]
     [ValidateNotNullOrEmpty]
     public string Query { get; set; } = "";
 

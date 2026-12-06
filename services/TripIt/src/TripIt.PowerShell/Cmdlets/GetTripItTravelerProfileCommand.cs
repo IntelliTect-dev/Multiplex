@@ -1,10 +1,9 @@
+using System.ComponentModel;
 using System.Management.Automation;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Gets the user's TripIt traveler profile (passport, KTN, etc.).</para>
-/// </summary>
+[Description(TripItDocs.TravelerProfileCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItTravelerProfile")]
 [OutputType(typeof(TripIt.Models.TravelerProfile))]
 public sealed class GetTripItTravelerProfileCommand : TripItCmdletBase

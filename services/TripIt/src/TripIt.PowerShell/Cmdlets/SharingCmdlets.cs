@@ -1,17 +1,16 @@
+using System.ComponentModel;
 using System.Management.Automation;
 using TripIt.Models;
 using TripIt.Tools;
 
 namespace TripIt.PowerShell;
 
-/// <summary>
-/// <para type="synopsis">Lists the people a trip is shared with, and their roles.</para>
-/// </summary>
+[Description(TripItDocs.GetParticipantCommand)]
 [Cmdlet(VerbsCommon.Get, "TripItParticipant")]
 [OutputType(typeof(TripParticipant))]
 public sealed class GetTripItParticipantCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)]
     [Alias("Uuid")]
     public string TripUuid { get; set; } = "";
 
@@ -26,17 +25,15 @@ public sealed class GetTripItParticipantCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Shares a trip with people by email. TripIt emails each address an invitation.</para>
-/// </summary>
+[Description(TripItDocs.AddParticipantCommand)]
 [Cmdlet(VerbsCommon.Add, "TripItParticipant", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 public sealed class AddTripItParticipantCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)]
     [Alias("Uuid")]
     public string TripUuid { get; set; } = "";
 
-    [Parameter(Mandatory = true, Position = 1)] public string[] Email { get; set; } = [];
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = TripItDocs.ParticipantEmailParameter)] public string[] Email { get; set; } = [];
 
     [Parameter] [ValidateSet("Viewer", "Editor", "Traveler")] public string Role { get; set; } = "Viewer";
 
@@ -52,15 +49,13 @@ public sealed class AddTripItParticipantCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Changes a participant's role on a trip (Viewer, Editor or Traveler).</para>
-/// </summary>
+[Description(TripItDocs.SetParticipantCommand)]
 [Cmdlet(VerbsCommon.Set, "TripItParticipant", SupportsShouldProcess = true)]
 public sealed class SetTripItParticipantCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)] public string TripUuid { get; set; } = "";
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)] public string ProfileRef { get; set; } = "";
-    [Parameter(Mandatory = true)] [ValidateSet("Viewer", "Editor", "Traveler")] public string Role { get; set; } = "Viewer";
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string TripUuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRef)] public string ProfileRef { get; set; } = "";
+    [Parameter(Mandatory = true, HelpMessage = TripItDocs.NewParticipantRole)] [ValidateSet("Viewer", "Editor", "Traveler")] public string Role { get; set; } = "Viewer";
 
     protected override void ProcessRecord()
     {
@@ -69,14 +64,12 @@ public sealed class SetTripItParticipantCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Removes a participant from a trip.</para>
-/// </summary>
+[Description(TripItDocs.RemoveParticipantCommand)]
 [Cmdlet(VerbsCommon.Remove, "TripItParticipant", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 public sealed class RemoveTripItParticipantCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)] public string TripUuid { get; set; } = "";
-    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true)] public string ProfileRef { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.TripUuid)] public string TripUuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 1, ValueFromPipelineByPropertyName = true, HelpMessage = TripItDocs.ProfileRef)] public string ProfileRef { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -87,18 +80,13 @@ public sealed class RemoveTripItParticipantCommand : TripItCmdletBase
     }
 }
 
-/// <summary>
-/// <para type="synopsis">Merges one trip into another; the source trip is deleted.</para>
-/// <para type="description">Asks first, naming both trips (-Confirm:$false skips the question;
-/// -WhatIf only describes). The source is read again just before the merge, and nothing is merged
-/// if its name has changed since it was shown.</para>
-/// </summary>
+[Description(TripItDocs.MergeTripCommand)]
 [Cmdlet(VerbsData.Merge, "TripItTrip", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 [OutputType(typeof(TripDetail))]
 public sealed class MergeTripItTripCommand : TripItCmdletBase
 {
-    [Parameter(Mandatory = true, Position = 0)] public string SourceUuid { get; set; } = "";
-    [Parameter(Mandatory = true, Position = 1)] public string DestinationUuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = TripItDocs.MergeSourceParameter)] public string SourceUuid { get; set; } = "";
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = TripItDocs.MergeDestinationParameter)] public string DestinationUuid { get; set; } = "";
 
     protected override void ProcessRecord()
     {
