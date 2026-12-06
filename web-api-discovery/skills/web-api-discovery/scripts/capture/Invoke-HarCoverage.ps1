@@ -86,6 +86,9 @@ begin {
     $coverageJs = Join-Path $PSScriptRoot 'coverage.js'
     $nodeMissing = -not (Get-Command node -ErrorAction SilentlyContinue)
     $failed = $false
+    # -NonInteractive is honoured with stdin closed: the pass then sees no
+    # terminal to ask on, even when one is attached.
+    $nonInteractive = [Environment]::GetCommandLineArgs() -contains '-NonInteractive'
 }
 
 process {
@@ -104,10 +107,10 @@ process {
     # stdout is the pass's one line of JSON; its lists, and the question, are on
     # stderr and reach the console as they are written. stdin is the console's,
     # so the pass itself decides whether a person is there to answer.
-    $report = & node $coverageJs $directory
+    $report = if ($nonInteractive) { $null | & node $coverageJs $directory } else { & node $coverageJs $directory }
     $code = $LASTEXITCODE
     if ($code -eq 3) {
-        Write-Warning "$directory is not a capture the coverage pass can read -- it has no session.json. Skipped."
+        Write-Warning "$directory is not a capture the coverage pass can read -- the reason is above. Skipped."
         return
     }
     if ($code -ne 0) {
