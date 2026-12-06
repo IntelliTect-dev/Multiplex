@@ -55,7 +55,6 @@ public sealed partial class LinkedInClient(
     // ── Messaging ───────────────────────────────────────────────────────────
 
     [Description(LinkedInDocs.ListConversations)]
-
     public async Task<LinkedInConversationPage> ListConversationsAsync(CancellationToken ct)
     {
         var s = _session;
@@ -73,8 +72,7 @@ public sealed partial class LinkedInClient(
         return page.Conversations.FirstOrDefault(c => string.Equals(c.ConversationId, conversationId, StringComparison.Ordinal));
     }
 
-    [Description(LinkedInDocs.ReadConversation)]
-
+    [Description(LinkedInDocs.ReadConversationMessages)]
     public async Task<LinkedInMessagePage> ReadConversationAsync(string conversationId, string? olderCursor, CancellationToken ct)
     {
         CheckThread(conversationId);
@@ -101,7 +99,6 @@ public sealed partial class LinkedInClient(
     }
 
     [Description(LinkedInDocs.SendReply)]
-
     public async Task ReplyAsync(string conversationId, string text, CancellationToken ct)
     {
         CheckThread(conversationId);
@@ -118,7 +115,6 @@ public sealed partial class LinkedInClient(
     // ── Invitations (LinkedIn's server-driven invitations page) ─────────────
 
     [Description(LinkedInDocs.ListInvitations)]
-
     public async Task<LinkedInInvitationPage> ListInvitationsAsync(InvitationDirection direction, CancellationToken ct)
     {
         if (direction == InvitationDirection.Sent)
@@ -135,7 +131,6 @@ public sealed partial class LinkedInClient(
     }
 
     [Description(LinkedInDocs.AcceptInvitationNow)]
-
     public async Task AcceptInvitationAsync(string invitationId, CancellationToken ct)
     {
         var invitation = await WaitingInvitationAsync(invitationId, ct).ConfigureAwait(false);
@@ -150,7 +145,6 @@ public sealed partial class LinkedInClient(
     }
 
     [Description(LinkedInDocs.IgnoreInvitationNow)]
-
     public async Task IgnoreInvitationAsync(string invitationId, CancellationToken ct)
     {
         var invitation = await WaitingInvitationAsync(invitationId, ct).ConfigureAwait(false);
