@@ -27,7 +27,22 @@ public sealed class GoogleTestSignInCommandTests : IDisposable
     private static string Snapshot(string email) =>
         GoogleMapsSession.ToSnapshotJson(email, $"SID={CookieValue}; HSID=fake-hsid", DateTimeOffset.UnixEpoch);
 
-    private CliHost Host(bool interactive = true, string? signedInAs = Account, string? account = Account, int ghExit = 0) => new()
+    private const string Repo = "example-owner/example-repo";
+    private const string GhNotSignedIn = "You are not logged into any GitHub hosts. To log in, run: gh auth login";
+
+    /// <summary>A fake gh: <c>repo view</c> names <see cref="Repo"/> unless <paramref name="signedOut"/>; <c>secret set</c> of <paramref name="failSecret"/> fails, echoing its input.</summary>
+    private GhRunner FakeGh(bool signedOut, string? failSecret) => (args, stdin, _) =>
+    {
+        _ghCalls.Add((args, stdin));
+        if (args is ["repo", "view", ..])
+            return Task.FromResult(signedOut ? (4, "", GhNotSignedIn) : (0, Repo + "\n", ""));
+        return Task.FromResult(args.Contains(failSecret) ? (1, "", $"refused {stdin}") : (0, "", ""));
+    };
+
+    private IEnumerable<(IReadOnlyList<string> Args, string Stdin)> SecretSets => _ghCalls.Where(c => c.Args is ["secret", "set", ..]);
+
+    private CliHost Host(bool interactive = true, string? signedInAs = Account, string? account = Account,
+        bool ghSignedOut = false, string? ghFailSecret = null) => new()
     {
         Setting = name => name switch
         {
@@ -45,11 +60,7 @@ public sealed class GoogleTestSignInCommandTests : IDisposable
                 ? TestSignInResult.Failed("No sign-in finished.")
                 : TestSignInResult.Captured(Snapshot(signedInAs)));
         },
-        Gh = (args, stdin, _) =>
-        {
-            _ghCalls.Add((args, stdin));
-            return Task.FromResult((ghExit, ghExit == 0 ? "" : $"refused {stdin}"));
-        },
+        Gh = FakeGh(ghSignedOut, ghFailSecret),
     };
 
     private string Printed => _out.ToString() + _error.ToString();
@@ -157,14 +168,80 @@ public sealed class GoogleTestSignInCommandTests : IDisposable
         Assert.Equal(0, await Cli.RunAsync(["--push-secret"], Host(interactive: false), CancellationToken.None));
 
         Assert.Equal(0, _signIns);
-        Assert.Equal(2, _ghCalls.Count);
-        Assert.Equal(["secret", "set", "GOOGLEMAPS_TEST_SESSION"], _ghCalls[0].Args);
-        Assert.Equal(Snapshot(Account), _ghCalls[0].Stdin);
-        Assert.Equal(["secret", "set", "GOOGLEMAPS_TEST_ACCOUNT"], _ghCalls[1].Args);
-        Assert.Equal(Account, _ghCalls[1].Stdin);
+        var sets = SecretSets.ToList();
+        Assert.Equal(2, sets.Count);
+        Assert.Equal(["secret", "set", "GOOGLEMAPS_TEST_ACCOUNT", "--repo", Repo], sets[0].Args);
+        Assert.Equal(Account, sets[0].Stdin);
+        Assert.Equal(["secret", "set", "GOOGLEMAPS_TEST_SESSION", "--repo", Repo], sets[1].Args);
+        Assert.Equal(Snapshot(Account), sets[1].Stdin);
         Assert.All(_ghCalls, c => Assert.DoesNotContain(c.Args, a => a.Contains(CookieValue) || a.Contains(Account)));
+        Assert.Contains(Repo, _out.ToString());
         Assert.DoesNotContain(CookieValue, Printed);
         Assert.DoesNotContain(Account, Printed);
+    }
+
+    [Fact]
+    public async Task PushSecret_ResolvesTheRepositoryOnce_BeforeSettingAnySecret()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SessionFile, Snapshot(Account));
+
+        Assert.Equal(0, await Cli.RunAsync(["--push-secret"], Host(), CancellationToken.None));
+
+        Assert.Equal(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], _ghCalls[0].Args);
+        Assert.Single(_ghCalls, c => c.Args is ["repo", "view", ..]);
+    }
+
+    [Fact]
+    public async Task PushSecret_PushesTheAccountTrimmedAndLowerCased()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SessionFile, Snapshot(Account));
+
+        Assert.Equal(0, await Cli.RunAsync(["--push-secret"], Host(account: "  Throwaway@Example.TEST "), CancellationToken.None));
+
+        Assert.Equal(Account, SecretSets.First().Stdin);
+    }
+
+    [Fact]
+    public async Task PushSecret_WhenGhIsNotSignedIn_ShowsGhsOwnHint_AndSetsNothing()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SessionFile, Snapshot(Account));
+
+        Assert.Equal(1, await Cli.RunAsync(["--push-secret"], Host(ghSignedOut: true), CancellationToken.None));
+
+        Assert.Empty(SecretSets);
+        Assert.Contains("gh auth login", _error.ToString());
+    }
+
+    [Fact]
+    public async Task PushSecret_WhenTheSecondSetFails_SaysWhichSecretWasAlreadySet()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(SessionFile, Snapshot(Account));
+
+        Assert.Equal(1, await Cli.RunAsync(["--push-secret"], Host(ghFailSecret: "GOOGLEMAPS_TEST_SESSION"), CancellationToken.None));
+
+        Assert.Equal(2, SecretSets.Count());
+        Assert.Contains("gh secret set GOOGLEMAPS_TEST_SESSION failed", _error.ToString());
+        Assert.Contains("GOOGLEMAPS_TEST_ACCOUNT was already set", _error.ToString());
+        Assert.DoesNotContain(CookieValue, Printed);
+        Assert.DoesNotContain(Account, Printed);
+    }
+
+    [Fact]
+    public async Task TheRealGh_ThatExitsBeforeReadingItsInput_GivesItsOwnMessage_NotAStackTrace()
+    {
+        // A process that exits at once with a message, never reading standard input: as gh does when not signed in.
+        string[] args = OperatingSystem.IsWindows()
+            ? ["cmd.exe", "/c", "echo not signed in 1>&2 & exit 3"]
+            : ["/bin/sh", "-c", "echo not signed in 1>&2; exit 3"];
+
+        var (exit, _, error) = await GitHubSecrets.RunAsync(args[0], args[1..], new string('x', 1 << 20), CancellationToken.None);
+
+        Assert.Equal(3, exit);
+        Assert.Contains("not signed in", error);
     }
 
     [Fact]
@@ -192,10 +269,13 @@ public sealed class GoogleTestSignInCommandTests : IDisposable
         Directory.CreateDirectory(_dir);
         File.WriteAllText(SessionFile, Snapshot(Account));
 
-        Assert.Equal(1, await Cli.RunAsync(["--push-secret"], Host(ghExit: 1), CancellationToken.None));
-        Assert.Single(_ghCalls);
-        Assert.Contains("gh secret set GOOGLEMAPS_TEST_SESSION failed", _error.ToString());
+        Assert.Equal(1, await Cli.RunAsync(["--push-secret"], Host(ghFailSecret: "GOOGLEMAPS_TEST_ACCOUNT"), CancellationToken.None));
+        Assert.Single(SecretSets);
+        Assert.Contains("gh secret set GOOGLEMAPS_TEST_ACCOUNT failed", _error.ToString());
+        Assert.Contains("gh auth status", _error.ToString());
+        Assert.DoesNotContain("refused", Printed); // gh's error text could echo the input; it is never printed
         Assert.DoesNotContain(CookieValue, Printed);
+        Assert.DoesNotContain(Account, Printed);
     }
 
     public void Dispose()
@@ -342,6 +422,31 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
         AssertExitedByItself(signIn);
     }
 
+    [ChromiumFact]
+    public async Task WhenThePersonClosesTheBrowser_ItSaysSo_AtOnce_AndSavesNothing()
+    {
+        var signIn = SignIn(page => page.Browser.CloseAsync(), timeout: TimeSpan.FromMinutes(1));
+        var started = DateTimeOffset.UtcNow;
+
+        var result = await signIn.RunAsync(StubLoginSite.Email, CancellationToken.None);
+
+        Assert.Null(result.Snapshot);
+        Assert.Equal("The browser was closed before sign-in finished. Nothing was saved.", result.Failure);
+        Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(45), "It must not wait out the whole timeout.");
+        Assert.False(Directory.Exists(signIn.ProfileDirectory));
+    }
+
+    [ChromiumFact]
+    public async Task WhenThePersonStepFails_ItsErrorSurfaces_AndTheBrowserStillCloses()
+    {
+        var signIn = SignIn(_ => Task.FromException(new InvalidOperationException("the person step failed")));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => signIn.RunAsync(StubLoginSite.Email, CancellationToken.None));
+
+        Assert.Equal("the person step failed", ex.Message);
+        AssertExitedByItself(signIn);
+    }
+
     public async Task DisposeAsync()
     {
         await _site.DisposeAsync();
@@ -369,6 +474,26 @@ public sealed class GoogleMapsLiveWorkflowTests
 
     [Fact]
     public void ItRunsOnlyWhenStartedByHand_NeverOnAPullRequest() => Assert.Equal(["workflow_dispatch"], Triggers());
+
+    [Fact]
+    public void EveryActionIsPinnedToACommit()
+    {
+        var uses = s_lines.Where(l => l.TrimStart().StartsWith("uses:") || l.TrimStart().StartsWith("- uses:")).ToList();
+        Assert.NotEmpty(uses);
+        Assert.All(uses, l => Assert.Matches(@"@[0-9a-f]{40}(\s|$)", l));
+    }
+
+    [Fact]
+    public void ItRunsOnlyFromMain() =>
+        Assert.Contains(s_lines, l => l.Trim() == "if: github.ref == 'refs/heads/main'");
+
+    [Fact]
+    public void ARunWhereNoLiveTestPassed_Fails()
+    {
+        var text = string.Join('\n', s_lines);
+        Assert.Contains("LogFileName=googlemaps-live.trx", text);
+        Assert.Contains("No Google Maps (Signed In) live test passed", text);
+    }
 
     [Fact]
     public void ItTakesNoInputs_AndNeverTurnsWritesOn_LikeTripItsFunctionalTests()

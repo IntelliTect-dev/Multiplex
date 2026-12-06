@@ -208,12 +208,19 @@ public sealed class GoogleMapsSignedInLiveGateTests
         Assert.Contains("does not exist", Reason(writes: false, fileExists: false));
 
     [Fact]
-    public void TheLiveTest_NoLongerReadsAServersStore()
+    public void AServersDataFolder_IsNoSubstituteForTheSessionFile()
     {
-        var source = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Services", "GoogleMaps",
-            "GoogleMapsSignedInLiveTests.cs")));
-        Assert.DoesNotContain("Multiplex" + "__DataPath", source);
-        Assert.DoesNotContain("ISiteSession" + "Store", source);
+        var settings = new Dictionary<string, string?>(AllSet)
+        {
+            ["GOOGLEMAPS_TEST_SESSION_FILE"] = null,
+            ["Multiplex__DataPath"] = "C:/data",
+        };
+
+        var reason = GoogleMapsSignedInLiveFactAttribute.SkipReason(
+            name => settings.GetValueOrDefault(name), writes: false, _ => true);
+
+        Assert.NotNull(reason);
+        Assert.Contains("GOOGLEMAPS_TEST_SESSION_FILE", reason);
     }
 
     [Fact]

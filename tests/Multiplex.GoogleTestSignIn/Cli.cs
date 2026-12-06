@@ -137,21 +137,21 @@ public static class Cli
             await host.Error.WriteLineAsync(problem + " Nothing was pushed.");
             return 1;
         }
-        string? failure;
+        GitHubSecrets.PushResult result;
         try
         {
-            failure = await GitHubSecrets.PushAsync(host.Gh, snapshot, account, ct);
+            result = await GitHubSecrets.PushAsync(host.Gh, snapshot, account, ct);
         }
         catch (Win32Exception)
         {
-            failure = "The GitHub CLI (gh) was not found on PATH. Install it from https://cli.github.com/ and sign in with gh auth login.";
+            result = new(null, "The GitHub CLI (gh) was not found on PATH. Install it from https://cli.github.com/ and sign in with gh auth login.");
         }
-        if (failure is not null)
+        if (result.Failure is { } failure)
         {
             await host.Error.WriteLineAsync(failure);
             return 1;
         }
-        await host.Out.WriteLineAsync($"Set the {GitHubSecrets.SessionSecret} and {GitHubSecrets.AccountSecret} secrets of this repository with gh.");
+        await host.Out.WriteLineAsync($"Set the {GitHubSecrets.AccountSecret} and {GitHubSecrets.SessionSecret} secrets of {result.Repository} with gh.");
         return 0;
     }
 
