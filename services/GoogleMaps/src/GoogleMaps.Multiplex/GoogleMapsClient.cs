@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+
+using Docs = Multiplex.Sites.GoogleMaps.GoogleMapsDocs;
 
 namespace Multiplex.Web.Services.GoogleMaps;
 
@@ -44,6 +47,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     private readonly ConcurrentDictionary<string, (string Cookie, GoogleMapsBootstrap Page, DateTimeOffset Until)> _bootstraps =
         new(StringComparer.OrdinalIgnoreCase);
 
+    [Description(Docs.ClientSearch)]
     public async Task<GoogleMapsSearchAnswer> SearchAsync(string query, int limit, GoogleMapsPoint? near, CancellationToken ct,
         GoogleMapsSession? session = null)
     {
@@ -53,6 +57,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return answer.Results.Count > limit ? answer with { Results = [.. answer.Results.Take(limit)] } : answer;
     }
 
+    [Description(Docs.ClientGetPlace)]
     public async Task<GoogleMapsPlace> GetPlaceAsync(string placeId, CancellationToken ct, GoogleMapsSession? session = null) =>
         GoogleMapsResponses.ParsePlace(await GetAsync(GoogleMapsRequests.Place(placeId, session?.Email), session, ct).ConfigureAwait(false));
 
@@ -60,6 +65,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     /// Signed out: the first page in <paramref name="sort"/> order (Google gives 5 and no more pages). Signed in: a page of
     /// 10, the page after <paramref name="pageToken"/> when given, with the token for the next one when Google holds more.
     /// </summary>
+    [Description(Docs.ClientGetReviews)]
     public async Task<GoogleMapsReviewsAnswer> GetReviewsAsync(string placeId, GoogleMapsReviewSort sort, CancellationToken ct,
         GoogleMapsSession? session = null, string? pageToken = null)
     {
@@ -88,6 +94,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         };
     }
 
+    [Description(Docs.ClientGetDirections)]
     public async Task<GoogleMapsDirectionsAnswer> GetDirectionsAsync(GoogleMapsDirectionsRequest request, CancellationToken ct,
         GoogleMapsSession? session = null) =>
         GoogleMapsResponses.ParseDirections(await GetAsync(GoogleMapsRequests.Directions(request, session?.Email), session, ct).ConfigureAwait(false));
@@ -111,6 +118,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return page;
     }
 
+    [Description(Docs.ClientListLists)]
     public async Task<GoogleMapsListsAnswer> ListListsAsync(GoogleMapsSession session, CancellationToken ct)
     {
         var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
@@ -118,6 +126,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
             await GetAsync(GoogleMapsRequests.Lists(session.Email, bootstrap.Kei), session, ct).ConfigureAwait(false));
     }
 
+    [Description(Docs.ClientGetList)]
     public async Task<GoogleMapsListPage> GetListAsync(GoogleMapsSession session, GoogleMapsListHandle list, string? pageToken, CancellationToken ct)
     {
         var token = pageToken is null ? null : GoogleMapsRequests.RequireListPageToken(pageToken);
@@ -126,6 +135,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
             await GetAsync(GoogleMapsRequests.GetList(session.Email, list, bootstrap.Kei, token), session, ct).ConfigureAwait(false));
     }
 
+    [Description(Docs.ClientCreateList)]
     public async Task<GoogleMapsListChange> CreateListAsync(GoogleMapsSession session, string name, CancellationToken ct)
     {
         var title = GoogleMapsRequests.RequireListName(name);
@@ -144,6 +154,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return new GoogleMapsListChange($"Created the private list \"{title}\".", created.ToString(), title);
     }
 
+    [Description(Docs.ClientRenameList)]
     public async Task<GoogleMapsListChange> RenameListAsync(GoogleMapsSession session, GoogleMapsListHandle list, string name, CancellationToken ct)
     {
         var title = GoogleMapsRequests.RequireListName(name);
@@ -153,6 +164,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return new GoogleMapsListChange($"Renamed the list to \"{title}\".", list.ToString(), title);
     }
 
+    [Description(Docs.ClientDeleteList)]
     public async Task<GoogleMapsListChange> DeleteListAsync(GoogleMapsSession session, GoogleMapsListHandle list, CancellationToken ct)
     {
         var bootstrap = await BootstrapAsync(session, ct, fresh: true).ConfigureAwait(false);
@@ -162,6 +174,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     }
 
     /// <summary>Saves a place to a list (<paramref name="add"/>) or removes it: the page, then the place's details, then the change.</summary>
+    [Description(Docs.ClientChangeListItem)]
     public async Task<GoogleMapsListChange> ChangeListItemAsync(GoogleMapsSession session, GoogleMapsListHandle list, string placeId, bool add,
         CancellationToken ct)
     {
