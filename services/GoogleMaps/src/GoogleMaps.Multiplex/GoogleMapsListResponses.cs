@@ -23,7 +23,10 @@ public static partial class GoogleMapsResponses
             : throw new SiteLayoutChangedException(Site, "the /maps page's kEI");
         var at = AtPattern().Match(html) is { Success: true } a ? a.Groups[1].Value : null;
 
-        var options = AppOptions(html) ?? throw new SiteLayoutChangedException(Site, "the /maps page's APP_OPTIONS");
+        // The literal is JavaScript: its strings may hold \xHH escapes (such as \x3d for '='), which JSON writes as \u00HH.
+        var options = AppOptions(html) is { } literal
+            ? JsHexEscape().Replace(literal, m => m.Groups[1].Value + "\\u00" + m.Groups[2].Value)
+            : throw new SiteLayoutChangedException(Site, "the /maps page's APP_OPTIONS");
         using var document = Parse(options, "the /maps page's APP_OPTIONS");
         var tokens = document.RootElement.Items(28)
             .Select(t => t.ValueKind == JsonValueKind.String ? t.GetString() : null).ToList();
@@ -114,17 +117,28 @@ public static partial class GoogleMapsResponses
             : null;
 
     /// <summary>
-    /// The account is named on the page when its email appears, written plainly or with the <c>@</c> escaped as the
-    /// page's scripts write it.
+    /// The account is named on the page when its email appears as a whole address (nothing of an address right before
+    /// it, nothing of a domain right after: <c>jim.someone@...</c> or <c>...example.test.au</c> is another account),
+    /// written plainly or with the <c>@</c> escaped as the page's scripts write it. The page's echo of the request's
+    /// <c>authuser</c> in its URLs does not count: Google writes that back whoever is signed in.
     /// </summary>
-    private static bool NamesAccount(string html, string email)
+    /// <remarks>Unproven against the real page: once it has been seen, anchor this to the one field that names the account.</remarks>
+    internal static bool NamesAccount(string html, string email)
     {
         var at = email.IndexOf('@', StringComparison.Ordinal);
-        if (at <= 0) return false;
-        var (local, domain) = (email[..at], email[(at + 1)..]);
-        return new[] { "@", "\\u0040", "\\x40", "&#64;" }
-            .Any(sign => html.Contains(local + sign + domain, StringComparison.OrdinalIgnoreCase));
+        if (at <= 0 || at == email.Length - 1) return false;
+        // Read the page as its scripts and markup mean it: @, \x40 and &#64; are all '@', \x22 a quote.
+        var text = PageEscape().Replace(html, m => m.Groups[1].Success || m.Groups[2].Success
+            ? ((char)Convert.ToInt32(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, 16)).ToString()
+            : int.TryParse(m.Groups[3].Value, out var code) && code is > 0 and < 0xD800 ? ((char)code).ToString() : m.Value);
+        var pattern = @"(?<![A-Za-z0-9._%+-])(?<!authuser(?:=|%3[dD]))" + Regex.Escape(email[..at]) + "@" + Regex.Escape(email[(at + 1)..])
+                      + @"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])";
+        return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     }
+
+    /// <summary>A script's <c>\uHHHH</c> or <c>\xHH</c> escape, or a markup <c>&amp;#NN;</c> character reference.</summary>
+    [GeneratedRegex(@"\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})|&#(\d{1,5});")]
+    private static partial Regex PageEscape();
 
     /// <summary>The array literal after <c>APP_OPTIONS=</c>, cut at its closing bracket (strings skipped); null when absent.</summary>
     private static string? AppOptions(string html)
@@ -157,6 +171,10 @@ public static partial class GoogleMapsResponses
 
     [GeneratedRegex(@"""SNlM0e""\s*:\s*""([^""\\]{8,200})""")]
     private static partial Regex AtPattern();
+
+    /// <summary>A JavaScript hex escape (backslash, x, two hex digits) whose backslash is not itself escaped.</summary>
+    [GeneratedRegex(@"(?<!\\)((?:\\\\)*)\\x([0-9A-Fa-f]{2})")]
+    private static partial Regex JsHexEscape();
 
     [GeneratedRegex(@"APP_OPTIONS\s*=\s*\[")]
     private static partial Regex AppOptionsStart();

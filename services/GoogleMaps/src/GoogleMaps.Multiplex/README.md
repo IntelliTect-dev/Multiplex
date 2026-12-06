@@ -126,8 +126,15 @@ honestly when Google gave no more. Then the saved lists:
 | `googlemaps-signedin_delete_list` | Deletes a list (destructive), in two steps: the first call answers what would be deleted (name, place count) and a `confirmToken`; only the second call, with that token and the same list, deletes it |
 
 The four map tools and `list_lists`/`get_list` are read-only; the other five change the account and are **never
-retried**: when Google gives no answer to a change, the tool says it may or may not have been made and was not sent
-again, so the agent checks the list before trying once more. A `listId` reads `<type>.<flags>.<id>` (for example
+retried**, and their errors say what came back, so the agent checks the list before trying once more:
+
+- no answer, or a server error (5xx, its status named): the change may or may not have been made;
+- any other refusal (its status named): it was most likely not made. Such a refusal is of that one change, so it does
+  not pause the service, unless it is Google's `/sorry/` or "unusual traffic" check;
+- Google sending the change to its sign-in page: it was not made (and not resent after a renewal);
+- `create` answered but without the new list's id: the list was probably made, and must not be made again.
+
+A `listId` reads `<type>.<flags>.<id>` (for example
 `1.1.<id>`): the type and flags Google needs to name the list again travel with it.
 
 ### Sign-in
@@ -140,17 +147,29 @@ into Google's page, shown live; Multiplex never sees them. The browser may go on
 the Maps page shows Google's session cookie (`SID`) and an account email (from the page's own data, or the "Google
 Account: Name (email)" button). The session (the cookies and that email) is kept encrypted in the person's own store,
 per person and per Google account, so "Continue as" offers it to their other clients. When Google stops showing the
-session signed in, it is renewed once from the server's browser profile; when that fails the tool says to reconnect.
+session signed in, it is renewed once from the server's browser profile (at most once a minute per account). When the
+renewal finds the person signed out, the tool says to reconnect; when it cannot renew just now (within that minute, or
+the renewal failed), it says to try again shortly.
 
 **Every call names the account by email** (`authuser=<email>`), never by index: Google falls back silently to whichever
 account is first in the session, so before any list call the service checks that the Maps page names this email,
-and refuses otherwise.
+and refuses otherwise. It must appear as a whole address (not inside a longer one), plainly or escaped as the page's
+scripts write it, and the page's own echo of `authuser=<email>` in its URLs does not count. This check reads the whole
+page; once the real page has been seen, it should be anchored to the one field that names the account.
 
-**Two risks the person accepts by signing in:**
+Reads reuse a Maps page (its tokens and that check) read with the same session for 5 minutes, so paging does not reload
+it; every change reads it again. Logs name an account by a short hash (`acct-<10 hex>`), never its email, and an error
+that quotes a redirect drops its `authuser`.
+
+**Risks the person accepts by signing in:**
 
 - **Google may refuse an automated-looking browser.** Google's sign-in can say the browser "may not be secure" and
   refuse, or ask for more checks. Nothing works around that; the person can try again later or use Google Maps
   signed out.
+- **Google may lock an account it thinks is automated**, possibly with no recourse. That is why the live tests run only
+  against a separate throwaway Google account, never the owner's main one.
+- **Sign-in may need a host the browser is not allowed.** Only the four hosts above are allowed; a sign-in that goes
+  through a country-specific Google host (such as `accounts.google.co.uk`) or another Google sign-in hop stops there.
 - **The stored session covers the whole Google account**, not just Maps: whoever holds it could act as the person on
   any Google service. It is stored encrypted and used only for this person's own requests to `www.google.com`, but
   it is as sensitive as the account itself.
@@ -191,7 +210,14 @@ service: it is **unproven until the owner signs in once and the live test passes
 - how the last page of a long list is marked (an empty `[1]` was seen only on an empty list);
 - list types other than 1 (own) and 3 (Want to go): 2, 5 and 6 are read but never written;
 - that the signed-in Maps page always names the account email, and the sign-in's email detection;
-- the `accounts.youtube.com` hop during sign-in.
+- the `accounts.youtube.com` hop during sign-in, and that no other host (such as a country-specific Google sign-in
+  host) is needed;
+- the user agent: the session is captured in the sign-in browser but sent with this service's own user agent, and
+  Google may notice the mismatch;
+- `APP_OPTIONS` is read as JSON after turning JavaScript `\xHH` escapes into JSON ones; other JavaScript-only forms
+  in it would read as a layout change;
+- create and rename were recorded with a plain name; a name with `!`, `*` or characters outside ASCII is escaped as
+  the Maps page escapes text, which has not been seen working.
 
 ## Tests
 
@@ -209,13 +235,25 @@ service: it is **unproven until the owner signs in once and the live test passes
   (`GoogleMapsListResponsesTests`), the sign-in definition (`GoogleMapsSignInDefinitionTests`), and every signed-in
   tool over `/googlemaps-signedin/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
   including both connectors in one host, writes never resent, renewal, and another account's session never used.
-- `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): the lists, one list, a second page of reviews, and a
-  throwaway list made, given a place, emptied and deleted. It uses the session the owner stored by connecting
-  Google Maps (Signed In) once, read with the server's own keys from its data folder (`Multiplex__DataPath`, default
-  `%LOCALAPPDATA%\Multiplex\data`), and skips when none is stored:
+- `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the session stored
+  by connecting Google Maps (Signed In) once, read with the server's own keys. **Use a separate throwaway Google
+  account, never your main one: Google may lock an account it thinks is automated.** Test-only settings, read only by
+  the test project:
+  - `MULTIPLEX_LIVE_TESTS=1`;
+  - `Multiplex__DataPath`: the server's own data folder, where the session is stored (the tests otherwise use a temporary
+    folder of their own, which holds none);
+  - `GOOGLEMAPS_TEST_ACCOUNT`: the throwaway account's email. Required for every live run; exactly one person must have
+    stored a session for it, and nothing falls back to another stored session or account;
+  - `GOOGLEMAPS_ALLOW_WRITES=1`: also needed for the write test, which makes a dated throwaway list, adds and removes a
+    place, and deletes the list again, even when the test fails.
+
+  The read test lists the lists, reads one list and a second page of reviews. Each skips, saying why, when a setting is
+  missing (`GoogleMapsSignedInLiveGateTests` checks that):
 
   ```powershell
-  $env:MULTIPLEX_LIVE_TESTS = '1'; dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
+  $env:MULTIPLEX_LIVE_TESTS = '1'; $env:Multiplex__DataPath = '<the server data folder>'; $env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
+  $env:GOOGLEMAPS_ALLOW_WRITES = '1'   # only for the write test
+  dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
   ```
 
 ### Test fixtures
@@ -244,7 +282,7 @@ test file never matches its own patterns.
 
 The `signedin-*` fixtures are made up entirely, in the recorded shapes: lists such as "Coffee Crawl", ids starting
 `fake`, tokens `fake-write-token-N:1700000000000`, the account `someone@example.test`. The scan also fails on any email
-address outside `example.test`/`example.invalid` (plain or escaped), a client event id, a `maps.app.goo.gl` share link
+address outside `example.test`/`example.invalid` (plain, escaped or `%40`-encoded), a client event id, a `maps.app.goo.gl` share link
 other than a `fake-` one, and a 22-character list id that does not start with `fake`.
 
 ## Icon
