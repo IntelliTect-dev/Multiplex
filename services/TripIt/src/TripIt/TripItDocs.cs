@@ -171,7 +171,7 @@ public static class TripItDocs
 
     public const string ChangeParticipantRole =
         "Changes someone's role on a trip to 'viewer', 'editor' or 'traveler'. Take the profile_ref from the " +
-        "participants tripit_get_trip lists. Sends no email.";
+        "participants tripit_get_trip lists.";
 
     public const string RemoveParticipant =
         "Removes someone from a trip so they no longer see it. Take the profile_ref from the participants tripit_get_trip " +
@@ -392,7 +392,7 @@ public static class TripItDocs
     public const string AddParticipantCommand =
         "Shares a trip with people by email. TripIt emails each address an invitation. Checks every address and the " +
         "role, then asks before sending (-WhatIf only describes; -Confirm:$false skips the question).";
-    public const string SetParticipantCommand = "Changes a participant's role on a trip (Viewer, Editor or Traveler). Sends no email.";
+    public const string SetParticipantCommand = "Changes a participant's role on a trip (Viewer, Editor or Traveler).";
     public const string RemoveParticipantCommand =
         "Removes a participant from a trip so they no longer see it; the owner cannot be removed. Asks first " +
         "(-WhatIf only describes; -Confirm:$false skips the question).";
