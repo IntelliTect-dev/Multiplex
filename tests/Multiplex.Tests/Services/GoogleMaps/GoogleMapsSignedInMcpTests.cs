@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Tests.Auth;
+using Multiplex.Tests.Identity;
 using Multiplex.Tests.Services.TripIt;
 using Multiplex.Web.Services.GoogleMaps;
 
@@ -334,7 +335,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Fact]
     public async Task ASessionForAnotherAccount_IsNeverUsed()
     {
-        _app.Store.Data[(GoogleMapsServiceRegistration.SignedInSlug, Email)] =
+        _app.Store.Data[(TestPeople.OwnerOf(), GoogleMapsServiceRegistration.SignedInSlug, Email)] =
             GoogleMapsSession.ToSnapshotJson("other@example.test", "SID=fake-other", DateTimeOffset.UnixEpoch);
 
         var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
@@ -342,6 +343,191 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         Assert.True(isError);
         Assert.Contains("Reconnect", text);
         Assert.Empty(Requests);
+    }
+
+    private static HttpResponseMessage Answer(HttpStatusCode status, string body = "") => new(status) { Content = new StringContent(body) };
+
+    private static HttpResponseMessage SignedOutPage() => Answer(HttpStatusCode.OK, GoogleMapsFixture.Read("signedin-maps-page-signed-out.html"));
+
+    [Fact]
+    public async Task AChangeGoogleRefuses_SaysWhichStatus_AndThatItWasMostLikelyNotMade()
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/create" ? Answer(HttpStatusCode.BadRequest) : null;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
+
+        Assert.True(isError);
+        Assert.Contains("HTTP 400", text);
+        Assert.Contains("most likely not made", text);
+        Assert.DoesNotContain("may or may not", text);
+        Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps/preview/entitylist/create");
+    }
+
+    [Fact]
+    public async Task AChangeMeetingAServerError_SaysWhichStatus_AndThatItMayHaveBeenMade()
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/update" ? Answer(HttpStatusCode.ServiceUnavailable) : null;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "rename_list", new { listId = "1.1.fakeOwnListId000000001", name = "Best coffee" });
+
+        Assert.True(isError);
+        Assert.Contains("HTTP 503", text);
+        Assert.Contains("may or may not have been made", text);
+        Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps/preview/entitylist/update");
+    }
+
+    [Fact]
+    public async Task ACreateWhoseAnswerHasNoListId_SaysTheListWasProbablyCreated_AndNotToCreateItAgain()
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/create" ? Answer(HttpStatusCode.OK, ")]}'\n[]") : null;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
+
+        Assert.True(isError);
+        Assert.Contains("probably created", text);
+        Assert.Contains("Do not create it again", text);
+        Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps/preview/entitylist/create");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task AChangeRefusedWithA4xx_DoesNotPauseTheService(HttpStatusCode status)
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/create" ? Answer(status) : null;
+        var (changeError, changeText) = await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
+        Assert.True(changeError);
+        Assert.Contains($"HTTP {(int)status}", changeText);
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+
+        Assert.False(isError, text);
+    }
+
+    [Fact]
+    public async Task AChangeSentToGooglesCheck_StillPausesTheService()
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/create"
+            ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://www.google.com/sorry/index?continue=x") } }
+            : null;
+        await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
+        var before = Requests.Count;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+
+        Assert.True(isError);
+        Assert.Contains("paused", text);
+        Assert.Equal(before, Requests.Count);
+    }
+
+    [Fact]
+    public async Task ARedirectNamedInAnError_DoesNotEchoTheAccount()
+    {
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/locationhistory/preview/mas"
+            ? new HttpResponseMessage(HttpStatusCode.Found)
+            {
+                Headers = { Location = new Uri("https://www.google.com/maps/elsewhere?hl=en&authuser=someone%40example.test&gl=us") },
+            }
+            : null;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+
+        Assert.True(isError);
+        Assert.Contains("/maps/elsewhere?hl=en&gl=us", text);
+        Assert.DoesNotContain("someone", text);
+        Assert.DoesNotContain("authuser", text);
+    }
+
+    [Fact]
+    public async Task ARenewalWithinTheCooldown_SaysTryAgainShortly_NotThatTheSignInEnded()
+    {
+        _app.Refresher.Next[Email] = () => GoogleMapsSession.ToSnapshotJson(Email, "SID=fake-sid-2", DateTimeOffset.UnixEpoch);
+        var pages = 0;
+        // The first and third page loads show nobody signed in; the first is renewed, the third falls in the cooldown.
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps" && pages++ is 0 or 2 ? SignedOutPage() : null;
+        var (firstError, firstText) = await _mcp.CallAsync(Tool + "list_lists");
+        Assert.False(firstError, firstText);
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+
+        Assert.True(isError);
+        Assert.Contains("try again shortly", text);
+        Assert.DoesNotContain("has ended", text);
+        Assert.Equal(1, _app.Refresher.Calls[Email]);
+    }
+
+    [Fact]
+    public async Task ARenewalThatFails_SaysTryAgainShortly_NotThatTheSignInEnded()
+    {
+        _app.Refresher.Next[Email] = () => throw new TimeoutException("the browser did not answer");
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps" ? SignedOutPage() : null;
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+
+        Assert.True(isError);
+        Assert.Contains("try again shortly", text);
+        Assert.DoesNotContain("has ended", text);
+        Assert.Equal(1, _app.Refresher.Calls[Email]);
+    }
+
+    [Fact]
+    public async Task TwoPeople_SignedInToTheSameGoogleAccount_EachUseOnlyTheirOwnSession()
+    {
+        _app.SignIn(Email, "SID=fake-friend-sid", TestPeople.Friend);
+        var friend = _app.McpFor(Email, TestPeople.Friend);
+
+        var (ownerError, ownerText) = await _mcp.CallAsync(Tool + "list_lists");
+        var ownerCookies = Requests.Select(r => r.Headers["Cookie"]).Distinct().ToList();
+        var seen = Requests.Count;
+        var (friendError, friendText) = await friend.CallAsync(Tool + "list_lists");
+
+        Assert.False(ownerError, ownerText);
+        Assert.False(friendError, friendText);
+        Assert.Equal([Cookie], ownerCookies);
+        Assert.Equal(["SID=fake-friend-sid"], Requests.Skip(seen).Select(r => r.Headers["Cookie"]).Distinct());
+    }
+
+    [Fact]
+    public async Task APersonWithoutTheirOwnSession_IsNeverGivenAnothersForTheSameAccount()
+    {
+        var friend = _app.McpFor(Email, TestPeople.Friend);
+
+        var (isError, text) = await friend.CallAsync(Tool + "list_lists");
+
+        Assert.True(isError);
+        Assert.Contains("no Google sign-in", text);
+        Assert.Empty(Requests);
+    }
+
+    [Fact]
+    public async Task DeleteList_RefusesATokenAlreadyUsed()
+    {
+        var (_, previewText) = await _mcp.CallAsync(Tool + "delete_list", new { listId = "1.1.fakeOwnListId000000001" });
+        var token = JsonDocument.Parse(previewText).RootElement.GetProperty("confirm_token").GetString();
+        var (firstError, firstText) = await _mcp.CallAsync(Tool + "delete_list", new { listId = "1.1.fakeOwnListId000000001", confirm_token = token });
+        Assert.False(firstError, firstText);
+
+        var (isError, _) = await _mcp.CallAsync(Tool + "delete_list", new { listId = "1.1.fakeOwnListId000000001", confirm_token = token });
+
+        Assert.True(isError);
+        Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps/preview/entitylist/delete");
+    }
+
+    [Fact]
+    public async Task ReadsReuseTheMapsPage_ForAFewMinutes_WhileEveryChangeReadsItAgain()
+    {
+        await _mcp.CallAsync(Tool + "list_lists");
+        await _mcp.CallAsync(Tool + "get_list", new { listId = "1.1.fakeOwnListId000000001" });
+        await _mcp.CallAsync(Tool + "get_list", new { listId = "1.1.fakeOwnListId000000001", pageToken = "ZmFrZS1saXN0LXBhZ2UtdG9rZW4tMX5+fj8+Pg==" });
+        Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps");
+
+        await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
+        Assert.Equal(2, Requests.Count(r => r.Url.AbsolutePath == "/maps"));
+
+        _app.Clock.Advance(GoogleMapsClient.BootstrapLifetime + TimeSpan.FromSeconds(1));
+        await _mcp.CallAsync(Tool + "list_lists");
+        Assert.Equal(3, Requests.Count(r => r.Url.AbsolutePath == "/maps"));
     }
 }
 
@@ -355,8 +541,10 @@ internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
     public SessionStore Store { get; } = new();
     public FakeRefresher Refresher { get; } = new();
 
-    public void SignIn(string email, string cookie) =>
-        Store.Data[(GoogleMapsServiceRegistration.SignedInSlug, email)] = GoogleMapsSession.ToSnapshotJson(email, cookie, DateTimeOffset.UnixEpoch);
+    /// <summary>Stores <paramref name="person"/>'s session for the Google account <paramref name="email"/>.</summary>
+    public void SignIn(string email, string cookie, string person = TestPeople.Owner) =>
+        Store.Data[(TestPeople.OwnerOf(person), GoogleMapsServiceRegistration.SignedInSlug, email)] =
+            GoogleMapsSession.ToSnapshotJson(email, cookie, DateTimeOffset.UnixEpoch);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -373,30 +561,31 @@ internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
         });
     }
 
-    public McpTestClient McpFor(string email) =>
+    /// <summary>An MCP client connected by <paramref name="person"/> to the Google account <paramref name="email"/>.</summary>
+    public McpTestClient McpFor(string email, string person = TestPeople.Owner) =>
         new(CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
-            () => _tokens.GetOrAdd(email, async e =>
-                (await new OAuthDriver(this).ConnectAsync(OAuthDriver.Account(e, GoogleMapsServiceRegistration.SignedInSlug), Resource,
+            () => _tokens.GetOrAdd(person + "/" + email, async _ =>
+                (await new OAuthDriver(this, person).ConnectAsync(OAuthDriver.Account(email, GoogleMapsServiceRegistration.SignedInSlug), Resource,
                     GoogleMapsServiceRegistration.SignedInSlug)).AccessToken),
             "/googlemaps-signedin/mcp");
 
-    /// <summary>Sessions by site and account; the owner is the one test person.</summary>
+    /// <summary>Sessions by person (owner), site and account, as the real store keeps them.</summary>
     public sealed class SessionStore : ISiteSessionStore
     {
-        public ConcurrentDictionary<(string Site, string Account), string> Data { get; } = new();
+        public ConcurrentDictionary<(string Owner, string Site, string Account), string> Data { get; } = new();
 
         public Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct) =>
-            Task.FromResult(Data.TryGetValue((site, accountId), out var json) ? json : null);
+            Task.FromResult(Data.TryGetValue((owner, site, accountId), out var json) ? json : null);
 
         public Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
         {
-            Data[(site, accountId)] = snapshotJson;
+            Data[(owner, site, accountId)] = snapshotJson;
             return Task.CompletedTask;
         }
 
         public Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct)
         {
-            Data.TryRemove((site, accountId), out _);
+            Data.TryRemove((owner, site, accountId), out _);
             return Task.CompletedTask;
         }
     }

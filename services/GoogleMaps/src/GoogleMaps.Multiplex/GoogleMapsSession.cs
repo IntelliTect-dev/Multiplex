@@ -6,8 +6,9 @@ namespace Multiplex.Web.Services.GoogleMaps;
 /// <summary>
 /// One person's signed-in Google session, as the Google Maps (Signed In) sign-in captured it: the Cookie header for
 /// www.google.com, the account's email (sent as <c>authuser</c>, never an index: an index changes as accounts are
-/// added and removed, and Google silently falls back to the first account for an index it does not know), and the
-/// browser's user agent. The shared <see cref="GoogleMapsClient"/> sends it with every call of the signed-in connector.
+/// added and removed, and Google silently falls back to the first account for an index it does not know), and when it
+/// was captured. The sign-in browser's user agent is not kept: the shared <see cref="GoogleMapsClient"/> sends the
+/// session with its own user agent on every call of the signed-in connector.
 /// </summary>
 /// <remarks><see cref="ToString"/> never prints the cookie.</remarks>
 public sealed record GoogleMapsSession(string Email, string Cookie, DateTimeOffset? CapturedAt = null)

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
 
@@ -12,7 +14,8 @@ public interface IGoogleMapsSessions
 
     /// <summary>
     /// Called after Google did not show <paramref name="rejected"/> as signed in: a renewed session to try once more, or
-    /// null when none is available now. Throws <see cref="GoogleMapsSignedOutException"/> when the person is signed out.
+    /// null when none can be had just now (renewed less than a minute ago, or the renewal failed): try again shortly.
+    /// Throws <see cref="GoogleMapsSignedOutException"/> when the person is signed out and must reconnect.
     /// </summary>
     Task<GoogleMapsSession?> RenewAsync(IServiceProvider services, string owner, string accountId, GoogleMapsSession rejected, CancellationToken ct);
 }
@@ -41,12 +44,13 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             // Another call may have renewed it already.
             if (await LoadAsync(services, owner, accountId, ct).ConfigureAwait(false) is { } stored && stored.Cookie != rejected.Cookie)
                 return stored;
-            if (services.GetService<ISiteSessionRefresher>() is not { } refresher) return null;
+            if (services.GetService<ISiteSessionRefresher>() is not { } refresher)
+                throw new GoogleMapsSignedOutException(GoogleMapsSignedInContext.ReconnectMessage);
             var now = time.GetUtcNow();
             if (state.LastRefresh is { } last && now - last < RefreshCooldown) return null;
             state.LastRefresh = now;
 
-            log.LogInformation("Renewing the Google Maps (Signed In) session of account {Account}.", accountId);
+            log.LogInformation("Renewing the Google Maps (Signed In) session of account {Account}.", AccountTag(accountId));
             string? json;
             try
             {
@@ -54,7 +58,7 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                log.LogError("Renewing the Google Maps (Signed In) session of account {Account} failed ({Error}).", accountId, ex.GetType().Name);
+                log.LogError("Renewing the Google Maps (Signed In) session of account {Account} failed ({Error}).", AccountTag(accountId), ex.GetType().Name);
                 return null;
             }
             // Null: the refresher found the account signed out and has already revoked its grants.
@@ -73,9 +77,16 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
         if (json is null) return null;
         var session = GoogleMapsSession.FromSnapshotJson(json);
         if (session is not null && string.Equals(session.Email, accountId, StringComparison.OrdinalIgnoreCase)) return session;
-        log.LogWarning("The stored Google Maps (Signed In) session of account {Account} is unusable.", accountId);
+        log.LogWarning("The stored Google Maps (Signed In) session of account {Account} is unusable.", AccountTag(accountId));
         return null;
     }
+
+    /// <summary>
+    /// How logs name an account: a short, stable hash, never the email (logs are kept and read more widely than the
+    /// person's own data).
+    /// </summary>
+    public static string AccountTag(string accountId) =>
+        "acct-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(accountId.Trim().ToLowerInvariant())))[..10];
 
     private static ISiteSessionStore Store(IServiceProvider services) =>
         services.GetService<ISiteSessionStore>()
@@ -100,6 +111,10 @@ public sealed class GoogleMapsSignedInContext(
     ConfirmTokens confirmTokens,
     ILogger<GoogleMapsSignedInContext> log)
 {
+    public const string RetryShortlyMessage =
+        "Could not renew your Google sign-in for Google Maps (Signed In) just now; try again shortly. If this keeps " +
+        "happening, reconnect the Google Maps (Signed In) connector.";
+
     public const string ReconnectMessage =
         "Your Google sign-in for Google Maps (Signed In) has ended. Reconnect the Google Maps (Signed In) connector " +
         "(in Claude or ChatGPT, open the connector and choose Connect) to sign in again, then retry.";
@@ -128,7 +143,7 @@ public sealed class GoogleMapsSignedInContext(
             catch (GoogleMapsSignedOutException)
             {
                 var renewed = await sessions.RenewAsync(requestServices, owner, accountId, session, ct).ConfigureAwait(false)
-                              ?? throw new McpException(ReconnectMessage);
+                              ?? throw new McpException(RetryShortlyMessage);
                 return await call(renewed).ConfigureAwait(false);
             }
         }
@@ -138,7 +153,7 @@ public sealed class GoogleMapsSignedInContext(
         }
         catch (SiteException ex)
         {
-            log.LogDebug(ex, "Google Maps (Signed In) call failed for account {Account}.", accountId);
+            log.LogDebug(ex, "Google Maps (Signed In) call failed for account {Account}.", GoogleMapsSessions.AccountTag(accountId));
             throw new McpException(ex.Message);
         }
     }

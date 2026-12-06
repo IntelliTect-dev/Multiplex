@@ -132,4 +132,52 @@ public sealed class GoogleMapsListResponsesTests
         Assert.Equal(["Reviewer 11", "Reviewer 12"], page.Reviews.Select(r => r.Author));
         Assert.Null(GoogleMapsResponses.ParseReviews(GoogleMapsFixture.Read("signedin-reviews-last.txt")).Continuation);
     }
+
+    [Theory]
+    [InlineData("meone@example.test")]
+    [InlineData("someone@example.te")]
+    public void APageNamingALongerAddress_DoesNotNameThisAccount(string email)
+    {
+        // The page names someone@example.test: an address inside it, or that it extends, is another account.
+        Assert.Throws<GoogleMapsSignedOutException>(() =>
+            GoogleMapsResponses.ParseBootstrap(GoogleMapsFixture.Read("signedin-maps-page.html"), email));
+    }
+
+    [Theory]
+    [InlineData("<a href=\"/maps?authuser=someone@example.test&hl=en\">")]
+    [InlineData("<a href=\"/maps?authuser=SOMEONE@example.test\">")]
+    [InlineData(@"""https://www.google.com/maps?authuser\u003dsomeone\u0040example.test""")]
+    [InlineData(@"""https://www.google.com/maps?authuser\x3dsomeone\x40example.test""")]
+    [InlineData("/maps?authuser%3Dsomeone@example.test")]
+    public void TheRequestsOwnAuthuser_EchoedInAUrl_DoesNotNameTheAccount(string echo)
+    {
+        var page = GoogleMapsFixture.Read("signedin-maps-page-signed-out.html") + echo;
+
+        Assert.Throws<GoogleMapsSignedOutException>(() => GoogleMapsResponses.ParseBootstrap(page, Email));
+    }
+
+    [Theory]
+    [InlineData("(someone@example.test)")]
+    [InlineData("Signed in as someone@example.test.")]
+    [InlineData(@"[\x22someone\x40example.test\x22]")]
+    [InlineData("<span>someone&#64;example.test</span>")]
+    public void TheAccount_IsNamedAsAWholeAddress_HoweverThePageWritesIt(string naming)
+    {
+        Assert.True(GoogleMapsResponses.NamesAccount("<html>" + naming + "</html>", Email));
+    }
+
+    [Fact]
+    public void WriteTokens_WithJavaScriptEscapes_AreReadAsTheirCharacters()
+    {
+        var page = "<script>kEI='fakeKeiValue0000000001';var who=\"someone@example.test\";APP_OPTIONS=["
+                   + string.Join(",", Enumerable.Repeat("null", 28))
+                   // A JS hex escape, an escaped backslash followed by "x3d" (not an escape), and a plain '='.
+                   + @",[""fake-write-token-0\x3d:1700000000000"",""fake=token\\x3d"",""plain=token""]];</script>";
+
+        var bootstrap = GoogleMapsResponses.ParseBootstrap(page, Email);
+
+        Assert.Equal("fake-write-token-0=:1700000000000", bootstrap.WriteToken(0));
+        Assert.Equal(@"fake=token\x3d", bootstrap.WriteToken(1));
+        Assert.Equal("plain=token", bootstrap.WriteToken(2));
+    }
 }

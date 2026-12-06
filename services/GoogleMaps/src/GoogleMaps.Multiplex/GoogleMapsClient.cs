@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Multiplex.Web.Services.GoogleMaps;
 
@@ -17,7 +19,7 @@ public sealed record GoogleMapsGate(SiteGate Gate);
 /// is ever retried at once, and a list change is never retried at all. What it remembers (the pause) belongs to the
 /// process, never to an MCP session.
 /// </summary>
-public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gate, TimeProvider time, ILogger<GoogleMapsClient> log)
+public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gate, TimeProvider time, ILogger<GoogleMapsClient> log)
 {
     public const string HttpClientName = "googlemaps";
     public const string InfoUrl = "https://github.com/IntelliTect-dev/Multiplex/tree/main/services/GoogleMaps";
@@ -33,7 +35,14 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 "
         + $"(compatible; Multiplex-GoogleMaps/{typeof(GoogleMapsClient).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.0"}; +{InfoUrl})";
 
+    /// <summary>How long a signed-in <c>/maps</c> page's tokens and account check are reused for reads.</summary>
+    public static readonly TimeSpan BootstrapLifetime = TimeSpan.FromMinutes(5);
+
     private readonly CircuitBreaker _breaker = new(time, FirstPause, LongestPause);
+
+    /// <summary>The last signed-in <c>/maps</c> page read per account, with the session it was read with.</summary>
+    private readonly ConcurrentDictionary<string, (string Cookie, GoogleMapsBootstrap Page, DateTimeOffset Until)> _bootstraps =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<GoogleMapsSearchAnswer> SearchAsync(string query, int limit, GoogleMapsPoint? near, CancellationToken ct,
         GoogleMapsSession? session = null)
@@ -64,7 +73,7 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
                 ? "Google Maps has more reviews than these, but this service reads only the first page; " +
                   "ask again with another sort (relevant, newest, highest, lowest) for others."
                 : "Signed out, Google Maps gives the first few reviews in each order and no further pages; " +
-                  "ask again with another sort (relevant, newest, highest, lowest) for others. More needs a Google sign-in, which this service does not do yet.");
+                  "ask again with another sort (relevant, newest, highest, lowest) for others. More needs a Google sign-in: the Google Maps (Signed In) connector pages through them.");
         }
 
         var token = pageToken is null ? null : GoogleMapsRequests.RequireReviewsToken(pageToken);
@@ -84,13 +93,23 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
         GoogleMapsResponses.ParseDirections(await GetAsync(GoogleMapsRequests.Directions(request, session?.Email), session, ct).ConfigureAwait(false));
 
     /// <summary>
-    /// Loads the signed-in <c>/maps</c> page for its <c>kEI</c>, write tokens and <c>at</c>, and checks that it is signed in
-    /// to the session's account. A <see cref="GoogleMapsSignedOutException"/> from here comes before anything was changed.
+    /// The signed-in <c>/maps</c> page's <c>kEI</c>, write tokens and <c>at</c>, after checking that it is signed in to the
+    /// session's account. Reads reuse a page read with the same session for <see cref="BootstrapLifetime"/>, so paging does
+    /// not reload it; a change (<paramref name="fresh"/>) always reads it again. A <see cref="GoogleMapsSignedOutException"/>
+    /// from here comes before anything was changed.
     /// </summary>
-    public async Task<GoogleMapsBootstrap> BootstrapAsync(GoogleMapsSession session, CancellationToken ct) =>
-        GoogleMapsResponses.ParseBootstrap(
+    public async Task<GoogleMapsBootstrap> BootstrapAsync(GoogleMapsSession session, CancellationToken ct, bool fresh = false)
+    {
+        var now = time.GetUtcNow();
+        if (!fresh && _bootstraps.TryGetValue(session.Email, out var kept) && kept.Cookie == session.Cookie && kept.Until > now)
+            return kept.Page;
+        _bootstraps.TryRemove(session.Email, out _);
+        var page = GoogleMapsResponses.ParseBootstrap(
             await SendAsync(HttpMethod.Get, GoogleMapsRequests.MapsPage(session.Email), null, session, ct, page: true).ConfigureAwait(false),
             session.Email);
+        _bootstraps[session.Email] = (session.Cookie, page, time.GetUtcNow() + BootstrapLifetime);
+        return page;
+    }
 
     public async Task<GoogleMapsListsAnswer> ListListsAsync(GoogleMapsSession session, CancellationToken ct)
     {
@@ -110,16 +129,25 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
     public async Task<GoogleMapsListChange> CreateListAsync(GoogleMapsSession session, string name, CancellationToken ct)
     {
         var title = GoogleMapsRequests.RequireListName(name);
-        var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
-        var created = GoogleMapsResponses.ParseCreatedList(
-            await WriteAsync(GoogleMapsRequests.CreateList(session.Email, title, bootstrap), session, ct).ConfigureAwait(false));
+        var bootstrap = await BootstrapAsync(session, ct, fresh: true).ConfigureAwait(false);
+        var answer = await WriteAsync(GoogleMapsRequests.CreateList(session.Email, title, bootstrap), session, ct).ConfigureAwait(false);
+        GoogleMapsListHandle created;
+        try
+        {
+            created = GoogleMapsResponses.ParseCreatedList(answer);
+        }
+        catch (SiteLayoutChangedException)
+        {
+            throw new SiteException($"Google Maps accepted the new list \"{title}\" but its answer did not give the new list's id, so the " +
+                                    "list was probably created. Do not create it again: check your lists with list_lists.");
+        }
         return new GoogleMapsListChange($"Created the private list \"{title}\".", created.ToString(), title);
     }
 
     public async Task<GoogleMapsListChange> RenameListAsync(GoogleMapsSession session, GoogleMapsListHandle list, string name, CancellationToken ct)
     {
         var title = GoogleMapsRequests.RequireListName(name);
-        var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
+        var bootstrap = await BootstrapAsync(session, ct, fresh: true).ConfigureAwait(false);
         GoogleMapsResponses.ParseWrite(
             await WriteAsync(GoogleMapsRequests.RenameList(session.Email, list, title, bootstrap), session, ct).ConfigureAwait(false));
         return new GoogleMapsListChange($"Renamed the list to \"{title}\".", list.ToString(), title);
@@ -127,7 +155,7 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
 
     public async Task<GoogleMapsListChange> DeleteListAsync(GoogleMapsSession session, GoogleMapsListHandle list, CancellationToken ct)
     {
-        var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
+        var bootstrap = await BootstrapAsync(session, ct, fresh: true).ConfigureAwait(false);
         GoogleMapsResponses.ParseWrite(
             await WriteAsync(GoogleMapsRequests.DeleteList(session.Email, list, bootstrap), session, ct).ConfigureAwait(false));
         return new GoogleMapsListChange("Deleted the list.", list.ToString());
@@ -138,7 +166,7 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
         CancellationToken ct)
     {
         var id = GoogleMapsRequests.RequirePlaceId(placeId);
-        var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
+        var bootstrap = await BootstrapAsync(session, ct, fresh: true).ConfigureAwait(false);
         var place = await GetPlaceAsync(id, ct, session).ConfigureAwait(false);
         var token = bootstrap.WriteToken(add ? GoogleMapsRequests.WriteTokenIndex.CreateItem : GoogleMapsRequests.WriteTokenIndex.DeleteItem);
         GoogleMapsResponses.ParseWrite(await WriteAsync(
@@ -148,19 +176,14 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
     }
 
     /// <summary>
-    /// A list change: sent once and never again. When its outcome is unknown (no answer, or Google refusing the
-    /// session at that moment), the error says so, so nobody sends it twice on a guess.
+    /// A list change: sent once and never again. Its errors say what came back (no answer, or which HTTP status) and
+    /// whether the change may have been made, so nobody sends it twice on a guess.
     /// </summary>
     private async Task<string> WriteAsync(Uri url, GoogleMapsSession session, CancellationToken ct)
     {
         try
         {
-            return await SendAsync(HttpMethod.Get, url, null, session, ct).ConfigureAwait(false);
-        }
-        catch (SiteUnavailableException)
-        {
-            throw new SiteUnavailableException("Google Maps did not answer the change, so it may or may not have been made, and it was not " +
-                                               "sent again. Check the list (get_list or list_lists) before asking for it again.");
+            return await SendAsync(HttpMethod.Get, url, null, session, ct, write: true).ConfigureAwait(false);
         }
         catch (GoogleMapsSignedOutException)
         {
@@ -171,12 +194,16 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
 
     private Task<string> GetAsync(Uri url, GoogleMapsSession? session, CancellationToken ct) => SendAsync(HttpMethod.Get, url, null, session, ct);
 
+    /// <param name="write">
+    /// A list change: no answer or a server error says the change may or may not have been made; any other refusal names its
+    /// status and does not pause the service (a refusal of one change, not of the network), unless it is Google's check.
+    /// </param>
     /// <param name="page">
     /// An HTML page (the <c>/maps</c> bootstrap) rather than a guarded answer: its text holds Google's own messages, so only a
     /// redirect to the check or a refusal status is a block there, never a phrase in it.
     /// </param>
     private async Task<string> SendAsync(HttpMethod method, Uri url, string? form, GoogleMapsSession? session, CancellationToken ct,
-        bool page = false)
+        bool page = false, bool write = false)
     {
         ThrowIfPaused();
         var (status, location, body) = await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline,
@@ -207,7 +234,9 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
                 {
                     // No answer at all (the network, a timeout, a cut-off answer): an error to try again, not a block.
                     log.LogWarning("Google Maps {Method} {Path}: no answer ({Reason}).", method, url.AbsolutePath, e.GetType().Name);
-                    throw new SiteUnavailableException("Google Maps could not be reached; try again in a few minutes.");
+                    throw new SiteUnavailableException(write
+                        ? WriteOutcomeUnknown("did not answer the change")
+                        : "Google Maps could not be reached; try again in a few minutes.");
                 }
             }, ct).ConfigureAwait(false);
 
@@ -218,6 +247,13 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
             throw Pause("it asked for its \"unusual traffic\" check, which only a person in a browser can clear");
         if (session is not null && (status == HttpStatusCode.Unauthorized || IsSignInRedirect(location)))
             throw new GoogleMapsSignedOutException("Google Maps sent this connection's Google sign-in back to its sign-in page.");
+        if (write && status != HttpStatusCode.OK)
+        {
+            if (status >= HttpStatusCode.InternalServerError)
+                throw new SiteUnavailableException(WriteOutcomeUnknown($"answered the change with a server error (HTTP {(int)status})"));
+            throw new SiteException($"Google Maps refused the change (HTTP {(int)status}), so it was most likely not made, and it was not sent " +
+                                    "again. Check the list (get_list or list_lists) before asking for it again.");
+        }
         switch (status)
         {
             case HttpStatusCode.TooManyRequests:
@@ -231,10 +267,21 @@ public sealed class GoogleMapsClient(IHttpClientFactory http, GoogleMapsGate gat
                 return body;
             default:
                 throw new SiteUnavailableException(location.Length > 0
-                    ? $"Google Maps answered HTTP {(int)status}, redirecting to {location}, where an answer was expected."
+                    ? $"Google Maps answered HTTP {(int)status}, redirecting to {WithoutAccount(location)}, where an answer was expected."
                     : $"Google Maps answered HTTP {(int)status} where an answer was expected.");
         }
     }
+
+    private static string WriteOutcomeUnknown(string what) =>
+        $"Google Maps {what}, so it may or may not have been made, and it was not sent again. Check the list (get_list or " +
+        "list_lists) before asking for it again.";
+
+    /// <summary>A redirect target without the account it echoes (<c>authuser</c>), for an error a person reads.</summary>
+    internal static string WithoutAccount(string location) =>
+        AuthUserParameter().Replace(location, "$1").TrimEnd('?', '&');
+
+    [GeneratedRegex(@"([?&])authuser=[^&#]*&?", RegexOptions.IgnoreCase)]
+    private static partial Regex AuthUserParameter();
 
     private static bool IsSignInRedirect(string location) =>
         Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase);
