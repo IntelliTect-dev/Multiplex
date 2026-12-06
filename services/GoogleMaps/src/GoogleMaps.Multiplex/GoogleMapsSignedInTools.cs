@@ -8,7 +8,7 @@ using Docs = Multiplex.Sites.GoogleMaps.GoogleMapsDocs;
 namespace Multiplex.Web.Services.GoogleMaps;
 
 /// <summary>
-/// The Google Maps (Signed In) connector, <c>/googlemaps-signedin/mcp</c>: every tool of the signed-out Google Maps
+/// The Google Maps - Signed In connector, <c>/googlemaps-signedin/mcp</c>: every tool of the signed-out Google Maps
 /// connector, signed in to the person's Google account, plus their saved lists. Both connectors share one client,
 /// one request builder, one parser and one pace; this class only hands the client the person's session. The tool
 /// names start with this connector's slug because the host keeps one tool list for every connector, so the two

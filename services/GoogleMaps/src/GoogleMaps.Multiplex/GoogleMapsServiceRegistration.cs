@@ -10,7 +10,7 @@ public static class GoogleMapsServiceRegistration
     /// <summary>The signed-in connector: every Google Maps tool plus the person's saved lists (#283).</summary>
     public const string SignedInSlug = "googlemaps-signedin";
 
-    public const string SignedInDisplayName = "Google Maps (Signed In)";
+    public const string SignedInDisplayName = "Google Maps - Signed In";
 
     /// <summary>
     /// Registers what both Google Maps connectors need; their provider calls it. The signed-out tools are served at

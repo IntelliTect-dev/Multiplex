@@ -154,8 +154,8 @@ The exceptions still apply. **Stop and ask only when:**
   browser use needs the owner's approval for that provider and that use case. The rule and
   the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
   mirrored live browser sign-in on 2026-11-28, the same as TripIt's: the person signs in on
-  Polarsteps' own page shown live, and the password never reaches Multiplex. **Google Maps
-  (Signed In) connector: Google sign-in and session renewal, approved by the owner 2026-12-06**
+  Polarsteps' own page shown live, and the password never reaches Multiplex. **Google Maps -
+  Signed In connector: Google sign-in and session renewal, approved by the owner 2026-12-06**
   (the mirrored live browser on Google's own sign-in page, for that connector only; the
   signed-out Google Maps connector still uses no browser). **Facebook and
   Instagram are not approved yet** for any browser use.

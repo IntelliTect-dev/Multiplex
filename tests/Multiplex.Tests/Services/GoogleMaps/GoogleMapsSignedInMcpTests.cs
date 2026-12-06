@@ -15,7 +15,7 @@ using Multiplex.Web.Services.GoogleMaps;
 namespace Multiplex.Tests.Services.GoogleMaps;
 
 /// <summary>
-/// Google Maps (Signed In) through its MCP address, on the real host with its real OAuth protection, the real session
+/// Google Maps - Signed In through its MCP address, on the real host with its real OAuth protection, the real session
 /// renewal rules, and a fake Google behind the one client both connectors share. Every value is invented.
 /// </summary>
 public sealed class GoogleMapsSignedInMcpTests : IDisposable

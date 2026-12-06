@@ -71,6 +71,29 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task Add_to_Claude_names_the_signed_in_Google_Maps_connector_without_double_parentheses()
+    {
+        var html = await _client.GetStringAsync("/");
+
+        var link = TagWithText(ItemFor(html, "googlemaps-signedin"), "a", "Add to Claude");
+        var query = QueryHelpers.ParseQuery(new Uri(Attribute(link, "href")!).Query);
+        Assert.Equal("Google Maps - Signed In (Multiplex)", query["connectorName"].ToString());
+    }
+
+    [Fact]
+    public async Task No_services_connector_name_carries_more_than_one_parenthesized_part()
+    {
+        var html = await _client.GetStringAsync("/");
+
+        foreach (var service in Services)
+        {
+            var link = TagWithText(ItemFor(html, service.Slug), "a", "Add to Claude");
+            var name = QueryHelpers.ParseQuery(new Uri(Attribute(link, "href")!).Query)["connectorName"].ToString();
+            Assert.True(name.Count(c => c == '(') == 1, $"connector name \"{name}\" carries more than one parenthesized part (#339)");
+        }
+    }
+
+    [Fact]
     public async Task Add_to_ChatGPT_opens_ChatGPTs_add_page_and_copies_the_address_which_it_cannot_prefill()
     {
         var html = await _client.GetStringAsync("/");
