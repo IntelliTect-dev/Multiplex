@@ -132,6 +132,11 @@ public sealed class GrammarlyClient(
             {
                 return await ConverseAsync(socket, text, token).ConfigureAwait(false);
             }
+            catch (Exception e) when (e is System.Net.WebSockets.WebSocketException or IOException or InvalidDataException)
+            {
+                log.LogWarning("Grammarly's checker connection failed ({Reason}).", e.GetType().Name);
+                throw new SiteUnavailableException("The connection to Grammarly's checker failed; try again in a few minutes.");
+            }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
             {
                 throw new SiteUnavailableException($"Grammarly did not finish checking within {CheckTimeout.TotalSeconds:0} seconds; try again, or check a shorter text.");
@@ -177,10 +182,12 @@ public sealed class GrammarlyClient(
                 case "finished" when submitted:
                     return Answer(text, alerts.Values, root);
                 case "error":
-                    var error = root.TryGetProperty("error", out var e) ? e.GetString() : null;
+                    var error = GrammarlyProtocol.Str(root, "error");
                     if (error == "not_authorized") throw new TokenRejectedException();
                     // A warning answers one message the checker did not take; the check itself goes on.
-                    if (root.TryGetProperty("severity", out var severity) && severity.GetString() == "warn") break;
+                    if (GrammarlyProtocol.Str(root, "severity") == "warn") break;
+                    // Grammarly's own words, cut to a short plain name before they reach a log or an answer.
+                    error = error is null ? null : new string([.. error.Where(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.').Take(60)]);
                     log.LogWarning("Grammarly's checker answered with error '{Error}'.", error);
                     throw new SiteUnavailableException($"Grammarly's checker answered with an error ({error ?? "unnamed"}); try again in a few minutes.");
             }
@@ -254,6 +261,12 @@ public sealed class GrammarlyClient(
                 catch (JsonException)
                 {
                     body = null;
+                }
+                catch (Exception e) when (e is HttpRequestException or IOException
+                                          || (e is OperationCanceledException && !ct.IsCancellationRequested))
+                {
+                    log.LogWarning("Grammarly's guest token: the answer was cut off ({Reason}).", e.GetType().Name);
+                    throw new SiteUnavailableException("Grammarly could not be reached; try again in a few minutes.");
                 }
                 if (string.IsNullOrEmpty(body?.access_token))
                     throw new SiteUnavailableException("Grammarly's answer had no guest token in it; its sign-in service may have changed.");

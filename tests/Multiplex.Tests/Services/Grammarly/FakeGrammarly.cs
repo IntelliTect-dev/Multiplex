@@ -35,6 +35,9 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
 
     public List<Connection> Connections { get; } = [];
 
+    /// <summary>Every send fails as a dropped connection does.</summary>
+    public bool FailSends { get; set; }
+
     /// <summary>Completes when a connection has been given the text.</summary>
     public TaskCompletionSource Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -79,6 +82,7 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
 
         public Task SendAsync(string message, CancellationToken ct)
         {
+            if (grammarly.FailSends) throw new System.Net.WebSockets.WebSocketException("dropped");
             var root = JsonDocument.Parse(message).RootElement.Clone();
             Sent.Add(root);
             switch (root.GetProperty("action").GetString())
