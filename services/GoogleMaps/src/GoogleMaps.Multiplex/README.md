@@ -252,6 +252,13 @@ service: it is **unproven until the owner signs in once and the live test passes
   - `GOOGLEMAPS_ALLOW_WRITES=1`: also needed for the write test, which makes a dated throwaway list, adds and removes a
     place, and deletes the list again, even when the test fails.
 
+  **The Google test account.** The throwaway account is a standing test account, used only by the live tests of
+  Google-related services: Google Maps now, others later. Connect it once, from Claude Code on the owner's deploy PC
+  (add Google Maps (Signed In) there and sign in to the test account on the connect page). Never connect it from the
+  owner's own Claude or ChatGPT. Keep its stored sign-in after a run, because later Google live tests reuse it. Because
+  the sign-in is stored under the person who connected it, the connect page may offer it as "Continue as" when that
+  person later adds Google Maps (Signed In) elsewhere. Pick your own account there, not the test account.
+
   The read test lists the lists, reads one list and a second page of reviews. Each skips, saying why, when a setting is
   missing (`GoogleMapsSignedInLiveGateTests` checks that):
 
