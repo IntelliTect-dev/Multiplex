@@ -56,7 +56,7 @@ transient() {
     n=$(( $(cat "$TRANSIENT" 2>/dev/null || echo 0) + 1 ))
     echo "$n" > "$TRANSIENT"
     log "Not deployed this time ($n in a row): $1"
-    [ "$n" -eq "$TRANSIENT_NOTIFY_AFTER" ] && notify "Multiplex auto-deploy has not reached the registry for $n runs: $1"
+    [ "$n" -eq "$TRANSIENT_NOTIFY_AFTER" ] && notify "Multiplex auto-deploy has not deployed for $n runs in a row: $1"
     exit 1
 }
 
@@ -86,7 +86,8 @@ healthy() {
     fi
     cid=$(docker compose ps -q multiplex 2>/dev/null)
     running=$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null)
-    if [ "$running" != "$1" ]; then
+    # An .env this job cannot read names no image to compare with.
+    if [ -n "$1" ] && [ "$running" != "$1" ]; then
         log "The server runs '$running', not $1."
         return 1
     fi
@@ -120,8 +121,7 @@ fi
 digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.Manifest.Digest}}' 2>&1) \
     || transient "could not read $IMAGE_REPO:main: $digest"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
-rm -f "$TRANSIENT"
-[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && exit 0
+[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && { rm -f "$TRANSIENT"; exit 0; }
 
 new="$IMAGE_REPO@$digest"
 short="${digest:7:12}"
@@ -165,6 +165,7 @@ for f in $FILES auto-deploy.sh; do
     fi
 done
 docker rm -f "$cid" >/dev/null 2>&1
+rm -f "$TRANSIENT"
 bash -n "$staging/auto-deploy.sh" 2>&1 || give_up "image $short carries an auto-deploy.sh that does not parse; the running server was left as it was."
 
 rm -rf "$BACKUP" && mkdir -p "$BACKUP" && cp -p .env "$BACKUP/" \
@@ -183,8 +184,8 @@ for f in $FILES; do cp -f "$staging/$f" "$f" || rollback "could not put $f in pl
 log "Starting $new."
 docker compose up -d $recreate 2>&1 || rollback "image $short did not start (docker compose up failed)"
 healthy "$new" || rollback "image $short failed its health check"
-echo "$digest" > "$STATE"
-rm -f "$SWITCHING"
+# Both hold the digest: one rename settles it, so no crash leaves a healthy deploy looking cut off.
+mv -f "$SWITCHING" "$STATE"
 
 # The next run uses the job from this verified image.
 install -m 700 "$staging/auto-deploy.sh" "$ROOT/auto-deploy.sh.new" && mv -f "$ROOT/auto-deploy.sh.new" "$ROOT/auto-deploy.sh" \

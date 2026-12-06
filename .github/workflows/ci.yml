@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   build-and-test:
+    # deploy-image.yml's manual run looks for this check by name: rename both together.
     name: ci / build and test
     runs-on: ubuntu-latest
     timeout-minutes: 30
