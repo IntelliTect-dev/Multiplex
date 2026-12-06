@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -53,6 +54,8 @@ public sealed partial class LinkedInClient(
 
     // ── Messaging ───────────────────────────────────────────────────────────
 
+    [Description(LinkedInDocs.ListConversations)]
+
     public async Task<LinkedInConversationPage> ListConversationsAsync(CancellationToken ct)
     {
         var s = _session;
@@ -69,6 +72,8 @@ public sealed partial class LinkedInClient(
         var page = await ListConversationsAsync(ct).ConfigureAwait(false);
         return page.Conversations.FirstOrDefault(c => string.Equals(c.ConversationId, conversationId, StringComparison.Ordinal));
     }
+
+    [Description(LinkedInDocs.ReadConversation)]
 
     public async Task<LinkedInMessagePage> ReadConversationAsync(string conversationId, string? olderCursor, CancellationToken ct)
     {
@@ -95,6 +100,8 @@ public sealed partial class LinkedInClient(
         return new LinkedInMessagePage(messages, cursor);
     }
 
+    [Description(LinkedInDocs.SendReply)]
+
     public async Task ReplyAsync(string conversationId, string text, CancellationToken ct)
     {
         CheckThread(conversationId);
@@ -109,6 +116,8 @@ public sealed partial class LinkedInClient(
     }
 
     // ── Invitations (LinkedIn's server-driven invitations page) ─────────────
+
+    [Description(LinkedInDocs.ListInvitations)]
 
     public async Task<LinkedInInvitationPage> ListInvitationsAsync(InvitationDirection direction, CancellationToken ct)
     {
@@ -125,6 +134,8 @@ public sealed partial class LinkedInClient(
         return page.FirstOrDefault(i => i.InvitationId == invitationId) is { } found ? ToInvitation(found) : null;
     }
 
+    [Description(LinkedInDocs.AcceptInvitationNow)]
+
     public async Task AcceptInvitationAsync(string invitationId, CancellationToken ct)
     {
         var invitation = await WaitingInvitationAsync(invitationId, ct).ConfigureAwait(false);
@@ -137,6 +148,8 @@ public sealed partial class LinkedInClient(
         var fromWarning = await WarningAcceptActionAsync(invitation, ct).ConfigureAwait(false);
         await PostActionAsync(fromWarning, LinkedInInvitationsPage.WarningScreen, "the acceptance", ct).ConfigureAwait(false);
     }
+
+    [Description(LinkedInDocs.IgnoreInvitationNow)]
 
     public async Task IgnoreInvitationAsync(string invitationId, CancellationToken ct)
     {

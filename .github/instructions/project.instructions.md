@@ -241,10 +241,8 @@ must say the same thing (#305).
   `services/<Name>/src/<Name>/<Name>Docs.cs` (or its Multiplex project when there is
   no client library); and on an unused public Docs
   constant. It does not check that every tool, parameter, cmdlet or client
-  method has a description at all: review does. Files not migrated yet are on
-  its allowlist with their issue (#313) and are exempt until migrated, so
-  do not add inline text to them. The list only shrinks: the test also fails
-  when a listed file is already clean. Never add a file to it.
+  method has a description at all: review does. Every service is migrated, so its allowlist of files not migrated yet is
+  empty. Never add a file to it: move the text into the Docs class instead.
 
 ### Reviewing service descriptions
 
