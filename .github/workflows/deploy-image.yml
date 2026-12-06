@@ -103,10 +103,20 @@ jobs:
       # Only an attested image becomes :main, so the host never finds a :main it cannot verify yet.
       - name: Tag it main
         if: steps.push.outputs.digest != ''
+        # The attested manifest's own bytes go to the tag through the registry API: `docker buildx
+        # imagetools create` re-wraps it into a new index with another digest, which the host would refuse (#337).
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
-          docker buildx imagetools create -t "$IMAGE:main" "$IMAGE@$DIGEST"
+          repo="${IMAGE#ghcr.io/}"
+          bearer=$(curl -fsS -u "$ACTOR:$TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -r .token)
+          accept='application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json'
+          curl -fsS -H "Authorization: Bearer $bearer" -H "Accept: $accept" -D headers.txt -o manifest.json "https://ghcr.io/v2/$repo/manifests/$DIGEST"
+          type=$(sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*\([^;[:space:]]*\).*/\1/p' headers.txt | tail -n 1)
+          [ "sha256:$(sha256sum manifest.json | cut -d' ' -f1)" = "$DIGEST" ] || { echo "The registry served other bytes for $DIGEST."; exit 1; }
+          curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" --data-binary @manifest.json "https://ghcr.io/v2/$repo/manifests/main"
           now=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{.Manifest.Digest}}')
           [ "$now" = "$DIGEST" ] || { echo ":main is $now, not the attested $DIGEST."; exit 1; }
 
