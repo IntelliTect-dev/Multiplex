@@ -14,9 +14,7 @@ public class ServiceDocsSyncTests
     /// </summary>
     private static readonly Dictionary<string, int> NotMigratedYet = new(StringComparer.Ordinal)
     {
-        // #313: LinkedInDocs.
-        ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInInvitationTools.cs"] = 313,
-        ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInMessagingTools.cs"] = 313,
+        // Empty: every service is migrated (#310-#314). Never add a file here.
     };
 
     private static readonly string RepoRoot = FindRepoRoot();
