@@ -204,6 +204,52 @@ The exceptions still apply. **Stop and ask only when:**
 - **Report "not found" with `McpException`** and a message naming the input, so
   the client sees a tool error rather than a crash.
 
+## Service descriptions
+
+AI assistants pick and call Multiplex tools from their descriptions alone, so the
+description text is part of the feature. A service shows the same operations
+three ways (the C# client, the PowerShell commands and the MCP tools), and they
+must say the same thing (#305).
+
+- **One `public static class <Service>Docs`** in the service's client library
+  (`services/<Name>/src/<Name>/<Name>Docs.cs`) holds every description an AI or a
+  person reads: each MCP tool's and parameter's `[Description]`, each cmdlet's
+  `[Description]` and `HelpMessage`, and the `[Description(<Service>Docs.X)]` on
+  the C# client method behind each tool. A host refers to it, usually through
+  `using Docs = <Namespace>.<Service>Docs;`, and writes `[Description(Docs.X)]`.
+- **Hosts define no description text of their own**: no string literal, no
+  concatenation, no host-local constant. Text only one host needs (such as the
+  `confirm_token` parameter of a two-step tool, or a cmdlet's wording where it
+  differs from the tool's) goes in the Docs class too, named for what it
+  describes.
+- **Every Docs constant is used** somewhere outside the Docs file; remove one
+  nothing reads.
+- **A PowerShell module's MAML help is generated** from the cmdlets' Docs text
+  (`MamlHelp.Generate()`); regenerate the committed help file when the text
+  changes, or its Pester test fails.
+- **`ServiceDocsSyncTests`** (in `tests/Multiplex.Tests/Services/`) enforces this:
+  it parses every `.cs` under `services/*/src` and `src/Multiplex.Web/Services`
+  and fails, naming `file:line`, on a `[Description]` or `HelpMessage` that is
+  not a `*Docs` member, and on an unused Docs constant. Files not migrated yet
+  are on its allowlist with their issue (#310-#314). The list only shrinks: the
+  test also fails when a listed file is already clean. Never add a file to it.
+
+### Reviewing service descriptions
+
+Code review and the independent review read the Docs text as AI-facing text, not
+as comments. Each tool description must say:
+
+- **what it does and when to use it**, and which tool to use instead when it is
+  the wrong one;
+- **whose data** it returns or changes (the signed-in person only, or others
+  too) and the default;
+- **each parameter's** format, units, valid values and default;
+- **what comes back**, what an empty result means, and how paging works;
+- **side effects**: read-only, or what it really changes, and any confirm step;
+- **chaining**: which tool's output feeds which input.
+
+A missing item is an Important finding for a new or changed tool.
+
 ## Domain Glossary
 
 - **Provider** -- what adds services to Multiplex: built in (ships with it,

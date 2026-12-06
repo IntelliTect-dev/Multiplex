@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
@@ -55,6 +56,7 @@ public sealed class DeltaClient : IDisposable
     /// Finds a booking by its confirmation number and a passenger's name, as the form's "find my trip" does. No
     /// match is an empty list.
     /// </summary>
+    [Description(DeltaDocs.FindTrip)]
     public async Task<IReadOnlyList<Trip>> FindTripAsync(
         string confirmationNumber, string firstName, string lastName, string? ticketNumber = null, CancellationToken ct = default)
     {
@@ -102,6 +104,7 @@ public sealed class DeltaClient : IDisposable
     }
 
     /// <summary>The states or provinces Delta lists for a country (its address form's choices).</summary>
+    [Description(DeltaDocs.States)]
     public async Task<IReadOnlyList<DeltaOption>> GetStatesAsync(string countryCode = "US", CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(countryCode);
@@ -124,6 +127,7 @@ public sealed class DeltaClient : IDisposable
     }
 
     /// <summary>The form's own limits and currencies, from Delta's content for the form.</summary>
+    [Description(DeltaDocs.FormLimits)]
     public async Task<ReimbursementFormLimits> GetFormLimitsAsync(CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
@@ -154,6 +158,7 @@ public sealed class DeltaClient : IDisposable
     /// against the form's rules first, and nothing is sent when it breaks one (<see cref="DeltaValidationException"/>).
     /// </summary>
     /// <param name="progress">Told as each step starts.</param>
+    [Description(DeltaDocs.SubmitReimbursement)]
     public async Task<ReimbursementCase> SubmitReimbursementAsync(
         ReimbursementRequest request, IProgress<DeltaStep>? progress = null, CancellationToken ct = default)
     {

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Multiplex.Sites.GoogleFlights.Http;
 using Multiplex.Sites.GoogleFlights.Wire;
 
@@ -47,6 +48,7 @@ public sealed class GoogleFlightsClient : IDisposable
     /// <summary>Flights for a one-way or round-trip search's first leg.</summary>
     /// <param name="verify">Ask Google again even when a recent answer is cached.</param>
     /// <exception cref="GoogleFlightsUnavailableException">A multi-city trip: its search page carries no flights.</exception>
+    [Description(GoogleFlightsDocs.SearchFlights)]
     public Task<FlightSearchResult> SearchAsync(FlightSearchRequest request, bool verify = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -59,6 +61,7 @@ public sealed class GoogleFlightsClient : IDisposable
     /// its link. Pass the <see cref="FlightOption.Selection"/> of the option chosen.
     /// </summary>
     /// <exception cref="ArgumentException">Every leg is already chosen: ask for booking options instead.</exception>
+    [Description(GoogleFlightsDocs.GetReturnFlights)]
     public Task<FlightSearchResult> GetReturnFlightsAsync(FlightSelection selection, bool verify = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(selection);
@@ -80,6 +83,7 @@ public sealed class GoogleFlightsClient : IDisposable
     /// a person to open.
     /// </summary>
     /// <exception cref="ArgumentException">A leg is not chosen yet: get its flights first.</exception>
+    [Description(GoogleFlightsDocs.GetBookingOptions)]
     public Task<BookingOptions> GetBookingOptionsAsync(FlightSelection selection, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(selection);
@@ -105,6 +109,7 @@ public sealed class GoogleFlightsClient : IDisposable
     /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link, for a one-way trip as for a
     /// round trip (#140).
     /// </summary>
+    [Description(GoogleFlightsDocs.GetPriceCalendar)]
     public Task<PriceCalendar> GetCalendarAsync(CalendarRequest request, bool verify = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -136,6 +141,7 @@ public sealed class GoogleFlightsClient : IDisposable
     }
 
     /// <summary>Places and their airports matching what a person typed, e.g. <c>Denver</c> or <c>SEA</c>.</summary>
+    [Description(GoogleFlightsDocs.LookupAirport)]
     public async Task<AirportLookup> LookupAirportsAsync(string query, bool verify = false, CancellationToken ct = default)
     {
         var text = (query ?? "").Trim();

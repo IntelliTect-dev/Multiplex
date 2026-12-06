@@ -1,7 +1,8 @@
 namespace Multiplex.Sites.Delta;
 
 /// <summary>
-/// The descriptions the MCP tools and the PowerShell commands share, so both say the same thing.
+/// Every description the MCP tools and the PowerShell commands show, so both say the same thing. A host defines no
+/// description text of its own (#305): host-only text, such as the confirm step's token, is here too.
 /// </summary>
 public static class DeltaDocs
 {
@@ -40,7 +41,6 @@ public static class DeltaDocs
     public const string PostalCode = "ZIP or postal code.";
     public const string Country = "US or CA: Delta's form is for US and Canadian residents only.";
     public const string SkyMilesNumber = "The SkyMiles (or partner frequent flyer) number, when the person has one.";
-    public const string LoyaltyProgram = "The frequent flyer program the number belongs to. DL (SkyMiles) by default.";
     public const string FlightDate = "The disrupted flight's departure date, yyyy-MM-dd.";
     public const string Origin = "The disrupted flight's departure airport, a three-letter code such as LAX.";
     public const string Destination = "The disrupted flight's arrival airport, a three-letter code such as SEA.";
@@ -52,4 +52,41 @@ public static class DeltaDocs
         "(positive, at most two decimals), currency (three letters, such as USD), file_name (with its extension) and " +
         "content_base64 (the receipt file's bytes, base64-encoded).";
     public const string CountryForStates = "The country whose states or provinces to list: US or CA. US by default.";
+
+    public const string ConfirmToken =
+        "Leave empty on the first call: nothing is sent to Delta and you get a preview plus a confirm_token. Show the " +
+        "preview to the person; only if they agree, call again with exactly the same arguments and that confirm_token " +
+        "(valid 5 minutes).";
+
+    // One expense, as delta_request_reimbursement's expenses entries and New-DeltaExpense take it.
+    public const string ExpenseType = "Hotel, Transportation or Meal.";
+    public const string ExpenseAmount = "The amount, positive, with at most two decimal places.";
+    public const string ExpenseCurrency = "Three-letter currency code, such as USD.";
+    public const string ReceiptFileName = "The receipt's file name, with its extension (pdf, jpg, png, ...).";
+    public const string ReceiptContentBase64 = "The receipt file's bytes, base64-encoded.";
+
+    // The client's own wording, where a client method does only part of what a tool does.
+    public const string States =
+        "The state or province codes Delta's reimbursement form takes for a country, US or CA. Read-only.";
+    public const string FormLimits =
+        "What Delta's reimbursement form accepts: currencies, the most expenses per request, and receipt file types and " +
+        "sizes. Read-only.";
+    public const string SubmitReimbursement =
+        "Files a REAL reimbursement claim with Delta through its own form: uploads each receipt, opens a case and " +
+        "returns its number; Delta writes to the claimant's email address. There is no confirm step here, so confirm " +
+        "with the person first, and never send the same request twice.";
+
+    // The PowerShell commands' own wording, where a command differs from the tool.
+    public const string NewExpenseCommand =
+        "Makes one expense, with its receipt file, for Request-DeltaReimbursement -Expense. Reads the file; sends nothing.";
+    public const string ExpenseCurrencyCommand = "Three-letter currency code. USD by default.";
+    public const string ReceiptPath =
+        "The receipt file: jpeg, jpg, png, pdf, ppt, pptx, csv, docx, doc, xlsx or xls, at most 20 MB.";
+    public const string RequestReimbursementCommand =
+        "Asks Delta to reimburse expenses caused by a disrupted Delta flight, with one receipt per expense (make them " +
+        "with New-DeltaExpense), through Delta's own reimbursement form. This files a REAL claim with Delta, which opens " +
+        "a case and writes to the email address. -WhatIf shows what would be filed and sends nothing; the command asks " +
+        "before filing unless -Confirm:$false is given, which a non-interactive session needs. Needs no Delta sign-in; " +
+        "Delta's form is for US and Canadian residents only.";
+    public const string ExpenseObjects = "The expenses, 1 to 10, each made with New-DeltaExpense.";
 }

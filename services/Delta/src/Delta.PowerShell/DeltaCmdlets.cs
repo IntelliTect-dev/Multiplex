@@ -106,20 +106,20 @@ public sealed class GetDeltaReimbursementOptionCommand : DeltaCmdlet
 
 [Cmdlet(VerbsCommon.New, "DeltaExpense")]
 [OutputType(typeof(Expense))]
-[Description("Makes one expense, with its receipt file, for Request-DeltaReimbursement -Expense. Reads the file; sends nothing.")]
+[Description(Docs.NewExpenseCommand)]
 public sealed class NewDeltaExpenseCommand : PSCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, HelpMessage = "Hotel, Transportation or Meal.")]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = Docs.ExpenseType)]
     public ExpenseType Type { get; set; }
 
-    [Parameter(Mandatory = true, Position = 1, HelpMessage = "The amount, positive, with at most two decimal places.")]
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = Docs.ExpenseAmount)]
     public decimal Amount { get; set; }
 
-    [Parameter(Mandatory = true, Position = 2, ValueFromPipelineByPropertyName = true, HelpMessage = "The receipt file: jpeg, jpg, png, pdf, ppt, pptx, csv, docx, doc, xlsx or xls, at most 20 MB.")]
+    [Parameter(Mandatory = true, Position = 2, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.ReceiptPath)]
     [Alias("FullName")]
     public string Path { get; set; } = "";
 
-    [Parameter(HelpMessage = "Three-letter currency code. USD by default.")]
+    [Parameter(HelpMessage = Docs.ExpenseCurrencyCommand)]
     public string Currency { get; set; } = "USD";
 
     protected override void ProcessRecord()
@@ -136,12 +136,7 @@ public sealed class NewDeltaExpenseCommand : PSCmdlet
 
 [Cmdlet(VerbsLifecycle.Request, "DeltaReimbursement", SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]
 [OutputType(typeof(ReimbursementCase))]
-[Description(
-    "Asks Delta to reimburse expenses caused by a disrupted Delta flight, with one receipt per expense (make them " +
-    "with New-DeltaExpense), through Delta's own reimbursement form. This files a REAL claim with Delta, which opens " +
-    "a case and writes to the email address. -WhatIf shows what would be filed and sends nothing; the command asks " +
-    "before filing unless -Confirm:$false is given, which a non-interactive session needs. Needs no Delta sign-in; " +
-    "Delta's form is for US and Canadian residents only.")]
+[Description(Docs.RequestReimbursementCommand)]
 public sealed class RequestDeltaReimbursementCommand : DeltaCmdlet
 {
     [Parameter(Mandatory = true, HelpMessage = Docs.FirstName)] public string FirstName { get; set; } = "";
@@ -157,7 +152,7 @@ public sealed class RequestDeltaReimbursementCommand : DeltaCmdlet
     [Parameter(Mandatory = true, HelpMessage = Docs.Origin)] public string Origin { get; set; } = "";
     [Parameter(Mandatory = true, HelpMessage = Docs.Destination)] public string Destination { get; set; } = "";
     [Parameter(Mandatory = true, HelpMessage = Docs.FlightNumber)] public string FlightNumber { get; set; } = "";
-    [Parameter(Mandatory = true, HelpMessage = "The expenses, 1 to 10, each made with New-DeltaExpense.")] public Expense[] Expense { get; set; } = [];
+    [Parameter(Mandatory = true, HelpMessage = Docs.ExpenseObjects)] public Expense[] Expense { get; set; } = [];
     [Parameter(HelpMessage = Docs.Country)][ValidateSet("US", "CA")] public string Country { get; set; } = "US";
     [Parameter(HelpMessage = Docs.AddressLine2)] public string? AddressLine2 { get; set; }
     [Parameter(HelpMessage = Docs.MiddleName)] public string? MiddleName { get; set; }
