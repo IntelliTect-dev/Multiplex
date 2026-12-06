@@ -109,12 +109,17 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
+        shell: bash
         run: |
           repo="${IMAGE#ghcr.io/}"
-          bearer=$(curl -fsS -u "$ACTOR:$TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -r .token)
+          bearer=$(curl -fsS -u "$ACTOR:$TOKEN" "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -r '.token // empty')
+          [ -n "$bearer" ] || { echo 'The registry gave no token.'; exit 1; }
+          echo "::add-mask::$bearer"
           accept='application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json'
           curl -fsS -H "Authorization: Bearer $bearer" -H "Accept: $accept" -D headers.txt -o manifest.json "https://ghcr.io/v2/$repo/manifests/$DIGEST"
           type=$(sed -n 's/^[Cc]ontent-[Tt]ype:[[:space:]]*\([^;[:space:]]*\).*/\1/p' headers.txt | tail -n 1)
+          [ -n "$type" ] || type=$(jq -r '.mediaType // empty' manifest.json)
+          [ -n "$type" ] || { echo "No media type for $DIGEST."; exit 1; }
           [ "sha256:$(sha256sum manifest.json | cut -d' ' -f1)" = "$DIGEST" ] || { echo "The registry served other bytes for $DIGEST."; exit 1; }
           curl -fsS -X PUT -H "Authorization: Bearer $bearer" -H "Content-Type: $type" --data-binary @manifest.json "https://ghcr.io/v2/$repo/manifests/main"
           now=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{.Manifest.Digest}}')
