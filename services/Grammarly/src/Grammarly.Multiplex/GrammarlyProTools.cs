@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Docs = Multiplex.Web.Services.Grammarly.GrammarlyDocs;
 
 namespace Multiplex.Web.Services.Grammarly;
 
@@ -17,36 +18,26 @@ namespace Multiplex.Web.Services.Grammarly;
 public static class GrammarlyProTools
 {
     [McpServerTool(Name = "grammarly_pro_check", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
-     Description("Checks text with Grammarly as the person's own signed-in Grammarly account, with every suggestion their " +
-                 "plan includes, and returns its corrections: each with an id, begin and end (character positions in the text), " +
-                 "original, replacement and any alternatives, title, a plain-text explanation, category, group, outcome " +
-                 "(Correctness, Clarity and so on), whether it is a whole-sentence rewrite and whether it is a paid suggestion. " +
-                 "Also overallScore (out of 100, null for a very short text) and hiddenPremiumCount: suggestions the account's " +
-                 "plan does not include. Pass ids to grammarly_pro_apply to apply chosen corrections, or call it with all=true " +
-                 "to apply every one. At most 20,000 characters per call.")]
+     Description(Docs.ProCheck)]
     public static Task<CallToolResult> Check(
         GrammarlyClient grammarly,
         GrammarlyProSessions sessions,
         IHttpContextAccessor http,
         IServiceProvider services,
-        [Description("The text to check, as plain text.")] string text,
+        [Description(Docs.Text)] string text,
         CancellationToken ct = default) =>
         GrammarlyTools.Run(() => CheckAsync(grammarly, sessions, http, services, text, ct));
 
     [McpServerTool(Name = "grammarly_pro_apply", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
-     Description("Applies Grammarly corrections to text and returns the corrected text, what was applied and what was skipped " +
-                 "with the reason. Either pass ids from grammarly_pro_check for the same text (an alternative's id applies that " +
-                 "alternative instead), which needs no second check, or all=true to check the text as the signed-in account " +
-                 "and apply every correction that has a replacement. When two corrections overlap, the first one listed is " +
-                 "applied and the other skipped. A correction whose text has changed since the check is skipped: check again.")]
+     Description(Docs.ProApply)]
     public static Task<CallToolResult> Apply(
         GrammarlyClient grammarly,
         GrammarlyProSessions sessions,
         IHttpContextAccessor http,
         IServiceProvider services,
-        [Description("The same text that was checked.")] string text,
-        [Description("Correction ids from grammarly_pro_check, in order of preference. Leave out with all=true.")] string[]? ids = null,
-        [Description("true to check the text and apply every correction. Default false.")] bool all = false,
+        [Description(Docs.AppliedText)] string text,
+        [Description(Docs.Ids)] string[]? ids = null,
+        [Description(Docs.All)] bool all = false,
         CancellationToken ct = default)
     {
         GrammarlyTools.RequireIdsOrAll(ids, all);
