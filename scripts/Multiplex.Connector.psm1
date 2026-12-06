@@ -203,6 +203,12 @@ function Get-JsonProperty {
     if ($property) { $property.Value }
 }
 
+function Get-MultiplexConnectorLabel {
+    <# The name a connector is given in Claude or ChatGPT: the service's name with "(Multiplex)" after it, so it is told apart from a site's own connector (#331). #>
+    param([Parameter(Mandatory)] [string] $Name)
+    "$Name (Multiplex)"
+}
+
 function Get-MultiplexClaudeConnectorLink {
     <# Claude's own link that opens "Add custom connector" with -Name and -Address filled in. #>
     [CmdletBinding()] [OutputType([string])]
@@ -270,10 +276,10 @@ function Add-MultiplexConnector {
         Write-Host ''
         Write-Host 'Claude (one account for the web, Desktop and phone apps):'
         foreach ($s in $chosen) {
-            $link = Get-MultiplexClaudeConnectorLink -Name $s.Name -Address $s.Address
+            $link = Get-MultiplexClaudeConnectorLink -Name (Get-MultiplexConnectorLabel $s.Name) -Address $s.Address
             $opened = $PSCmdlet.ShouldProcess($link, "Open Claude's add-connector dialog for $($s.Name)")
             if ($opened) { Open-MultiplexConnectorPage -Url $link }
-            Write-Host "  $($s.Name): $($opened ? 'opened' : 'open') this link, check the name and address, click Continue, then sign in:"
+            Write-Host "  $(Get-MultiplexConnectorLabel $s.Name): $($opened ? 'opened' : 'open') this link, check the name and address, click Continue, then sign in:"
             Write-Host "    $link"
         }
         Write-Host '  If Claude already has a connector with one of these addresses, it says so and leaves Continue greyed out; click Cancel for that one.'
@@ -288,11 +294,11 @@ function Add-MultiplexConnector {
         if ($chosen.Count -eq 1) {
             $copied = $PSCmdlet.ShouldProcess('clipboard', "Copy the $($chosen[0].Name) address")
             if ($copied) { Set-MultiplexConnectorClipboard -Text $chosen[0].Address }
-            Write-Host "  The $($chosen[0].Name) address$($copied ? ' is on the clipboard' : ''): $($chosen[0].Address)"
+            Write-Host "  Name it $(Get-MultiplexConnectorLabel $chosen[0].Name). The address$($copied ? ' is on the clipboard' : ''): $($chosen[0].Address)"
         }
         else {
-            Write-Host '  Add one server per address:'
-            foreach ($s in $chosen) { Write-Host "    $($s.Name): $($s.Address)" }
+            Write-Host '  Add one server per address, with the name shown:'
+            foreach ($s in $chosen) { Write-Host "    $(Get-MultiplexConnectorLabel $s.Name): $($s.Address)" }
         }
         Write-Host '  ChatGPT may add a second copy of a server it already has; remove the extra one in its connector settings.'
     }

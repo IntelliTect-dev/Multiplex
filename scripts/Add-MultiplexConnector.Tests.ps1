@@ -195,19 +195,25 @@ Describe 'adding the services to your accounts' {
     It 'opens Claude''s prefilled dialog for each service and ChatGPT''s add page once' {
         Add-MultiplexConnector -BaseUrl $Base 6>$null
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 3 -Exactly
-        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt&*tripit%2Fmcp' }
-        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=LinkedIn&*linkedin%2Fmcp' }
+        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt%20%28Multiplex%29&*tripit%2Fmcp' }
+        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=LinkedIn%20%28Multiplex%29&*linkedin%2Fmcp' }
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -eq 'https://chatgpt.com/plugins' }
     }
 
-    It 'adds only the service asked for, by its name or its short name, and copies its address for ChatGPT' {
+    It 'names each connector "<service> (Multiplex)" for Claude and ChatGPT, so it is told apart from a site''s own connector' {
+        $printed = Add-MultiplexConnector -BaseUrl $Base 6>&1 | Out-String
+        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt%20%28Multiplex%29&*' }
+        $printed | Should -Match ([regex]::Escape("TripIt (Multiplex): $Base/tripit/mcp"))
+    }
+
+    It 'adds only the service asked for its name or its short name, and copies its address for ChatGPT' {
         Add-MultiplexConnector -BaseUrl $Base -Service 'linkedin' 6>$null
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*claude.ai*' }
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 0 -Exactly -ParameterFilter { $Url -like '*tripit*' }
         Should -Invoke -ModuleName Multiplex.Connector Set-MultiplexConnectorClipboard -Times 1 -Exactly -ParameterFilter { $Text -eq "$Base/linkedin/mcp" }
 
         Add-MultiplexConnector -BaseUrl $Base -Service 'TripIt' -Agent Claude 6>$null
-        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt&*' }
+        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt%20%28Multiplex%29&*' }
     }
 
     It 'warns about a Beta service before anything is opened, and says nothing for a Production one' {
@@ -256,7 +262,7 @@ Describe 'adding the services to your accounts' {
         $said = Add-MultiplexConnector -BaseUrl $Base -Service tripit -WhatIf 6>&1 | Out-String
         Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 0 -Exactly
         Should -Invoke -ModuleName Multiplex.Connector Set-MultiplexConnectorClipboard -Times 0 -Exactly
-        $said | Should -BeLike '*https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=TripIt&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Ftripit%2Fmcp*'
+        $said | Should -BeLike '*https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=TripIt%20%28Multiplex%29&connectorUrl=https%3A%2F%2Fbox.example.ts.net%2Ftripit%2Fmcp*'
         $said | Should -BeLike "*$Base/tripit/mcp*"
         $said | Should -BeLike '*https://chatgpt.com/plugins*'
     }
@@ -313,7 +319,7 @@ Describe 'the command' {
 
     It 'opens the pages for what it is given' {
         & $Command -BaseUrl $Base -Service tripit -Agent Claude 6>$null
-        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt&*' }
+        Should -Invoke -ModuleName Multiplex.Connector Open-MultiplexConnectorPage -Times 1 -Exactly -ParameterFilter { $Url -like '*connectorName=TripIt%20%28Multiplex%29&*' }
     }
 
     It 'with -WhatIf opens nothing and copies nothing' {
