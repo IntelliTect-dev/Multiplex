@@ -211,7 +211,8 @@
     "x-csrftoken",
     "x-asbd-id",
     "x-ig-app-id",
-    "x-instagram-rupload-params"
+    "x-instagram-rupload-params",
+    "sec-websocket-protocol"
   ],
   "notSecretFields": [],
   "piiFields": {

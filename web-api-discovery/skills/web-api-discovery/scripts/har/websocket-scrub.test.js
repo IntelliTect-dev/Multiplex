@@ -23,6 +23,8 @@
 //   F7  an identifier as a bare JSON number in a frame is scrubbed, as in a
 //       body, rather than refusing the scrub (exit 6)
 //   F8  a multi-line frame replaced whole is not reported as broken
+//   F9  a token sent as a subprotocol (Sec-WebSocket-Protocol) is scrubbed
+//       and gated, as one under Authorization is
 //
 // GUARDS (held before #262 too, and must keep holding): the generic walk and
 // the gate already read every string in an entry.
@@ -59,6 +61,8 @@ const PAYLOADS = {
     phone: { phone: '+1 425 555 0142', phoneNumber: '4255550199' },
     birth: { dateOfBirth: '1980-04-12', passportNumber: 'X12345678' },
     nested: { action: 'start', payload: JSON.stringify({ password: 'hunter2hunter2', userEmail: 'jordan.blake@example.net' }) },
+    // Google's <token>:<ms> session token (#292), as a frame may carry it.
+    msSession: { action: 'resume', sid: 'Zx9Qw3Er7Ty1Ui5Op2As6Df8Gh4Jk0LzXcV:1767225600123' },
     jwt: { action: 'connect', token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk' },
 };
 
@@ -226,4 +230,20 @@ test('F8: a multi-line frame replaced whole by a fake is a redaction, not a brea
     assert.deepStrictEqual(jsonParity.brokenPieces(snap, after, { isReplacement: (t) => t === 'redacted-fake-0001' }), []);
 });
 
-console.log(`${passed}/8 passed`);
+test('F9: a token sent as a WebSocket subprotocol is scrubbed, and the gate refuses it raw', () => {
+    // JS cannot set a socket's handshake headers, so a page authenticates one
+    // with `new WebSocket(url, ['bearer', token])` -- which travels as the
+    // Sec-WebSocket-Protocol header. An opaque token there matched no name and
+    // no shape.
+    const TOKEN = 'Zx9Qw3Er7Ty1Ui5Op2As6Df8Gh4Jk0LzXc';
+    const raw = () => {
+        const e = socketEntry([['send', '{"action":"start"}']]);
+        e.request.headers.push({ name: 'Sec-WebSocket-Protocol', value: `bearer, ${TOKEN}` });
+        return e;
+    };
+    const out = scrub([raw()]);
+    assert.ok(!JSON.stringify(out).includes(TOKEN), 'the subprotocol token survived the scrub');
+    assert.strictEqual(gate([raw()]), 3, 'the gate passed a subprotocol token');
+});
+
+console.log(`${passed}/${Number(8) + 1} passed`);
