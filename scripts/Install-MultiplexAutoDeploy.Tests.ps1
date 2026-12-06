@@ -373,7 +373,15 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         foreach ($run in 1..11) { (Invoke-AutoDeploy $script:FakeHost).Notified | Should -BeNullOrEmpty }
         $r = Invoke-AutoDeploy $script:FakeHost
         $r.Notified | Should -HaveCount 1
-        $r.Notified[0] | Should -Match 'has not reached the registry for 12 runs'
+        $r.Notified[0] | Should -Match 'has not deployed for 12 runs in a row'
+    }
+
+    It 'tells a person once an image that verifies keeps failing to pull' {
+        $script:FakeHost = New-FakeHost -Flags 'pull-fails'
+        foreach ($run in 1..11) { (Invoke-AutoDeploy $script:FakeHost).Notified | Should -BeNullOrEmpty }
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.Notified | Should -HaveCount 1
+        $r.Notified[0] | Should -Match 'could not pull'
     }
 
     It 'skips the run while another one holds the lock' {
