@@ -240,39 +240,72 @@ service: it is **unproven until the owner signs in once and the live test passes
   (`GoogleMapsListResponsesTests`), the sign-in definition (`GoogleMapsSignInDefinitionTests`), and every signed-in
   tool over `/googlemaps-signedin/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
   including both connectors in one host, writes never resent, renewal, and another account's session never used.
-- `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the session stored
-  by connecting Google Maps (Signed In) once, read with the server's own keys. **Use a separate throwaway Google
-  account, never your main one: Google may lock an account it thinks is automated.** Test-only settings, read only by
-  the test project:
+- `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the Google test
+  account's saved session. **Use a separate throwaway Google account, never your main one: Google may lock an account
+  it thinks is automated.** Test-only settings, read only by the test project:
   - `MULTIPLEX_LIVE_TESTS=1`;
-  - `Multiplex__DataPath`: the server's own data folder, where the session is stored (the tests otherwise use a temporary
-    folder of their own, which holds none);
-  - `GOOGLEMAPS_TEST_ACCOUNT`: the throwaway account's email. Required for every live run; exactly one person must have
-    stored a session for it, and nothing falls back to another stored session or account;
+  - `GOOGLEMAPS_TEST_SESSION_FILE`: the session file the test sign-in below saves;
+  - `GOOGLEMAPS_TEST_ACCOUNT`: the test account's email. Required for every live run; the session must be signed in as
+    it, or every test fails without naming the account it found;
   - `GOOGLEMAPS_ALLOW_WRITES=1`: also needed for the write test, which makes a dated throwaway list, adds and removes a
     place, and deletes the list again, even when the test fails.
 
-  **The Google test account.** The throwaway account is a standing test account, used only by the live tests of
-  Google-related services: Google Maps now, others later. One person connects it, once, from Claude Code on the owner's
-  deploy PC: add Google Maps (Signed In) there and sign in to the test account on the connect page. If a second person
-  stores a session for it, the live tests refuse to run. Never connect it from the owner's own Claude or ChatGPT.
-  - **Which server.** The sign-in is stored, encrypted with its keys, on the Multiplex server that connector points at.
-    Run the live tests on that server, with `Multiplex__DataPath` set to its data folder.
-  - **Keep it.** Keep its stored sign-in after a run, because later Google Maps live runs reuse it. Another Google
-    service stores its own sign-in, so connect the same test account once for that service too.
-  - **"Continue as".** The sign-in is stored under the person who connected it. The connect page may therefore offer it
-    as "Continue as" when that person later adds Google Maps (Signed In) elsewhere. Do not continue as the test account
-    there: choose your own account, or sign in with a different one.
-
   The read test lists the lists, reads one list and a second page of reviews. Each skips, saying why, when a setting is
-  missing (`GoogleMapsSignedInLiveGateTests` checks that):
+  missing or the file is gone (`GoogleMapsSignedInLiveGateTests` checks that).
 
-  ```powershell
-  $env:MULTIPLEX_LIVE_TESTS = '1'; $env:Multiplex__DataPath = '<the server data folder>'; $env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
-  $env:GOOGLEMAPS_ALLOW_WRITES = '1'   # only for the write test
-  dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
-  ```
+#### The Google test account
 
+The throwaway account is a **standing Google test account, used only by the live tests of Google services**: Google
+Maps now, others later. **It is never a connector**: never add it to Claude, ChatGPT, Claude Code or any Multiplex
+server, and never sign it in on a connect page. Its session never goes into a Multiplex server's session store or under
+anyone's Multiplex identity; it lives only in a file on the owner's PC and in this repository's GitHub Actions secrets.
+
+**Sign it in locally** (on the owner's PC, at the screen, from the repository root):
+
+```powershell
+$env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
+dotnet run --project tests/Multiplex.GoogleTestSignIn
+```
+
+It opens Chrome on a fresh profile of its own (under `%LOCALAPPDATA%\Multiplex\test-signin-profiles\`, never your own
+browser profile) at Google's sign-in page. Sign in to the test account yourself; it never types, reads or keeps a
+password. When Google Maps shows the account signed in, it captures the session with the same rules as the server's
+Google Maps (Signed In) sign-in (`SignIn/GoogleMapsSignInDefinition.cs`: Google's `SID` cookie set on Google Maps, the
+account read from the page, and every cookie for `https://www.google.com/` saved as the Cookie header), refuses any
+account other than `GOOGLEMAPS_TEST_ACCOUNT`, closes the browser with CDP `Browser.close`, and deletes the profile. It
+prints no cookie and no email. The session is saved, readable only by your Windows account, to
+`%LOCALAPPDATA%\Multiplex\test-sessions\googlemaps-signedin.json`, or to `GOOGLEMAPS_TEST_SESSION_FILE` when that is set
+(never inside a git working tree). Chrome is found where it installs itself, or at `MULTIPLEX_CHROMIUM`. It refuses to
+run where no person can be at the screen (input redirected, CI, a service). Keep the file between runs. Then:
+
+```powershell
+$env:MULTIPLEX_LIVE_TESTS = '1'; $env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
+$env:GOOGLEMAPS_TEST_SESSION_FILE = "$env:LOCALAPPDATA\Multiplex\test-sessions\googlemaps-signedin.json"
+$env:GOOGLEMAPS_ALLOW_WRITES = '1'   # only for the write test
+dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
+```
+
+**Run them in CI.** Copy the saved session into the repository's GitHub Actions secrets (`GOOGLEMAPS_TEST_SESSION`
+and `GOOGLEMAPS_TEST_ACCOUNT`) with the GitHub CLI, signed in as someone who may set them. The values go to
+`gh secret set` on standard input, never on its command line, and are never printed:
+
+```powershell
+$env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
+dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret
+```
+
+Then run the **googlemaps live tests** workflow (`.github/workflows/googlemaps-live.yml`) from the Actions tab (Run
+workflow), or `gh workflow run googlemaps-live.yml`; tick `allow_writes` (`-f allow_writes=true`) to run the write test
+too. It runs only when started by hand, never on a pull request or push, because the repository is public.
+
+**When Google's session expires** (the live tests then fail as signed out), sign in again with the same command, and
+push it to CI again with `--push-secret`.
+
+**Other Google services.** The snapshot is what Google Maps (Signed In)'s sign-in captures: the cookies Chrome sends to
+`https://www.google.com/`, which include Google's account-wide `.google.com` cookies, and the account's email. Another
+Google service whose sign-in captures that same set can use this same file. One that captures different cookies (for
+another host, such as `mail.google.com`, or more than the Cookie header) needs a snapshot of its own, captured with its
+own sign-in definition. Today Google Maps (Signed In) is the only Google service that signs in.
 ### Test fixtures
 
 `tests/Multiplex.Tests/Services/GoogleMaps/Fixtures/` holds answers this service's own request shapes got from Google,

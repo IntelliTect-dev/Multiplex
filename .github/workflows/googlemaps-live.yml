@@ -1,0 +1,63 @@
+name: googlemaps live tests
+
+# Runs the Google Maps (Signed In) live tests against the real Google Maps with the Google test account's session
+# (#335). Started by hand only (Actions > googlemaps live tests > Run workflow): never on a pull request or a push,
+# because the repository is public and the session is a secret. The session gets here from the owner's PC:
+#   dotnet run --project tests/Multiplex.GoogleTestSignIn                   (sign in to the test account)
+#   dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret  (sets the two secrets below)
+# Writes stay off unless allow_writes is ticked.
+on:
+  workflow_dispatch:
+    inputs:
+      allow_writes:
+        description: "Also run the write test (makes, fills, empties and deletes a throwaway list on the test account)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time: two would share the one test account.
+concurrency:
+  group: googlemaps-live
+  cancel-in-progress: false
+
+jobs:
+  live-tests:
+    name: googlemaps live / signed in
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      # The tests read the session from a file, as on the owner's PC. The secret goes to the file through the
+      # environment, never on a command line, and the file is readable by the runner's user only.
+      - name: Write the test session to a file
+        env:
+          GOOGLEMAPS_TEST_SESSION: ${{ secrets.GOOGLEMAPS_TEST_SESSION }}
+          GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
+        run: |
+          if [ -z "$GOOGLEMAPS_TEST_SESSION" ] || [ -z "$GOOGLEMAPS_TEST_ACCOUNT" ]; then
+            echo "::error::The GOOGLEMAPS_TEST_SESSION and GOOGLEMAPS_TEST_ACCOUNT secrets are not set. Run the test sign-in with --push-secret first."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$GOOGLEMAPS_TEST_SESSION" > "$RUNNER_TEMP/googlemaps-test-session.json"
+          echo "GOOGLEMAPS_TEST_SESSION_FILE=$RUNNER_TEMP/googlemaps-test-session.json" >> "$GITHUB_ENV"
+
+      - name: Google Maps (Signed In) live tests
+        env:
+          MULTIPLEX_LIVE_TESTS: "1"
+          GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
+          GOOGLEMAPS_ALLOW_WRITES: ${{ inputs.allow_writes && '1' || '0' }}
+        run: dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests" --logger "console;verbosity=normal"
+
+      - name: Remove the test session file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/googlemaps-test-session.json"

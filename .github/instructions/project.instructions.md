@@ -303,7 +303,10 @@ A missing item is an Important finding for a new or changed tool.
   live use is the owner's own request, never a test (`services/Delta/README.md`).
 - Chromium: a system install via `Browser:ExecutablePath`, else Puppeteer
   downloads one on first use (needs network).
-- No secrets are configured today.
+- The server configures no secrets. The repository's GitHub Actions secrets `GOOGLEMAPS_TEST_SESSION` and
+  `GOOGLEMAPS_TEST_ACCOUNT` hold the Google test account's session for the workflow_dispatch-only live tests
+  (`.github/workflows/googlemaps-live.yml`); the owner sets them with
+  `dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret` (#335). The test account is never a connector.
 
 ## Known Limitations / Don'ts
 
