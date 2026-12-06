@@ -34,6 +34,11 @@ cookies on 2026-12-05.
 
 Every tool is read-only.
 
+Every tool, parameter and client-method description, for both connectors, lives in one place:
+`GoogleMapsDocs` in `services/GoogleMaps/src/GoogleMaps/GoogleMapsDocs.cs` (its own small project, as #305 lays out),
+and the tool classes and the client name its constants (#314). A tool both connectors offer is described the same
+way in both, apart from saying whether it is signed in and naming its own connector's tools.
+
 ## What does not work signed out
 
 - **Review paging.** Signed out, `qv9Egd` answers 5 reviews per sort order and no continuation token, whatever the

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Google Maps' client library piece that every front end shares: GoogleMapsDocs, the one source of the descriptions
+    the MCP tools (both connectors) and the client methods show (#305, #314). The client and the MCP host live in
+    GoogleMaps.Multiplex, which references this project.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.GoogleMaps</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GoogleMaps</AssemblyName>
+    <Description>The descriptions of Google Maps' MCP tools and client methods, shared by every front end.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

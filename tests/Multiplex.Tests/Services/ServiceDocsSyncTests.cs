@@ -28,8 +28,6 @@ public class ServiceDocsSyncTests
         // #313: LinkedInDocs.
         ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInInvitationTools.cs"] = 313,
         ["services/LinkedIn/src/LinkedIn.Multiplex/LinkedInMessagingTools.cs"] = 313,
-        // #314: GoogleMapsDocs.
-        ["services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMapsTools.cs"] = 314,
     };
 
     private static readonly string RepoRoot = FindRepoRoot();
