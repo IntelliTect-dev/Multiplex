@@ -5,14 +5,10 @@ name: googlemaps live tests
 # because the repository is public and the session is a secret. The session gets here from the owner's PC:
 #   dotnet run --project tests/Multiplex.GoogleTestSignIn                   (sign in to the test account)
 #   dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret  (sets the two secrets below)
-# Writes stay off unless allow_writes is ticked.
+# Like TripIt's functional tests it takes no inputs, and GOOGLEMAPS_ALLOW_WRITES is never set, so the write test skips:
+# CI runs the read tests only.
 on:
   workflow_dispatch:
-    inputs:
-      allow_writes:
-        description: "Also run the write test (makes, fills, empties and deletes a throwaway list on the test account)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -55,7 +51,6 @@ jobs:
         env:
           MULTIPLEX_LIVE_TESTS: "1"
           GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
-          GOOGLEMAPS_ALLOW_WRITES: ${{ inputs.allow_writes && '1' || '0' }}
         run: dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests" --logger "console;verbosity=normal"
 
       - name: Remove the test session file

@@ -350,7 +350,7 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
     }
 }
 
-/// <summary>The live-test workflow: started by hand only, never by a pull request, and read-only unless asked.</summary>
+/// <summary>The live-test workflow: started by hand only, never by a pull request, and read-only.</summary>
 public sealed class GoogleMapsLiveWorkflowTests
 {
     private static readonly string[] s_lines = File.ReadAllLines(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
@@ -371,13 +371,10 @@ public sealed class GoogleMapsLiveWorkflowTests
     public void ItRunsOnlyWhenStartedByHand_NeverOnAPullRequest() => Assert.Equal(["workflow_dispatch"], Triggers());
 
     [Fact]
-    public void WritesStayOff_UnlessTheirInputIsTicked()
+    public void ItTakesNoInputs_AndNeverTurnsWritesOn_LikeTripItsFunctionalTests()
     {
-        var text = string.Join('\n', s_lines);
-        Assert.Contains("allow_writes:", text);
-        var input = Array.FindIndex(s_lines, l => l.Trim() == "allow_writes:");
-        Assert.Contains(s_lines.Skip(input).Take(4), l => l.Trim() == "default: false");
-        Assert.Contains("GOOGLEMAPS_ALLOW_WRITES: ${{ inputs.allow_writes && '1' || '0' }}", text);
+        Assert.DoesNotContain(s_lines, l => l.Trim() == "inputs:");
+        Assert.DoesNotContain(s_lines, l => !l.TrimStart().StartsWith('#') && l.Contains("GOOGLEMAPS_ALLOW_WRITES"));
     }
 
     [Fact]
