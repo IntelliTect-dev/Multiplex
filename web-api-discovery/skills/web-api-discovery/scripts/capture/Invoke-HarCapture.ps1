@@ -2165,7 +2165,7 @@ function Invoke-HarCoverageStep {
 #
 # NOTHING HERE CAN COST THE CAPTURE ABOVE: its rows are already emitted, every
 # failure is a warning, and the exit code stays the recorder's.
-function Invoke-HarFollowUps {
+function Invoke-HarFollowUpLevel {
     param([Parameter(Mandatory)][string]$ParentDirectory)
 
     $followUpJs = Join-Path $PSScriptRoot 'follow-up.js'
@@ -2174,7 +2174,7 @@ function Invoke-HarFollowUps {
         Write-Warning "the follow-ups could not be planned (exit $LASTEXITCODE); the picks are in $(Join-Path $ParentDirectory 'gaps.json')."
         return
     }
-    try { $plan = (@($planText) | Select-Object -Last 1) | ConvertFrom-Json }
+    try { $plan = @($planText)[-1] | ConvertFrom-Json }
     catch {
         Write-Warning "the follow-up plan could not be read: $_"
         return
@@ -2208,7 +2208,7 @@ function Invoke-HarFollowUps {
     foreach ($childDir in $children) {
         try {
             if (Invoke-HarCoverageStep -Directory $childDir) {
-                Invoke-HarFollowUps -ParentDirectory $childDir
+                Invoke-HarFollowUpLevel -ParentDirectory $childDir
             }
         }
         catch {
@@ -2303,7 +2303,7 @@ if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
     }
     try {
         if (Invoke-HarCoverageStep -Directory $sessionDir) {
-            Invoke-HarFollowUps -ParentDirectory $sessionDir
+            Invoke-HarFollowUpLevel -ParentDirectory $sessionDir
         }
     }
     catch {
