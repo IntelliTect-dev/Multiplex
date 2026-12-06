@@ -15,6 +15,10 @@ sign-in, and every MCP call a token.
 Run it again to update the server. Re-running is safe: until the new image has built and the
 Tailscale device is up, the running server is left as it was.
 
+This is the manual way, and the one for a first deploy. Once Install-MultiplexAutoDeploy.ps1 has run
+for the server, it deploys every green build of main by itself (#328); what this deploys (a branch,
+say) then runs until the next image from main.
+
 The server needs an x64 processor, Docker with the Compose plugin, and must accept this PC's SSH key
 for -Target; the SSH user must be allowed to run docker. This PC needs the .NET SDK, ssh and scp.
 

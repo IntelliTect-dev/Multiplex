@@ -1,0 +1,108 @@
+name: deploy-image
+
+# Builds the Linux server image (deploy/linux) from exactly the commit ci tested, after every green ci
+# run on a push to main, pushes it to ghcr.io/intellitect-dev/multiplex-server tagged sha-<commit>, attests its build provenance in the registry, then tags it main (#328). The host's auto-deploy job
+# (deploy/linux/auto-deploy.sh) reads :main every few minutes, verifies that this workflow on
+# refs/heads/main signed it, and only then runs it. Nothing here reaches the host.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One image at a time, in order; a run is never cancelled half-way through a push.
+concurrency:
+  group: deploy-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: deploy-image / build, push and attest
+    # A green ci run for a push to main in this repository, or a manual run from main.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/intellitect-dev/multiplex-server
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: "10.0.x"
+
+      # As Deploy-MultiplexLinux.ps1 publishes it on the deploying PC.
+      - name: Publish the server
+        run: dotnet publish src/Multiplex.Web/Multiplex.Web.csproj -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o deploy/linux/app --nologo
+
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      # :main must only ever move forward: a ci run that finishes after a newer commit reached main
+      # builds nothing, and the newer commit's own run deploys.
+      - name: Build and push
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          head=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$head" != "$COMMIT" ]; then
+            echo "main is at $head now, past $COMMIT; its own run deploys it." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx build --pull --provenance=false --sbom=false \
+            --build-arg REFRESH="$(date -u +%F)" \
+            --label org.opencontainers.image.source="https://github.com/$REPO" \
+            --label org.opencontainers.image.revision="$COMMIT" \
+            -t "$IMAGE:sha-$COMMIT" \
+            --push --metadata-file meta.json deploy/linux
+          digest=$(jq -r '."containerimage.digest"' meta.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No digest from the push: $digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $IMAGE@$digest (commit $COMMIT)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest build provenance
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # Only an attested image becomes :main, so the host never finds a :main it cannot verify yet.
+      - name: Tag it main
+        if: steps.push.outputs.digest != ''
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:main" "$IMAGE@$DIGEST"
+          now=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{.Manifest.Digest}}')
+          [ "$now" = "$DIGEST" ] || { echo ":main is $now, not the attested $DIGEST."; exit 1; }
+
+      - name: Sign out of the registry
+        if: always()
+        run: docker logout ghcr.io
