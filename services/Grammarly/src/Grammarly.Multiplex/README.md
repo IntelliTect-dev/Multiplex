@@ -95,14 +95,15 @@ passes through this server.
 - **Expiry.** When Grammarly refuses the session (HTTP 401 or 403 on the handshake, or `not_authorized`), it is
   renewed once through the host's refresher (one renewal per account at a time, then a 60-second cool-down) and the
   check retried. A first 403 counts as the session ending, not as a block, so one person's expiry does not pause
-  everyone; a 403 to the renewed session pauses as usual. The renewal runs between two turns of the gate, so other
+  everyone; a 403 to the renewed session, or a 403 with no other session to try, pauses as usual. The renewal runs between two turns of the gate, so other
   checks do not wait on its browser. If the account is signed out, or the renewed session is refused too, the tool
   asks the person to reconnect Grammarly Pro; if the renewal could not tell (it failed, or ran moments ago), it says
   to try again. It never falls back to a guest check.
 - **Pacing** is the same `SiteGate` and pause as the guest checks, shared by both connectors.
 
 Not yet proven live (needs a real sign-in): that the page's request for `/auth/v3/user` answers as the capture did,
-and that `freews` accepts the start message as sent.
+that `freews` accepts the start message as sent, which status it gives an ended session, and that Superhuman's sign-in page
+shows an address or password box (the signed-out signal).
 
 ## Pacing and blocks
 

@@ -215,7 +215,10 @@ public sealed class GrammarlyProTests : IClassFixture<GrammarlyProTests.App>, ID
     }
 
     /// <summary>The real app with its sign-in protection, an in-memory session store, a scripted refresher and a fake Grammarly.</summary>
-    public sealed class App : AuthTestApp
+    public sealed class App : AppBase;
+
+    /// <summary>The host, open for a test class that needs a host of its own.</summary>
+    public class AppBase : AuthTestApp
     {
         private readonly ConcurrentDictionary<string, Task<string>> _tokens = new();
 
@@ -254,13 +257,13 @@ public sealed class GrammarlyProTests : IClassFixture<GrammarlyProTests.App>, ID
                 "/grammarly-pro/mcp");
 
         // The host holds one factory and one handler; each test gets a fresh fake behind them.
-        private sealed class Sockets(App app) : IGrammarlySocketFactory
+        private sealed class Sockets(AppBase app) : IGrammarlySocketFactory
         {
             public Task<IGrammarlySocket> ConnectAsync(Uri url, IReadOnlyDictionary<string, string> headers, CancellationToken ct) =>
                 app.Grammarly.ConnectAsync(url, headers, ct);
         }
 
-        private sealed class Tokens(App app) : DelegatingHandler
+        private sealed class Tokens(AppBase app) : DelegatingHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
                 new HttpMessageInvoker(app.Grammarly, disposeHandler: false).SendAsync(request, ct);

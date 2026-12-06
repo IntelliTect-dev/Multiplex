@@ -78,7 +78,7 @@ public sealed class GrammarlyProSessions(TimeProvider time, ILogger<GrammarlyPro
             if (renewed.CookieHeader == rejected.CookieHeader)
             {
                 log.LogWarning("Renewing the Grammarly session of account {Account} gave back the refused cookies.", accountId);
-                throw new SiteUnavailableException("Grammarly refused the session, and renewing it gave back the same one; try again in a few minutes.");
+                throw new SiteUnavailableException("Grammarly refused the session, and renewing it gave back the same one; try again in a few minutes, or reconnect the Grammarly Pro connector if it keeps happening.");
             }
             return renewed;
         }
