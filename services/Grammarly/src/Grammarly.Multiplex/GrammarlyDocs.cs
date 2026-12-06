@@ -8,17 +8,26 @@ namespace Multiplex.Web.Services.Grammarly;
 public static class GrammarlyDocs
 {
     private const string CorrectionFields =
-        "each with an id, begin and end (character positions in the text), original, replacement and any " +
-        "alternatives (each with its own id), title, a plain-text explanation, category, group, outcome (Correctness, " +
-        "Clarity and so on) and whether it is a whole-sentence rewrite";
+        "each with an id (null when Grammarly offers no replacement, so it cannot be applied), begin and end " +
+        "(character positions in the text), original, replacement and any alternatives (each with its own id), title, " +
+        "a plain-text explanation, category, group, outcome (Correctness, Clarity and so on; may be null), whether " +
+        "it is a whole-sentence rewrite and whether it is a paid suggestion";
+
+    private const string Scores =
+        ". Also mode ('guest' or 'account'), overallScore (out of 100, null for a very short text), outcomeScores " +
+        "(0 to 1 for each outcome), note (when there is something to explain) and hiddenPremiumCount: ";
 
     private const string Limits =
-        "At most 20,000 characters per call; empty text is refused. An empty corrections list means Grammarly found " +
-        "nothing to change. ";
+        "At most 20,000 characters per call; empty or blank text is refused. An empty corrections list means " +
+        "Grammarly has no suggestion to show this account; hiddenPremiumCount says how many more it found and " +
+        "withheld. ";
 
     private const string ReadOnly =
         "Grammarly checks it as American English. The text is sent to Grammarly to be checked; this tool does not " +
         "change it: use the apply tool for that. ";
+
+    private const string Paused =
+        "If Grammarly refuses this service, checks pause for a while and the tool says until when. ";
 
     private const string ApplyRules =
         "When two corrections overlap, the first one listed is applied and the other skipped. A correction whose " +
@@ -27,14 +36,17 @@ public static class GrammarlyDocs
     private const string ApplyIds =
         "Applying by ids needs no second check and sends nothing to Grammarly: each id carries its own edit. ";
 
+    private const string IdRules =
+        ", in order of preference: an earlier id wins an overlap. At most 2,000. Leave out with all=true.";
+
     // ── Guest service (/grammarly/mcp) ──────────────────────────────────────
 
     public const string Check =
         "Checks text with Grammarly as a guest (no Grammarly account, Grammarly's free suggestions only) and returns " +
-        "its corrections: " + CorrectionFields + ". Also overallScore (out of 100, null for a very short text) and " +
-        "hiddenPremiumCount: suggestions Grammarly shows only to paid accounts. " + Limits + ReadOnly +
+        "its corrections: " + CorrectionFields + Scores + "suggestions Grammarly shows only to paid accounts. " +
+        Limits + ReadOnly +
         "Pass ids to grammarly_apply to apply chosen corrections, or call grammarly_apply with all=true to apply " +
-        "every one. If Grammarly refuses this service, checks pause for a while and the tool says until when. " +
+        "every one. " + Paused +
         "With a paid Grammarly account, the Grammarly Pro connector checks as that account, with its full-sentence " +
         "and other Pro suggestions.";
 
@@ -49,11 +61,11 @@ public static class GrammarlyDocs
 
     public const string ProCheck =
         "Checks text with Grammarly as the person's own signed-in Grammarly account, with every suggestion their " +
-        "plan includes, and returns its corrections: " + CorrectionFields + ", and whether it is a paid suggestion. " +
-        "Also overallScore (out of 100, null for a very short text) and hiddenPremiumCount: suggestions the " +
-        "account's plan does not include. " + Limits + ReadOnly +
+        "plan includes, and returns its corrections: " + CorrectionFields + Scores +
+        "suggestions the account's plan does not include. " + Limits + ReadOnly +
         "Pass ids to grammarly_pro_apply to apply chosen corrections, or call it with all=true to apply every one. " +
-        "If Grammarly no longer accepts the sign-in, the tool says to sign in again; it never checks as a guest.";
+        Paused + "If Grammarly refuses the session, it is renewed once; if that fails, the tool says to sign in " +
+        "again or to try again later. It never checks as a guest.";
 
     public const string ProApply =
         "Applies Grammarly corrections to text and returns the corrected text, what was applied and what was " +
@@ -62,16 +74,17 @@ public static class GrammarlyDocs
         "account and apply every correction that has a replacement. " + ApplyIds + ApplyRules +
         "It returns the corrected text for the person to use; it edits no file or document.";
 
-    // ── Parameters (both services) ──────────────────────────────────────────
+    // ── Parameters ──────────────────────────────────────────────────────────
 
-    public const string Text = "The text to check, as plain text. 1 to 20,000 characters.";
+    public const string Text = "The text to check, as plain text. 1 to 20,000 characters, not blank.";
 
     public const string AppliedText =
-        "The same text that was checked, character for character: the ids' positions refer to it.";
+        "The same text that was checked, character for character (1 to 20,000 characters): the ids' positions " +
+        "refer to it.";
 
-    public const string Ids =
-        "Correction or alternative ids from grammarly_check (or grammarly_pro_check), in order of preference: an " +
-        "earlier id wins an overlap. At most 2,000. Leave out with all=true.";
+    public const string Ids = "Correction or alternative ids from grammarly_check" + IdRules;
+
+    public const string ProIds = "Correction or alternative ids from grammarly_pro_check" + IdRules;
 
     public const string All =
         "true to check the text now and apply every correction that has a replacement; then leave ids out. " +
