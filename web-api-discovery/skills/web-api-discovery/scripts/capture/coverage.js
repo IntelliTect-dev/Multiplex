@@ -66,7 +66,7 @@ const MAX_VALUES_SHOWN = 6;
 
 // How long the open browser gets, in all, before the pass goes on without it.
 const PROBE_TIMEOUT_MS = 1500;
-const CONNECT_TIMEOUT_MS = 5000;
+const CONNECT_TIMEOUT_MS = 10000;
 const PAGE_READ_TIMEOUT_MS = 3000;
 
 // ---------------------------------------------------------------------------
@@ -368,9 +368,10 @@ async function readSitePages(endpoint, site, opts = {}) {
         // Bounded twice: Playwright's own timeout, and ours. An attach that
         // completes after ours gave up is detached at once, or its open socket
         // would keep this process -- and the capture waiting on it -- alive.
-        const connecting = playwright.chromium.connectOverCDP(endpoint, { timeout: CONNECT_TIMEOUT_MS });
+        const bound = opts.connectTimeoutMs || CONNECT_TIMEOUT_MS;
+        const connecting = playwright.chromium.connectOverCDP(endpoint, { timeout: bound });
         try {
-            browser = await withTimeout(connecting, CONNECT_TIMEOUT_MS + 1000, 'attaching to the browser');
+            browser = await withTimeout(connecting, bound + 1000, 'attaching to the browser');
         } catch (e) {
             connecting.then((late) => late.close()).catch(() => {});
             throw e;
