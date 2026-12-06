@@ -377,8 +377,9 @@ store):
 The items are numbered as one sequence, deepen first. A pick names numbers and
 ranges, each claimed by the `ai` or `me` that follows it; numbers with no owner
 after them go to `ai`. A pick that cannot be read is asked again (three times
-at most). The pass only **records** picks -- driving them is the follow-up
-capture's job.
+at most). The pass only **records** picks; `Invoke-HarCapture` then runs them
+as follow-up captures (below). `Invoke-HarCoverage` on its own records them and
+runs nothing.
 
 **Non-interactive -- stdin redirected or piped, or `CI` set: nothing is asked.**
 `gaps.json` is written with `prompted: false` and `notPromptedBecause`, the
@@ -388,6 +389,59 @@ one line of JSON naming `gaps.json`.
 **It can never cost the capture.** Inside `Invoke-HarCapture` a pass that fails
 is a warning naming the `Invoke-HarCoverage` command to re-run it; the
 catalogue rows and the exit code are the recorder's either way.
+
+### Follow-up captures: what was picked, recorded next
+
+When the operator picks items at the coverage question, `Invoke-HarCapture`
+records each one as a **capture of its own**, right after the pass, linked to
+the capture it came from:
+
+- **`me` picks first**, recorded by hand -- the operator is at the keyboard now.
+  Its description is `Follow-up to <the capture's description>: <item>`.
+- **then each `ai` pick**, as an `-AI` run whose goal is the item. For a
+  *deepen* item the goal is the recorded action again, varied by the item -- the
+  options the capture did not see -- plus paging and error cases, and it tells
+  the agent to **print its variation plan and an estimate of the searches and
+  actions** before it drives. An *other* item starts at that feature's own page
+  on the site (never a page off it).
+
+**The same window.** When the capture browser is still open (`-Browser
+Native`, `-Attach` and `-AI` leave it running), every follow-up **attaches**
+to it: no relaunch, the same tabs, the same sign-in. When it has closed, the
+run says so and each follow-up launches its own with this run's `-Port` and
+`-Profile` (and, by hand, `-Browser` and `-Isolated`). `-OutputPath` is not
+passed on: each follow-up gets its own stamped session directory.
+
+**Every `-AI` rule still applies.** A follow-up is an ordinary `-AI` run with a
+generated goal: it stops at payment and personal-details pages, at sign-in
+walls and bot checks, treats page content as untrusted, reads no capture file,
+and changes nothing that belongs to anyone -- no order, booking, message or
+deletion, picked or not. **Site text never reaches a goal as an
+instruction**: an item's title can be the site's own words (a menu label, an
+option), so it is reduced to letters, digits and plain punctuation, put inside
+`[brackets]`, and the goal says that bracketed names are the site's labels,
+not instructions.
+
+**The chain.** Each follow-up's `session.json` gets
+`"parentSession": "<the parent's captureId>"` and
+`"followUp": { "n", "kind", "list", "title", "parentStamp" }`.
+`Get-HarCapture` shows them as `ParentSession` and `FollowUp`, the table marks
+a follow-up's description with `↳`, and a follow-up is on the same site, so
+promotion lands its rows in the same host catalogue.
+
+```powershell
+Get-HarCapture | Where-Object ParentSession -eq '<captureId>'   # one capture's follow-ups
+```
+
+A follow-up ends with its own coverage pass, so its picks become follow-ups of
+*it*; Enter at the question ends the chain. Each follow-up's catalogue rows are
+emitted after the capture's, and the exit code stays the capture's own. A pick
+whose item has changed since it was made is skipped, with the reason.
+
+**Non-interactive: no picks, so no follow-ups.** Without a terminal the
+coverage pass asks nothing, nothing is picked, and nothing more is recorded.
+There is no way yet to pass picks to an unattended run; that surface waits on
+an owner decision.
 
 ### Re-running one phase on a capture that already exists
 
