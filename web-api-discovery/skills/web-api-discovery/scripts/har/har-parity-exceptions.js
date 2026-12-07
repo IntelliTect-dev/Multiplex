@@ -89,6 +89,16 @@ const EXCEPTIONS = [
 
     {
         gap: 'scrubbed-not-declared',
+        kindName: 'fernet',
+        disposition: 'tracked-by',
+        trackedBy: '#77',
+        reason:
+            'a Fernet-shaped token (`gAAAAA` + base64url), rewritten by shape because anti-bot ' +
+            'tokens travel under short or no field names (#150). Its class is decided with the ' +
+            'other shape-only kinds in #77.',
+    },
+    {
+        gap: 'scrubbed-not-declared',
         kindName: 'account-user-id',
         disposition: 'tracked-by',
         trackedBy: '#77',
@@ -110,6 +120,15 @@ const EXCEPTIONS = [
             'rewrites by shape with no gate rule to verify the rewrite happened, so a scrub rule ' +
             'that silently stops firing yields a live credential that passes as verified. #72 ' +
             'adds the gate rule.',
+    },
+    {
+        gap: 'scrubbed-not-gated',
+        kindName: 'fernet',
+        disposition: 'tracked-by',
+        trackedBy: '#72',
+        reason:
+            'a credential rewritten by shape with no gate rule to verify the rewrite, the same ' +
+            'fails-open exposure as the upload-handle row; #72 adds gate rules for shape kinds.',
     },
     {
         gap: 'scrubbed-not-gated',

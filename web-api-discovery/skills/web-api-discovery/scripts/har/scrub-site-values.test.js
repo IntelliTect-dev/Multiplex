@@ -225,5 +225,58 @@ test('regression guard: a person\'s name under a `display_name` field is still r
     assert.ok(!r.text.includes(person), 'the person\'s name survived');
 });
 
+// --- review findings (#150): leaks the first version opened or left ---
+
+test('the person-name veto leaves every person-ish field and name shape replaced', () => {
+    const people = {
+        username: 'jdoe42', first_name: 'Zorblat3', user_name: 'mark_michaelis', nickname: 'xX_Quillon_Xx',
+        customer_name: 'William (Bill) Gatesby', full_name: 'John & Jane Smith',
+        contact_name: 'Varnsby, Quillon; Varnsby, Mira', display_name: 'Jane Doe (she/her)',
+    };
+    const r = scrub([entry(`${SITE}/backend-api/me`, { resText: JSON.stringify(people) })]);
+    assert.strictEqual(r.code, 0, r.stderr);
+    for (const [field, value] of Object.entries(people)) {
+        assert.ok(!r.text.includes(value), `${field} survived`);
+    }
+});
+
+test('a user id glued to other id parts, or after a JSON-in-HTML quote escape, is still replaced', () => {
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const html = `<script>window.__ctx=JSON.parse("{\\u0022user\\u0022:\\u0022${USER_ID}\\u0022}")</script>`;
+    const r = scrub([
+        entry(`${SITE}/`, { resText: html, mimeType: 'text/html' }),
+        entry(`${SITE}/backend-api/me`, { resText: JSON.stringify({ a: `${USER_ID}__${uuid}`, b: `acct_${USER_ID}`, c: `${USER_ID}_x` }) }),
+    ]);
+    assert.strictEqual(r.code, 0, r.stderr);
+    assert.ok(!r.text.includes(USER_ID), 'the user id survived');
+});
+
+test('the other openai-sentinel-* headers and a Fernet-shaped token in a body are replaced', () => {
+    const fernet = 'gAAAAABSynthFernetToken0123456789abcdefghijklmnopqrstuvwxyzABCD=';
+    const r = scrub([entry(`${SITE}/backend-api/sentinel/chat-requirements/prepare`, {
+        method: 'POST',
+        headers: [
+            { name: 'openai-sentinel-token', value: TURNSTILE },
+            { name: 'openai-sentinel-arkose-token', value: PROOF },
+            { name: 'openai-sentinel-so-token', value: CONDUIT },
+        ],
+        postData: { mimeType: 'application/json', text: JSON.stringify({ p: fernet }) },
+    })]);
+    assert.strictEqual(r.code, 0, r.stderr);
+    for (const v of [TURNSTILE, PROOF, CONDUIT, fernet]) assert.ok(!r.text.includes(v), `survived (${v.length} chars)`);
+});
+
+test('a site address written with its default port is still the site address and is never swept', () => {
+    const r = scrub([
+        entry('https://auth.other.test/login', {
+            headers: [cookieHeader([['return_to', encodeURIComponent(`${SITE}:443`)]])],
+            cookies: [{ name: 'return_to', value: encodeURIComponent(`${SITE}:443`) }],
+        }),
+        entry(`${SITE}/backend-api/me`, { resText: JSON.stringify({ link: `${SITE}:443/apps` }) }),
+    ]);
+    assert.strictEqual(r.code, 0, r.stderr);
+    assert.strictEqual(JSON.parse(r.entries[1].response.content.text).link, `${SITE}:443/apps`);
+});
+
 if (process.exitCode) process.exit(process.exitCode);
 console.log(`All scrub-site-values tests passed (${passed})`);

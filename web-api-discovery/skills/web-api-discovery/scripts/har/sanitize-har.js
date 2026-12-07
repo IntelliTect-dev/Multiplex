@@ -373,12 +373,21 @@ const PATTERNS = [
     { kind: 'uuid',   re: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
     { kind: 'hex64',  re: /\b[0-9a-fA-F]{64}\b/g },
     { kind: 'hex32',  re: /\b[0-9a-fA-F]{32}\b/g },
+    // A Fernet token (`gAAAAA` + base64url): a version byte and a timestamp
+    // then ciphertext, so the shape is self-identifying. Anti-bot challenge
+    // and requirement tokens travel this way under short or no field names,
+    // such as the sentinel prepare body's `p` (web-api-discovery#150).
+    { kind: 'fernet', re: /\bgAAAAA[A-Za-z0-9_-]{40,}={0,2}/g },
     // An account's own user id in the `user-` + 24 alphanumerics form a chat
     // site embeds in its pages and API bodies (web-api-discovery#150). It names
     // the account under no field name the policy knows -- inside an HTML page's
     // inline script, for one -- so only its shape reaches it. Its fake keeps
     // the prefix but adds a hyphen, so it never matches this rule again.
-    { kind: 'account-user-id', re: /\buser-[A-Za-z0-9]{24}\b/g },
+    // Bounded by lookarounds, not \b: `_` and digits are word characters, so
+    // `acct_user-...`, `user-...__<uuid>` and a JSON-in-HTML `\u0022user-...`
+    // escape all defeated a word boundary. The escape's hex digits are allowed
+    // before it.
+    { kind: 'account-user-id', re: /(?:(?<=\\u00[0-9A-Fa-f]{2})|(?<![A-Za-z0-9-]))user-[A-Za-z0-9]{24}(?![A-Za-z0-9])/g },
 ];
 
 // Field/header names that are secrets by identity, not by shape (issue #253).
@@ -802,7 +811,9 @@ function fullyDecoded(value) {
 function bareSiteAddress(value) {
     if (typeof value !== 'string') return null;
     const m = /^(https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)\/?$/i.exec(fullyDecoded(value));
-    return m ? m[1].toLowerCase() : null;
+    // Through URL, so a default port (`:443`) spells the origin the way the
+    // capture's own request URLs do.
+    return m ? originOf(m[1]) : null;
 }
 
 function hostOf(url) {

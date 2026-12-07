@@ -99,9 +99,10 @@
     "Bare `token` IS listed, unlike `code` (web-api-discovery#150): a field",
     "named exactly `token` carried a short-lived anti-bot credential in a real",
     "capture and no shape caught it, and that name almost never holds anything",
-    "but a credential. `prepare_token`, `conduit_token` and the",
-    "`openai-sentinel-*` / `x-conduit-token` headers are that same provider's",
-    "per-request anti-bot tokens, listed here the way the `x-fb-*` names are."
+    "but a credential. `prepare_token`, `conduit_token`, `x-conduit-token` and",
+    "the six known `openai-sentinel-...-token` headers are that same provider's",
+    "per-request anti-bot tokens, listed by exact name the way the `x-fb-*` names",
+    "are; a new one is caught by the Fernet shape rule when it has that shape."
   ],
   "schemaVersion": 1,
   "classes": {
@@ -226,6 +227,9 @@
     "openai-sentinel-chat-requirements-token",
     "openai-sentinel-proof-token",
     "openai-sentinel-turnstile-token",
+    "openai-sentinel-token",
+    "openai-sentinel-arkose-token",
+    "openai-sentinel-so-token",
     "x-conduit-token"
   ],
   "notSecretFields": [],
