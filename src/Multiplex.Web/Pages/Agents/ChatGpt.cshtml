@@ -1,0 +1,42 @@
+@page "/agents/chatgpt"
+@model Multiplex.Web.Pages.Agents.ChatGptModel
+@using Multiplex.Agents.ChatGpt
+@{
+    ViewData["Title"] = "Connect ChatGPT";
+}
+
+<h1>Connect ChatGPT</h1>
+<p>With your ChatGPT account connected here, <strong>Add to ChatGPT</strong> on the home page adds a service for you, with its name and icon, and opens its sign-in. Multiplex only adds, lists and deletes connectors. It never sends a chat.</p>
+
+@if (Model.Message is { } message)
+{
+    <p class="@(Model.MessageIsError ? "warning" : "muted")" role="status">@message</p>
+}
+
+@if (!Model.SignedIn)
+{
+    <p class="warning">Sign in to Multiplex first. Your ChatGPT sign-in is kept for you alone, so Multiplex needs to know who you are.</p>
+}
+else
+{
+    @if (Model.Session is { } session)
+    {
+        <p>ChatGPT is connected@(session.ExpiresAt is { } at ? $" until {at:yyyy-MM-dd HH:mm} UTC" : "").</p>
+        <form method="post" asp-page-handler="Forget">
+            <button type="submit">Forget my ChatGPT sign-in</button>
+        </form>
+        <h2>Replace it</h2>
+    }
+    <ol>
+        <li>Sign in to ChatGPT in this browser, as you normally do.</li>
+        <li>Open <a href="@ChatGptSession.SessionPage" target="_blank" rel="noopener noreferrer">@ChatGptSession.SessionPage</a>. It shows a page of text that starts with <code>{</code>.</li>
+        <li>Select all of it, copy it, and paste it below.</li>
+    </ol>
+    <form method="post">
+        <label for="session">ChatGPT session</label><br />
+        <textarea id="session" name="session" rows="6" cols="60" autocomplete="off" spellcheck="false" required></textarea><br />
+        <button type="submit">Connect ChatGPT</button>
+    </form>
+    <p class="muted">That text lets whoever holds it use your whole ChatGPT account until it expires (about ten days). Multiplex keeps only the access token, encrypted for you alone, and never shows it again. Paste it only here.</p>
+}
+<p><a href="/">Back to the services</a></p>

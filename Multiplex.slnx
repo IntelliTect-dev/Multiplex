@@ -1,5 +1,10 @@
 <Solution>
   <Folder Name="/services/" />
+  <Folder Name="/services/Agents/" />
+  <Folder Name="/services/Agents/ChatGpt/">
+    <Project Path="services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
+    <Project Path="services/Agents/ChatGpt/tests/ChatGpt.Tests/ChatGpt.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/Amazon/">
     <Project Path="services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />
   </Folder>
