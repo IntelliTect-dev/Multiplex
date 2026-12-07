@@ -21,7 +21,14 @@ else
 {
     @if (Model.Session is { } session)
     {
-        <p>ChatGPT is connected@(session.ExpiresAt is { } at ? $" until {at:yyyy-MM-dd HH:mm} UTC" : "").</p>
+        @if (session.IsExpired(DateTimeOffset.UtcNow))
+        {
+            <p class="warning">Your ChatGPT sign-in here has expired. Paste a new one below.</p>
+        }
+        else
+        {
+            <p>ChatGPT is connected@(session.ExpiresAt is { } at ? $" until {at:yyyy-MM-dd HH:mm} UTC" : "").</p>
+        }
         <form method="post" asp-page-handler="Forget">
             <button type="submit">Forget my ChatGPT sign-in</button>
         </form>

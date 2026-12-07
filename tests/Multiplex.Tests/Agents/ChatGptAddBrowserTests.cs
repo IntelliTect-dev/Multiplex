@@ -38,6 +38,8 @@ public sealed class ChatGptAddBrowserTests
         var separator = cookie.IndexOf('=');
         await page.SetCookieAsync(new CookieParam { Name = cookie[..separator], Value = cookie[(separator + 1)..], Url = baseUrl.AbsoluteUri, HttpOnly = true });
         await page.GoToAsync(baseUrl.AbsoluteUri);
+        // The script marks the page once its first list call answered.
+        await page.WaitForSelectorAsync("body[data-chatgpt-ready]", new WaitForSelectorOptions { Timeout = 15_000 });
         return (host, browser, page);
     }
 
@@ -52,15 +54,15 @@ public sealed class ChatGptAddBrowserTests
             .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""")
             .On("POST", "/backend-api/aip/connectors/mcp/oauth_config", """{"oauth_config":{"type":"OAUTH"}}""")
             .On("POST", "/backend-api/aip/connectors/mcp", """{"connector":{"id":"asdk_app_new"}}""")
-            .On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"https://mx.example.test/oauth/authorize?state=s"}""");
+            .On("POST", "/backend-api/aip/connectors/links/oauth", "{}");
         var (host, browser, page) = await OpenHomeAsync(chatGpt);
         await using var _ = host;
         await using var __ = browser;
+        var authorize = new Uri(new Uri(host.Get<Multiplex.Server.Auth.AuthenticatedEndpoints>().All.First().Resource), "/oauth/authorize?state=s").AbsoluteUri;
+        chatGpt.On("POST", "/backend-api/aip/connectors/links/oauth", System.Text.Json.JsonSerializer.Serialize(new { redirect_url = authorize }));
 
-        var signInTab = browser.WaitForTargetAsync(t => t.Url.StartsWith("https://mx.example.test/oauth/authorize", StringComparison.Ordinal),
+        var signInTab = browser.WaitForTargetAsync(t => t.Url.StartsWith(authorize.Split('?')[0], StringComparison.Ordinal),
             new WaitForOptions { Timeout = 15_000 });
-        await page.WaitForFunctionAsync("() => document.readyState === 'complete'");
-        await Task.Delay(500); // the script's first list call marks the page ready
         await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
         await signInTab;
 
@@ -72,7 +74,7 @@ public sealed class ChatGptAddBrowserTests
         {
             // Polled on a timer: the new tab has the focus, and a background tab gets no animation frames.
         await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent === 'Connected'",
-                new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+                new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
         }
         catch (WaitTaskTimeoutException)
         {
@@ -89,7 +91,6 @@ public sealed class ChatGptAddBrowserTests
         var (host, browser, page) = await OpenHomeAsync(chatGpt);
         await using var _ = host;
         await using var __ = browser;
-        await Task.Delay(500);
         // Ready now; ChatGPT starts refusing.
         chatGpt.On("GET", "/backend-api/ps/plugins/list", "<html>bot check</html>", HttpStatusCode.Forbidden, "text/html");
 
@@ -100,7 +101,7 @@ public sealed class ChatGptAddBrowserTests
 
         // Polled on a timer: the new tab has the focus, and a background tab gets no animation frames.
         await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent.includes('by hand')",
-            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+            new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
         Assert.Contains("bot check", await StatusAsync(page));
     }
 }

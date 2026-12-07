@@ -28,6 +28,7 @@ public class ChatGptAgentClientTests
         Assert.Equal("Bearer token-abc", seen.Headers["authorization"]);
         Assert.Equal("account-1", seen.Headers["chatgpt-account-id"]);
         Assert.Equal("device-1", seen.Headers["oai-device-id"]);
+        Assert.Contains("Multiplex-ChatGptAgent", seen.Headers["user-agent"]);
     }
 
     [Fact]
@@ -81,7 +82,7 @@ public class ChatGptAgentClientTests
     }
 
     [Fact]
-    public async Task A_non_https_authorize_URL_is_refused_as_a_changed_API()
+    public async Task A_script_authorize_URL_is_refused_as_a_changed_API()
     {
         _chatGpt.On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"javascript:alert(1)"}""");
 
@@ -106,6 +107,7 @@ public class ChatGptAgentClientTests
     public async Task The_callback_refuses_an_address_that_is_not_ChatGPTs_return_page()
     {
         await Assert.ThrowsAsync<ArgumentException>(() => Client().CompleteSignInAsync(new Uri("https://evil.example.test/?code=1")));
+        await Assert.ThrowsAsync<ArgumentException>(() => Client().CompleteSignInAsync(new Uri(ChatGptAgentClient.CallbackUrl + "X?code=1")));
         Assert.Empty(_chatGpt.Requests);
     }
 
