@@ -98,6 +98,9 @@ public static class ChatGptConnectorEndpoints
                 return Fallback("no-icon", $"{service.DisplayName} has no icon to give ChatGPT.");
             }
             var authorize = await client.GetAuthorizeUrlAsync(connectorId, name, ct);
+            // The sign-in is this Multiplex's own OAuth page; any other address is not opened in the person's browser.
+            if (!string.Equals(authorize.GetLeftPart(UriPartial.Authority), new Uri(service.Resource).GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+                return Fallback("changed", "ChatGPT returned a sign-in address that is not this Multiplex.");
             return Results.Ok(new { name, connected = false, authorizeUrl = authorize.AbsoluteUri });
         });
     }

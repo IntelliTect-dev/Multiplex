@@ -1,12 +1,17 @@
 // Add to ChatGPT, done for the person (#316). When they have connected their ChatGPT account to Multiplex, a click
 // asks Multiplex to create the "<Service> (Multiplex)" connector with its icon, then opens the connector's sign-in in
 // a new tab and shows "Connected" on the row once ChatGPT reports it. On any failure the tab opens ChatGPT's own page
-// instead and the address is copied, as before, with the reason on the row. Without a connected account the link
+// instead, with the address already copied, as before, and the row says why. Without a connected account the link
 // works exactly as it always did, because this script then leaves the click alone.
 
 const form = document.getElementById('chatgpt-agent');
 const base = '/agents/chatgpt/connectors';
+const busy = new Set();
 let ready = false;
+
+// How often, and for how long, the row asks whether the sign-in finished. Each ask is two calls to ChatGPT.
+const pollEvery = 5000;
+const pollFor = 5 * 60 * 1000;
 
 function statusOf(slug) {
   return document.querySelector(`[data-chatgpt-status="${CSS.escape(slug)}"]`);
@@ -20,6 +25,16 @@ function show(slug, text) {
 function token() {
   const input = form?.querySelector('input[name="__RequestVerificationToken"]');
   return input ? input.value : '';
+}
+
+// Copies inside the click, while the page still has the focus and the click's permission; later it would fail.
+async function copyNow(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Which services are already connected; also whether this person can use the automatic add at all.
@@ -36,64 +51,79 @@ async function load() {
     }
   } catch {
     // Not ready: the link keeps its old behaviour.
+  } finally {
+    document.body.dataset.chatgptReady = String(ready);
   }
 }
 
+// Asks until ChatGPT reports the connector connected. Stops at the first refusal: a bot check is never retried.
 async function waitUntilConnected(slug) {
-  const deadline = Date.now() + 10 * 60 * 1000;
+  const deadline = Date.now() + pollFor;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await new Promise((resolve) => setTimeout(resolve, pollEvery));
+    let body;
     try {
       const response = await fetch(`${base}/${encodeURIComponent(slug)}`, { credentials: 'same-origin' });
-      if (!response.ok) continue;
-      if ((await response.json()).connected) {
-        show(slug, 'Connected');
-        return;
-      }
+      body = await response.json();
     } catch {
-      // Try again on the next tick.
+      continue;
+    }
+    if (body.connected) {
+      show(slug, 'Connected');
+      return;
+    }
+    if (body.fallback) {
+      show(slug, `${body.message} Reload this page after you finish the sign-in.`);
+      return;
     }
   }
   show(slug, 'Not connected yet. Finish the sign-in, then reload this page.');
 }
 
-async function fallBack(link, tab, slug, message) {
-  if (tab) tab.location.href = link.href;
-  else window.open(link.href, '_blank', 'noopener');
-  try { await navigator.clipboard.writeText(link.dataset.copy); } catch { /* the address is shown on the row */ }
-  show(slug, `${message} ChatGPT's page is open and the address is copied: add it there by hand.`);
-}
-
 document.addEventListener('click', async (event) => {
   const link = event.target instanceof Element ? event.target.closest('a[data-chatgpt-slug]') : null;
   if (!link || !ready) return;
-  event.preventDefault();
   const slug = link.dataset.chatgptSlug;
-  // Opened now, inside the click, so the browser does not block it; it is sent where it must go below.
-  const tab = window.open('about:blank', '_blank');
-  if (tab) tab.opener = null;
-  show(slug, 'Adding to ChatGPT...');
-  let body;
-  try {
-    const response = await fetch(`${base}/${encodeURIComponent(slug)}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { RequestVerificationToken: token() },
-    });
-    body = await response.json();
-  } catch {
-    body = { fallback: true, message: 'Multiplex could not be reached.' };
+  if (busy.has(slug)) {
+    event.preventDefault();
+    return;
   }
-  if (body.connected) {
-    tab?.close();
-    show(slug, 'Connected');
-  } else if (body.authorizeUrl) {
-    if (tab) tab.location.href = body.authorizeUrl;
-    else window.open(body.authorizeUrl, '_blank', 'noopener');
-    show(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');
-    waitUntilConnected(slug);
-  } else {
-    await fallBack(link, tab, slug, body.message ?? 'ChatGPT could not add it.');
+  // Opened now, inside the click, so the browser does not block it; it is sent where it must go below. When the
+  // browser blocks it anyway, the click is left to the link, which is the old flow.
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) return;
+  event.preventDefault();
+  tab.opener = null;
+  try { tab.document.title = 'Adding to ChatGPT...'; tab.document.body.textContent = 'Adding to ChatGPT...'; } catch { /* not ours to write */ }
+  const copied = copyNow(link.dataset.copy);
+  busy.add(slug);
+  show(slug, 'Adding to ChatGPT...');
+  try {
+    let body;
+    try {
+      const response = await fetch(`${base}/${encodeURIComponent(slug)}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { RequestVerificationToken: token() },
+      });
+      body = await response.json();
+    } catch {
+      body = { fallback: true, message: 'Multiplex could not be reached.' };
+    }
+    if (body.connected) {
+      tab.close();
+      show(slug, 'Connected');
+    } else if (body.authorizeUrl) {
+      tab.location.href = body.authorizeUrl;
+      show(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');
+      await waitUntilConnected(slug);
+    } else {
+      tab.location.href = link.href;
+      const how = (await copied) ? 'the address is copied' : 'copy the address shown above';
+      show(slug, `${body.message ?? 'ChatGPT could not add it.'} ChatGPT's page is open and ${how}: add it there by hand.`);
+    }
+  } finally {
+    busy.delete(slug);
   }
 });
 

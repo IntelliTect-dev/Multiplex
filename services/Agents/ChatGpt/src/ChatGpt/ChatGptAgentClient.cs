@@ -47,6 +47,14 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>
+    /// An honest user agent, as every Multiplex client sends: Chrome's form, then this client's name and link in the
+    /// conventional <c>(compatible; ...)</c> comment.
+    /// </summary>
+    public static string UserAgent { get; } =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 "
+        + "(compatible; Multiplex-ChatGptAgent/1.0; +https://github.com/IntelliTect-dev/Multiplex)";
+
+    /// <summary>
     /// The person's own connectors (ChatGPT's "Personal" list), each marked connected when the account has an
     /// ACTIVE sign-in to it. Two calls: <c>GET /backend-api/ps/plugins/list?scope=USER</c> and
     /// <c>POST /backend-api/aip/connectors/links/list_accessible</c>.
@@ -112,9 +120,9 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
             post_auth_url = $"https://chatgpt.com/#settings/Connectors?connector={Uri.EscapeDataString(connectorId)}",
             install_attempt_id = Guid.NewGuid().ToString(),
         }, ct);
-        return Uri.TryCreate(response.RedirectUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+        return Uri.TryCreate(response.RedirectUrl, UriKind.Absolute, out var url) && (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp)
             ? url
-            : throw new ChatGptException(ChatGptFailure.Changed, "ChatGPT did not return an https sign-in address for the connector.");
+            : throw new ChatGptException(ChatGptFailure.Changed, "ChatGPT did not return a web sign-in address for the connector.");
     }
 
     /// <summary>
@@ -125,7 +133,7 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
     public async Task<bool> CompleteSignInAsync(Uri returnedTo, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(returnedTo);
-        if (!returnedTo.AbsoluteUri.StartsWith(CallbackUrl, StringComparison.Ordinal))
+        if (!string.Equals(returnedTo.GetLeftPart(UriPartial.Path), CallbackUrl, StringComparison.Ordinal))
             throw new ArgumentException("Not ChatGPT's connector sign-in return address.", nameof(returnedTo));
         var response = await SendAsync<CallbackResponse>(HttpMethod.Post, "backend-api/aip/connectors/links/oauth/callback",
             new { full_redirect_url = returnedTo.AbsoluteUri }, ct);
@@ -150,6 +158,7 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
         if (session.AccountId is { Length: > 0 } account) request.Headers.TryAddWithoutValidation("chatgpt-account-id", account);
         request.Headers.TryAddWithoutValidation("oai-device-id", session.DeviceId);
         request.Headers.TryAddWithoutValidation("oai-language", "en-US");
+        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
 

@@ -70,6 +70,10 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         return (response, await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>A sign-in address on this Multiplex's own host, as a real MCP server's authorize page is.</summary>
+    private string AuthorizeUrl(string query = "") =>
+        new Uri(new Uri(_host.Get<Multiplex.Server.Auth.AuthenticatedEndpoints>().All.First().Resource), "/oauth/authorize" + query).AbsoluteUri;
+
     private void NoConnectorsYet() => _chatGpt
         .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
         .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
@@ -81,13 +85,13 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         _chatGpt
             .On("POST", "/backend-api/aip/connectors/mcp/oauth_config", """{"oauth_config":{"type":"OAUTH"}}""")
             .On("POST", "/backend-api/aip/connectors/mcp", """{"connector":{"id":"asdk_app_new"}}""")
-            .On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"https://mx.example.test/oauth/authorize?state=s"}""");
+            .On("POST", "/backend-api/aip/connectors/links/oauth", JsonSerializer.Serialize(new { redirect_url = AuthorizeUrl("?state=s") }));
         var client = await SignedInAsync();
 
         var (status, body) = await AddAsync(client);
 
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal("https://mx.example.test/oauth/authorize?state=s", body.GetProperty("authorizeUrl").GetString());
+        Assert.True(status == HttpStatusCode.OK, $"{status}: {body}; asked for {AuthorizeUrl()}");
+        Assert.Equal(AuthorizeUrl("?state=s"), body.GetProperty("authorizeUrl").GetString());
         var create = _chatGpt.BodyOf("POST", "/backend-api/aip/connectors/mcp");
         Assert.Equal(Name, create.GetProperty("name").GetString());
         Assert.EndsWith($"/{Slug}/mcp", create.GetProperty("mcp_url").GetString());
@@ -118,12 +122,12 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         _chatGpt
             .On("GET", "/backend-api/ps/plugins/list", PluginListWith("asdk_app_1"))
             .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""")
-            .On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"https://mx.example.test/oauth/authorize"}""");
+            .On("POST", "/backend-api/aip/connectors/links/oauth", JsonSerializer.Serialize(new { redirect_url = AuthorizeUrl() }));
         var client = await SignedInAsync();
 
         var (_, body) = await AddAsync(client);
 
-        Assert.Equal("https://mx.example.test/oauth/authorize", body.GetProperty("authorizeUrl").GetString());
+        Assert.Equal(AuthorizeUrl(), body.GetProperty("authorizeUrl").GetString());
         Assert.Equal("asdk_app_1", _chatGpt.BodyOf("POST", "/backend-api/aip/connectors/links/oauth").GetProperty("connector_id").GetString());
         Assert.DoesNotContain(_chatGpt.Requests, r => r.Path == "/backend-api/aip/connectors/mcp");
     }
@@ -188,6 +192,69 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.True(body.GetProperty("fallback").GetBoolean());
         Assert.Empty(_chatGpt.Requests);
+    }
+
+    [Fact]
+    public async Task A_sign_in_address_that_is_not_this_Multiplex_is_never_handed_to_the_browser()
+    {
+        NoConnectorsYet();
+        _chatGpt
+            .On("POST", "/backend-api/aip/connectors/mcp/oauth_config", """{"oauth_config":{"type":"OAUTH"}}""")
+            .On("POST", "/backend-api/aip/connectors/mcp", """{"connector":{"id":"asdk_app_new"}}""")
+            .On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"https://elsewhere.example.test/oauth/authorize"}""");
+        var client = await SignedInAsync();
+
+        var (status, body) = await AddAsync(client);
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal("changed", body.GetProperty("reason").GetString());
+        Assert.False(body.TryGetProperty("authorizeUrl", out _));
+    }
+
+    [Fact]
+    public async Task An_expired_stored_sign_in_is_forgotten_and_ChatGPT_is_not_called()
+    {
+        var client = _host.NewClient();
+        var person = await client.SignInAsync();
+        await _host.Get<ChatGptSessions>().SetAsync(person.Owner,
+            new ChatGptSession("old", "acct", "device", DateTimeOffset.UtcNow.AddMinutes(-1)), CancellationToken.None);
+
+        var (_, body) = await AddAsync(client);
+
+        Assert.Equal("signed-out", body.GetProperty("reason").GetString());
+        Assert.Empty(_chatGpt.Requests);
+        Assert.Null(await _host.Get<ChatGptSessions>().GetAsync(person.Owner, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Without_a_Multiplex_sign_in_the_list_answers_401_with_a_fallback()
+    {
+        var client = _host.NewClient();
+
+        var response = await client.Http.GetAsync(ChatGptConnectorEndpoints.Base);
+
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.Empty(_chatGpt.Requests);
+    }
+
+    [Fact]
+    public async Task An_unknown_service_is_not_found()
+    {
+        var client = await SignedInAsync();
+
+        var (status, _) = await AddAsyncRaw(client, "no-such-service");
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Empty(_chatGpt.Requests);
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> AddAsyncRaw(ConnectClient client, string slug)
+    {
+        var (_, home) = await client.GetAsync("/");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{ChatGptConnectorEndpoints.Base}/{slug}");
+        request.Headers.Add("RequestVerificationToken", TokenOf(home));
+        var response = await client.Http.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
