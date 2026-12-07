@@ -94,7 +94,14 @@
     "under a harvest key that is not such a fake. Same segment-pattern language",
     "as identifierFields. Only generic names here; a provider's own field names",
     "belong in .har-policy.project.json, which appends. A key that merely",
-    "CONTAINS a word is not matched: `*dob` covers passengerDob, not dobby."
+    "CONTAINS a word is not matched: `*dob` covers passengerDob, not dobby.",
+    "",
+    "Bare `token` IS listed, unlike `code` (web-api-discovery#150): a field",
+    "named exactly `token` carried a short-lived anti-bot credential in a real",
+    "capture and no shape caught it, and that name almost never holds anything",
+    "but a credential. `prepare_token`, `conduit_token` and the",
+    "`openai-sentinel-*` / `x-conduit-token` headers are that same provider's",
+    "per-request anti-bot tokens, listed here the way the `x-fb-*` names are."
   ],
   "schemaVersion": 1,
   "classes": {
@@ -204,7 +211,10 @@
     "id_token",
     "auth_token",
     "api_key",
-    "apikey"
+    "apikey",
+    "token",
+    "prepare_token",
+    "conduit_token"
   ],
   "secretHeaders": [
     "x-fb-lsd",
@@ -212,7 +222,11 @@
     "x-asbd-id",
     "x-ig-app-id",
     "x-instagram-rupload-params",
-    "sec-websocket-protocol"
+    "sec-websocket-protocol",
+    "openai-sentinel-chat-requirements-token",
+    "openai-sentinel-proof-token",
+    "openai-sentinel-turnstile-token",
+    "x-conduit-token"
   ],
   "notSecretFields": [],
   "piiFields": {
