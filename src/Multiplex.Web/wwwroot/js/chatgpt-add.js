@@ -7,6 +7,7 @@
 const form = document.getElementById('chatgpt-agent');
 const base = '/agents/chatgpt/connectors';
 const busy = new Set();
+const polling = new Set();
 let ready = false;
 
 // How often, and for how long, the row asks whether the sign-in finished. Each ask is two calls to ChatGPT.
@@ -58,6 +59,16 @@ async function load() {
 
 // Asks until ChatGPT reports the connector connected. Stops at the first refusal: a bot check is never retried.
 async function waitUntilConnected(slug) {
+  if (polling.has(slug)) return;
+  polling.add(slug);
+  try {
+    await poll(slug);
+  } finally {
+    polling.delete(slug);
+  }
+}
+
+async function poll(slug) {
   const deadline = Date.now() + pollFor;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollEvery));
@@ -116,7 +127,9 @@ document.addEventListener('click', async (event) => {
     } else if (body.authorizeUrl) {
       tab.location.href = body.authorizeUrl;
       show(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');
-      await waitUntilConnected(slug);
+      // The add is done: a second click now reuses this connector and opens a fresh sign-in.
+      busy.delete(slug);
+      waitUntilConnected(slug);
     } else {
       tab.location.href = link.href;
       const how = (await copied) ? 'the address is copied' : 'copy the address shown above';
