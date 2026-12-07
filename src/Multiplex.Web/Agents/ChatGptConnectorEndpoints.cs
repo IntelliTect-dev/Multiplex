@@ -1,0 +1,170 @@
+using Microsoft.AspNetCore.Antiforgery;
+using Multiplex.Agents.ChatGpt;
+using Multiplex.Server;
+using Multiplex.Server.Auth;
+using Multiplex.Server.Identity;
+using Multiplex.Web.Pages;
+
+namespace Multiplex.Web.Agents;
+
+/// <summary>
+/// What the home page's "Add to ChatGPT" button calls (#316). With the person's ChatGPT sign-in stored
+/// (<see cref="ChatGptSessions"/>), it creates the "&lt;Service&gt; (Multiplex)" connector with the service's icon and
+/// returns the address where the person signs in to it; it also reports which services are connected. Every
+/// failure answers 409 with <c>fallback: true</c>, a reason and a plain message, and the page then falls back to
+/// opening ChatGPT's own page with the address copied. It never sends a chat message.
+/// </summary>
+public static class ChatGptConnectorEndpoints
+{
+    public const string HttpClientName = "chatgpt-agent";
+    public const string Base = "/agents/chatgpt/connectors";
+
+    public static IServiceCollection AddChatGptAgent(this IServiceCollection services)
+    {
+        services.AddSingleton<ChatGptSessions>();
+        services.AddHttpClient(HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+        return services;
+    }
+
+    public static IEndpointRouteBuilder MapChatGptAgent(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Base, ListAsync);
+        app.MapGet(Base + "/{slug}", StatusAsync);
+        // Antiforgery is checked inside, against the token the home page carries, so a failure is JSON too.
+        app.MapPost(Base + "/{slug}", AddAsync).DisableAntiforgery();
+        return app;
+    }
+
+    /// <summary>Every service's connector name, and whether it is added and connected on the person's ChatGPT account.</summary>
+    private static async Task<IResult> ListAsync(HttpContext context, AuthenticatedEndpoints endpoints, CancellationToken ct)
+    {
+        var (client, refused) = await ClientAsync(context, ct);
+        if (client is null) return refused!;
+        return await GuardAsync(context, async () =>
+        {
+            var connectors = await client.ListConnectorsAsync(ct);
+            return Results.Ok(new
+            {
+                services = endpoints.All.Select(s => StatusOf(s, connectors)).ToList(),
+            });
+        });
+    }
+
+    private static async Task<IResult> StatusAsync(string slug, HttpContext context, AuthenticatedEndpoints endpoints, CancellationToken ct)
+    {
+        if (ServiceOf(endpoints, slug) is not { } service) return Results.NotFound();
+        var (client, refused) = await ClientAsync(context, ct);
+        if (client is null) return refused!;
+        return await GuardAsync(context, async () => Results.Ok(StatusOf(service, await client.ListConnectorsAsync(ct))));
+    }
+
+    /// <summary>
+    /// Adds the service to the person's ChatGPT. A connector of the same name already there is reused rather than
+    /// added twice: when it is connected the answer is <c>connected: true</c>; otherwise it carries the sign-in
+    /// address. A new connector is created with the service's icon first.
+    /// </summary>
+    private static async Task<IResult> AddAsync(string slug, HttpContext context, AuthenticatedEndpoints endpoints,
+        IWebHostEnvironment environment, ServedServices served, IAntiforgery antiforgery, CancellationToken ct)
+    {
+        if (ServiceOf(endpoints, slug) is not { } service) return Results.NotFound();
+        try
+        {
+            await antiforgery.ValidateRequestAsync(context);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return Fallback("expired", "This page expired. Reload it and try again.", StatusCodes.Status400BadRequest);
+        }
+        var (client, refused) = await ClientAsync(context, ct);
+        if (client is null) return refused!;
+
+        return await GuardAsync(context, async () =>
+        {
+            var name = IndexModel.ConnectorName(service);
+            var existing = (await client.ListConnectorsAsync(ct)).FirstOrDefault(c => c.Name == name);
+            if (existing is { Connected: true }) return Results.Ok(new { name, connected = true });
+
+            string connectorId;
+            if (existing is not null)
+            {
+                connectorId = existing.ConnectorId;
+            }
+            else if (await IconAsync(environment, served, service.Slug, ct) is { } icon)
+            {
+                connectorId = await client.CreateConnectorAsync(name, service.Resource, icon, ct: ct);
+            }
+            else
+            {
+                return Fallback("no-icon", $"{service.DisplayName} has no icon to give ChatGPT.");
+            }
+            var authorize = await client.GetAuthorizeUrlAsync(connectorId, name, ct);
+            return Results.Ok(new { name, connected = false, authorizeUrl = authorize.AbsoluteUri });
+        });
+    }
+
+    private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors)
+    {
+        var name = IndexModel.ConnectorName(service);
+        var match = connectors.FirstOrDefault(c => c.Name == name);
+        return new { slug = service.Slug, name, added = match is not null, connected = match?.Connected ?? false };
+    }
+
+    private static AuthenticatedEndpoint? ServiceOf(AuthenticatedEndpoints endpoints, string slug) =>
+        endpoints.All.FirstOrDefault(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A client on the signed-in person's stored session, or the answer that says why there is none.</summary>
+    private static async Task<(ChatGptAgentClient? Client, IResult? Refused)> ClientAsync(HttpContext context, CancellationToken ct)
+    {
+        if (MultiplexIdentity.PersonOf(context.User) is not { } person)
+            return (null, Fallback("not-signed-in", "Sign in to Multiplex to add services to ChatGPT for you.", StatusCodes.Status401Unauthorized));
+        var sessions = context.RequestServices.GetRequiredService<ChatGptSessions>();
+        var session = await sessions.GetAsync(person.Owner, ct);
+        if (session is null)
+            return (null, Fallback("no-session", "Connect your ChatGPT account to Multiplex once, and this button adds services for you."));
+        if (session.IsExpired(context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()))
+        {
+            await sessions.RemoveAsync(person.Owner);
+            return (null, Fallback("signed-out", "Your ChatGPT sign-in in Multiplex has expired. Connect ChatGPT again."));
+        }
+        var http = context.RequestServices.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName);
+        return (new ChatGptAgentClient(http, session), null);
+    }
+
+    /// <summary>Runs a ChatGPT call; a failure becomes the fallback answer. A session ChatGPT refuses is forgotten.</summary>
+    private static async Task<IResult> GuardAsync(HttpContext context, Func<Task<IResult>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (ChatGptException ex)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ChatGptConnectorEndpoints));
+            logger.LogWarning("A ChatGPT connector call failed: {Failure}.", ex.Failure);
+            if (ex.Failure == ChatGptFailure.SignedOut && MultiplexIdentity.PersonOf(context.User) is { } person)
+                await context.RequestServices.GetRequiredService<ChatGptSessions>().RemoveAsync(person.Owner);
+            return ex.Failure switch
+            {
+                ChatGptFailure.SignedOut => Fallback("signed-out", "ChatGPT no longer accepts your saved sign-in. Connect ChatGPT again."),
+                ChatGptFailure.Blocked => Fallback("blocked", "ChatGPT asked for a bot check, which Multiplex does not answer."),
+                ChatGptFailure.Changed => Fallback("changed", "ChatGPT answered in a way Multiplex does not know; it may have changed."),
+                _ => Fallback("failed", "ChatGPT could not do it just now."),
+            };
+        }
+    }
+
+    private static IResult Fallback(string reason, string message, int status = StatusCodes.Status409Conflict) =>
+        Results.Json(new { fallback = true, reason, message }, statusCode: status);
+
+    /// <summary>The service's icon: the file its provider names, else <c>wwwroot/icons/{slug}.png</c>.</summary>
+    private static async Task<byte[]?> IconAsync(IWebHostEnvironment environment, ServedServices served, string slug, CancellationToken ct)
+    {
+        if (served.IconFileOf(slug) is { } file && File.Exists(file)) return await File.ReadAllBytesAsync(file, ct);
+        var info = environment.WebRootFileProvider.GetFileInfo($"icons/{slug}.png");
+        if (!info.Exists) return null;
+        await using var stream = info.CreateReadStream();
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, ct);
+        return buffer.ToArray();
+    }
+}

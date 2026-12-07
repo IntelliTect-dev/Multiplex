@@ -38,16 +38,21 @@ else
             @* Each action is described by its service's name, so a screen reader tells the rows apart. *@
             <span class="actions">
                 <a class="button" href="@IndexModel.ClaudeAddLink(service)" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId">Add to Claude</a>
-                <a class="button" href="@IndexModel.ChatGptAddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-copy="@service.Resource">Add to ChatGPT</a>
+                <a class="button" href="@IndexModel.ChatGptAddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-copy="@service.Resource" data-chatgpt-slug="@service.Slug">Add to ChatGPT</a>
                 <button type="button" aria-describedby="@nameId" data-copy="@service.Resource">Copy address</button>
             </span>
+            @* Add to ChatGPT's outcome for this service (#316): Connected, a step to take, or why it fell back. *@
+            <span class="chatgpt-status" role="status" data-chatgpt-status="@service.Slug"></span>
         </li>
     }
 </ul>
 <p class="muted"><strong>Claude</strong> opens its own dialog with the name and address filled in: check them, click Continue, then sign in. Claude refuses an address it already has.</p>
-<p class="muted"><strong>ChatGPT</strong> opens its page, and the address is copied: click Add, choose a custom MCP server, name it after the service with "(Multiplex)" at the end (for example "TripIt (Multiplex)"), paste the address, choose OAuth, then sign in.</p>
+<p class="muted"><strong>ChatGPT</strong>: once you <a href="/agents/chatgpt">connect your ChatGPT account</a>, Add to ChatGPT adds the service for you, with its name and icon, and opens its sign-in; the row then shows Connected. Otherwise, or if that fails, it opens ChatGPT's page and copies the address: click Add, choose a custom MCP server, name it after the service with "(Multiplex)" at the end (for example "TripIt (Multiplex)"), paste the address, choose OAuth, then sign in.</p>
+@* The token Add to ChatGPT sends with its request (#316). *@
+<form id="chatgpt-agent" hidden data-signed-in="@(person is not null ? "true" : "false")">@Html.AntiForgeryToken()</form>
 <p class="muted">A connector added on your account also appears in the phone apps.</p>
 
 @section Scripts {
     <script src="~/js/home.js" asp-append-version="true"></script>
+    <script src="~/js/chatgpt-add.js" asp-append-version="true"></script>
 }

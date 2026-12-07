@@ -1,6 +1,7 @@
 using Multiplex.Server;
 using Multiplex.Server.Auth;
 using Multiplex.Server.Mcp;
+using Multiplex.Web.Agents;
 using Multiplex.Web.Providers;
 
 // --check-providers (#186): load and check every provider, say what was found, and exit without serving.
@@ -10,6 +11,8 @@ var checkOnly = args.Contains(CheckProviders);
 var builder = WebApplication.CreateBuilder([.. args.Where(a => a != CheckProviders)]);
 
 builder.Services.AddRazorPages();
+// Add to ChatGPT (#316): the person's stored ChatGPT sign-in and the calls that add a connector with it.
+builder.Services.AddChatGptAgent();
 
 // Every service comes from a provider (#186): the built-in ones (Services/BuiltInProviders.cs) and any installed
 // in Multiplex:Providers:Path. One that does not fit stops startup here, naming it and saying why.
@@ -63,6 +66,7 @@ if (!app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.MapMultiplexServer();
+app.MapChatGptAgent();
 
 app.MapStaticAssets();
 app.MapRazorPages()

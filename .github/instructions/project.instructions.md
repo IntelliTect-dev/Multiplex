@@ -297,6 +297,10 @@ A missing item is an Important finding for a new or changed tool.
   uses the signed-in checker (`wss://capi.grammarly.com/freews`) with only the
   person's `grauth` and `csrf-token` cookies from the live sign-in; it never
   falls back to a guest check.
+- chatgpt.com's own connector endpoints (`/backend-api/aip/connectors/*`, `/backend-api/ps/plugins/list`), with
+  the person's pasted ChatGPT access token, for the home page's **Add to ChatGPT** (#316;
+  `services/Agents/ChatGpt/README.md`). It adds, lists and deletes connectors only; it never sends a chat, and it
+  stops at any bot check.
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its

@@ -1,0 +1,106 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Multiplex.Agents.ChatGpt;
+using Multiplex.Tests.Identity;
+using Multiplex.Tests.SignIn;
+using Multiplex.Web.Agents;
+using PuppeteerSharp;
+
+namespace Multiplex.Tests.Agents;
+
+/// <summary>
+/// The home page's Add to ChatGPT in a real browser (#316): a click adds the service and opens its sign-in in a new
+/// tab, and the row then says Connected; when ChatGPT refuses, the tab opens ChatGPT's own page instead and the row
+/// says why.
+/// </summary>
+[Collection(SignInBrowserCollection.Name)]
+public sealed class ChatGptAddBrowserTests
+{
+    private const string Slug = "amazon";
+
+    private static async Task<(SignInTestHost Host, IBrowser Browser, IPage Page)> OpenHomeAsync(FakeChatGptSite chatGpt)
+    {
+        var host = new SignInTestHost(new SignInTestOptions
+        {
+            Services = services => services.AddHttpClient(ChatGptConnectorEndpoints.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => chatGpt),
+        });
+        var baseUrl = host.StartKestrel();
+        var (person, cookie) = await TestPeople.SignInAsync(host.Services);
+        await host.Get<ChatGptSessions>().SetAsync(person.Owner, new ChatGptSession("token", "acct", "device", null), CancellationToken.None);
+        var browser = await Puppeteer.LaunchAsync(new LaunchOptions
+        {
+            HeadlessMode = HeadlessMode.True,
+            ExecutablePath = ChromiumLocator.Path,
+            Args = ["--no-first-run", "--no-default-browser-check"],
+        });
+        var page = (await browser.PagesAsync()).First();
+        var separator = cookie.IndexOf('=');
+        await page.SetCookieAsync(new CookieParam { Name = cookie[..separator], Value = cookie[(separator + 1)..], Url = baseUrl.AbsoluteUri, HttpOnly = true });
+        await page.GoToAsync(baseUrl.AbsoluteUri);
+        return (host, browser, page);
+    }
+
+    private static Task<string> StatusAsync(IPage page) =>
+        page.EvaluateExpressionAsync<string>($"document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent");
+
+    [ChromiumFact]
+    public async Task A_click_adds_the_service_opens_its_sign_in_and_then_shows_Connected()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""")
+            .On("POST", "/backend-api/aip/connectors/mcp/oauth_config", """{"oauth_config":{"type":"OAUTH"}}""")
+            .On("POST", "/backend-api/aip/connectors/mcp", """{"connector":{"id":"asdk_app_new"}}""")
+            .On("POST", "/backend-api/aip/connectors/links/oauth", """{"redirect_url":"https://mx.example.test/oauth/authorize?state=s"}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+
+        var signInTab = browser.WaitForTargetAsync(t => t.Url.StartsWith("https://mx.example.test/oauth/authorize", StringComparison.Ordinal),
+            new WaitForOptions { Timeout = 15_000 });
+        await page.WaitForFunctionAsync("() => document.readyState === 'complete'");
+        await Task.Delay(500); // the script's first list call marks the page ready
+        await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
+        await signInTab;
+
+        // The person finishes the sign-in on that tab; ChatGPT now lists the connector as connected.
+        chatGpt
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[{"connector_id":"asdk_app_new","release":{"display_name":"Amazon (Multiplex)"}}]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[{"connector_id":"asdk_app_new","auth_status":"ACTIVE"}]}""");
+        try
+        {
+            // Polled on a timer: the new tab has the focus, and a background tab gets no animation frames.
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent === 'Connected'",
+                new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        }
+        catch (WaitTaskTimeoutException)
+        {
+            Assert.Fail($"row says \"{await StatusAsync(page)}\"; ChatGPT saw: {string.Join(", ", chatGpt.Requests.Select(r => r.Method + " " + r.Path))}");
+        }
+    }
+
+    [ChromiumFact]
+    public async Task When_ChatGPT_refuses_the_click_falls_back_to_ChatGPTs_page_and_says_why()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+        await Task.Delay(500);
+        // Ready now; ChatGPT starts refusing.
+        chatGpt.On("GET", "/backend-api/ps/plugins/list", "<html>bot check</html>", HttpStatusCode.Forbidden, "text/html");
+
+        var fallbackTab = browser.WaitForTargetAsync(t => t.Url.StartsWith("https://chatgpt.com/plugins", StringComparison.Ordinal),
+            new WaitForOptions { Timeout = 15_000 });
+        await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
+        await fallbackTab;
+
+        // Polled on a timer: the new tab has the focus, and a background tab gets no animation frames.
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent.includes('by hand')",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        Assert.Contains("bot check", await StatusAsync(page));
+    }
+}

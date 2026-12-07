@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Multiplex.Agents.ChatGpt</RootNamespace>
+    <AssemblyName>Multiplex.Agents.ChatGpt</AssemblyName>
+    <Description>Adds, connects, lists and deletes custom MCP connectors on a person's ChatGPT account, through chatgpt.com's own web API (#316).</Description>
+  </PropertyGroup>
+
+</Project>
