@@ -384,10 +384,8 @@ function Get-MultiplexAutoDeployProblem {
         # GitHub's attestations are Sigstore bundles in the registry, which cosign reads by default from 3.0 on.
         $problems.Add("The server's cosign is $($f['cosign']); the job needs 3.0 or newer to read GitHub's attestations. $getCosign")
     }
-    if ($f['registry'] -eq 'denied') {
-        $problems.Add('The server may not read ghcr.io/intellitect-dev/multiplex-server: the package is private. Make it public (it holds no secrets) at https://github.com/orgs/IntelliTect-dev/packages/container/multiplex-server/settings, Danger Zone, Change visibility.')
-    }
-    elseif ($f['registry'] -like 'error*') {
+    # registry=denied does not hold the install back: each run of the job says how to sign in until it can read the image.
+    if ($f['registry'] -like 'error*') {
         $problems.Add("The server could not reach ghcr.io/intellitect-dev/multiplex-server: $($f['registry'] -replace '^error:\s*', '')")
     }
     if ($f['installed'] -ne 'yes') {
@@ -436,6 +434,10 @@ if systemctl --user show-environment >/dev/null 2>&1; then echo scheduler=system
 "@
     $problems = Get-MultiplexAutoDeployProblem -Facts "$($check.Output)"
     if ($problems) { throw "The server is not ready for the auto-deploy:`n- $($problems -join "`n- ")" }
+    if ("$($check.Output)" -match '(?m)^registry=denied\s*$') {
+        Write-Warning ('ghcr.io refused this server''s login, so the job cannot read the private image yet. Each run says so until it can. ' +
+            'To fix it, sign in to the server as the SSH user and run: docker login ghcr.io -u <your GitHub user name>. As the password, paste a classic personal access token with only the read:packages scope.')
+    }
 
     $job = (Get-Content -Raw -LiteralPath (Join-Path $DeployFolder 'auto-deploy.sh')) -replace "`r`n", "`n"
     $service = @'

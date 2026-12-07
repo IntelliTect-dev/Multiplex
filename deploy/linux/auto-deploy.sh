@@ -60,6 +60,16 @@ transient() {
     exit 1
 }
 
+# The package is private: the job reads it with the login `docker login ghcr.io` stored for this user,
+# which docker, buildx and cosign all use. Whether registry output $1 is ghcr.io refusing that login
+# (none stored, expired, revoked, or a token without read:packages) rather than an outage.
+login_refused() { printf '%s' "$1" | grep -qiE '\b(401|403)\b|unauthorized|denied|forbidden|authentication required'; }
+# Ends the run when ghcr.io refused the login: nothing ran, and the image is not held against.
+registry_login() {
+    log "$1"
+    fail "ghcr.io refused the login, so this job cannot read the private image $IMAGE_REPO. The stored login is missing or expired, or its token may not read packages. To fix it, sign in to this server as $(id -un) and run: docker login ghcr.io -u <your GitHub user name>. As the password, paste a classic personal access token with only the read:packages scope. Nothing was deployed, and the running server was left as it was."
+}
+
 cd "$ROOT" 2>/dev/null || fail "$ROOT does not exist; deploy once with Deploy-MultiplexLinux.ps1 first."
 { [ -f .env ] && [ -f multiplex.env ]; } || fail "$ROOT has no .env or multiplex.env; deploy once with Deploy-MultiplexLinux.ps1 first."
 
@@ -118,8 +128,10 @@ if [ -f "$SWITCHING" ]; then
     rollback "an earlier run was cut off while switching to $IMAGE_REPO@$digest"
 fi
 
-digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.Manifest.Digest}}' 2>&1) \
-    || transient "could not read $IMAGE_REPO:main: $digest"
+if ! digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.Manifest.Digest}}' 2>&1); then
+    login_refused "$digest" && registry_login "$digest"
+    transient "could not read $IMAGE_REPO:main: $digest"
+fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
 [ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && { rm -f "$TRANSIENT"; exit 0; }
 
@@ -131,6 +143,7 @@ command -v cosign >/dev/null 2>&1 \
     || fail 'cosign is not installed, so no image can be verified; run scripts/Install-MultiplexAutoDeploy.ps1 again.'
 if ! out=$(cosign verify-attestation --type "$PREDICATE" --certificate-identity "$SIGNER" \
         --certificate-oidc-issuer "$ISSUER" "$new" 2>&1 >/dev/null); then
+    login_refused "$out" && registry_login "$out"
     log "$out"
     seen='' tries=''
     [ -f "$VERIFY_FAILS" ] && read -r seen tries < "$VERIFY_FAILS"
@@ -144,7 +157,11 @@ fi
 rm -f "$VERIFY_FAILS"
 log 'Provenance verified: built by deploy-image.yml on main.'
 
-docker pull -q "$new" >/dev/null 2>&1 || transient "could not pull $new."
+if ! out=$(docker pull -q "$new" 2>&1); then
+    login_refused "$out" && registry_login "$out"
+    log "$out"
+    transient "could not pull $new."
+fi
 
 mkdir -p providers
 if ! out=$(docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check \
