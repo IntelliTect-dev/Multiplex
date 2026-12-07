@@ -194,8 +194,35 @@ pre-existing on `main`.
 - the PR or its issue carries the `hold` label, or is otherwise explicitly held;
 - the independent-review evidence cannot be found -- the reviewer's model is not
   recorded;
-- the PR belongs to another session or another author;
+- the PR belongs to another session or another author -- this governs merging
+  that PR; it does not stop a rebase of your own or another session's PR (see
+  **Rebasing a PR Is Pre-Authorized** below);
 - the change is outside the approved design and needs an owner decision.
+
+## Rebasing a PR Is Pre-Authorized
+
+**When your PR, or a PR of another of the user's sessions, falls behind its
+default branch or conflicts with it, rebase it onto the default branch and
+resolve the conflicts without asking.** A PR by another author is not covered:
+do not rebase or push to it without asking. Fetch first and record the remote
+tip (`git rev-parse origin/<branch>`); the branch must contain that tip before
+you rebase (`git merge-base --is-ancestor <that-sha> HEAD`). Re-run the tests
+and gates, then push with an explicit lease:
+`git push --force-with-lease=<branch>:<that-sha>`. Never
+use a bare `--force`, and do not rely on a bare `--force-with-lease`: worktrees
+of one clone share remote-tracking refs, so only the explicit SHA makes the
+lease hold. When another session's PR blocks your work and needs a rebase, hand
+the rebase to that session without asking -- it has the context. If it cannot
+be resumed, rebase it yourself in your own worktree, never in that session's,
+and comment the new head SHA on the PR. Never raise a rebase as a question for
+the user.
+
+Rebasing is not merging: the stop list above governs merging only. **A
+hand-applied rebase is new authorship** -- conflicts resolved by hand need a
+fresh independent review (reviewer != author model) before the PR merges; a
+rebase that applies cleanly does not. See the canonical **Rebasing a PR Is
+Pre-Authorized** section in
+[`.github/copilot-instructions.md`](./.github/copilot-instructions.md).
 
 ## Key References
 
@@ -327,7 +354,9 @@ What You Decided Without Me** section in
 
 The numbering rule at the end of this section is scoped wider than the section
 itself: it binds every end-of-turn report, whatever layout the harness imposes.
-Everything else here describes the `task_complete` summary specifically.
+So do the **Questions** field, the order of the list sections, and the
+self-contained rule for Needs-you and Questions items. Everything else here
+describes the `task_complete` summary specifically.
 
 When calling `task_complete`, include the following fields whenever the data
 exists (omit any that don't apply, e.g., a Q&A turn with no PR). The **Result
@@ -352,24 +381,43 @@ autonomous assumptions.
   (autopilot / unattended), each with what you assumed and the decision it drove,
   so they can be reviewed and corrected. **Always present in every summary** --
   state "None" when you made no autonomous assumptions.
+- **Closed** -- every `N` item the user answered since the last report,
+  under its same number, just above **Needs you**: what was decided, the
+  answer, and what you did with it. An item withdrawn without an answer moves
+  here too, with the reason. Each item appears here once, then drops. Omit
+  when no item was answered or withdrawn.
 - **Needs you** -- every decision, question, approval, or command the user must
   act on, each one self-contained: what is being decided and why it needs the
   user, in plain words (a number, issue/PR reference or label is not context,
   and a link never replaces the explanation); the options and what each does,
   with the exact command for anything the user must run; the recommendation
-  and why; what the answer unblocks and how to answer (`N3: 2`). Omit when
+  and why; what the answer unblocks and how to answer (`N3: 2`, or a note that
+  its buttons follow where the harness shows clickable choices). Omit when
   nothing needs the user.
 - **Evidence (local)** -- clickable `file:///` URL to
   `.evidence/<phase-id>/evidence.md` (the entry-point file). Required when
   Phase 5b ran.
 - **Evidence (PR)** -- PR-comment URL (or CI-artifact URL for files > 25 MB).
   Required when Phase 5b ran and the PR exists.
+- **Questions** -- the answer to every question the user asked since the last
+  report, numbered `Q1`, `Q2`: a short quote of the question, then the answer.
+  Answer each once, so the bottom of each report holds only new answers. Work
+  that an answer starts also gets an `N` or `A` item.
+  This is the last section, because the user reads from the bottom up. Omit
+  when the user asked nothing.
 
-**Number the items in the Results, Assumptions, and Needs you lists** with the
-section's letter plus a number -- `R1`, `A1`, `N1` -- so the user can answer
+Keep the list sections in this order: Results, Assumptions, Closed, Needs you,
+and Questions last. Write every Needs-you and Questions item as if the user
+has not read Results, Assumptions or Closed: never point to them, and restate
+any fact from them that the item needs.
+
+**Number the items in the Results, Assumptions, Needs you, and Questions lists** with the
+section's letter plus a number -- `R1`, `A1`, `N1`, `Q1` -- so the user can answer
 one by name. `N` numbers are stable for the whole session: never reused, every
-open item re-listed under its same number until answered, then marked resolved.
-`R` and `A` numbers restart at 1 in each end-of-turn report.
+open item re-listed under its same number until answered, then moved once to
+**Closed**. Mark nothing as closed inside **Needs you**.
+A **Closed** item keeps its `N` number.
+`R`, `A` and `Q` numbers restart at 1 in each end-of-turn report.
 The **Result display** is not numbered. See **Numbering Report Items**.
 
 The numbering binds **every end-of-turn report**, not only a `task_complete`

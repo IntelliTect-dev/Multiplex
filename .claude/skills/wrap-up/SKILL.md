@@ -143,7 +143,10 @@ End by telling the user it is safe to restart.
 ## Never
 
 - Merge a PR that fails an exit criterion, is held, or belongs to another session.
-- Delete unmerged work, drop a stash, or force-push.
+- Delete unmerged work, drop a stash, or force-push -- except with an explicit
+  lease (`--force-with-lease=<branch>:<sha>`) after rebasing your own or another
+  session's PR onto the default branch, which the shared instructions allow
+  without asking. Never a bare `--force` or a bare `--force-with-lease`.
 - Remove a worktree or directory that holds files git does not track without
   first confirming they are disposable -- gitignored data is invisible to
   `git status` and cannot be recovered.

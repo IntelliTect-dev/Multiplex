@@ -375,6 +375,9 @@ Two mechanical controls back this up, because instructions alone did not:
 - **A hand-applied rebase is new authorship.** Resolving conflicts by hand, or
   re-applying a change onto a moved base, produces code no reviewer has read.
   It needs a fresh independent review, not the one the pre-rebase diff received.
+  A rebase that applies cleanly is not new authorship: it keeps that review.
+  Rebasing your own or another session's PR needs no approval -- see
+  **Rebasing a PR Is Pre-Authorized**.
 
 ## Issue Queue -- Priority Labels and Claims
 
@@ -636,10 +639,12 @@ at all, see the Merge Step below.
 Once the expanding loop exits cleanly (CI green (or the hosted-CI-unavailable
 exception below applies), all review threads resolved,
 **an independent review satisfied the invariant** -- a reviewer that is not the
-authoring model read the latest diff and surfaced no new accepted Critical /
-Important findings -- dry run passes if applicable), merge the PR before running
-Cleanup. Copilot review is one way to satisfy that invariant; a review by a
-different model than the authoring one satisfies it equally (Opus authored -> the
+authoring model read the latest diff (a rebase that applies cleanly does not
+change which diff was reviewed; a hand-resolved one does) and surfaced no new
+accepted Critical / Important findings -- dry run passes if applicable), merge
+the PR before running Cleanup. Copilot review is one way to satisfy that
+invariant; a review by a different model than the authoring one satisfies it
+equally (Opus authored -> the
 latest Fable reviews; Fable authored -> the latest Opus reviews; any other author ->
 the latest Fable reviews). If that model is not offered, the strongest available
 model other than the author reviews; record which one did. See the
@@ -674,11 +679,67 @@ branch.
 
 **Stop and ask only when** the PR or its issue carries the `hold` label; the
 reviewer's model is not recorded; the PR belongs to another session or another
-author; or the change is outside the approved design.
+author; or the change is outside the approved design. This list governs merging.
+It does not stop a rebase of your own or another session's PR: see **Rebasing a
+PR Is Pre-Authorized** below.
 
 Use `@plan` when exploring a new idea before committing to implementation.
 Use `@systematic-debugging` (or the `systematic-debugging` skill) for bugs.
 Use `@instructions` for changes to instruction files or platform config.
+
+#### Rebasing a PR Is Pre-Authorized
+
+**Rebase without asking.** A rebase is upkeep, not a decision for the user. This
+covers your own PR and a PR of another of the user's sessions. A PR by another
+author is not covered: do not rebase or push to it without asking. When a PR in
+scope falls behind its default branch or conflicts with it:
+
+1. Fetch and record the remote tip you rebase from:
+   `git fetch origin <default-branch> <branch>`, then `git rev-parse origin/<branch>`.
+   The branch you rebase must contain that tip
+   (`git merge-base --is-ancestor <that-sha> HEAD`, checked before the rebase).
+   If it does not, read the PR's comments: the remote may have moved, or your
+   branch was rebased locally and not pushed. Catch up with the remote tip first.
+   Reset only when you have no commits the remote lacks
+   (`git cherry <that-sha> HEAD` shows no `+` line); otherwise rebase them onto
+   the remote tip. Then `git rebase origin/<default-branch>`.
+2. Resolve the conflicts, if any.
+3. Re-run the tests and every gate the PR already passed -- build, tests, static
+   analysis, and the dry run when there is one.
+4. Push with an explicit lease:
+   `git push --force-with-lease=<branch>:<that-sha> origin HEAD:<branch>`.
+   Never use a bare `--force`, and do not rely on a bare `--force-with-lease`.
+   A bare lease checks `refs/remotes/origin/<branch>`, which every worktree of
+   the clone shares: a sibling session's fetch or push moves that ref, the bare
+   lease then passes, and the sibling's commits are lost. The explicit SHA is
+   what makes the lease hold when worktrees share remote-tracking refs: the push
+   is refused unless the remote is still at the tip you recorded. This applies
+   to every rebase, your own PR included, because any session can share the
+   clone. If the push is refused, start again at step 1; never just update the
+   SHA and push again.
+
+**Another session's PR.** When a PR of another of the user's sessions blocks your
+work and needs a rebase, hand the rebase to that session without asking: it has
+the context to resolve the conflicts. Find that session from the claim on the
+PR's issue (its session ID and host -- see **Claims**). It cannot be resumed when
+the claim has no session ID, the claim's host is another machine, the claim is
+stale per **Claims**, or the session does not answer. Then do the rebase
+yourself, in your own worktree -- detached at the remote tip, or on a temporary
+local branch -- never inside that session's worktree. Afterwards, comment on the
+PR with your session's name and the new head SHA, so the owning session resets
+to the remote before it pushes again. Either way, never raise the rebase as a
+question for the user.
+
+**Review after a rebase.** A rebase that applies cleanly keeps the independent
+review the PR already has. Conflicts resolved by hand do not: they are new
+authorship (see **A hand-applied rebase is new authorship** under **Concurrent
+Session Safety**). They need a fresh independent review -- by a model that is not
+the authoring model -- before the PR merges.
+
+**Rebasing is not merging.** The Merge Step's stop list, including "the PR
+belongs to another session or another author", governs merging. It does not stop
+a rebase of your own PR or another session's PR. It still governs the merge of a
+PR you rebased for another session.
 
 #### `bg:` Background Task Shorthand
 
@@ -700,9 +761,10 @@ and branch names -- never plain-text references like `#131`.
 
 **Numbering Report Items** below is deliberately scoped wider than this
 section: it binds every end-of-turn report, whatever the harness calls it and
-whatever layout the harness imposes. So does
-**Self-Contained Needs-You Items**. Everything else here describes the
-`task_complete` summary specifically.
+whatever layout the harness imposes. So do
+**Self-Contained Needs-You Items**, the **Questions** field, and the order of
+the list sections. Everything else here describes the `task_complete` summary
+specifically.
 
 Every `task_complete` summary must include the following fields whenever the
 underlying data exists. Omit a field only when it does not apply to the work
@@ -721,11 +783,18 @@ without the user, or state "None".
 | **Result display** | The actual result, so the user sees the change worked without re-running it. **Required on every dev-loop run.** For CLI/markdown changes render the real captured output **inline** (ANSI-stripped, fenced); for UI/binary changes a `file:///` link is sufficient. Omit the inline output only when the user opted out (`-SkipDisplay`), and then note it was skipped by user request. |
 | **Results** | The list of what was done or found, one item per outcome, numbered `R1`, `R2`, ... per **Numbering Report Items** below. This is not the **Result display**: that field is the single captured output and is not numbered. |
 | **Assumptions** | Every assumption you made while proceeding without the user (autopilot / unattended), each with what you assumed and the resulting decision, so they can be reviewed and corrected. **Always present in every `task_complete` summary** -- state "None" when you made no autonomous assumptions (see **Surfacing Assumptions**). Numbered per **Numbering Report Items** below. |
+| **Closed** | Every `N` item the user answered since the last end-of-turn report, under its same `N` number, placed just above **Needs you**: what was decided, the answer, and what you did with it, in one sentence. An item that stops needing the user without an answer (withdrawn or overtaken) moves here too, with the reason. List each item here once, in the first report after it closes, and then drop it. This keeps **Needs you** a list of open items only. Omit when no item was answered or withdrawn. |
 | **Needs you** | Every decision, question, approval, or command the user must act on, each one written to stand on its own per **Self-Contained Needs-You Items** below: what is being decided and why, the options, the recommendation, and how to answer. Numbered per **Numbering Report Items** below. Omit when nothing needs the user. |
 | **Evidence (local)** | Clickable `file:///` URL to the entry-point file at `.evidence/<phase-id>/evidence.md` (printed by `Publish-Evidence.ps1`). Required when Phase 5b ran. |
 | **Evidence (PR)** | Link to the PR comment containing the captured runtime artifact, or to the CI-artifact URL for files larger than 25 MB. Required when Phase 5b ran and the PR exists. |
+| **Questions** | The answer to every question the user asked since the last end-of-turn report, numbered `Q1`, `Q2`, ... Each item opens with a short quote of the question, then gives the answer. Answer each question once, so the bottom of each report holds only new answers; do not repeat it in later reports. When an answer leads to work, that work also gets an `N` item if it needs the user, or an `A` item if you go ahead without them. This is the **last section of the report**, because the user reads a report from the bottom up. Omit when the user asked nothing. |
 
-Place these near the top of the summary so they are immediately scannable.
+Place the **PR**, **Issue**, **Branch**, **Command to test** and **Result display** fields
+near the top of the summary, so they are immediately scannable. End the report
+with these sections in this order: **Results**, **Assumptions**, **Closed**,
+**Needs you**, the Evidence fields, and **Questions** last, with nothing after
+**Questions**. The user reads from the bottom up and often skips Results,
+Assumptions and Closed, so the sections the user must read come last.
 The command-to-test field is the project's actual verification command (e.g.,
 `dotnet test`, `npm test`, `Invoke-Pester -Path .\...`). When multiple commands
 are needed, list them in the order they should be run.
@@ -754,15 +823,21 @@ Example:
   - **R2.** Expired tokens are now refreshed once before a request fails.
 - **Assumptions**:
   - **A1.** Kept the token TTL at the existing 3600s default (the issue did not specify); no new option added.
+- **Closed**:
+  - **N1.** Whether `app auth` may refresh an expired token: you answered yes,
+    once per request, and the change now refreshes it once.
 - **Needs you**:
-  - **N1.** How long an `app auth` token should last: the issue did not say,
+  - **N2.** How long an `app auth` token should last: the issue did not say,
     so the change kept the existing 3600s (1 hour) default. Options: **1** keep
     1 hour; **2** shorten to 15 minutes -- more refreshes, but a leaked token
     is usable for less time. Recommend **1** until a security requirement asks
     for shorter. Your answer settles the default before the next release.
-    Reply `N1: 1` or `N1: 2`.
+    Reply `N2: 1` or `N2: 2`.
 - **Evidence (local)**: file:///D:/Git/repo/.evidence/phase-5b-20260101T000000Z/evidence.md
 - **Evidence (PR)**: https://github.com/owner/repo/pull/57#issuecomment-1234567
+- **Questions**:
+  - **Q1.** "Does `app auth` work offline?" No. It calls the identity
+    server on every run, so it fails without a network connection.
 ```
 
 ###### Numbering Report Items
@@ -770,7 +845,8 @@ Example:
 **The numbering binds every end-of-turn report, not only a `task_complete`
 summary.** Whatever the report is called, and whatever layout it uses, if it
 lists what was done those items are `R`-numbered, assumptions are
-`A`-numbered, and anything the user must act on is `N`-numbered. The rule is
+`A`-numbered, anything the user must act on is `N`-numbered, and answers to
+the user's questions are `Q`-numbered. The rule is
 attached to the report, not to one format that happens to describe it.
 
 Number every item in a report's list sections, so the user can answer one
@@ -780,7 +856,8 @@ multi-turn exchange. Each item gets its section's letter plus a number:
 - `R` -- **Results** (the list of what was done or found): `R1`, `R2`, ...
 - `A` -- **Assumptions**: `A1`, `A2`, ...
 - `N` -- **Needs you** (decisions, questions, approvals, or commands for the
-  user): `N1`, `N2`, ...
+  user): `N1`, `N2`, ... A **Closed** item keeps its `N` number.
+- `Q` -- **Questions** (answers to the user's questions): `Q1`, `Q2`, ...
 
 The **Result display** field is the single captured output, not a list, and it
 is not `R`-numbered.
@@ -790,11 +867,13 @@ Every end-of-turn report re-lists every open item under its same number --
 including any the user's last reply left unanswered -- until it is answered.
 A re-listed item is written out in full each time, never abbreviated (see
 **Self-Contained Needs-You Items**).
-An answered item is marked **resolved** once in the following end-of-turn
-report and never renumbered, so an earlier "re N3" still points at the right
-item.
+An answered item moves to the **Closed** section, just above **Needs
+you**, in the following end-of-turn report. It keeps its number and is never
+renumbered, so an earlier "re N3" still points at the right item. It appears
+there once and leaves **Needs you**: mark nothing as closed inside **Needs
+you**, because that list is for items the user still has to act on.
 
-**`R` and `A` numbers restart at 1 in each end-of-turn report.** They describe
+**`R`, `A` and `Q` numbers restart at 1 in each end-of-turn report.** They describe
 that report's work; an older one is referred to by when it was said
 ("yesterday's A2").
 
@@ -809,7 +888,8 @@ a persona, a custom agent prompt, or any other harness-level instruction
 supplies its own report layout -- its own section names, its own ordering, its
 own bullet formatting -- carry the letters into that layout's equivalent
 sections: what was done is `R`-numbered, assumptions `A`-numbered, whatever the
-user must act on `N`-numbered, under whatever headings the layout uses. A
+user must act on `N`-numbered, answers to the user's questions `Q`-numbered,
+under whatever headings the layout uses. A
 layout that asks for a bullet list is not an exemption; a numbered item is
 still a bullet, with `**R1.**` at its front. Such a layout typically lives in
 personal machine configuration outside any repository, so it cannot be fixed
@@ -825,7 +905,8 @@ merely makes the numbers inconvenient is not a layout that cannot carry them.
 
 ###### Self-Contained Needs-You Items
 
-**Every `N` item stands on its own.** The user must be able to decide from the
+**Every open `N` item stands on its own.** This covers each item under **Needs
+you**; a **Closed** item needs only its one sentence. The user must be able to decide from the
 item alone -- without scrolling back through the conversation, opening an issue
 or PR, or searching. An item that is only a handle -- a number, an issue or PR
 reference, a short label -- sends the user off to find out what is being asked,
@@ -840,7 +921,14 @@ Each item carries:
 2. **The options**, each with what it does or what it changes. For an action
    the user must take themselves, the exact command or steps.
 3. **The recommendation and why**, when there is one.
-4. **What the answer unblocks, and how to answer** -- e.g. "reply `N3: 2`".
+4. **What the answer unblocks, and how to answer** -- e.g. "reply `N3: 2`"; or,
+   when the harness shows clickable choices, a note that its buttons follow (see
+   **Offer each Needs-you decision as buttons** in `GLOBAL-INSTRUCTIONS.md`).
+
+**Write each Needs-you and Questions item as if the user has not read Results,
+Assumptions or Closed.** The user reads a report from the bottom up and often
+skips those sections. So never point to them ("see R2", "as in A1", "per the
+Closed list"), and restate in the item any fact from them that the item needs.
 
 **A re-listed item repeats its full explanation, every time.** An open item
 carried forward under its stable number (see **Numbering Report Items**) is

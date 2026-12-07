@@ -374,10 +374,27 @@ converged, all tests green, static analysis clean.
 #### Step 1: Rebase onto latest main
 
 ```bash
-git fetch origin main && git rebase origin/main
+git fetch origin main <branch>                 # <branch> once pushed; else just main
+git rev-parse origin/<branch>                  # pushed branch: record as <that-sha>
+git merge-base --is-ancestor <that-sha> HEAD   # must succeed before the rebase
+git rebase origin/main
 ```
 
 If conflicts arise, resolve and run full test suite. If tests break -> Phase 3.
+
+Rebase **without asking** -- here, and whenever the PR later falls behind `main`
+or conflicts with it. This covers your own PR and another session's PR, not
+another author's: ask before you rebase or push to that. Before rebasing a
+pushed branch, fetch it and record its remote tip
+(`git rev-parse origin/<branch>`); the branch must contain that tip before you
+rebase -- if it does not, follow step 1 of **Rebasing a PR Is Pre-Authorized**.
+Push the rebased branch with an explicit lease,
+`git push --force-with-lease=<branch>:<that-sha>`; never a bare `--force` or a
+bare `--force-with-lease`, because worktrees share remote-tracking refs and only
+the explicit SHA makes the lease hold. Conflicts resolved by hand are new
+authorship: the independent review (Step 5) must cover them, and an earlier
+review does not. A rebase that applies cleanly keeps the earlier review. See
+**Rebasing a PR Is Pre-Authorized** in `.github/copilot-instructions.md`.
 
 #### Step 2: Update documentation
 
@@ -519,10 +536,11 @@ Runs after Phase 7 exits cleanly. **Preconditions:** CI green (or the
 hosted-CI-unavailable exception below applies), **an
 independent review satisfied the invariant** (a reviewer that is not the
 authoring model read the latest diff and surfaced no new accepted Critical /
-Important findings -- a substituted different-model review satisfies this
-exactly as a Copilot review does), all review threads resolved **when the review
-used the Copilot transport** (there are no GitHub review threads to resolve on
-the different-model path), dry run passes (if applicable).
+Important findings -- a rebase that applies cleanly does not change which diff
+was reviewed, a hand-resolved one does; a substituted different-model review
+satisfies this exactly as a Copilot review does), all review threads resolved
+**when the review used the Copilot transport** (there are no GitHub review
+threads to resolve on the different-model path), dry run passes (if applicable).
 
 **Merging is pre-authorized.** When the preconditions hold, merge, close the
 issue, and run Phase 9 cleanup **without asking**, then report using the Task
@@ -533,7 +551,9 @@ the review gate held means finish the review, not ask about the merge. See
 
 **Stop and ask only when:** the PR or its issue carries the `hold` label; the
 reviewer's model is not recorded; the PR belongs to another session or another
-author; or the change is outside the approved design.
+author; or the change is outside the approved design. This list governs merging.
+It does not stop a rebase of your own or another session's PR: such a PR that
+falls behind `main` is rebased without asking (Phase 7 Step 1).
 
 This repo only allows **rebase merges**. Squash and merge-commit modes are
 disabled. Use:
