@@ -287,6 +287,7 @@ function fakeFor(kind, original, salt) {
         case 'bearer':  return `Bearer ${h.slice(0, 40)}`;
         case 'uuid':    return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-');
         case 'cookie':  return `redacted-${h.slice(0, 24)}`;
+        case 'account-user-id': return `user-redacted-${h.slice(0, 16)}`;
         case 'field':   return `redacted-${h.slice(0, 16)}`;
         case 'upload-handle': return `1:redacted-${h.slice(0, 16)}:application/octet-stream:redacted-${h.slice(16, 24)}:e:0:redacted-${h.slice(24, 32)}`;
         // A client-side password envelope (issue #407). FORMAT-PRESERVING,
@@ -372,6 +373,12 @@ const PATTERNS = [
     { kind: 'uuid',   re: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
     { kind: 'hex64',  re: /\b[0-9a-fA-F]{64}\b/g },
     { kind: 'hex32',  re: /\b[0-9a-fA-F]{32}\b/g },
+    // An account's own user id in the `user-` + 24 alphanumerics form a chat
+    // site embeds in its pages and API bodies (web-api-discovery#150). It names
+    // the account under no field name the policy knows -- inside an HTML page's
+    // inline script, for one -- so only its shape reaches it. Its fake keeps
+    // the prefix but adds a hyphen, so it never matches this rule again.
+    { kind: 'account-user-id', re: /\buser-[A-Za-z0-9]{24}\b/g },
 ];
 
 // Field/header names that are secrets by identity, not by shape (issue #253).
@@ -417,6 +424,9 @@ function createContext(policy, subs, salt) {
         // Every fake this run has emitted. Membership here is the ONLY reason
         // the scrub skips a value -- see `alreadySubstituted`.
         produced: new Set(),
+        // The host of the entry being walked, or null outside an entry. Read
+        // by the cookie decision only (web-api-discovery#150).
+        entryHost: null,
         // key -> { key, kind, name, original, replacement }. The ORIGINALS,
         // recorded as they are substituted rather than parsed back out of the
         // table's keys afterwards: a key is `kind:name:value` at one call site
@@ -769,6 +779,57 @@ function scrubString(s, ctx, bareHost) {
     });
 }
 
+/**
+ * The value fully percent-decoded (up to MAX_DECODE_LEVELS), or the value
+ * itself when it carries no escapes.
+ */
+function fullyDecoded(value) {
+    let s = value;
+    for (let level = 0; level < MAX_DECODE_LEVELS; level++) {
+        const d = percentDecoded(s);
+        if (d === null) break;
+        s = d;
+    }
+    return s;
+}
+
+/**
+ * The lower-cased `scheme://host[:port]` when `value`, fully decoded, is
+ * nothing but a site address (an optional single trailing `/`), else null.
+ * A path, query or fragment means it is a URL, not an address, and it gets no
+ * exemption: a path can carry an id.
+ */
+function bareSiteAddress(value) {
+    if (typeof value !== 'string') return null;
+    const m = /^(https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?)\/?$/i.exec(fullyDecoded(value));
+    return m ? m[1].toLowerCase() : null;
+}
+
+function hostOf(url) {
+    try { return new URL(url).hostname.toLowerCase(); } catch { return null; }
+}
+
+function originOf(url) {
+    try {
+        const u = new URL(url);
+        return /^https?:$/.test(u.protocol) ? u.origin.toLowerCase() : null;
+    } catch { return null; }
+}
+
+/**
+ * True when `value` is only the address of the site `entryHost` belongs to:
+ * the same host, or a parent domain of it (a cookie set for the site is sent
+ * to its subdomains too). Decided per entry, from that entry's own request
+ * URL, so both walks decide it identically.
+ */
+function isOwnSiteAddress(value, entryHost) {
+    if (!entryHost) return false;
+    const address = bareSiteAddress(value);
+    if (!address) return false;
+    const host = hostOf(address);
+    return host === entryHost || entryHost.endsWith(`.${host}`);
+}
+
 // A cookie is worth redacting when its value looks token-ish (16+ chars) OR
 // its name is a known secret -- session cookies like `mid` / `sb` can be short.
 const COOKIE_TOKEN_MIN_LENGTH = 16;
@@ -800,6 +861,14 @@ function cookieReplacement(name, value, ctx) {
     // would only claim a value that was never there.
     if (inner === '') return null;
     if (alreadySubstituted(value, ctx) || alreadySubstituted(inner, ctx)) return null;
+    // A cookie that holds nothing but the address of the site it is sent to
+    // (a sign-in callback cookie, `https%3A%2F%2F<site>`) is not a credential.
+    // Replacing it was worse than useless: its decoded spelling entered the
+    // sweep, which then blanked the site's own address in every URL and body
+    // of the capture (web-api-discovery#150).
+    if (isOwnSiteAddress(inner, ctx.entryHost)
+        && !isKnownSecretField(name, ctx.policy)
+        && !isKnownSecretHeader(name, ctx.policy)) return null;
     // `dpr` (device pixel ratio) is a display setting, not a token: its
     // decimal runs to 18 characters and was scrubbed on length alone, and its
     // fake then broke a request body that carried the same number (#68).
@@ -1170,6 +1239,9 @@ function main() {
     const ctx = createContext(policy, subs, salt);
     ctx.remembered = rememberedLookup;
     const detections = [];
+    // Every site address the capture requested. Public by construction -- the
+    // recording reached them -- and never a value to sweep (web-api-discovery#150).
+    const captureOrigins = new Set();
     // The harvest runs FIRST on each entry (#197): a leaf under a harvest key
     // is replaced before any other pass reads it, so the typed-PII faker and
     // the shape patterns never write a second, different fake for it.
@@ -1185,7 +1257,12 @@ function main() {
             // it (#262), in both walks, so both see the same values.
             wsFrames.decodeTextBinaryFrames(entry);
             harvestRun.harvestEntry(entry);
+            const url = entry && entry.request && entry.request.url;
+            ctx.entryHost = hostOf(url);
+            const origin = originOf(url);
+            if (origin) captureOrigins.add(origin);
             walk(entry, ctx);
+            ctx.entryHost = null;
             pii.detectPiiInEntry(entry, index, policy, detections);
             index++;
         }
@@ -1227,7 +1304,12 @@ function main() {
     // so they cannot feed either half of this. Typed PII is therefore still
     // unguarded against the same class of survivor; saying so here is the
     // difference between a known gap and an unnoticed one.
-    const runEntries = [...ctx.originals.values()];
+    // The capture's own site addresses never enter the sweep, in any spelling.
+    // A value replaced elsewhere -- a cookie on another site whose value is
+    // this site's address -- would otherwise blank the address everywhere: in
+    // every request URL, every redirect and every body (web-api-discovery#150).
+    const runEntries = [...ctx.originals.values()]
+        .filter((e) => !captureOrigins.has(bareSiteAddress(e.original)));
     const sweeper = subsSurvivors.compileSweeper(runEntries, ctx.produced);
     const sweep = sweeper ? sweeper.counts : { entries: 0, occurrences: 0, leaves: 0 };
     // Decided now, while walk 1's record of originals is in hand; walk 2 does
@@ -1375,7 +1457,9 @@ function main() {
             // second reading, a second fake, and a table entry the output
             // never carried. The sweep then finds whatever the scrub left.
             harvestRun2.harvestEntry(entry);
+            ctx2.entryHost = hostOf(entry && entry.request && entry.request.url);
             walk(entry, ctx2);
+            ctx2.entryHost = null;
             if (harvestSweeper) {
                 jsonNumbers.rewriteEntryNumbers(entry, harvestNumbers);
                 harvestSweeper.sweepEntry(entry, index);

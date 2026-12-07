@@ -87,6 +87,17 @@ const EXCEPTIONS = [
             'project cannot say "these are my primary keys". #77 declares it.',
     },
 
+    {
+        gap: 'scrubbed-not-declared',
+        kindName: 'account-user-id',
+        disposition: 'tracked-by',
+        trackedBy: '#77',
+        reason:
+            'an account id in the `user-` + 24 form, rewritten by shape because it travels in ' +
+            'pages under no field name (web-api-discovery#150). It names an account, so its class ' +
+            'belongs with the uuid row: #77 decides the classes of shape-only kinds together.',
+    },
+
     // --- Direction 3: rewritten, the gate cannot detect it. ---
     // Most of these are correct and structural. Two are not, and say so.
     {
@@ -99,6 +110,15 @@ const EXCEPTIONS = [
             'rewrites by shape with no gate rule to verify the rewrite happened, so a scrub rule ' +
             'that silently stops firing yields a live credential that passes as verified. #72 ' +
             'adds the gate rule.',
+    },
+    {
+        gap: 'scrubbed-not-gated',
+        kindName: 'account-user-id',
+        disposition: 'by-design',
+        reason:
+            'an identity, not a credential: it names an account and grants nothing, and identity ' +
+            'shape evidence advises rather than gates. The scrub replaces it; refusing a capture ' +
+            'over one would be the identifier-shape failure the uuid row describes.',
     },
     {
         gap: 'scrubbed-not-gated',

@@ -126,6 +126,8 @@ const LIVE = 'AbCdEfGhIjKl012345';
         'otp', 'otp_code', 'totp', 'mfa_code', 'one_time_code', 'security_code',
         'client_secret', 'refresh_token', 'access_token', 'id_token',
         'auth_token', 'api_key', 'apikey',
+        // ADDED for a chat site's per-request anti-bot tokens (web-api-discovery#150).
+        'token', 'prepare_token', 'conduit_token',
     ];
     // ADDED for form-body CSRF tokens (issue #280), from the shared list in
     // csrf-form-fields.js, which detect-auth.js also reads. `at` is NOT here:
@@ -145,6 +147,9 @@ const LIVE = 'AbCdEfGhIjKl012345';
         // its header spelling was on neither, so the header was gated by
         // nothing and redacted by nothing.
         'x-csrftoken',
+        // ADDED for the same anti-bot tokens in their header spelling.
+        'openai-sentinel-chat-requirements-token', 'openai-sentinel-proof-token',
+        'openai-sentinel-turnstile-token', 'x-conduit-token',
     ];
     for (const name of [...HISTORICAL_FIELDS, ...AUTH_FLOW_FIELDS, ...CSRF_FORM_FIELDS]) {
         assert.strictEqual(secrets.isKnownSecretField(name), true,

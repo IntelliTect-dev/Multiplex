@@ -631,6 +631,24 @@ function detectInString(str, entryIndex, loc, out, policy, fieldKey) {
     });
 }
 
+/**
+ * True unless `value` plainly is not a person's name (web-api-discovery#150).
+ * A `name`-like field names a person in one API and an app, a product or a
+ * folder in the next, and the FIELD NAME is the only evidence there is. So the
+ * value gets a veto: a character no name carries -- a digit, a bracket, a
+ * slash, `@`, `#`, `&`, `=`, `_` and the like -- or more than six words means
+ * a thing someone named, such as `Amazon (Multiplex) capture test`, and it is
+ * left alone. Quotes, apostrophes, hyphens, periods and commas stay allowed:
+ * names use them (`Robert "Bob" Smith`).
+ */
+const NOT_IN_A_PERSON_NAME = /[\d()[\]{}<>/\\@#&:;=_|*+~^$%!?]/;
+const PERSON_NAME_MAX_WORDS = 6;
+function couldBePersonName(value) {
+    const v = value.trim();
+    if (v === '' || NOT_IN_A_PERSON_NAME.test(v)) return false;
+    return v.split(/\s+/).length <= PERSON_NAME_MAX_WORDS;
+}
+
 function detectInValue(value, key, entryIndex, loc, out, policy) {
     const fType = fieldTypeFor(key, policy);
     // EVIDENCE AGAINST a booking reference (#195 review). An all-letter value
@@ -646,6 +664,7 @@ function detectInValue(value, key, entryIndex, loc, out, policy) {
     // Context-driven detections (run first; do not also report as raw email/etc.)
     if (fType && typeof value === 'string' && value.length > 0) {
         if (fType === 'person-name') {
+            if (!couldBePersonName(value)) return false;
             pushDetection(out, 'person-name', value, { entryIndex, ...loc });
             return true;
         }
