@@ -191,4 +191,14 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
         Assert.Contains("paste the address", html);
         Assert.Contains("phone apps", html);
     }
+
+    [Fact]
+    public async Task Every_page_names_Multiplexs_own_icon_for_browsers_and_phones()
+    {
+        var html = await _client.GetStringAsync("/");
+
+        Assert.Matches("<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"48x48\"", html);
+        Assert.Matches("<link rel=\"icon\" href=\"/icon-512.png\" type=\"image/png\" sizes=\"512x512\"", html);
+        Assert.Matches("<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\"", html);
+    }
 }

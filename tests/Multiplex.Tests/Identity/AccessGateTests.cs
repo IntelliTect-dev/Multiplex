@@ -112,7 +112,7 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
     [InlineData("empty")]
     public async Task Only_a_page_load_goes_to_Microsoft_anything_else_gets_401(string destination)
     {
-        using var request = Request(HttpMethod.Get, "/favicon.ico", "X-Forwarded-For", "203.0.113.7");
+        using var request = Request(HttpMethod.Get, "/css/site.css", "X-Forwarded-For", "203.0.113.7");
         request.Headers.Add("Sec-Fetch-Dest", destination);
 
         var response = await _app.Client().SendAsync(request);
@@ -161,6 +161,29 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
+
+    /// <summary>
+    /// Multiplex's own icon (#354): Claude shows the host's favicon for every connector and fetches it without
+    /// credentials, so the favicon and its larger sizes are open, and they are the Multiplex icon, not the template's.
+    /// </summary>
+    [Theory]
+    [InlineData("/favicon.ico", "image/x-icon")]
+    [InlineData("/apple-touch-icon.png", "image/png")]
+    [InlineData("/icon-512.png", "image/png")]
+    public async Task Multiplexs_own_icon_stays_open_to_the_internet(string path, string mediaType)
+    {
+        using var request = Request(HttpMethod.Get, path, "X-Forwarded-For", "203.0.113.7", "dakar.tailaca68e.ts.net");
+
+        var response = await _app.Client().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(mediaType, response.Content.Headers.ContentType?.MediaType);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.NotEqual(TemplateFaviconLength, bytes.Length);
+    }
+
+    /// <summary>The size of the stock ASP.NET template favicon this repository shipped before #354.</summary>
+    private const int TemplateFaviconLength = 5430;
 
     /// <summary>
     /// A service's icon (#135) is fetched by the client without credentials (MCP 2025-11-25), and the files

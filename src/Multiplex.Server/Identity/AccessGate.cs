@@ -32,7 +32,10 @@ public sealed partial class AccessGate(
     ILogger<AccessGate> logger)
 {
     private static readonly string[] OpenPaths =
-        ["/healthz", "/oauth/register", "/oauth/token", "/oauth/revoke", MultiplexIdentity.CallbackPath, MultiplexIdentity.SignOutPath];
+        ["/healthz", "/oauth/register", "/oauth/token", "/oauth/revoke", MultiplexIdentity.CallbackPath, MultiplexIdentity.SignOutPath,
+            // Multiplex's own icon (#354): Claude fetches the host's favicon without credentials and shows it for
+            // every connector, and phones fetch the touch icon the same way. Public images, so open.
+            "/favicon.ico", "/apple-touch-icon.png", "/icon-512.png"];
 
     public async Task InvokeAsync(HttpContext context)
     {
