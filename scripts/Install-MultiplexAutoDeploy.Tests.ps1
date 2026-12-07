@@ -74,8 +74,10 @@ BeforeAll {
 echo "docker $*" >> "$HOME/calls.log"
 F="$HOME/fake"
 case "$*" in
-  "buildx imagetools inspect"*) [ -f "$F/registry-down" ] && { echo 'dial tcp: i/o timeout'; exit 1; }; cat "$F/digest" ;;
-  "pull "*) [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
+  "buildx imagetools inspect"*) [ -f "$F/registry-down" ] && { echo 'dial tcp: i/o timeout'; exit 1; }
+    [ -f "$F/login-refused" ] && { echo 'ERROR: failed to authorize: failed to fetch anonymous token: unexpected status from GET request to https://ghcr.io/token?scope=repository%3Aintellitect-dev%2Fmultiplex-server%3Apull&service=ghcr.io: 401 Unauthorized'; exit 1; }
+    cat "$F/digest" ;;
+  "pull "*) [ -f "$F/pull-login-refused" ] && { echo 'Error response from daemon: error from registry: denied'; exit 1; }; [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
   "run --rm --entrypoint dotnet"*) [ -f "$F/providers-fail" ] && { echo "provider 'polarsteps' does not fit"; exit 1; }; echo 'built in: tripit' ;;
   "create "*) echo cid123 ;;
   "cp cid123:/deploy/"*) f="${2#cid123:/deploy/}"; [ -f "$F/missing-$f" ] && exit 1
@@ -97,6 +99,7 @@ esac
 #!/bin/bash
 echo "cosign $*" >> "$HOME/calls.log"
 [ -f "$HOME/fake/unsigned" ] && { echo 'Error: no matching attestations'; exit 1; }
+[ -f "$HOME/fake/cosign-login-refused" ] && { echo 'Error: GET https://ghcr.io/token?scope=repository%3Aintellitect-dev%2Fmultiplex-server%3Apull&service=ghcr.io: UNAUTHORIZED: authentication required' >&2; exit 1; }
 echo '{"payloadType":"application/vnd.in-toto+json"}'
 '@
         }
@@ -139,9 +142,8 @@ Describe 'Get-MultiplexAutoDeployProblem' {
         $problems -join "`n" | Should -Match 'schedule'
     }
 
-    It 'says how to make the image public when the server may not read it' {
-        Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'registry=ok', 'registry=denied') |
-            Should -Match 'private.*https://github.com/orgs/IntelliTect-dev/packages/container/multiplex-server/settings'
+    It 'does not hold the install back when the server may not read the private image yet' {
+        Get-MultiplexAutoDeployProblem -Facts ($script:Ready -replace 'registry=ok', 'registry=denied') | Should -BeNullOrEmpty
     }
 
     It 'accepts a registry that has no image from main yet' {
@@ -182,6 +184,14 @@ Describe 'Invoke-MultiplexAutoDeployInstall' {
         $install | Should -Match 'systemctl --user restart multiplex-auto-deploy.timer'
         $install | Should -Match 'systemctl --user start --no-block multiplex-auto-deploy.service'
         $install | Should -Not -Match 'identity\.env'
+    }
+
+    It 'installs on a server that may not read the private image yet, and says how to sign in to the registry' {
+        $server = New-FakeAutoServer -Facts ($script:Ready -replace 'registry=ok', 'registry=denied')
+        Invoke-MultiplexAutoDeployInstall -Remote $server.Remote -WarningVariable warned -WarningAction SilentlyContinue 6>$null | Out-Null
+        $server.Steps | Should -Contain 'auto-install'
+        "$warned" | Should -Match 'docker login ghcr\.io'
+        "$warned" | Should -Match 'read:packages'
     }
 
     It 'reports a crontab install when lingering is not available' {
@@ -301,6 +311,32 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         $r.Output | Should -Match 'i/o timeout'
         $r.Notified | Should -BeNullOrEmpty
         $r.Last | Should -BeNullOrEmpty
+    }
+
+    It 'says plainly how to fix a missing or expired registry login, tells a person at once, and changes nothing' {
+        foreach ($flag in 'login-refused', 'cosign-login-refused', 'pull-login-refused') {
+            $script:FakeHost = New-FakeHost -Flags $flag
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 1 -Because $flag
+            $r.Output | Should -Match 'ghcr\.io refused the login' -Because $flag
+            $r.Output | Should -Match 'docker login ghcr\.io' -Because $flag
+            $r.Output | Should -Match 'read:packages' -Because $flag
+            $r.Notified | Should -HaveCount 1 -Because $flag
+            $r.Notified[0] | Should -Match 'docker login ghcr\.io' -Because $flag
+            $r.Env | Should -Be "MULTIPLEX_IMAGE='multiplex-server:manual'" -Because $flag
+            $r.Calls | Where-Object { $_ -match '^docker compose up' } | Should -BeNullOrEmpty -Because $flag
+            $r.Last | Should -BeNullOrEmpty -Because $flag
+        }
+    }
+
+    It 'never counts a refused registry login against the image''s provenance' {
+        $script:FakeHost = New-FakeHost -Flags 'cosign-login-refused'
+        foreach ($run in 1..3) { Invoke-AutoDeploy $script:FakeHost | Out-Null }
+        Remove-Item (Join-Path $script:FakeHost.Home 'fake' 'cosign-login-refused')
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Match 'Deployed '
+        $r.Env | Should -Be "MULTIPLEX_IMAGE='$($script:Repo)@$($script:Digest)'"
     }
 
     It 'tries the image again next time when it verified but could not be pulled' {
