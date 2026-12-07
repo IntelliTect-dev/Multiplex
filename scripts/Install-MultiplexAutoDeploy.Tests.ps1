@@ -77,7 +77,8 @@ case "$*" in
   "buildx imagetools inspect"*) [ -f "$F/registry-down" ] && { echo 'dial tcp: i/o timeout'; exit 1; }
     [ -f "$F/login-refused" ] && { echo 'ERROR: failed to authorize: failed to fetch anonymous token: unexpected status from GET request to https://ghcr.io/token?scope=repository%3Aintellitect-dev%2Fmultiplex-server%3Apull&service=ghcr.io: 401 Unauthorized'; exit 1; }
     cat "$F/digest" ;;
-  "pull "*) [ -f "$F/pull-login-refused" ] && { echo 'Error response from daemon: error from registry: denied'; exit 1; }; [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
+  "pull "*) [ -f "$F/pull-blob-403" ] && { echo 'error pulling: unexpected status from GET request to https://pkg-containers.githubusercontent.com/ghcr1/blobs/sha256:abc: 403 Forbidden'; exit 1; }
+    [ -f "$F/pull-login-refused" ] && { echo 'Error response from daemon: error from registry: denied'; exit 1; }; [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
   "run --rm --entrypoint dotnet"*) [ -f "$F/providers-fail" ] && { echo "provider 'polarsteps' does not fit"; exit 1; }; echo 'built in: tripit' ;;
   "create "*) echo cid123 ;;
   "cp cid123:/deploy/"*) f="${2#cid123:/deploy/}"; [ -f "$F/missing-$f" ] && exit 1
@@ -99,6 +100,7 @@ esac
 #!/bin/bash
 echo "cosign $*" >> "$HOME/calls.log"
 [ -f "$HOME/fake/unsigned" ] && { echo 'Error: no matching attestations'; exit 1; }
+[ -f "$HOME/fake/forged-denied" ] && { echo 'Error: none of the expected identities matched what was in the certificate, got subjects [https://github.com/evil/denied-401-unauthorized/.github/workflows/a.yml@refs/heads/main]' >&2; exit 1; }
 [ -f "$HOME/fake/cosign-login-refused" ] && { echo 'Error: GET https://ghcr.io/token?scope=repository%3Aintellitect-dev%2Fmultiplex-server%3Apull&service=ghcr.io: UNAUTHORIZED: authentication required' >&2; exit 1; }
 echo '{"payloadType":"application/vnd.in-toto+json"}'
 '@
@@ -327,6 +329,31 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
             $r.Calls | Where-Object { $_ -match '^docker compose up' } | Should -BeNullOrEmpty -Because $flag
             $r.Last | Should -BeNullOrEmpty -Because $flag
         }
+    }
+
+    It 'tells a person of a refused registry login only once a day' {
+        $script:FakeHost = New-FakeHost -Flags 'login-refused'
+        Invoke-AutoDeploy $script:FakeHost | Out-Null
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.Output | Should -Match 'ghcr\.io refused the login'
+        $r.Notified | Should -HaveCount 1
+    }
+
+    It 'never takes a forged image whose certificate mentions denied or 401 for a login problem' {
+        $script:FakeHost = New-FakeHost -Flags 'forged-denied'
+        foreach ($run in 1..3) { $r = Invoke-AutoDeploy $script:FakeHost; $r.Output | Should -Not -Match 'refused the login' }
+        $r.Notified[0] | Should -Match 'did not pass the provenance check 3 times'
+        $r.Last | Should -Be $script:Digest
+        $r.Calls | Where-Object { $_ -match '^docker (pull|run|compose up)' } | Should -BeNullOrEmpty
+    }
+
+    It 'treats a 403 from the blob mirror as an outage, not a login problem' {
+        $script:FakeHost = New-FakeHost -Flags 'pull-blob-403'
+        $r = Invoke-AutoDeploy $script:FakeHost
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Not -Match 'refused the login'
+        $r.Output | Should -Match 'Not deployed this time'
+        $r.Notified | Should -BeNullOrEmpty
     }
 
     It 'never counts a refused registry login against the image''s provenance' {

@@ -62,8 +62,12 @@ transient() {
 
 # The package is private: the job reads it with the login `docker login ghcr.io` stored for this user,
 # which docker, buildx and cosign all use. Whether registry output $1 is ghcr.io refusing that login
-# (none stored, expired, revoked, or a token without read:packages) rather than an outage.
-login_refused() { printf '%s' "$1" | grep -qiE '\b(401|403)\b|unauthorized|denied|forbidden|authentication required'; }
+# (none stored, expired, revoked, or a token without read:packages) rather than an outage. Only ghcr.io's
+# own answers count, and each holds a space, which no certificate subject in a cosign error can: a
+# forged image never passes for a login problem, and a 403 from a blob mirror stays an outage.
+login_refused() {
+    printf '%s' "$1" | grep -qiE 'https://ghcr\.io/(token|v2/)[^ ]*: (401 unauthorized|403 forbidden|unauthorized: authentication required|denied: )|error from registry: (unauthorized|denied)'
+}
 # Ends the run when ghcr.io refused the login: nothing ran, and the image is not held against.
 registry_login() {
     log "$1"
