@@ -150,6 +150,7 @@ const LIVE = 'AbCdEfGhIjKl012345';
         // ADDED for the same anti-bot tokens in their header spelling.
         'openai-sentinel-chat-requirements-token', 'openai-sentinel-proof-token',
         'openai-sentinel-turnstile-token', 'x-conduit-token',
+        'openai-sentinel-token', 'openai-sentinel-arkose-token', 'openai-sentinel-so-token',
     ];
     for (const name of [...HISTORICAL_FIELDS, ...AUTH_FLOW_FIELDS, ...CSRF_FORM_FIELDS]) {
         assert.strictEqual(secrets.isKnownSecretField(name), true,

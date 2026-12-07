@@ -632,19 +632,24 @@ function detectInString(str, entryIndex, loc, out, policy, fieldKey) {
 }
 
 /**
- * True unless `value` plainly is not a person's name (web-api-discovery#150).
- * A `name`-like field names a person in one API and an app, a product or a
- * folder in the next, and the FIELD NAME is the only evidence there is. So the
- * value gets a veto: a character no name carries -- a digit, a bracket, a
- * slash, `@`, `#`, `&`, `=`, `_` and the like -- or more than six words means
- * a thing someone named, such as `Amazon (Multiplex) capture test`, and it is
- * left alone. Quotes, apostrophes, hyphens, periods and commas stay allowed:
- * names use them (`Robert "Bob" Smith`).
+ * True unless `value`, under field `key`, plainly names a thing rather than a
+ * person (web-api-discovery#150). Only the GENERIC name fields get this veto -- `name`
+ * and `display_name` name a person in one API and an app, a product or a
+ * folder in the next, so the field name alone is no evidence. Every
+ * person-specific field (`username`, `first_name`, `customer_name`, ...) is
+ * still taken at its word: a username with digits is still a person's.
+ *
+ * The veto: a bracket, `@`, `#`, `=`, `|` or a backslash, or more than six
+ * words, means a thing someone named, such as `Amazon (Multiplex) capture
+ * test`. A bracketed pronoun set (`Jane Doe (she/her)`) is still a person.
  */
-const NOT_IN_A_PERSON_NAME = /[\d()[\]{}<>/\\@#&:;=_|*+~^$%!?]/;
+const GENERIC_NAME_FIELDS = new Set(['name', 'displayname']);
+const NOT_IN_A_PERSON_NAME = /[()[\]{}<>@#=|\\]/;
+const PRONOUNS = /\(\s*(?:he|she|they|xe|ze|it)\s*\/\s*[a-z]+(?:\s*\/\s*[a-z]+)?\s*\)/gi;
 const PERSON_NAME_MAX_WORDS = 6;
-function couldBePersonName(value) {
-    const v = value.trim();
+function couldBePersonName(value, key) {
+    if (typeof key !== 'string' || !GENERIC_NAME_FIELDS.has(key.toLowerCase().replace(/[_\-.\s]/g, ''))) return true;
+    const v = value.replace(PRONOUNS, '').trim();
     if (v === '' || NOT_IN_A_PERSON_NAME.test(v)) return false;
     return v.split(/\s+/).length <= PERSON_NAME_MAX_WORDS;
 }
@@ -664,7 +669,7 @@ function detectInValue(value, key, entryIndex, loc, out, policy) {
     // Context-driven detections (run first; do not also report as raw email/etc.)
     if (fType && typeof value === 'string' && value.length > 0) {
         if (fType === 'person-name') {
-            if (!couldBePersonName(value)) return false;
+            if (!couldBePersonName(value, key)) return false;
             pushDetection(out, 'person-name', value, { entryIndex, ...loc });
             return true;
         }

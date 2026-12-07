@@ -327,10 +327,6 @@ check('property: no field-only kind rewrites any structural slot of a URL', () =
     for (const [kind, field] of Object.entries(FIELD_FOR)) {
         assert.strictEqual(pii.fieldTypeFor(field), kind, `premise: \`${field}\` is a ${kind} field`);
         for (const w of WORDS) {
-            // A digit is a character no person's name carries, so a person-name
-            // field never enrols `w2` (web-api-discovery#150): there is nothing
-            // to prove about a value that is not replaced at its own field.
-            if (kind === 'person-name' && /\d/.test(w)) continue;
             for (const t of TEMPLATES) {
                 if (t.hostOnly && !hostSafe(w)) continue;
                 const url = t.make(w);
@@ -519,10 +515,6 @@ check('property: no field-only kind rewrites a URL written in a header or a body
     let cases = 0;
     for (const [kind, field] of Object.entries(FIELD_FOR)) {
         for (const w of WORDS) {
-            // A digit is a character no person's name carries, so a person-name
-            // field never enrols `w2` (web-api-discovery#150): there is nothing
-            // to prove about a value that is not replaced at its own field.
-            if (kind === 'person-name' && /\d/.test(w)) continue;
             for (const t of TEMPLATES) {
                 if (t.hostOnly && !hostSafe(w)) continue;
                 const url = t.make(w);
