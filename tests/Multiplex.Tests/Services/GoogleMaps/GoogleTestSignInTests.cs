@@ -436,6 +436,38 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
         Assert.False(Directory.Exists(signIn.ProfileDirectory));
     }
 
+    /// <summary>
+    /// Chrome can leave the process that started it: run elevated on Windows, it relaunches itself without admin
+    /// rights and the first process exits (#358). That exit is not the person closing the browser.
+    /// </summary>
+    [ChromiumFact]
+    public async Task WhenTheStartedProcessHandsOffAndExits_TheSignInStillFinishes_AndTheBrowserStillCloses()
+    {
+        System.Diagnostics.Process? chrome = null;
+        var signIn = new TestSignIn(new StubSignInDefinition(_site.BaseUrl), ChromiumLocator.Path!, _profiles, _log)
+        {
+            Headless = true,
+            Person = PersonSigningInAs(StubLoginSite.Email, StubLoginSite.Password),
+            Timeout = TimeSpan.FromMinutes(1),
+            PollInterval = TimeSpan.FromMilliseconds(200),
+            StartBrowser = start =>
+            {
+                chrome = System.Diagnostics.Process.Start(start);
+                var launcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet", "--version")
+                    { UseShellExecute = false, RedirectStandardOutput = true })!;
+                launcher.WaitForExit();
+                return launcher;
+            },
+        };
+
+        var result = await signIn.RunAsync(StubLoginSite.Email, CancellationToken.None);
+
+        Assert.Null(result.Failure);
+        Assert.Contains(StubLoginSite.CookieName + "=", result.Snapshot);
+        Assert.True(chrome!.WaitForExit(TimeSpan.FromSeconds(30)), "Browser.close must end Chrome; it is never killed.");
+        Assert.False(Directory.Exists(signIn.ProfileDirectory), "The fresh profile is deleted after the browser closed.");
+    }
+
     [ChromiumFact]
     public async Task WhenThePersonStepFails_ItsErrorSurfaces_AndTheBrowserStillCloses()
     {
