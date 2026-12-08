@@ -30,6 +30,15 @@ pastes what it shows on Multiplex's `/agents/chatgpt` page. Multiplex keeps the 
 id and the expiry, encrypted for that person alone. It never signs in to ChatGPT itself, so it never meets
 ChatGPT's bot checks. When ChatGPT refuses the token, Multiplex forgets it and asks for a new one.
 
+## Finishing the sign-in
+
+ChatGPT's own return page (`/connector_platform_oauth_redirect`) finishes only a sign-in that ChatGPT's UI started:
+it reads state ChatGPT keeps in the browser, and otherwise shows "Missing OAuth callback data" (#360). So for a
+sign-in the button started, Multiplex remembers the authorize address's `state` for that person. When Multiplex's
+own authorization server grants it, Multiplex posts the return address to ChatGPT's callback itself, with the
+person's stored sign-in, and shows its own page saying whether the service is connected. Each add writes one log
+line: the service, each ChatGPT call's status, and how it ended (no tokens, no account data).
+
 ## Failures
 
 Every failure falls back to the old flow: ChatGPT's page opens and the address is copied. A 401 means the
