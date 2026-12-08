@@ -417,6 +417,57 @@ Describe 'deploying' {
     }
 }
 
+Describe 'deploying another Multiplex.Server app (#363)' {
+    BeforeAll {
+        function Invoke-NamedDeploy($Server, [switch] $NoProviders) {
+            Invoke-MultiplexLinuxDeploy -Remote $Server.Remote -Upload $Server.Upload -Publish $script:GoodPublish `
+                -Tag '20261120-1200-abc1234' -PollInterval ([TimeSpan]::Zero) `
+                -LoginTimeout ([TimeSpan]::FromSeconds(1)) -HealthTimeout ([TimeSpan]::FromSeconds(1)) `
+                -Name 'codi' -NoProviders:$NoProviders 6>&1
+        }
+    }
+
+    It 'puts everything in the app''s own folder, image, service and settings file, and leaves multiplex''s alone' {
+        $server = New-FakeServer
+        $result = Invoke-NamedDeploy $server -NoProviders | Select-Object -Last 1
+        $result.Image | Should -Be 'codi-server:20261120-1200-abc1234'
+        $server.Uploads | Should -Be @('codi/incoming.tgz')
+        $server.Files['codi/.env'] | Should -Be "CODI_IMAGE='codi-server:20261120-1200-abc1234'`n"
+        $server.Files['codi/codi.env'] | Should -Be "Multiplex__PublicBaseUrl='https://multiplex.tail1234.ts.net'`n"
+        @($server.Files.Keys | Where-Object { $_ -like 'multiplex/*' }) | Should -BeNullOrEmpty
+        $all = $server.Scripts -join "`n"
+        $all | Should -Not -Match "'multiplex'|multiplex/|multiplex-server|MULTIPLEX_IMAGE"
+        $server.Scripts[$server.Steps.IndexOf('build')] | Should -Match "-t 'codi-server:20261120-1200-abc1234' 'codi/incoming'"
+        $server.Scripts[$server.Steps.IndexOf('browser-check')] | Should -Match 'docker compose exec -T codi sh /check-chrome.sh'
+        $server.Scripts[$server.Steps.IndexOf('cleanup')] | Should -Match "ls --format '\{\{\.Tag\}\}' codi-server .*sed 's/\^/codi-server:/'"
+    }
+
+    It 'names the app''s own Tailscale device when it asks to be added to the tailnet' {
+        $server = New-FakeServer -Status @('{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/1a2b3c","Self":{"DNSName":""}}', $script:Running)
+        $out = Invoke-NamedDeploy $server -NoProviders
+        ($out | Out-String) | Should -Match "Add the 'codi' device to your tailnet: open https://login.tailscale.com/a/1a2b3c"
+    }
+
+    It 'with -NoProviders, checks no providers: the app hosts its tools itself' {
+        $server = New-FakeServer -ProvidersExit 1
+        Invoke-NamedDeploy $server -NoProviders | Out-Null
+        $server.Steps | Should -Not -Contain 'check-providers'
+        $server.Steps | Should -Contain 'start'
+    }
+
+    It 'still checks the providers without -NoProviders' {
+        $server = New-FakeServer
+        Invoke-NamedDeploy $server | Out-Null
+        $server.Scripts[$server.Steps.IndexOf('check-providers')] | Should -Match "'codi/providers'"
+    }
+
+    It 'refuses a name that is not a plain lower-case word, before touching the server' {
+        $server = New-FakeServer
+        { Invoke-MultiplexLinuxDeploy -Remote $server.Remote -Upload $server.Upload -Publish $script:GoodPublish -Tag 't' -Name '../x' } | Should -Throw
+        $server.Steps | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'the SSH target' {
     It 'accepts user@host and an SSH config alias' {
         Test-MultiplexSshTarget 'me@192.168.5.10' | Should -BeTrue
