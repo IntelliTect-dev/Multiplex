@@ -76,7 +76,14 @@ public sealed class ChatGptSignInCompleter(
         catch (ChatGptException ex) when (ex.Failure == ChatGptFailure.SignedOut)
         {
             // ChatGPT refused the stored sign-in: forget it, as the button does, so the page's advice is true.
-            await sessions.RemoveAsync(owner);
+            try
+            {
+                await sessions.RemoveAsync(owner);
+            }
+            catch (Exception remove) when (remove is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning("The refused ChatGPT sign-in could not be removed ({Error}).", remove.GetType().Name);
+            }
             return "signed-out";
         }
         catch (ChatGptException ex)
