@@ -196,6 +196,9 @@ function Invoke-MultiplexLinuxDeploy {
     the image variable <NAME>_IMAGE, and the Tailscale device is named <Name> in messages. The default,
     multiplex, is Multiplex itself. -NoProviders skips step 3's provider check, for an app that hosts
     its tools itself and mounts no providers folder.
+    A named app passes -DeployFolder with its own compose.yaml (service <Name>, image variable
+    <NAME>_IMAGE, settings file <Name>.env). Every compose command runs as project <Name>, so a compose
+    file that kept another project's name cannot reach that project's containers.
     -Remote runs a bash script on the server and returns @{ ExitCode; Output }. -Upload copies a local
     file to a path under the SSH user's home. Returns the server's public address.
     #>
@@ -209,7 +212,8 @@ function Invoke-MultiplexLinuxDeploy {
         [TimeSpan] $LoginTimeout = [TimeSpan]::FromMinutes(15),
         [TimeSpan] $HealthTimeout = [TimeSpan]::FromMinutes(2),
         [TimeSpan] $PollInterval = [TimeSpan]::FromSeconds(3),
-        [ValidatePattern('\A[a-z][a-z0-9-]*\z')] [string] $Name = $script:RemoteRoot,
+        # A lower-case word (Docker refuses an image name with capitals), and not the Tailscale service's name.
+        [ValidateScript({ $_ -cmatch '\A[a-z][a-z0-9-]*\z' -and $_ -ne 'tailscale' })] [string] $Name = $script:RemoteRoot,
         [switch] $NoProviders)
     $root = $Name
     $repository = "$Name-server"
@@ -294,16 +298,16 @@ fi
     # Only a first deploy starts the device here. On a redeploy it already runs, and the server lives in
     # its network: recreating it now would cut the running server off until the start step, or for good
     # if a later step stopped the deploy. The start step updates both at once.
-    $running = Invoke-MultiplexLinuxStep $Remote 'tailscale-running' "cd '$root' && docker compose ps --status running --quiet tailscale" 'Could not ask Docker what is running.'
+    $running = Invoke-MultiplexLinuxStep $Remote 'tailscale-running' "cd '$root' && docker compose -p $Name ps --status running --quiet tailscale" 'Could not ask Docker what is running.'
     if (-not "$($running.Output)".Trim()) {
         Write-Host 'Starting the Tailscale device...'
-        Invoke-MultiplexLinuxStep $Remote 'start-tailscale' "cd '$root' && docker compose pull --quiet tailscale && docker compose up -d tailscale 2>&1" 'The Tailscale device did not start.' | Out-Null
+        Invoke-MultiplexLinuxStep $Remote 'start-tailscale' "cd '$root' && docker compose -p $Name pull --quiet tailscale && docker compose -p $Name up -d tailscale 2>&1" 'The Tailscale device did not start.' | Out-Null
     }
 
     $deadline = [DateTime]::UtcNow + $LoginTimeout
     $shownLink = $null
     while ($true) {
-        $raw = Invoke-MultiplexLinuxStep $Remote 'tailscale-status' "cd '$root' && docker compose exec -T tailscale tailscale status --json 2>&1" -AllowFailure
+        $raw = Invoke-MultiplexLinuxStep $Remote 'tailscale-status' "cd '$root' && docker compose -p $Name exec -T tailscale tailscale status --json 2>&1" -AllowFailure
         $status = ConvertFrom-MultiplexTailscaleStatus "$($raw.Output)"
         if ($status.State -eq 'Running' -and $status.DnsName) { break }
         if ($status.LoginUrl -and $status.LoginUrl -ne $shownLink) {
@@ -335,19 +339,19 @@ fi
     # recreated: serve.json reaches the device through a one-file bind mount, whose changes the device's
     # watch on its /config folder does not see, and the server is new each deploy anyway.
     Invoke-MultiplexLinuxStep $Remote 'start' -Failure 'The server did not start.' -Body @"
-(cd '$root' && docker compose pull --quiet tailscale 2>&1) || echo 'Could not pull the Tailscale image; keeping the one this server has.'
+(cd '$root' && docker compose -p $Name pull --quiet tailscale 2>&1) || echo 'Could not pull the Tailscale image; keeping the one this server has.'
 $(New-MultiplexRemoteFileScript -Path "$root/$envFile" -Content (ConvertTo-MultiplexEnvFile $settings))
 $(New-MultiplexRemoteFileScript -Path "$root/.env" -Content (ConvertTo-MultiplexEnvFile ([ordered]@{ $imageVariable = $image })))
-cd '$root' && docker compose up -d --force-recreate 2>&1
+cd '$root' && docker compose -p $Name up -d --force-recreate 2>&1
 "@ | Out-Null
 
     $deadline = [DateTime]::UtcNow + $HealthTimeout
     while ($true) {
         # The Tailscale container shares the server's network, so its wget reaches the server on loopback.
-        $health = Invoke-MultiplexLinuxStep $Remote 'health' "cd '$root' && docker compose exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz 2>&1" -AllowFailure
+        $health = Invoke-MultiplexLinuxStep $Remote 'health' "cd '$root' && docker compose -p $Name exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz 2>&1" -AllowFailure
         if ($health.ExitCode -eq 0) { break }
         if ([DateTime]::UtcNow -ge $deadline) {
-            $logs = Invoke-MultiplexLinuxStep $Remote 'logs' "cd '$root' && docker compose logs --no-color --tail 40 $Name 2>&1" -AllowFailure
+            $logs = Invoke-MultiplexLinuxStep $Remote 'logs' "cd '$root' && docker compose -p $Name logs --no-color --tail 40 $Name 2>&1" -AllowFailure
             throw "The server did not answer /healthz within $([int]$HealthTimeout.TotalSeconds) s. Its log:`n$($logs.Output)"
         }
         if ($PollInterval -gt [TimeSpan]::Zero) { Start-Sleep -Milliseconds ([int]$PollInterval.TotalMilliseconds) }
@@ -360,13 +364,13 @@ cd '$root' && docker compose up -d --force-recreate 2>&1
     # sandbox needs, and a missing display stops a windowed Chrome; either way every site sign-in would
     # fail, so try it now, the way TripIt's starts (deploy/linux/check-chrome.sh, at most 60 s).
     Write-Host 'Checking that Chrome starts in the server''s container...'
-    $browser = Invoke-MultiplexLinuxStep $Remote 'browser-check' "cd '$root' && docker compose exec -T $Name sh /check-chrome.sh 2>&1" -AllowFailure
+    $browser = Invoke-MultiplexLinuxStep $Remote 'browser-check' "cd '$root' && docker compose -p $Name exec -T $Name sh /check-chrome.sh 2>&1" -AllowFailure
     if ($browser.ExitCode -ne 0) {
         $tail = (@("$($browser.Output)" -split "`r?`n") | Select-Object -Last 20) -join "`n"
         throw @"
 The server runs at $baseUrl, but Chrome cannot start in its container, so every site sign-in would fail. The check said:
 $tail
-To go back to an earlier image: on the server, set $imageVariable in ~/$root/.env to one listed by 'docker image ls $repository', then run 'docker compose up -d' in ~/$root.
+To go back to an earlier image: on the server, set $imageVariable in ~/$root/.env to one listed by 'docker image ls $repository', then run 'docker compose -p $Name up -d' in ~/$root.
 "@
     }
     return [pscustomobject]@{ BaseUrl = $baseUrl; Image = $image }

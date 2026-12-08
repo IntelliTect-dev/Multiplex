@@ -308,7 +308,7 @@ Describe 'deploying' {
         # change running.
         $server = New-FakeServer -TailscaleRunning $true
         Invoke-Deploy $server | Out-Null
-        $server.Scripts[$server.Steps.IndexOf('start')] | Should -Match 'docker compose up -d --force-recreate\b'
+        $server.Scripts[$server.Steps.IndexOf('start')] | Should -Match 'docker compose -p multiplex up -d --force-recreate\b'
     }
 
     It 'reports the server''s own log when it does not become healthy' {
@@ -336,15 +336,15 @@ Describe 'deploying' {
         Invoke-Deploy $server | Out-Null
         $server.Steps | Should -Not -Contain 'start-tailscale'
         $start = $server.Scripts[$server.Steps.IndexOf('start')]
-        $start | Should -Match '(?s)docker compose pull.*docker compose up -d'
+        $start | Should -Match '(?s)docker compose -p multiplex pull.*docker compose -p multiplex up -d'
     }
 
     It 'pulls the Tailscale image before rewriting the server''s settings, and goes on with the image it has when the pull fails' {
         $server = New-FakeServer -TailscaleRunning $true
         Invoke-Deploy $server | Out-Null
         $start = $server.Scripts[$server.Steps.IndexOf('start')]
-        $start.IndexOf('docker compose pull') | Should -BeLessThan $start.IndexOf('# file:')
-        $start | Should -Match 'docker compose pull[^\n]*\|\|'
+        $start.IndexOf('docker compose -p multiplex pull') | Should -BeLessThan $start.IndexOf('# file:')
+        $start | Should -Match 'docker compose -p multiplex pull[^\n]*\|\|'
     }
 
     It 'a redeploy that stops before the start step (<Why>) never touches the running device or server' -ForEach @(
@@ -354,7 +354,7 @@ Describe 'deploying' {
         $server = New-FakeServer -TailscaleRunning $true -Status @($Status ?? $script:NoFunnel)
         { Invoke-Deploy $server } | Should -Throw $Expected
         foreach ($script in $server.Scripts) {
-            $script | Should -Not -Match 'docker compose (up|pull|restart|stop|down)' -Because ($script -split "`n")[0]
+            $script | Should -Not -Match 'docker compose (-p \S+ )?(up|pull|restart|stop|down)' -Because ($script -split "`n")[0]
         }
     }
 
@@ -370,7 +370,7 @@ Describe 'deploying' {
         $server = New-FakeServer
         Invoke-Deploy $server | Out-Null
         $check = $server.Scripts[$server.Steps.IndexOf('browser-check')]
-        $check | Should -Match 'docker compose exec -T multiplex sh /check-chrome\.sh'
+        $check | Should -Match 'docker compose -p multiplex exec -T multiplex sh /check-chrome\.sh'
         $check | Should -Not -Match '(?m)exec\s+(-\S+\s+)*(-u|--user)\b'
         Get-Content (Join-Path $script:DeployFolder 'Dockerfile') -Raw | Should -Match '(?m)^COPY check-chrome\.sh /check-chrome\.sh\s*$'
     }
@@ -438,7 +438,7 @@ Describe 'deploying another Multiplex.Server app (#363)' {
         $all = $server.Scripts -join "`n"
         $all | Should -Not -Match "'multiplex'|multiplex/|multiplex-server|MULTIPLEX_IMAGE"
         $server.Scripts[$server.Steps.IndexOf('build')] | Should -Match "-t 'codi-server:20261120-1200-abc1234' 'codi/incoming'"
-        $server.Scripts[$server.Steps.IndexOf('browser-check')] | Should -Match 'docker compose exec -T codi sh /check-chrome.sh'
+        $server.Scripts[$server.Steps.IndexOf('browser-check')] | Should -Match 'docker compose -p codi exec -T codi sh /check-chrome.sh'
         $server.Scripts[$server.Steps.IndexOf('cleanup')] | Should -Match "ls --format '\{\{\.Tag\}\}' codi-server .*sed 's/\^/codi-server:/'"
     }
 
@@ -461,10 +461,33 @@ Describe 'deploying another Multiplex.Server app (#363)' {
         $server.Scripts[$server.Steps.IndexOf('check-providers')] | Should -Match "'codi/providers'"
     }
 
-    It 'refuses a name that is not a plain lower-case word, before touching the server' {
+    It 'refuses a name that is not a plain lower-case word, or is the Tailscale service''s, before touching the server' {
+        foreach ($bad in '../x', 'Codi', 'CODI', 'tailscale', '-x') {
+            $server = New-FakeServer
+            { Invoke-MultiplexLinuxDeploy -Remote $server.Remote -Upload $server.Upload -Publish $script:GoodPublish -Tag 't' -Name $bad } | Should -Throw -Because $bad
+            $server.Steps | Should -BeNullOrEmpty -Because $bad
+        }
+    }
+
+    It 'names a hyphenated app''s image variable with underscores' {
         $server = New-FakeServer
-        { Invoke-MultiplexLinuxDeploy -Remote $server.Remote -Upload $server.Upload -Publish $script:GoodPublish -Tag 't' -Name '../x' } | Should -Throw
-        $server.Steps | Should -BeNullOrEmpty
+        Invoke-MultiplexLinuxDeploy -Remote $server.Remote -Upload $server.Upload -Publish $script:GoodPublish `
+            -Tag 't1' -PollInterval ([TimeSpan]::Zero) -LoginTimeout ([TimeSpan]::FromSeconds(1)) -HealthTimeout ([TimeSpan]::FromSeconds(1)) `
+            -Name 'my-app' -NoProviders 6>&1 | Out-Null
+        $server.Files['my-app/.env'] | Should -Be "MY_APP_IMAGE='my-app-server:t1'`n"
+    }
+
+    It 'runs every compose command as the app''s own project, whatever name its compose file gives, so Multiplex''s containers are never touched' {
+        $server = New-FakeServer
+        Invoke-NamedDeploy $server -NoProviders | Out-Null
+        $compose = @($server.Scripts | ForEach-Object { [regex]::Matches($_, 'docker compose[^\n]*') | ForEach-Object Value })
+        $compose.Count | Should -BeGreaterThan 3
+        foreach ($c in $compose | Where-Object { $_ -notmatch '^docker compose version' }) { $c | Should -Match '^docker compose -p codi ' }
+    }
+
+    It 'names the app''s own folder, variable and image when its Chrome check fails' {
+        $server = New-FakeServer -BrowserWorks $false
+        { Invoke-NamedDeploy $server -NoProviders } | Should -Throw "*set CODI_IMAGE in ~/codi/.env to one listed by 'docker image ls codi-server'*"
     }
 }
 
