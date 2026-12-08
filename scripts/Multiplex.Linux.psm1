@@ -191,6 +191,11 @@ function Invoke-MultiplexLinuxDeploy {
       6. waits (up to -HealthTimeout) for the server to answer /healthz, else reports its log;
       7. removes the upload, all but the last three images, and week-old build cache;
       8. checks that Chrome starts, sandboxed, in the server's container.
+    -Name (#363) lets another app built on Multiplex.Server deploy the same way: everything goes in
+    ~/<Name>, the image is <Name>-server, the compose service <Name>, its settings file <Name>.env and
+    the image variable <NAME>_IMAGE, and the Tailscale device is named <Name> in messages. The default,
+    multiplex, is Multiplex itself. -NoProviders skips step 3's provider check, for an app that hosts
+    its tools itself and mounts no providers folder.
     -Remote runs a bash script on the server and returns @{ ExitCode; Output }. -Upload copies a local
     file to a path under the SSH user's home. Returns the server's public address.
     #>
@@ -203,9 +208,14 @@ function Invoke-MultiplexLinuxDeploy {
         [string] $DeployFolder = (Join-Path $PSScriptRoot '..' 'deploy' 'linux'),
         [TimeSpan] $LoginTimeout = [TimeSpan]::FromMinutes(15),
         [TimeSpan] $HealthTimeout = [TimeSpan]::FromMinutes(2),
-        [TimeSpan] $PollInterval = [TimeSpan]::FromSeconds(3))
-    $root = $script:RemoteRoot
-    $image = "multiplex-server:$Tag"
+        [TimeSpan] $PollInterval = [TimeSpan]::FromSeconds(3),
+        [ValidatePattern('\A[a-z][a-z0-9-]*\z')] [string] $Name = $script:RemoteRoot,
+        [switch] $NoProviders)
+    $root = $Name
+    $repository = "$Name-server"
+    $image = "${repository}:$Tag"
+    $envFile = "$Name.env"
+    $imageVariable = "$($Name.ToUpperInvariant() -replace '-', '_')_IMAGE"
 
     Write-Host 'Checking the server...'
     $check = Invoke-MultiplexLinuxStep $Remote 'check' -AllowFailure -Body @'
@@ -229,7 +239,7 @@ if v=$(docker compose version --short 2>&1); then echo "compose=$v"; else echo "
         if ($LASTEXITCODE) { throw "tar could not pack $staging (exit $LASTEXITCODE)." }
 
         Write-Host 'Uploading...'
-        Invoke-MultiplexLinuxStep $Remote 'prepare' "mkdir -p '$root'" 'Could not create ~/multiplex on the server.' | Out-Null
+        Invoke-MultiplexLinuxStep $Remote 'prepare' "mkdir -p '$root'" "Could not create ~/$root on the server." | Out-Null
         # The same goes for whatever the upload prints.
         & $Upload $bundle "$root/incoming.tgz" | Out-Host
     }
@@ -240,7 +250,7 @@ if v=$(docker compose version --short 2>&1); then echo "compose=$v"; else echo "
 
     $cleanup = @"
 rm -rf '$root/incoming' '$root/incoming.tgz'
-docker image ls --format '{{.Tag}}' multiplex-server | sort -r | tail -n +4 | sed 's/^/multiplex-server:/' | xargs -r docker image rm >/dev/null 2>&1 || true
+docker image ls --format '{{.Tag}}' $repository | sort -r | tail -n +4 | sed 's/^/${repository}:/' | xargs -r docker image rm >/dev/null 2>&1 || true
 docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 "@
     Write-Host "Building image $image on the server (the first build downloads .NET and Chrome)..."
@@ -253,29 +263,31 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 
     # The new image must accept every installed provider (#186) before it replaces the running server. A first
     # deploy has none: the folder is created empty, as compose.yaml mounts it.
-    Write-Host 'Checking the installed providers with the new image...'
-    $providers = Invoke-MultiplexLinuxStep $Remote 'check-providers' -AllowFailure -Body @"
+    if (-not $NoProviders) {
+        Write-Host 'Checking the installed providers with the new image...'
+        $providers = Invoke-MultiplexLinuxStep $Remote 'check-providers' -AllowFailure -Body @"
 [ ! -d '$root/providers' ] && [ -d '$root/providers.old' ] && mv '$root/providers.old' '$root/providers'
 mkdir -p '$root/providers' && chmod 755 '$root/providers'
 docker run --rm --entrypoint dotnet -e Multiplex__DataPath=/tmp/multiplex-check -e Multiplex__Providers__Path=/providers -v "`$HOME/$root/providers:/providers:ro" '$image' /app/Multiplex.Web.dll --check-providers 2>&1
 "@
-    if ($providers.ExitCode -ne 0) {
-        Invoke-MultiplexLinuxStep $Remote 'cleanup' $cleanup 'Could not remove the upload.' -AllowFailure | Out-Null
-        throw "$($providers.Output)`nThe new image does not accept the providers installed on the server, so the running server was left as it was. Update the provider (Add-MultiplexProvider.ps1 -Target ...) or remove it (Remove-MultiplexProvider.ps1 -Target ... -Name <name>), then deploy again."
+        if ($providers.ExitCode -ne 0) {
+            Invoke-MultiplexLinuxStep $Remote 'cleanup' $cleanup 'Could not remove the upload.' -AllowFailure | Out-Null
+            throw "$($providers.Output)`nThe new image does not accept the providers installed on the server, so the running server was left as it was. Update the provider (Add-MultiplexProvider.ps1 -Target ...) or remove it (Remove-MultiplexProvider.ps1 -Target ... -Name <name>), then deploy again."
+        }
+        Write-Host "$($providers.Output)"
     }
-    Write-Host "$($providers.Output)"
 
     # Compose reads both files to load the project, even to start only the Tailscale device. A first
     # deploy has neither yet: give it placeholders, which the start step below replaces. A redeploy
     # keeps the running ones, so the running server is untouched until then.
     $placeholder = Get-MultiplexLinuxServerEnvironment -PublicBaseUrl 'http://localhost:5190'
-    Invoke-MultiplexLinuxStep $Remote 'install-files' -Failure 'Could not put the compose files in ~/multiplex.' -Body @"
+    Invoke-MultiplexLinuxStep $Remote 'install-files' -Failure "Could not put the compose files in ~/$root." -Body @"
 cp -f '$root/incoming/compose.yaml' '$root/incoming/serve.json' '$root/incoming/chrome-seccomp.json' '$root/'
 if [ ! -f '$root/.env' ]; then
-$(New-MultiplexRemoteFileScript -Path "$root/.env" -Content (ConvertTo-MultiplexEnvFile ([ordered]@{ MULTIPLEX_IMAGE = $image })))
+$(New-MultiplexRemoteFileScript -Path "$root/.env" -Content (ConvertTo-MultiplexEnvFile ([ordered]@{ $imageVariable = $image })))
 fi
-if [ ! -f '$root/multiplex.env' ]; then
-$(New-MultiplexRemoteFileScript -Path "$root/multiplex.env" -Content (ConvertTo-MultiplexEnvFile $placeholder))
+if [ ! -f '$root/$envFile' ]; then
+$(New-MultiplexRemoteFileScript -Path "$root/$envFile" -Content (ConvertTo-MultiplexEnvFile $placeholder))
 fi
 "@ | Out-Null
 
@@ -295,7 +307,7 @@ fi
         $status = ConvertFrom-MultiplexTailscaleStatus "$($raw.Output)"
         if ($status.State -eq 'Running' -and $status.DnsName) { break }
         if ($status.LoginUrl -and $status.LoginUrl -ne $shownLink) {
-            Write-Host "Add the 'multiplex' device to your tailnet: open $($status.LoginUrl) and sign in to Tailscale."
+            Write-Host "Add the '$Name' device to your tailnet: open $($status.LoginUrl) and sign in to Tailscale."
             $shownLink = $status.LoginUrl
         }
         if ([DateTime]::UtcNow -ge $deadline) {
@@ -312,7 +324,7 @@ fi
     # serve.json opens the address to the internet with Funnel. Without the funnel node attribute the
     # device takes that setting without complaint and serves the tailnet only, so say so here instead.
     if (-not $status.FunnelAllowed) {
-        throw "Your tailnet does not let the 'multiplex' device use Funnel on port 443, which opens its address to the internet for Claude's and ChatGPT's connectors. In the Tailscale admin console, Access controls, give the device the 'funnel' node attribute (https://tailscale.com/kb/1223/funnel), then run this again. The server was not started."
+        throw "Your tailnet does not let the '$Name' device use Funnel on port 443, which opens its address to the internet for Claude's and ChatGPT's connectors. In the Tailscale admin console, Access controls, give the device the 'funnel' node attribute (https://tailscale.com/kb/1223/funnel), then run this again. The server was not started."
     }
     $baseUrl = "https://$($status.DnsName)"
 
@@ -324,8 +336,8 @@ fi
     # watch on its /config folder does not see, and the server is new each deploy anyway.
     Invoke-MultiplexLinuxStep $Remote 'start' -Failure 'The server did not start.' -Body @"
 (cd '$root' && docker compose pull --quiet tailscale 2>&1) || echo 'Could not pull the Tailscale image; keeping the one this server has.'
-$(New-MultiplexRemoteFileScript -Path "$root/multiplex.env" -Content (ConvertTo-MultiplexEnvFile $settings))
-$(New-MultiplexRemoteFileScript -Path "$root/.env" -Content (ConvertTo-MultiplexEnvFile ([ordered]@{ MULTIPLEX_IMAGE = $image })))
+$(New-MultiplexRemoteFileScript -Path "$root/$envFile" -Content (ConvertTo-MultiplexEnvFile $settings))
+$(New-MultiplexRemoteFileScript -Path "$root/.env" -Content (ConvertTo-MultiplexEnvFile ([ordered]@{ $imageVariable = $image })))
 cd '$root' && docker compose up -d --force-recreate 2>&1
 "@ | Out-Null
 
@@ -335,7 +347,7 @@ cd '$root' && docker compose up -d --force-recreate 2>&1
         $health = Invoke-MultiplexLinuxStep $Remote 'health' "cd '$root' && docker compose exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz 2>&1" -AllowFailure
         if ($health.ExitCode -eq 0) { break }
         if ([DateTime]::UtcNow -ge $deadline) {
-            $logs = Invoke-MultiplexLinuxStep $Remote 'logs' "cd '$root' && docker compose logs --no-color --tail 40 multiplex 2>&1" -AllowFailure
+            $logs = Invoke-MultiplexLinuxStep $Remote 'logs' "cd '$root' && docker compose logs --no-color --tail 40 $Name 2>&1" -AllowFailure
             throw "The server did not answer /healthz within $([int]$HealthTimeout.TotalSeconds) s. Its log:`n$($logs.Output)"
         }
         if ($PollInterval -gt [TimeSpan]::Zero) { Start-Sleep -Milliseconds ([int]$PollInterval.TotalMilliseconds) }
@@ -348,13 +360,13 @@ cd '$root' && docker compose up -d --force-recreate 2>&1
     # sandbox needs, and a missing display stops a windowed Chrome; either way every site sign-in would
     # fail, so try it now, the way TripIt's starts (deploy/linux/check-chrome.sh, at most 60 s).
     Write-Host 'Checking that Chrome starts in the server''s container...'
-    $browser = Invoke-MultiplexLinuxStep $Remote 'browser-check' "cd '$root' && docker compose exec -T multiplex sh /check-chrome.sh 2>&1" -AllowFailure
+    $browser = Invoke-MultiplexLinuxStep $Remote 'browser-check' "cd '$root' && docker compose exec -T $Name sh /check-chrome.sh 2>&1" -AllowFailure
     if ($browser.ExitCode -ne 0) {
         $tail = (@("$($browser.Output)" -split "`r?`n") | Select-Object -Last 20) -join "`n"
         throw @"
 The server runs at $baseUrl, but Chrome cannot start in its container, so every site sign-in would fail. The check said:
 $tail
-To go back to an earlier image: on the server, set MULTIPLEX_IMAGE in ~/multiplex/.env to one listed by 'docker image ls multiplex-server', then run 'docker compose up -d' in ~/multiplex.
+To go back to an earlier image: on the server, set $imageVariable in ~/$root/.env to one listed by 'docker image ls $repository', then run 'docker compose up -d' in ~/$root.
 "@
     }
     return [pscustomobject]@{ BaseUrl = $baseUrl; Image = $image }
