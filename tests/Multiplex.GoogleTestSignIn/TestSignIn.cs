@@ -35,7 +35,10 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
     /// <summary>Tests only: plays the person at the screen once the sign-in page is open.</summary>
     internal Func<IPage, Task>? Person { get; init; }
 
-    /// <summary>Tests only: the Chrome process, so a test can see that it exited on its own.</summary>
+    /// <summary>Tests only: starts the browser in place of <see cref="Process.Start(ProcessStartInfo)"/>, to play a launcher that hands off and exits.</summary>
+    internal Func<ProcessStartInfo, Process?>? StartBrowser { get; init; }
+
+    /// <summary>Tests only: the process it started, so a test can see that it exited on its own.</summary>
     internal Process? BrowserProcess { get; private set; }
 
     /// <summary>The fresh profile folder this run used.</summary>
@@ -59,7 +62,7 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
             "about:blank",
         ];
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        BrowserProcess = Process.Start(start) ?? throw new InvalidOperationException("The browser did not start.");
+        BrowserProcess = (StartBrowser ?? Process.Start)(start) ?? throw new InvalidOperationException("The browser did not start.");
 
         IBrowser? browser = null;
         try
@@ -92,7 +95,9 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         {
             ct.ThrowIfCancellationRequested();
             if (person is { IsFaulted: true }) await person; // a test's person step failed: surface its error
-            if (!browser.IsConnected || BrowserProcess is { HasExited: true })
+            // The debugging connection, not the process it started, says whether the browser is open: Chrome may hand
+            // off to another process and let the first one exit, as it does when started elevated on Windows (#358).
+            if (!browser.IsConnected)
                 return TestSignInResult.Failed(BrowserClosed);
             foreach (var page in await browser.PagesAsync())
             {
@@ -139,11 +144,17 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         }
     }
 
-    /// <summary>Asks Chrome to close itself with CDP <c>Browser.close</c>, then waits for it to exit. Never kills it.</summary>
+    /// <summary>
+    /// Asks Chrome to close itself with CDP <c>Browser.close</c>, then waits for its debugging connection to drop and
+    /// for the process it started to exit (that one may already have handed off and exited). Never kills it.
+    /// </summary>
     private async Task CloseAsync(IBrowser? browser)
     {
         if (browser is not null)
         {
+            var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            browser.Disconnected += (_, _) => disconnected.TrySetResult();
+            if (!browser.IsConnected) disconnected.TrySetResult();
             try
             {
                 var session = await browser.Target.CreateCDPSessionAsync();
@@ -152,6 +163,14 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
             catch (Exception ex) when (ex is PuppeteerException or TimeoutException or ObjectDisposedException)
             {
                 // Chrome drops the connection as it closes; that is the expected end of Browser.close.
+            }
+            try
+            {
+                await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            catch (TimeoutException)
+            {
+                log.WriteLine("The browser has not closed yet; close its window yourself.");
             }
             try { browser.Disconnect(); } catch (Exception) { }
         }
