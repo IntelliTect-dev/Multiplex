@@ -70,6 +70,45 @@ public sealed class GoogleMapsSignInDefinitionTests
         Assert.Equal("Sam Example", account.DisplayName);
     }
 
+    /// <summary>
+    /// The button of an account with no name and a letter avatar names only the email, and may add a notice after it
+    /// (seen on the Google test account, #358).
+    /// </summary>
+    [Theory]
+    [InlineData("Google Account: Tester@Example.test, Important account alert")]
+    [InlineData("Google Account: tester@example.test")]
+    public void TheAccount_ComesFromAnAccountButton_ThatNamesOnlyTheEmail(string label)
+    {
+        var account = GoogleMapsSignInDefinition.ParseAccount(null, label);
+
+        Assert.NotNull(account);
+        Assert.Equal("tester@example.test", account.AccountId);
+        Assert.Equal(["tester@example.test"], account.Emails);
+        Assert.Equal("", account.DisplayName);
+    }
+
+    /// <summary>The script that reads the page finds every form of the account button (#358).</summary>
+    [ChromiumTheory]
+    [InlineData("Google Account: tester@example.test, Important account alert", "tester@example.test")]
+    [InlineData("Google Account: Sam Example  \n(someone@example.test)", "someone@example.test")]
+    [InlineData("Sign in", null)]
+    public async Task ThePageScript_FindsTheAccountButton(string label, string? expected)
+    {
+        await using var browser = await Puppeteer.LaunchAsync(new LaunchOptions
+        {
+            HeadlessMode = HeadlessMode.True,
+            ExecutablePath = ChromiumLocator.Path,
+            Args = ["--no-first-run", "--no-default-browser-check"],
+        });
+        var page = (await browser.PagesAsync()).First();
+        await page.SetContentAsync("<a id='account' href='#'>M</a>");
+        await page.EvaluateFunctionAsync("l => document.getElementById('account').setAttribute('aria-label', l)", label);
+
+        var account = await GoogleMapsSignInDefinition.ReadAccountAsync(page);
+
+        Assert.Equal(expected, account?.AccountId);
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("", "Sign in")]
