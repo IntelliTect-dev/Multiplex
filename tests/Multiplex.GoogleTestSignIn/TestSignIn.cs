@@ -38,7 +38,10 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
     /// <summary>Tests only: starts the browser in place of <see cref="Process.Start(ProcessStartInfo)"/>, to play a launcher that hands off and exits.</summary>
     internal Func<ProcessStartInfo, Process?>? StartBrowser { get; init; }
 
-    /// <summary>Tests only: the process it started, so a test can see that it exited on its own.</summary>
+    /// <summary>
+    /// Tests only: Chrome's own browser process, as Chrome reports it once connected, so a test can see that it exited on
+    /// its own. Not always the process it started: Chrome may hand off to another process and let that one exit (#358).
+    /// </summary>
     internal Process? BrowserProcess { get; private set; }
 
     /// <summary>The fresh profile folder this run used.</summary>
@@ -68,6 +71,7 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         try
         {
             browser = await ConnectAsync(port, ct);
+            BrowserProcess = await BrowserOwnProcessAsync(browser) ?? BrowserProcess;
             var page = (await browser.PagesAsync()).FirstOrDefault() ?? await browser.NewPageAsync();
             await page.GoToAsync(definition.SignInStartUrl.AbsoluteUri);
             log.WriteLine($"Sign in to the test account ({TestSessionFile.AccountVariable}) in the browser window that opened. Waiting up to {Timeout.TotalMinutes:0} minutes.");
@@ -126,6 +130,29 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         expected = expected.Trim();
         return string.Equals(account.AccountId, expected, StringComparison.OrdinalIgnoreCase)
                || account.Emails.Any(e => string.Equals(e.Trim(), expected, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The browser process Chrome itself reports (CDP <c>SystemInfo.getProcessInfo</c>), so closing waits for the process
+    /// that holds the profile, not a launcher that already exited. Null when Chrome does not say.
+    /// </summary>
+    private static async Task<Process?> BrowserOwnProcessAsync(IBrowser browser)
+    {
+        try
+        {
+            var session = await browser.Target.CreateCDPSessionAsync();
+            var info = await session.SendAsync("SystemInfo.getProcessInfo").WaitAsync(TimeSpan.FromSeconds(10));
+            if (info is not { } json || !json.TryGetProperty("processInfo", out var processes)) return null;
+            foreach (var process in processes.EnumerateArray())
+                if (process.TryGetProperty("type", out var type) && type.GetString() == "browser"
+                    && process.TryGetProperty("id", out var id) && id.TryGetInt32(out var pid))
+                    return Process.GetProcessById(pid);
+        }
+        catch (Exception ex) when (ex is PuppeteerException or TimeoutException or ArgumentException or InvalidOperationException)
+        {
+            // Chrome did not say, or the process is already gone: wait for the process it started instead.
+        }
+        return null;
     }
 
     private static async Task<IBrowser> ConnectAsync(int port, CancellationToken ct)

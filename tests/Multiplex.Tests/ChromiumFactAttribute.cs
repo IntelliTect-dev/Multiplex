@@ -22,6 +22,16 @@ public sealed class ChromiumFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A theory that needs a local Chromium; skipped when none is found.</summary>
+public sealed class ChromiumTheoryAttribute : TheoryAttribute
+{
+    public ChromiumTheoryAttribute()
+    {
+        if (ChromiumLocator.Path is null)
+            Skip = "No Chromium found. Set MULTIPLEX_CHROMIUM to its path.";
+    }
+}
+
 /// <summary>
 /// A fact that hits a real website over plain HTTP, with no browser; opt in with MULTIPLEX_LIVE_TESTS=1.
 /// </summary>

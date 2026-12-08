@@ -30,7 +30,7 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
           const wiz = window.WIZ_global_data && typeof window.WIZ_global_data.oPEP7c === 'string' ? window.WIZ_global_data.oPEP7c : '';
           const label = [...document.querySelectorAll('a[aria-label], button[aria-label]')]
             .map(e => e.getAttribute('aria-label') || '')
-            .find(l => /\([^()\s]+@[^()\s]+\)/.test(l)) || '';
+            .find(l => /\([^()\s]+@[^()\s]+\)/.test(l) || /^\s*Google Account:\s*[^\s(),:]+@[^\s(),:]+\.[^\s(),:]+\s*(,|$)/i.test(l)) || '';
           return JSON.stringify({ wiz, label });
         })()
         """;
@@ -75,13 +75,18 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
 
     /// <summary>
     /// The account from what the page shows: <paramref name="wiz"/> (Google's page data, the email alone) or the account
-    /// button's label, <c>Google Account: &lt;name&gt; (&lt;email&gt;)</c>. The account id is the email, lower-cased: every
+    /// button's label, <c>Google Account: &lt;name&gt; (&lt;email&gt;)</c>, or <c>Google Account: &lt;email&gt;</c> with
+    /// perhaps a notice after a comma for an account with no name (#358). The account id is the email, lower-cased: every
     /// signed-in call names the account by it.
     /// </summary>
     internal static SiteAccount? ParseAccount(string? wiz, string? label)
     {
         var fromLabel = label is null ? null : LabelPattern().Match(label);
-        var email = IsEmail(wiz) ? wiz!.Trim() : fromLabel is { Success: true } ? fromLabel.Groups["email"].Value : null;
+        var bare = label is null || fromLabel is { Success: true } ? null : BareLabelPattern().Match(label);
+        var email = IsEmail(wiz) ? wiz!.Trim()
+            : fromLabel is { Success: true } ? fromLabel.Groups["email"].Value
+            : bare is { Success: true } ? bare.Groups["email"].Value
+            : null;
         if (email is null) return null;
         var name = fromLabel is { Success: true } ? fromLabel.Groups["name"].Value.Trim() : "";
         email = email.ToLowerInvariant();
@@ -104,7 +109,7 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
     /// <summary>Google's session cookie: set only while an account is signed in.</summary>
     internal static bool HasSessionCookie(IEnumerable<CookieParam> cookies) => cookies.Any(c => c.Name == "SID" && !string.IsNullOrEmpty(c.Value));
 
-    private static async Task<SiteAccount?> ReadAccountAsync(IPage page)
+    internal static async Task<SiteAccount?> ReadAccountAsync(IPage page)
     {
         var json = await page.EvaluateExpressionAsync<string>(AccountScript).ConfigureAwait(false);
         try
@@ -127,4 +132,7 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
 
     [GeneratedRegex(@":\s*(?<name>[^()]*?)\s*\((?<email>[^@\s()]+@[^@\s()]+\.[^@\s()]+)\)")]
     private static partial Regex LabelPattern();
+
+    [GeneratedRegex(@"^\s*Google Account:\s*(?<email>[^@\s(),:]+@[^@\s(),:]+\.[^@\s(),:]+)\s*(,|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex BareLabelPattern();
 }

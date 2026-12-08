@@ -454,7 +454,7 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
             {
                 chrome = System.Diagnostics.Process.Start(start);
                 var launcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("dotnet", "--version")
-                    { UseShellExecute = false, RedirectStandardOutput = true })!;
+                    { UseShellExecute = false })!;
                 launcher.WaitForExit();
                 return launcher;
             },
@@ -464,7 +464,9 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
 
         Assert.Null(result.Failure);
         Assert.Contains(StubLoginSite.CookieName + "=", result.Snapshot);
-        Assert.True(chrome!.WaitForExit(TimeSpan.FromSeconds(30)), "Browser.close must end Chrome; it is never killed.");
+        Assert.Equal(chrome!.Id, signIn.BrowserProcess!.Id); // it waited for Chrome's own process, not the launcher
+        Assert.True(chrome.HasExited, "Browser.close must end Chrome, and it waits for that; it is never killed.");
+        chrome.Dispose();
         Assert.False(Directory.Exists(signIn.ProfileDirectory), "The fresh profile is deleted after the browser closed.");
     }
 
