@@ -35,39 +35,63 @@ public sealed class ChatGptSignInCompleter(
     public async Task<Uri> CompleteAsync(string pendingId, string owner, SiteAccount? account, CancellationToken ct)
     {
         var back = await inner.CompleteAsync(pendingId, owner, account, ct);
+        // The code is granted from here on, and the pending authorization is gone: nothing below may throw, and nothing
+        // may be cancelled by the person's request, or they are left with an error and an unusable code (#360 review).
         if (!string.Equals(back.GetLeftPart(UriPartial.Path), ChatGptAgentClient.CallbackUrl, StringComparison.Ordinal)
             || QueryHelpers.ParseQuery(back.Query).TryGetValue("state", out var states) is false
-            || states.ToString() is not { Length: > 0 } state
-            || await pending.TakeAsync(owner, state, ct) is not { } slug)
+            || states.ToString() is not { Length: > 0 } state)
         {
             return back;
         }
+        string? slug;
+        try
+        {
+            slug = await pending.TakeAsync(owner, state, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Cannot tell whether the button started it: return to ChatGPT as before this change.
+            logger.LogWarning("The pending ChatGPT sign-ins could not be read ({Error}); returning to ChatGPT.", ex.GetType().Name);
+            return back;
+        }
+        if (slug is null) return back;
 
-        string outcome;
-        if (await sessions.GetAsync(owner, ct) is not { } session)
-        {
-            outcome = "no-session";
-        }
-        else
-        {
-            try
-            {
-                var client = new ChatGptAgentClient(http.CreateClient(ChatGptConnectorEndpoints.HttpClientName), session);
-                outcome = await client.CompleteSignInAsync(back, ct) ? "connected" : "not-active";
-            }
-            catch (ChatGptException ex)
-            {
-                outcome = ex.Failure switch
-                {
-                    ChatGptFailure.SignedOut => "signed-out",
-                    ChatGptFailure.Blocked => "blocked",
-                    ChatGptFailure.Changed => "changed",
-                    _ => "failed",
-                };
-            }
-        }
-        logger.LogInformation("Finished the ChatGPT connector sign-in for {Site} from Multiplex: {Outcome}.", slug, outcome);
+        var steps = new List<string>();
+        var outcome = await FinishWithChatGptAsync(owner, back, steps);
+        logger.LogInformation("Finished the ChatGPT connector sign-in for {Site} from Multiplex: {Steps}; ended {Outcome}.", slug,
+            steps.Count == 0 ? "no ChatGPT calls" : string.Join(", ", steps), outcome);
         return new Uri(QueryHelpers.AddQueryString(address.BaseUrl + DonePath,
             new Dictionary<string, string?> { ["service"] = slug, ["outcome"] = outcome }));
+    }
+
+    private async Task<string> FinishWithChatGptAsync(string owner, Uri back, List<string> steps)
+    {
+        try
+        {
+            if (await sessions.GetAsync(owner, CancellationToken.None) is not { } session) return "no-session";
+            var client = new ChatGptAgentClient(http.CreateClient(ChatGptConnectorEndpoints.HttpClientName), session,
+                (step, status) => steps.Add($"{step} {status}"));
+            return await client.CompleteSignInAsync(back, CancellationToken.None) ? "connected" : "not-active";
+        }
+        catch (ChatGptException ex) when (ex.Failure == ChatGptFailure.SignedOut)
+        {
+            // ChatGPT refused the stored sign-in: forget it, as the button does, so the page's advice is true.
+            await sessions.RemoveAsync(owner);
+            return "signed-out";
+        }
+        catch (ChatGptException ex)
+        {
+            return ex.Failure switch
+            {
+                ChatGptFailure.Blocked => "blocked",
+                ChatGptFailure.Changed => "changed",
+                _ => "failed",
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Finishing a ChatGPT connector sign-in failed ({Error}).", ex.GetType().Name);
+            return "failed";
+        }
     }
 }

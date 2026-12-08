@@ -139,6 +139,63 @@ public sealed class ChatGptSignInCompletionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_refused_callback_forgets_the_stored_ChatGPT_sign_in()
+    {
+        var owner = await OwnerWithSessionAsync();
+        await _host.Get<ChatGptPendingSignIns>().AddAsync(owner, "s1", Slug, CancellationToken.None);
+        _chatGpt.On("POST", "/backend-api/aip/connectors/links/oauth/callback", "{}", HttpStatusCode.Unauthorized);
+
+        await Completer(new FakeInner(ChatGptReturn("s1"))).CompleteAsync("p1", owner, null, CancellationToken.None);
+
+        Assert.Null(await _host.Get<ChatGptSessions>().GetAsync(owner, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_cancelled_request_or_a_ChatGPT_error_after_the_grant_still_lands_on_the_result_page()
+    {
+        var owner = await OwnerWithSessionAsync();
+        await _host.Get<ChatGptPendingSignIns>().AddAsync(owner, "s1", Slug, CancellationToken.None);
+        _chatGpt.Throw = new InvalidOperationException("socket closed");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var landing = await Completer(new FakeInner(ChatGptReturn("s1"))).CompleteAsync("p1", owner, null, cancelled.Token);
+
+        Assert.EndsWith(ChatGptSignInCompleter.DonePath, landing.GetLeftPart(UriPartial.Path));
+        Assert.Equal("failed", QueryHelpers.ParseQuery(landing.Query)["outcome"].ToString());
+    }
+
+    [Fact]
+    public async Task An_unreadable_pending_list_returns_to_ChatGPT_as_before()
+    {
+        if (OperatingSystem.IsWindows()) return; // file modes below are POSIX
+        var owner = await OwnerWithSessionAsync();
+        await _host.Get<ChatGptPendingSignIns>().AddAsync(owner, "s1", Slug, CancellationToken.None);
+        var file = Path.Combine(_host.DataPath, "users", owner, "agents", "chatgpt", "pending.json");
+        File.SetUnixFileMode(file, UnixFileMode.None);
+        try
+        {
+            var landing = await Completer(new FakeInner(ChatGptReturn("s1"))).CompleteAsync("p1", owner, null, CancellationToken.None);
+
+            Assert.Equal(ChatGptReturn("s1"), landing);
+        }
+        finally
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
+    public async Task A_sign_in_with_nothing_pending_writes_no_file()
+    {
+        var owner = await OwnerWithSessionAsync();
+
+        await Completer(new FakeInner(ChatGptReturn("s1"))).CompleteAsync("p1", owner, null, CancellationToken.None);
+
+        Assert.False(File.Exists(Path.Combine(_host.DataPath, "users", owner, "agents", "chatgpt", "pending.json")));
+    }
+
+    [Fact]
     public async Task Add_to_ChatGPT_remembers_the_state_it_handed_out_and_logs_one_line_without_secrets()
     {
         var client = _host.NewClient();
