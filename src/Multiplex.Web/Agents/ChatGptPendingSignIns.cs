@@ -28,7 +28,7 @@ public sealed class ChatGptPendingSignIns(SignInPaths paths, TimeProvider time)
         {
             list.RemoveAll(e => e.StateHash == Hash(state));
             list.Add(new Entry(Hash(state), slug, time.GetUtcNow() + Lifetime));
-            return (string?)null;
+            return ((string?)null, true);
         }, ct);
 
     /// <summary>The service slug of <paramref name="owner"/>'s pending sign-in with <paramref name="state"/>, removing it; null when there is none.</summary>
@@ -37,21 +37,27 @@ public sealed class ChatGptPendingSignIns(SignInPaths paths, TimeProvider time)
         {
             var match = list.FirstOrDefault(e => e.StateHash == Hash(state));
             if (match is not null) list.Remove(match);
-            return match?.Slug;
+            return (match?.Slug, match is not null);
         }, ct);
 
-    private async Task<T> UpdateAsync<T>(string owner, Func<List<Entry>, T> change, CancellationToken ct)
+    /// <summary>Reads the person's list, applies <paramref name="change"/>, and writes it back only when it changed.</summary>
+    private async Task<T> UpdateAsync<T>(string owner, Func<List<Entry>, (T Result, bool Changed)> change, CancellationToken ct)
     {
         var file = FileOf(owner);
         await Gate.WaitAsync(ct);
         try
         {
             var list = File.Exists(file) ? Read(await File.ReadAllTextAsync(file, ct)) : [];
-            var now = time.GetUtcNow();
-            list.RemoveAll(e => e.ExpiresAt <= now);
-            var result = change(list);
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            await File.WriteAllTextAsync(file, JsonSerializer.Serialize(list), ct);
+            var expired = list.RemoveAll(e => e.ExpiresAt <= time.GetUtcNow()) > 0;
+            var (result, changed) = change(list);
+            if (changed || expired)
+            {
+                // Written beside the file and moved over it, so a reader never sees half a list.
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(list), ct);
+                File.Move(temp, file, overwrite: true);
+            }
             return result;
         }
         finally

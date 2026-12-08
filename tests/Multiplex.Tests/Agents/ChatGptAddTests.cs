@@ -338,6 +338,9 @@ public sealed class FakeChatGptSite : HttpMessageHandler
 
     public List<Seen> Requests { get; } = [];
 
+    /// <summary>When set, every request throws this instead of answering.</summary>
+    public Exception? Throw { get; set; }
+
     public FakeChatGptSite On(string method, string path, string json, HttpStatusCode status = HttpStatusCode.OK, string mediaType = "application/json")
     {
         _routes[$"{method} {path}"] = (json, status, mediaType);
@@ -351,6 +354,7 @@ public sealed class FakeChatGptSite : HttpMessageHandler
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
         lock (Requests) Requests.Add(new Seen(request.Method.Method, request.RequestUri!.AbsolutePath, request.Headers.Authorization?.ToString(), body));
+        if (Throw is not null) throw Throw;
         return _routes.TryGetValue($"{request.Method.Method} {request.RequestUri.AbsolutePath}", out var route)
             ? new HttpResponseMessage(route.Status) { Content = new StringContent(route.Json, Encoding.UTF8, route.MediaType) }
             : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
