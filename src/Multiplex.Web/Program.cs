@@ -31,6 +31,8 @@ builder.Services.AddSingleton(catalog);
 
 // The host machinery (#231): OAuth for MCP clients, sign-in to Multiplex and to each site, and MCP routing.
 catalog.Register(builder.AddMultiplexServer());
+// Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
+builder.Services.AddChatGptSignInCompletion();
 
 var app = builder.Build();
 

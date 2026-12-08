@@ -22,7 +22,28 @@ public static class ChatGptConnectorEndpoints
     public static IServiceCollection AddChatGptAgent(this IServiceCollection services)
     {
         services.AddSingleton<ChatGptSessions>();
+        services.AddSingleton<ChatGptPendingSignIns>();
         services.AddHttpClient(HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+        return services;
+    }
+
+    /// <summary>
+    /// Wraps the authorization completer so a sign-in Add to ChatGPT started is finished with ChatGPT by Multiplex
+    /// (<see cref="ChatGptSignInCompleter"/>, #360). Call after <c>AddMultiplexServer</c>, which registers the completer.
+    /// </summary>
+    public static IServiceCollection AddChatGptSignInCompletion(this IServiceCollection services)
+    {
+        var inner = services.Last(d => d.ServiceType == typeof(Multiplex.Server.Sites.IAuthorizationCompleter));
+        services.Remove(inner);
+        services.AddSingleton<Multiplex.Server.Sites.IAuthorizationCompleter>(sp => new ChatGptSignInCompleter(
+            (Multiplex.Server.Sites.IAuthorizationCompleter)(inner.ImplementationFactory?.Invoke(sp)
+                ?? inner.ImplementationInstance
+                ?? ActivatorUtilities.CreateInstance(sp, inner.ImplementationType!)),
+            sp.GetRequiredService<ChatGptPendingSignIns>(),
+            sp.GetRequiredService<ChatGptSessions>(),
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<IMultiplexAddress>(),
+            sp.GetRequiredService<ILogger<ChatGptSignInCompleter>>()));
         return services;
     }
 
@@ -75,10 +96,16 @@ public static class ChatGptConnectorEndpoints
         {
             return Fallback("expired", "This page expired. Reload it and try again.", StatusCodes.Status400BadRequest);
         }
-        var (client, refused) = await ClientAsync(context, ct);
-        if (client is null) return refused!;
+        // One log line per add (#360, owner's N41): the service, each ChatGPT call's status, and how it ended.
+        var steps = new List<string>();
+        var (client, refused) = await ClientAsync(context, ct, (step, status) => steps.Add($"{step} {status}"));
+        if (client is null)
+        {
+            LogAdd(context, service.Slug, steps, OutcomeOf(refused!));
+            return refused!;
+        }
 
-        return await GuardAsync(context, async () =>
+        var result = await GuardAsync(context, async () =>
         {
             var name = IndexModel.ConnectorName(service);
             var existing = (await client.ListConnectorsAsync(ct)).FirstOrDefault(c => c.Name == name);
@@ -101,9 +128,32 @@ public static class ChatGptConnectorEndpoints
             // The sign-in is this Multiplex's own OAuth page; any other address is not opened in the person's browser.
             if (!string.Equals(authorize.GetLeftPart(UriPartial.Authority), new Uri(service.Resource).GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
                 return Fallback("changed", "ChatGPT returned a sign-in address that is not this Multiplex.");
+            // ChatGPT's own return page cannot finish a sign-in started here, so Multiplex finishes it (#360).
+            if (Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorize.Query).TryGetValue("state", out var state)
+                && state.ToString() is { Length: > 0 } stateValue
+                && MultiplexIdentity.PersonOf(context.User) is { } person)
+            {
+                await context.RequestServices.GetRequiredService<ChatGptPendingSignIns>().AddAsync(person.Owner, stateValue, service.Slug, ct);
+            }
             return Results.Ok(new { name, connected = false, authorizeUrl = authorize.AbsoluteUri });
         });
+        LogAdd(context, service.Slug, steps, OutcomeOf(result));
+        return result;
     }
+
+    private static void LogAdd(HttpContext context, string slug, List<string> steps, string outcome) =>
+        context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ChatGptConnectorEndpoints))
+            .LogInformation("Add to ChatGPT for {Site}: {Steps}; ended {Outcome}.", slug,
+                steps.Count == 0 ? "no ChatGPT calls" : string.Join(", ", steps), outcome);
+
+    /// <summary>How an add ended, from its answer: <c>connected</c>, <c>sign-in opened</c>, or the fallback reason.</summary>
+    internal static string OutcomeOf(IResult result) => result switch
+    {
+        IValueHttpResult { Value: { } value } when value.GetType().GetProperty("reason")?.GetValue(value) is string reason => reason,
+        IValueHttpResult { Value: { } value } when value.GetType().GetProperty("authorizeUrl") is not null => "sign-in opened",
+        IValueHttpResult { Value: { } value } when value.GetType().GetProperty("connected")?.GetValue(value) is true => "connected",
+        _ => "unknown",
+    };
 
     private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors)
     {
@@ -116,7 +166,8 @@ public static class ChatGptConnectorEndpoints
         endpoints.All.FirstOrDefault(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A client on the signed-in person's stored session, or the answer that says why there is none.</summary>
-    private static async Task<(ChatGptAgentClient? Client, IResult? Refused)> ClientAsync(HttpContext context, CancellationToken ct)
+    private static async Task<(ChatGptAgentClient? Client, IResult? Refused)> ClientAsync(HttpContext context, CancellationToken ct,
+        Action<string, int>? onStep = null)
     {
         if (MultiplexIdentity.PersonOf(context.User) is not { } person)
             return (null, Fallback("not-signed-in", "Sign in to Multiplex to add services to ChatGPT for you.", StatusCodes.Status401Unauthorized));
@@ -130,7 +181,7 @@ public static class ChatGptConnectorEndpoints
             return (null, Fallback("signed-out", "Your ChatGPT sign-in in Multiplex has expired. Connect ChatGPT again."));
         }
         var http = context.RequestServices.GetRequiredService<IHttpClientFactory>().CreateClient(HttpClientName);
-        return (new ChatGptAgentClient(http, session), null);
+        return (new ChatGptAgentClient(http, session, onStep), null);
     }
 
     /// <summary>Runs a ChatGPT call; a failure becomes the fallback answer. A session ChatGPT refuses is forgotten.</summary>

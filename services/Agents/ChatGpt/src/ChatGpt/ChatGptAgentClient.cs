@@ -37,7 +37,7 @@ public sealed class ChatGptException(ChatGptFailure failure, string message, Exc
 /// holds them. The connector calls needed no Sentinel, proof-of-work or CSRF header in the recording. A bot check
 /// that answers instead (403 or an HTML page) is reported as <see cref="ChatGptFailure.Blocked"/>, never retried.
 /// </remarks>
-public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
+public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session, Action<string, int>? onStep = null)
 {
     public static readonly Uri BaseAddress = new("https://chatgpt.com/");
 
@@ -151,6 +151,8 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
         await SendAsync<JsonElement>(HttpMethod.Delete, $"backend-api/aip/connectors/{Uri.EscapeDataString(connectorId)}", null, ct);
     }
 
+    private static string Step(HttpMethod method, string path) => $"{method} /{path.Split('?')[0]}";
+
     private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, new Uri(BaseAddress, path));
@@ -169,13 +171,17 @@ public sealed class ChatGptAgentClient(HttpClient http, ChatGptSession session)
         }
         catch (HttpRequestException ex)
         {
+            onStep?.Invoke(Step(method, path), 0);
             throw new ChatGptException(ChatGptFailure.Failed, "ChatGPT could not be reached.", ex);
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            onStep?.Invoke(Step(method, path), 0);
             throw new ChatGptException(ChatGptFailure.Failed, "ChatGPT did not answer in time.", ex);
         }
 
+        // Each call's method, path (no query, no ids beyond the connector's) and status, for the caller's log. No values.
+        onStep?.Invoke(Step(method, path), (int)response.StatusCode);
         using (response)
         {
             var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
