@@ -147,7 +147,7 @@ public static partial class GoogleMapsRequests
         return FeatureId().IsMatch(id)
             ? id
             : throw new McpException(
-                $"placeId '{(id.Length > 60 ? id[..60] + "..." : id)}' is not a Google Maps place id: use the placeId (0x...:0x...) from googlemaps_search.");
+                $"placeId '{(id.Length > 60 ? id[..60] + "..." : id)}' is not a Google Maps place id: use the placeId (0x...:0x...) from googlemaps_search (or googlemaps-noauth_search).");
     }
 
     /// <summary>Text a person types into Maps is short; a longer one is refused rather than sent.</summary>

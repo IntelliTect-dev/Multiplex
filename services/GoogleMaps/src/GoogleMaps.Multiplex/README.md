@@ -3,19 +3,23 @@
 Two connectors from one provider, sharing one client, one request builder, one parser, one `SiteGate` and one
 `CircuitBreaker` ([#283](https://github.com/IntelliTect-dev/Multiplex/issues/283)):
 
-- **Google Maps** -- `/googlemaps/mcp`: place search, place details, reviews and directions, signed out, over plain
-  HTTPS with no browser and no cookies. **Beta.**
-- **Google Maps - Signed In** -- `/googlemaps-signedin/mcp`: the same four tools signed in to the person's own Google
-  account, every page of a place's reviews, and the person's saved lists. **Beta: unproven until the owner signs in
-  once and the live test passes.** See [Google Maps - Signed In](#google-maps---signed-in).
+- **Google Maps** -- `/googlemaps/mcp`, the default: place search, place details, reviews and directions signed in to
+  the person's own Google account, every page of a place's reviews, and the person's saved lists. **Beta: unproven
+  until the owner signs in once and the live test passes.** See [Google Maps, signed in](#google-maps-signed-in).
+- **Google Maps - No Sign-In** -- `/googlemaps-noauth/mcp`: the same four map tools signed out, over plain HTTPS with no
+  browser and no cookies. **Beta.**
+
+**The addresses moved on 2026-12-07** ([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371), the owner's
+decision): the signed-in connector was `/googlemaps-signedin/mcp` ("Google Maps - Signed In") and the signed-out one was
+`/googlemaps/mcp` ("Google Maps"). See [Moved addresses](#moved-addresses).
 
 **Add one or the other.** The signed-out connector needs no Google account and keeps nothing; the signed-in one needs
-a Google sign-in and adds saved lists and fuller reviews. A person who needs neither should add Google Maps.
+a Google sign-in and adds saved lists and fuller reviews. A person who needs neither should add Google Maps - No Sign-In.
 
 **Adding both.** Nothing stops a person adding both, and they then work side by side without conflict: each has its
-own address, its own tool names (`googlemaps_*` and `googlemaps-signedin_*`) and its own grant, and only the signed-in
+own address, its own tool names (`googlemaps_*` signed in and `googlemaps-noauth_*` signed out) and its own grant, and only the signed-in
 one ever sends the Google session. They share the pacing, so together they never call Google faster than one does.
-Each one's description tells an agent to use Google Maps - Signed In for anything that needs the account (saved
+Each one's description tells an agent to use Google Maps (signed in) for anything that needs the account (saved
 lists, more than the first reviews) and either one for everything else. The tool names differ because the host keeps
 one tool collection for the whole server, keyed by name; identical names would need a small host change.
 
@@ -25,12 +29,15 @@ cookies on 2026-12-05.
 
 ## Tools
 
+The signed-out connector's four map tools; the signed-in connector has the same four, named `googlemaps_*`
+([below](#google-maps-signed-in)).
+
 | Tool | What it returns |
 |---|---|
-| `googlemaps_search` | Up to 20 places for a query (around a latitude/longitude if given, otherwise across the US): placeId, name, address, categories, rating and review count, phone, website, neighborhood, coordinates, open now, hours by day, time zone and a Google Maps link |
-| `googlemaps_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
-| `googlemaps_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
-| `googlemaps_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
+| `googlemaps-noauth_search` | Up to 20 places for a query (around a latitude/longitude if given, otherwise across the US): placeId, name, address, categories, rating and review count, phone, website, neighborhood, coordinates, open now, hours by day, time zone and a Google Maps link |
+| `googlemaps-noauth_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
+| `googlemaps-noauth_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
+| `googlemaps-noauth_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
 
 Every tool is read-only.
 
@@ -44,9 +51,9 @@ way in both, apart from saying whether it is signed in and naming its own connec
 - **Review paging.** Signed out, `qv9Egd` answers 5 reviews per sort order and no continuation token, whatever the
   page size asked for, with or without an anonymous page load's `kEI` and `NID` cookie (tried 2026-12-05). The tool
   says so in its `note`; asking with another sort gives other reviews. Paging (10 a page, token at payload `[1]`)
-  needs the Google sign-in: the Google Maps - Signed In connector pages them.
+  needs the Google sign-in: the signed-in Google Maps connector pages them.
 - **Autocomplete.** `/s?tbm=map&suggest=p` answers signed out, but only with query suggestions, never places, so it is
-  left out: `googlemaps_search` covers looking a place up.
+  left out: `googlemaps-noauth_search` covers looking a place up.
 - **Price band.** Not in the signed-out answers seen so far.
 - **Alternative routes with several stops.** Google gives one route when there are more than two stops.
 
@@ -111,24 +118,24 @@ longitude -180 to 180, the query and each stop at most 500 characters, and times
 
 Both connectors go through the same gate and the same pause: a block either one meets pauses both.
 
-## Google Maps - Signed In
+## Google Maps, signed in
 
 ### Tools
 
-The four tools above, named `googlemaps-signedin_search`, `googlemaps-signedin_get_place`,
-`googlemaps-signedin_get_reviews` and `googlemaps-signedin_get_directions`, answering as above but signed in. Reviews
+The four tools above, named `googlemaps_search`, `googlemaps_get_place`, `googlemaps_get_reviews` and
+`googlemaps_get_directions`, answering as above but signed in. Reviews
 come 10 a page: `nextPageToken` in the answer is passed back as `pageToken` for the next page, and the `note` says
 honestly when Google gave no more. Then the saved lists:
 
 | Tool | What it does |
 |---|---|
-| `googlemaps-signedin_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated |
-| `googlemaps-signedin_get_list` | One list and up to 500 of its places a page (placeId, name, address, coordinates, note, added); `nextPageToken` for the next page |
-| `googlemaps-signedin_create_list` | Makes a list; answers its listId |
-| `googlemaps-signedin_rename_list` | Renames a list |
-| `googlemaps-signedin_add_place` | Adds a place (by placeId) to a list |
-| `googlemaps-signedin_remove_place` | Takes a place off a list (destructive) |
-| `googlemaps-signedin_delete_list` | Deletes a list (destructive), in two steps: the first call answers what would be deleted (name, place count) and a `confirmToken`; only the second call, with that token and the same list, deletes it |
+| `googlemaps_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated |
+| `googlemaps_get_list` | One list and up to 500 of its places a page (placeId, name, address, coordinates, note, added); `nextPageToken` for the next page |
+| `googlemaps_create_list` | Makes a list; answers its listId |
+| `googlemaps_rename_list` | Renames a list |
+| `googlemaps_add_place` | Adds a place (by placeId) to a list |
+| `googlemaps_remove_place` | Takes a place off a list (destructive) |
+| `googlemaps_delete_list` | Deletes a list (destructive), in two steps: the first call answers what would be deleted (name, place count) and a `confirmToken`; only the second call, with that token and the same list, deletes it |
 
 The four map tools and `list_lists`/`get_list` are read-only; the other five change the account and are **never
 retried**, and their errors say what came back, so the agent checks the list before trying once more:
@@ -224,10 +231,34 @@ service: it is **unproven until the owner signs in once and the live test passes
 - create and rename were recorded with a plain name; a name with `!`, `*` or characters outside ASCII is escaped as
   the Maps page escapes text, which has not been seen working.
 
+## Moved addresses
+
+On 2026-12-07 the owner made the signed-in connector the default
+([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371)):
+
+| Connector | Before | Since #371 |
+|---|---|---|
+| Signed in | `/googlemaps-signedin/mcp`, "Google Maps - Signed In", tools `googlemaps-signedin_*` | `/googlemaps/mcp`, "Google Maps", tools `googlemaps_*` |
+| Signed out | `/googlemaps/mcp`, "Google Maps", tools `googlemaps_*` | `/googlemaps-noauth/mcp`, "Google Maps - No Sign-In", tools `googlemaps-noauth_*` |
+
+- **`/googlemaps-signedin/mcp` is gone**: it answers 404, like any address no service has. There is no redirect.
+- **Stored Google sign-ins move with the connector.** When the server starts it moves each person's
+  `users/{owner}/sites/googlemaps-signedin` folder (sessions, account list, browser profile) to `sites/googlemaps`, so
+  "Continue as" still offers the account and no one signs in to Google again. Nothing is deleted: a `sites/googlemaps`
+  folder that holds no sign-in is moved aside to `googlemaps.moved-aside-<time>` first, and if it already holds a
+  sign-in it is kept and the old folder is moved aside instead (`googlemaps-signedin.moved-aside-<time>`). Running it
+  again changes nothing (`Multiplex.Server`'s `MoveSiteData`, `SiteDataMover`).
+- **Connectors must be added again.** Grants and tokens are not moved: they were issued for the old address and name.
+  - A connector added at `/googlemaps-signedin/mcp` stops working. Remove it, and add Google Maps at `/googlemaps/mcp`;
+    the connect page offers the stored Google account under "Continue as".
+  - A connector added at `/googlemaps/mcp` for the signed-out service now reaches the signed-in one. Its token names no
+    Google account, so it is refused (401) and the client asks to connect again, which needs a Google sign-in. To keep
+    Google Maps without a sign-in, remove it and add Google Maps - No Sign-In at `/googlemaps-noauth/mcp` instead.
+
 ## Tests
 
 - `tests/Multiplex.Tests/Services/GoogleMaps/`: request shapes (`GoogleMapsRequestsTests`), answer parsing against the
-  fixtures (`GoogleMapsResponsesTests`), and every tool over `/googlemaps/mcp` on the real host with a fake Google
+  fixtures (`GoogleMapsResponsesTests`), and every tool over `/googlemaps-noauth/mcp` on the real host with a fake Google
   behind it, including the pause after a block (`GoogleMapsMcpTests`).
 - `GoogleMapsLiveTests` (`[GoogleMapsLiveFact]`): every tool against the real Google Maps, four paced requests. Opt in
   with `MULTIPLEX_LIVE_TESTS=1`:
@@ -238,7 +269,7 @@ service: it is **unproven until the owner signs in once and the live test passes
 
 - Signed in: request shapes (`GoogleMapsListRequestsTests`), answers from hand-built fixtures
   (`GoogleMapsListResponsesTests`), the sign-in definition (`GoogleMapsSignInDefinitionTests`), and every signed-in
-  tool over `/googlemaps-signedin/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
+  tool over `/googlemaps/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
   including both connectors in one host, writes never resent, renewal, and another account's session never used.
 - `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the Google test
   account's saved session. **Use a separate throwaway Google account, never your main one: Google may lock an account
@@ -270,17 +301,18 @@ dotnet run --project tests/Multiplex.GoogleTestSignIn
 It opens Chrome on a fresh profile of its own (under `%LOCALAPPDATA%\Multiplex\test-signin-profiles\`, never your own
 browser profile) at Google's sign-in page. Sign in to the test account yourself; it never types, reads or keeps a
 password. When Google Maps shows the account signed in, it captures the session with the same rules as the server's
-Google Maps - Signed In connector sign-in (`SignIn/GoogleMapsSignInDefinition.cs`: Google's `SID` cookie set on Google Maps, the
+signed-in Google Maps connector's sign-in (`SignIn/GoogleMapsSignInDefinition.cs`: Google's `SID` cookie set on Google Maps, the
 account read from the page, and every cookie for `https://www.google.com/` saved as the Cookie header), refuses any
 account other than `GOOGLEMAPS_TEST_ACCOUNT`, closes the browser with CDP `Browser.close`, and deletes the profile. It
 prints no cookie and no email. The session is saved, readable only by your Windows account, to
-`%LOCALAPPDATA%\Multiplex\test-sessions\googlemaps-signedin.json`, or to `GOOGLEMAPS_TEST_SESSION_FILE` when that is set
+`%LOCALAPPDATA%\Multiplex\test-sessions\googlemaps.json` (or, when only it exists, to the `googlemaps-signedin.json` saved there
+before [#371](https://github.com/IntelliTect-dev/Multiplex/issues/371), which keeps working), or to `GOOGLEMAPS_TEST_SESSION_FILE` when that is set
 (never inside a git working tree). Chrome is found where it installs itself, or at `MULTIPLEX_CHROMIUM`. It refuses to
 run where no person can be at the screen (input redirected, CI, a service). Keep the file between runs. Then:
 
 ```powershell
 $env:MULTIPLEX_LIVE_TESTS = '1'; $env:GOOGLEMAPS_TEST_ACCOUNT = '<throwaway email>'
-$env:GOOGLEMAPS_TEST_SESSION_FILE = "$env:LOCALAPPDATA\Multiplex\test-sessions\googlemaps-signedin.json"
+$env:GOOGLEMAPS_TEST_SESSION_FILE = "$env:LOCALAPPDATA\Multiplex\test-sessions\googlemaps.json"   # or googlemaps-signedin.json, saved before #371
 $env:GOOGLEMAPS_ALLOW_WRITES = '1'   # only for the write test
 dotnet test tests/Multiplex.Tests --filter "FullyQualifiedName~GoogleMapsSignedInLiveTests"
 ```
@@ -304,11 +336,11 @@ from a GitHub runner's address, and the recovery is to sign in again and push th
 **When Google's session expires** (the live tests then fail as signed out), sign in again with the same command, and
 push it to CI again with `--push-secret`.
 
-**Other Google services.** The snapshot is what the Google Maps - Signed In connector's sign-in captures: the cookies Chrome sends to
+**Other Google services.** The snapshot is what the signed-in Google Maps connector's sign-in captures: the cookies Chrome sends to
 `https://www.google.com/`, which include Google's account-wide `.google.com` cookies, and the account's email. Another
 Google service whose sign-in captures that same set can use this same file. One that captures different cookies (for
 another host, such as `mail.google.com`, or more than the Cookie header) needs a snapshot of its own, captured with its
-own sign-in definition. Today the Google Maps - Signed In connector is the only Google service that signs in.
+own sign-in definition. Today the signed-in Google Maps connector is the only Google service that signs in.
 ### Test fixtures
 
 `tests/Multiplex.Tests/Services/GoogleMaps/Fixtures/` holds answers this service's own request shapes got from Google,
@@ -346,4 +378,4 @@ manifest declares (`/maps/preview/pwa/manifest?source=ttpwa&hl=en`, named by the
 <https://www.gstatic.com/images/branding/productlogos/maps_2025_round/v1/web-512dp/logo_maps_2025_round_color_1x_web_512dp.png>,
 fitted to 256x256 and reduced to a 256-color palette (7 KB) so ChatGPT's upload takes it. The page's
 `<link rel="icon">` is a 32px `.ico` (`//www.google.com/images/branding/product/ico/web_maps_icon_32dp.ico`); it
-names no apple-touch-icon. `googlemaps-signedin.png` is a copy of it.
+names no apple-touch-icon. `googlemaps-noauth.png` is a copy of it.

@@ -2,7 +2,7 @@ namespace Multiplex.Sites.GoogleMaps;
 
 /// <summary>
 /// Every description the Google Maps MCP tools and the client methods behind them show, for both connectors: Google
-/// Maps (signed out, tools <c>googlemaps_*</c>) and Google Maps - Signed In (tools <c>googlemaps-signedin_*</c>). A host
+/// Maps (signed in, tools <c>googlemaps_*</c>) and Google Maps - No Sign-In (signed out, tools <c>googlemaps-noauth_*</c>). A host
 /// defines no description text of its own (#305, #314). A tool both connectors offer is described the same way in
 /// both, apart from saying whether it is signed in and naming its own connector's tools.
 /// </summary>
@@ -15,7 +15,7 @@ public static class GoogleMapsDocs
     /// <summary>Said by every tool that changes the person's saved lists.</summary>
     private const string SentOnce =
         " Sent once and never retried: when the answer says the change may or may not have been made, check " +
-        "googlemaps-signedin_get_list or googlemaps-signedin_list_lists before asking again.";
+        "googlemaps_get_list or googlemaps_list_lists before asking again.";
 
     private const string SearchBody =
         " and returns up to limit places, each with its placeId, address, categories, star rating and review count, phone, " +
@@ -33,22 +33,22 @@ public static class GoogleMapsDocs
         "between stops. Google gives alternative routes only for two stops. shareUrl is a google.com/maps/dir link that " +
         "opens the same route. No route found is an error that says so. Read-only.";
 
-    // ---- Google Maps (signed out) ----
+    // ---- Google Maps - No Sign-In (signed out) ----
 
     public const string Search =
         "Searches Google Maps for places (signed out)" + SearchBody +
-        " Pass a placeId to googlemaps_get_place or googlemaps_get_reviews.";
+        " Pass a placeId to googlemaps-noauth_get_place or googlemaps-noauth_get_reviews.";
 
     public const string GetPlace = "Reads one place's details from Google Maps (signed out)" + PlaceBody;
 
     public const string GetReviews =
         "Reads a place's Google reviews (signed out): author, stars, when, and text. Signed out, Google gives only the " +
         "first few reviews (about 5) in each order and no further pages; ask with another sort for others. The note says " +
-        "whether Google holds more. The Google Maps - Signed In connector pages through all of them. Read-only.";
+        "whether Google holds more. The Google Maps connector, signed in, pages through all of them. Read-only.";
 
     public const string GetDirections = "Gets directions from Google Maps (signed out)" + DirectionsBody;
 
-    public const string PlaceId = "The place's placeId (0x...:0x...) from googlemaps_search.";
+    public const string PlaceId = "The place's placeId (0x...:0x...) from googlemaps-noauth_search.";
 
     // ---- Parameters both connectors share ----
 
@@ -64,11 +64,11 @@ public static class GoogleMapsDocs
     public const string AvoidHighways = "Avoid highways. Default false.";
     public const string AvoidTolls = "Avoid tolls. Default false.";
 
-    // ---- Google Maps - Signed In ----
+    // ---- Google Maps (signed in) ----
 
     public const string SignedInSearch =
         "Searches Google Maps for places (signed in to your Google account)" + SearchBody +
-        " Pass a placeId to googlemaps-signedin_get_place, googlemaps-signedin_get_reviews or googlemaps-signedin_add_place.";
+        " Pass a placeId to googlemaps_get_place, googlemaps_get_reviews or googlemaps_add_place.";
 
     public const string SignedInGetPlace = "Reads one place's details from Google Maps (signed in to your Google account)" + PlaceBody;
 
@@ -79,7 +79,7 @@ public static class GoogleMapsDocs
 
     public const string SignedInGetDirections = "Gets directions from Google Maps (signed in to your Google account)" + DirectionsBody;
 
-    public const string SignedInPlaceId = "The place's placeId (0x...:0x...) from googlemaps-signedin_search.";
+    public const string SignedInPlaceId = "The place's placeId (0x...:0x...) from googlemaps_search.";
 
     public const string ReviewsPageToken = "nextPageToken from the previous page of reviews; leave it out for the first page.";
 
@@ -87,7 +87,7 @@ public static class GoogleMapsDocs
         "Lists the signed-in person's saved Google Maps lists (Want to go, Favorites, their own lists, and lists they " +
         "follow): each one's listId, name, description, number of places, whether it is private, shared or public, whether " +
         "it is theirs (owned), its share link and when it was created and last changed. Read-only. Pass a listId to " +
-        "googlemaps-signedin_get_list, googlemaps-signedin_add_place and the other list tools." + Unproven;
+        "googlemaps_get_list, googlemaps_add_place and the other list tools." + Unproven;
 
     public const string GetList =
         "Reads the places in one of the signed-in person's saved lists, up to 500 a page: each place's placeId, name, " +
@@ -95,13 +95,13 @@ public static class GoogleMapsDocs
         "list has more, the answer has nextPageToken: pass it as pageToken, with the same listId, for the next page. " +
         "Read-only." + Unproven;
 
-    public const string ListId = "The list's listId from googlemaps-signedin_list_lists (or googlemaps-signedin_create_list).";
+    public const string ListId = "The list's listId from googlemaps_list_lists (or googlemaps_create_list).";
 
     public const string ListPageToken = "nextPageToken from the previous page of this list; leave it out for the first page.";
 
     public const string CreateList =
         "Creates a new, empty, private saved list in the signed-in person's Google Maps and returns its listId (for " +
-        "googlemaps-signedin_add_place). Changes their account." + SentOnce + Unproven;
+        "googlemaps_add_place). Changes their account." + SentOnce + Unproven;
 
     public const string ListName = "The new list's name, at most 500 characters.";
 
@@ -112,13 +112,13 @@ public static class GoogleMapsDocs
     public const string AddPlace =
         "Saves a place to one of the signed-in person's Google Maps lists. Changes their account." + SentOnce + Unproven;
 
-    public const string AddPlaceId = "The place's placeId (0x...:0x...) from googlemaps-signedin_search or googlemaps-signedin_get_list.";
+    public const string AddPlaceId = "The place's placeId (0x...:0x...) from googlemaps_search or googlemaps_get_list.";
 
     public const string RemovePlace =
         "Removes a place from one of the signed-in person's Google Maps lists, with any note they wrote on it there. " +
         "Changes their account." + SentOnce + Unproven;
 
-    public const string RemovePlaceId = "The place's placeId (0x...:0x...) from googlemaps-signedin_get_list.";
+    public const string RemovePlaceId = "The place's placeId (0x...:0x...) from googlemaps_get_list.";
 
     public const string DeleteList =
         "Deletes one of the signed-in person's saved Google Maps lists and every place saved in it; it cannot be undone. " +

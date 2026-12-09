@@ -153,6 +153,20 @@ public sealed class MultiplexServerBuilder
     public IMcpServerBuilder Mcp { get; }
 
     /// <summary>
+    /// A service once served at <paramref name="fromSlug"/> is now served at <paramref name="toSlug"/>: when the server
+    /// starts, each person's stored sign-ins move to the new slug (<see cref="SiteDataMover"/>; nothing is deleted).
+    /// Grants and tokens issued for the old address are not moved: a client connects again at the new one. The old
+    /// address is not served (404) unless a service is added there.
+    /// </summary>
+    public MultiplexServerBuilder MoveSiteData(string fromSlug, string toSlug)
+    {
+        var move = new SiteDataMove(SignInPaths.CheckSlug(fromSlug), SignInPaths.CheckSlug(toSlug));
+        if (move.FromSlug == move.ToSlug) throw new ArgumentException("A slug cannot move to itself.", nameof(toSlug));
+        Services.AddSingleton(move);
+        return this;
+    }
+
+    /// <summary>
     /// Serves <paramref name="service"/> at <c>/{slug}/mcp</c>: every call there needs a token for it, connecting it
     /// signs in to its site with its <see cref="MultiplexService.SignIn"/> definition (or shows a consent page, for a
     /// service that acts for no one), and its tools are <paramref name="toolTypes"/>. Each tool class carries

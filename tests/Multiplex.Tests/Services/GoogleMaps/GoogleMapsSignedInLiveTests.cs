@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 namespace Multiplex.Tests.Services.GoogleMaps;
 
 /// <summary>
-/// A live Google Maps - Signed In test, against the real Google Maps with the Google test account's session snapshot,
+/// A live signed-in Google Maps test, against the real Google Maps with the Google test account's session snapshot,
 /// saved on the owner's PC by the local test sign-in (<c>tests/Multiplex.GoogleTestSignIn</c>, #335) or written from the
 /// <c>GOOGLEMAPS_TEST_SESSION</c> secret by the workflow_dispatch-only live-test workflow. No Multiplex server, session
 /// store or connector is involved. It runs only when every one of these test-only settings (read here, never by the
@@ -75,7 +75,7 @@ public static class GoogleMapsTestSession
     {
         var session = GoogleMapsSession.FromSnapshotJson(File.ReadAllText(path))
             ?? throw new InvalidOperationException(
-                $"{GoogleMapsSignedInLiveFactAttribute.SessionFileVariable} does not hold a Google Maps - Signed In session snapshot.");
+                $"{GoogleMapsSignedInLiveFactAttribute.SessionFileVariable} does not hold a signed-in Google Maps session snapshot.");
         if (!string.Equals(session.Email, account.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(
                 $"The session in {GoogleMapsSignedInLiveFactAttribute.SessionFileVariable} is not signed in as " +

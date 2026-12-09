@@ -60,7 +60,7 @@ public sealed class GrammarlyMcpTests : IDisposable
     [Fact]
     public async Task NoOtherAddress_ListsTheGrammarlyTools()
     {
-        var maps = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps/mcp");
+        var maps = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
 
         Assert.DoesNotContain(await maps.ListToolsAsync(), t => t.GetProperty("name").GetString()!.StartsWith("grammarly_"));
     }

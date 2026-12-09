@@ -336,10 +336,27 @@ public sealed class TestSessionFileTests : IDisposable
     {
         Assert.Equal(Path.GetFullPath(Path.Combine(_dir, "s.json")),
             TestSessionFile.Resolve(n => n == "GOOGLEMAPS_TEST_SESSION_FILE" ? Path.Combine(_dir, "s.json") : null));
-        var fallback = TestSessionFile.Resolve(_ => null);
+        var fallback = TestSessionFile.Resolve(_ => null, exists: _ => false);
         Assert.Equal(TestSessionFile.DefaultPath, fallback);
         Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), fallback);
         Assert.Null(TestSessionFile.RepositoryContaining(fallback));
+    }
+
+    [Fact]
+    public void TheDefaultFile_IsNamedForTheGoogleMapsSlug()
+    {
+        Assert.Equal("googlemaps.json", Path.GetFileName(TestSessionFile.DefaultPath));
+        Assert.Equal(Path.GetDirectoryName(TestSessionFile.DefaultPath), Path.GetDirectoryName(TestSessionFile.FormerDefaultPath));
+    }
+
+    [Fact]
+    public void WithoutTheSetting_AFileSavedUnderTheFormerName_IsStillUsed_UntilOneUnderTheNewNameExists()
+    {
+        Assert.Equal(TestSessionFile.FormerDefaultPath,
+            TestSessionFile.Resolve(_ => null, exists: p => p == TestSessionFile.FormerDefaultPath));
+        Assert.Equal(TestSessionFile.DefaultPath, TestSessionFile.Resolve(_ => null, exists: _ => true));
+        Assert.Equal(Path.GetFullPath(Path.Combine(_dir, "s.json")),
+            TestSessionFile.Resolve(n => n == "GOOGLEMAPS_TEST_SESSION_FILE" ? Path.Combine(_dir, "s.json") : null, exists: _ => true));
     }
 
     public void Dispose()
@@ -526,7 +543,7 @@ public sealed class GoogleMapsLiveWorkflowTests
     {
         var text = string.Join('\n', s_lines);
         Assert.Contains("LogFileName=googlemaps-live.trx", text);
-        Assert.Contains("No Google Maps - Signed In live test passed", text);
+        Assert.Contains("No signed-in Google Maps live test passed", text);
     }
 
     [Fact]

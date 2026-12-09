@@ -1,6 +1,6 @@
 name: googlemaps live tests
 
-# Runs the Google Maps - Signed In live tests against the real Google Maps with the Google test account's session
+# Runs the signed-in Google Maps live tests (/googlemaps/mcp) against the real Google Maps with the Google test account's session
 # (#335). Started by hand only (Actions > googlemaps live tests > Run workflow): never on a pull request or a push,
 # because the repository is public and the session is a secret. The session gets here from the owner's PC:
 #   dotnet run --project tests/Multiplex.GoogleTestSignIn                   (sign in to the test account)
@@ -49,7 +49,7 @@ jobs:
           printf '%s' "$GOOGLEMAPS_TEST_SESSION" > "$RUNNER_TEMP/googlemaps-test-session.json"
           echo "GOOGLEMAPS_TEST_SESSION_FILE=$RUNNER_TEMP/googlemaps-test-session.json" >> "$GITHUB_ENV"
 
-      - name: Google Maps - Signed In live tests
+      - name: Signed-in Google Maps live tests
         env:
           MULTIPLEX_LIVE_TESTS: "1"
           GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
@@ -63,7 +63,7 @@ jobs:
           trx="$RUNNER_TEMP/live-results/googlemaps-live.trx"
           passed=$(grep -o '<Counters [^>]*' "$trx" | grep -o ' passed="[0-9]*"' | grep -o '[0-9]\+' || echo 0)
           if [ "${passed:-0}" -lt 1 ]; then
-            echo "::error::No Google Maps - Signed In live test passed (all skipped?). Check the secrets and settings."
+            echo "::error::No signed-in Google Maps live test passed (all skipped?). Check the secrets and settings."
             exit 1
           fi
           echo "$passed live test(s) passed."

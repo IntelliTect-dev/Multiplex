@@ -10,10 +10,11 @@ using Docs = Multiplex.Sites.GoogleMaps.GoogleMapsDocs;
 namespace Multiplex.Web.Services.GoogleMaps;
 
 [McpServerToolType]
-[McpEndpoint(GoogleMapsServiceRegistration.Slug)]
+[McpEndpoint(GoogleMapsServiceRegistration.SignedOutSlug)]
 public static class GoogleMapsTools
 {
-    [McpServerTool(Name = "googlemaps_search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+    private const string Prefix = GoogleMapsServiceRegistration.SignedOutSlug + "_";
+    [McpServerTool(Name = Prefix + "search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.Search)]
     public static Task<CallToolResult> Search(
         GoogleMapsClient maps,
@@ -28,7 +29,7 @@ public static class GoogleMapsTools
         return Run(() => maps.SearchAsync(query ?? "", limit, near, ct));
     }
 
-    [McpServerTool(Name = "googlemaps_get_place", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+    [McpServerTool(Name = Prefix + "get_place", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.GetPlace)]
     public static Task<CallToolResult> GetPlace(
         GoogleMapsClient maps,
@@ -36,7 +37,7 @@ public static class GoogleMapsTools
         CancellationToken ct = default) =>
         Run(() => maps.GetPlaceAsync(placeId, ct));
 
-    [McpServerTool(Name = "googlemaps_get_reviews", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+    [McpServerTool(Name = Prefix + "get_reviews", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.GetReviews)]
     public static Task<CallToolResult> GetReviews(
         GoogleMapsClient maps,
@@ -45,7 +46,7 @@ public static class GoogleMapsTools
         CancellationToken ct = default) =>
         Run(() => maps.GetReviewsAsync(placeId, sort, ct));
 
-    [McpServerTool(Name = "googlemaps_get_directions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+    [McpServerTool(Name = Prefix + "get_directions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.GetDirections)]
     public static Task<CallToolResult> GetDirections(
         GoogleMapsClient maps,

@@ -198,7 +198,7 @@ public sealed partial class TokenService(
     /// <summary>
     /// The principal for a bearer token presented to <paramref name="endpoint"/>, or null when the token
     /// is unknown, expired, revoked, issued for another resource, or belongs to a person who is no longer
-    /// allowed in. Never writes the store.
+    /// allowed in, or names no site account while the endpoint needs one. Never writes the store.
     /// </summary>
     public async Task<ClaimsPrincipal?> ValidateAsync(string token, AuthenticatedEndpoint endpoint, CancellationToken ct)
     {
@@ -211,6 +211,13 @@ public sealed partial class TokenService(
                 : null, ct);
 
         if (record is null || record.ExpiresAt <= time.GetUtcNow() || !string.Equals(record.Audience, endpoint.Resource, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // A service that acts on a person's site account needs a token that says whose. One without (issued while this
+        // address served a service that acts for no one, #371) is refused, so the client connects again and signs in.
+        if (endpoint.NeedsSiteAccount && record.AccountId is null)
         {
             return null;
         }

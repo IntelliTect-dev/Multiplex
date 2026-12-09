@@ -15,7 +15,7 @@ using Multiplex.Web.Services.GoogleMaps;
 namespace Multiplex.Tests.Services.GoogleMaps;
 
 /// <summary>
-/// Google Maps - Signed In through its MCP address, on the real host with its real OAuth protection, the real session
+/// Google Maps (signed in) through its MCP address, on the real host with its real OAuth protection, the real session
 /// renewal rules, and a fake Google behind the one client both connectors share. Every value is invented.
 /// </summary>
 public sealed class GoogleMapsSignedInMcpTests : IDisposable
@@ -93,38 +93,73 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [InlineData("get_directions")]
     public async Task ASharedTool_IsDescribedAsTheSignedOutOneIs(string tool)
     {
-        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps/mcp");
-        var plain = (await signedOut.ListToolsAsync()).Single(t => t.GetProperty("name").GetString() == "googlemaps_" + tool);
+        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
+        var plain = (await signedOut.ListToolsAsync()).Single(t => t.GetProperty("name").GetString() == "googlemaps-noauth_" + tool);
         var signedIn = (await _mcp.ListToolsAsync()).Single(t => t.GetProperty("name").GetString() == Tool + tool);
 
         static string Normal(JsonElement t) => t.GetProperty("description").GetString()!
-            .Replace("(signed in to your Google account)", "(signed out)").Replace(Tool, "googlemaps_")
-            .Replace(", googlemaps_get_reviews or googlemaps_add_place", " or googlemaps_get_reviews");
+            .Replace("(signed in to your Google account)", "(signed out)").Replace(Tool, "googlemaps-noauth_")
+            .Replace(", googlemaps-noauth_get_reviews or googlemaps-noauth_add_place", " or googlemaps-noauth_get_reviews");
         Assert.Equal(Normal(plain), Normal(signedIn));
-        Assert.Equal(plain.GetProperty("inputSchema").GetRawText(), signedIn.GetProperty("inputSchema").GetRawText().Replace(Tool, "googlemaps_"));
+        Assert.Equal(plain.GetProperty("inputSchema").GetRawText(), signedIn.GetProperty("inputSchema").GetRawText().Replace(Tool, "googlemaps-noauth_"));
     }
 
     [Fact]
     public async Task WithoutAToken_TheSignedInAddressIsChallenged()
     {
-        var response = await new OAuthDriver(_app).InitializeAsync("/googlemaps-signedin/mcp", accessToken: null);
+        var response = await new OAuthDriver(_app).InitializeAsync("/googlemaps/mcp", accessToken: null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains("scope=\"googlemaps-signedin\"", response.Headers.WwwAuthenticate.ToString());
+        Assert.Contains("scope=\"googlemaps\"", response.Headers.WwwAuthenticate.ToString());
+    }
+
+    [Fact]
+    public async Task TheFormerSignedInAddress_IsNotFound_WithNoRedirect()
+    {
+        var response = await new OAuthDriver(_app).InitializeAsync("/" + GoogleMapsServiceRegistration.FormerSignedInSlug + "/mcp", accessToken: null);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task ATokenTheSignedOutConnectorGotAtThisAddress_IsRefused_SoTheClientConnectsAgainWithGoogleSignIn()
+    {
+        // Before #371 /googlemaps/mcp was the signed-out connector: its tokens name no site account, for the same audience.
+        // The owner connects once first, so the person is admitted and only the missing account can refuse the token.
+        Assert.NotEmpty(await _mcp.ListToolsAsync());
+        var now = _app.Clock.GetUtcNow();
+        var owner = TestPeople.OwnerOf();
+        await _app.Services.GetRequiredService<Multiplex.Server.Auth.Store.IAuthStore>().WriteAsync(s =>
+        {
+            s.Grants["signed-out"] = new Multiplex.Server.Auth.Store.GrantRecord(
+                "signed-out", "client", GoogleMapsServiceRegistration.SignedInSlug, null, GoogleMapsSignedInTestApp.Resource,
+                GoogleMapsServiceRegistration.SignedInSlug, now, owner);
+            s.AccessTokens[Multiplex.Server.Auth.OAuthCrypto.Hash("signed-out-token")] = new Multiplex.Server.Auth.Store.AccessTokenRecord(
+                "signed-out", "client", GoogleMapsServiceRegistration.SignedInSlug, null, GoogleMapsSignedInTestApp.Resource,
+                GoogleMapsServiceRegistration.SignedInSlug, now.AddHours(1), owner);
+            return Multiplex.Server.Auth.Store.StoreWrite.Changed(0);
+        }, CancellationToken.None);
+
+        var response = await new OAuthDriver(_app).InitializeAsync("/googlemaps/mcp", accessToken: "signed-out-token");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("error=\"invalid_token\"", response.Headers.WwwAuthenticate.ToString());
+        Assert.Empty(Requests);
     }
 
     [Fact]
     public async Task BothConnectors_CoexistInOneHost_EachServingItsOwnTools_AndOnlyTheSignedInOneSendsTheCookie()
     {
-        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps/mcp");
+        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
 
         var plainTools = (await signedOut.ListToolsAsync()).Select(t => t.GetProperty("name").GetString()!).ToList();
         var signedInTools = (await _mcp.ListToolsAsync()).Select(t => t.GetProperty("name").GetString()!).ToList();
-        Assert.Equal(["googlemaps_get_directions", "googlemaps_get_place", "googlemaps_get_reviews", "googlemaps_search"], plainTools.Order());
+        Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_place", "googlemaps-noauth_get_reviews", "googlemaps-noauth_search"], plainTools.Order());
         Assert.Empty(plainTools.Intersect(signedInTools));
         Assert.Equal(11, signedInTools.Count);
 
-        var (plainError, plainText) = await signedOut.CallAsync("googlemaps_search", new { query = "coffee", limit = 2 });
+        var (plainError, plainText) = await signedOut.CallAsync("googlemaps-noauth_search", new { query = "coffee", limit = 2 });
         var (signedInError, signedInText) = await _mcp.CallAsync(Tool + "search", new { query = "coffee", limit = 2 });
 
         Assert.False(plainError, plainText);
@@ -139,9 +174,9 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Fact]
     public async Task BothConnectors_ShareOnePause()
     {
-        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps/mcp");
+        var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
         _app.Google.Next = () => new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("") };
-        await signedOut.CallAsync("googlemaps_search", new { query = "coffee" });
+        await signedOut.CallAsync("googlemaps-noauth_search", new { query = "coffee" });
         _app.Google.Next = null;
 
         var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
@@ -534,7 +569,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
 /// <summary>The real app with its OAuth protection, a fake Google, a session store and a scripted refresher.</summary>
 internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
 {
-    public const string Resource = BaseUrl + "/googlemaps-signedin/mcp";
+    public const string Resource = BaseUrl + "/googlemaps/mcp";
     private readonly ConcurrentDictionary<string, Task<string>> _tokens = new();
 
     public FakeGoogleMaps Google { get; } = new();
@@ -567,7 +602,7 @@ internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
             () => _tokens.GetOrAdd(person + "/" + email, async _ =>
                 (await new OAuthDriver(this, person).ConnectAsync(OAuthDriver.Account(email, GoogleMapsServiceRegistration.SignedInSlug), Resource,
                     GoogleMapsServiceRegistration.SignedInSlug)).AccessToken),
-            "/googlemaps-signedin/mcp");
+            "/googlemaps/mcp");
 
     /// <summary>Sessions by person (owner), site and account, as the real store keeps them.</summary>
     public sealed class SessionStore : ISiteSessionStore

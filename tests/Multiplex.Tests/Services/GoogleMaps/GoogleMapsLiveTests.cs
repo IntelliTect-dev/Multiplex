@@ -25,29 +25,29 @@ public sealed class GoogleMapsLiveTests(ITestOutputHelper output)
     public async Task EveryTool_WorksAgainstTheRealGoogleMaps_WithoutSigningIn()
     {
         await using var factory = new WebApplicationFactory<Program>();
-        var mcp = new McpTestClient(factory.CreateClient(), token: null, path: "/googlemaps/mcp");
+        var mcp = new McpTestClient(factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
 
-        var (searchError, searchText) = await mcp.CallAsync("googlemaps_search", new { query = "Rockwood Bakery Spokane WA", limit = 3 });
+        var (searchError, searchText) = await mcp.CallAsync("googlemaps-noauth_search", new { query = "Rockwood Bakery Spokane WA", limit = 3 });
         Assert.False(searchError, searchText);
         var place = JsonDocument.Parse(searchText).RootElement.GetProperty("results")[0];
         var placeId = place.GetProperty("placeId").GetString()!;
         output.WriteLine($"search: {place.GetProperty("name")} {placeId} {place.GetProperty("address")}");
         Assert.Matches("^0x[0-9a-f]+:0x[0-9a-f]+$", placeId);
 
-        var (detailsError, detailsText) = await mcp.CallAsync("googlemaps_get_place", new { placeId });
+        var (detailsError, detailsText) = await mcp.CallAsync("googlemaps-noauth_get_place", new { placeId });
         Assert.False(detailsError, detailsText);
         var details = JsonDocument.Parse(detailsText).RootElement;
         output.WriteLine($"place: {details.GetProperty("name")}, {details.GetProperty("rating")} stars from {details.GetProperty("reviewCount")}, {details.GetProperty("phone")}, {details.GetProperty("hours").GetArrayLength()} days of hours");
         Assert.Equal(placeId, details.GetProperty("placeId").GetString());
         Assert.False(string.IsNullOrEmpty(details.GetProperty("address").GetString()));
 
-        var (reviewsError, reviewsText) = await mcp.CallAsync("googlemaps_get_reviews", new { placeId, sort = "newest" });
+        var (reviewsError, reviewsText) = await mcp.CallAsync("googlemaps-noauth_get_reviews", new { placeId, sort = "newest" });
         Assert.False(reviewsError, reviewsText);
         var reviews = JsonDocument.Parse(reviewsText).RootElement.GetProperty("reviews");
         output.WriteLine($"reviews: {reviews.GetArrayLength()} (newest first); first {reviews[0].GetProperty("stars")} stars, {reviews[0].GetProperty("when")}");
         Assert.InRange(reviews.GetArrayLength(), 1, 10);
 
-        var (directionsError, directionsText) = await mcp.CallAsync("googlemaps_get_directions", new
+        var (directionsError, directionsText) = await mcp.CallAsync("googlemaps-noauth_get_directions", new
         {
             stops = new[] { "Spokane, WA", "Cheney, WA", "Medical Lake, WA" },
             avoidHighways = true,
