@@ -151,6 +151,10 @@ The exceptions still apply. **Stop and ask only when:**
 - **Call the site's API, not its pages.** Find the API with the
   `web-api-discovery` skill first; use the browser only for what the API can't
   do (such as signing in).
+- **Record HAR captures in the default capture profile** (#384):
+  `%LOCALAPPDATA%\har-capture\profile`, which has Bitwarden and Claude in Chrome
+  installed. Do not pass `-Profile` or create a new profile unless the owner asks.
+  If that profile is already open in a capture Chrome, tell the owner and ask.
 - **No browser without the owner's approval.** No service uses a browser by default. Any
   browser use needs the owner's approval for that provider and that use case. The rule and
   the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
