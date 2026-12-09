@@ -81,6 +81,8 @@ changes them on purpose, and the restore keeps the edited file's values.
 | IFD0:YCbCrSubSampling *(pixel)* | -- | -- | -- | added: 2 2 | 2 2 (ExifTool writes it with IFD0) |
 | IFD1 thumbnail *(pixel)* | -- | -- | -- | added | removed (it would show the old crop) |
 | JFIF:JFIFVersion *(pixel)* | 1.02 | kept | 1.01 | 1.01 | 1.02 |
+| File:Comment (JPEG comment) | encoder name | kept | dropped | dropped | restored |
+| InteropIFD | -- | -- | -- | added | removed |
 
 ## Putting the metadata back
 
@@ -92,7 +94,12 @@ changes them on purpose, and the restore keeps the edited file's values.
   are left out unless `-IncludePixelTags` / `-IncludeNoise` is given.
 - `Restore-PhotoMetadata -OriginalPath <original> -Path <copy> [-Destination <file>]`
   -- removes the copy's metadata, keeps its pixel tags, and copies every other
-  tag from the original. The image data is not touched.
+  tag from the original. The image data is not touched. It refuses (and
+  changes nothing) when the copy has a date taken or a location that the
+  original lacks, which usually means the wrong original. When the copy has
+  no Orientation or ICC profile, the result has none either: right when an
+  editor baked the rotation into the pixels, wrong when a tool stripped the
+  tags without rotating. File names may contain any Unicode characters.
 
 ```powershell
 Import-Module ./services/GooglePhotos/tools/PhotoMetadata.psm1
@@ -110,11 +117,15 @@ below.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-14 tests, all offline, using only the synthetic fixtures. They check that
+22 tests, all offline, using only the synthetic fixtures. They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`
 both crops and the stripped copy match the original tag for tag, with the
-edited pixels unchanged. They are skipped when ExifTool is not installed.
+edited pixels unchanged; that the crop keeps its own orientation, colour
+space and size, and gets no stale thumbnail; that a wrong original is
+refused; and that non-ASCII file names work. They are skipped when ExifTool
+is not installed, and CI does not run them yet (its runners have no
+ExifTool).
 
 **Live test (manual, opt-in).** It needs a signed-in browser, so it is not
 automated yet. To repeat it: upload `metadata-roundtrip-source.jpg` at original

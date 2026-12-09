@@ -46,12 +46,16 @@ BeforeAll {
         $to
     }
 
-    function Remove-AllMetadata([string]$Path) {
+    function Invoke-TestExifTool([string[]]$Arguments) {
         $exe = if ($env:EXIFTOOL_PATH) { $env:EXIFTOOL_PATH }
                elseif (Get-Command exiftool -ErrorAction SilentlyContinue) { 'exiftool' }
                else { 'C:\Program Files\ExifTool\exiftool.exe' }
-        & $exe -q -overwrite_original -all= $Path
-        if ($LASTEXITCODE -ne 0) { throw "exiftool -all= failed on $Path" }
+        & $exe -q @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "exiftool $Arguments failed" }
+    }
+
+    function Remove-AllMetadata([string]$Path) {
+        Invoke-TestExifTool @('-overwrite_original', '-all=', $Path)
     }
 }
 
@@ -117,8 +121,9 @@ Describe 'Restore-PhotoMetadata' -Skip:(-not $HasExifTool) {
 
         Restore-PhotoMetadata -OriginalPath $Source -Path $edited | Out-Null
 
-        $notKept = Compare-PhotoMetadata -OriginalPath $Source -CopyPath $edited |
-            Where-Object Status -ne 'Kept'
+        $result = Compare-PhotoMetadata -OriginalPath $Source -CopyPath $edited
+        $result | Should -Not -BeNullOrEmpty
+        $notKept = $result | Where-Object Status -ne 'Kept'
         $notKept | Should -BeNullOrEmpty -Because ($notKept | Out-String)
         (Get-PhotoMetadata -Path $edited)['File:ImageWidth'] | Should -Be $sizeBefore
         Get-ImageDataHash $edited | Should -Be $pixelsBefore
@@ -143,5 +148,99 @@ Describe 'Restore-PhotoMetadata' -Skip:(-not $HasExifTool) {
         $written | Should -Be $out
         (Get-FileHash -LiteralPath $edited).Hash | Should -Be $hashBefore
         (Get-PhotoMetadata -Path $out)['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 14:30:15'
+    }
+}
+
+Describe 'Restore-PhotoMetadata keeps what describes the edited pixels' -Skip:(-not $HasExifTool) {
+    BeforeAll {
+        # An original whose pixel tags differ from the crop's: rotated, with
+        # its own thumbnail and XMP image size. None of these may reach the crop.
+        $script:RotatedOriginal = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        $thumb = Join-Path $TestDrive 'thumb.jpg'
+        Copy-Item -LiteralPath (Join-Path $Fixtures 'google-crop-in-place.jpg') -Destination $thumb
+        Invoke-TestExifTool @('-overwrite_original', '-all=', $thumb)
+        Invoke-TestExifTool @('-overwrite_original', '-n', '-IFD0:Orientation=6',
+            "-ThumbnailImage<=$thumb", '-XMP-tiff:ImageWidth=2400', '-XMP-tiff:ImageHeight=1800',
+            $RotatedOriginal)
+    }
+
+    It 'keeps the crop''s colour space and image size' {
+        $edited = Copy-Fixture 'google-crop-in-place.jpg'
+        Restore-PhotoMetadata -OriginalPath $Source -Path $edited | Out-Null
+        $m = Get-PhotoMetadata -Path $edited
+        $m['ExifIFD:ColorSpace'] | Should -Be '1'
+        $m['ExifIFD:ExifImageWidth'] | Should -Be '1798'
+        $m['ExifIFD:ExifImageHeight'] | Should -Be '1011'
+    }
+
+    It 'keeps the crop''s orientation, and copies neither the thumbnail nor the XMP size' {
+        $edited = Copy-Fixture 'google-crop-in-place.jpg'
+        Restore-PhotoMetadata -OriginalPath $RotatedOriginal -Path $edited | Out-Null
+        $m = Get-PhotoMetadata -Path $edited
+        $m['IFD0:Orientation'] | Should -Be '1'
+        $m.Contains('IFD1:ThumbnailImage') | Should -BeFalse
+        $m.Contains('XMP-tiff:ImageWidth') | Should -BeFalse
+        $m['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 14:30:15'
+    }
+}
+
+Describe 'Restore-PhotoMetadata refuses to lose data' -Skip:(-not $HasExifTool) {
+    It 'throws, and leaves the copy alone, when the original has no date taken or location' {
+        $bareOriginal = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bareOriginal
+        $edited = Copy-Fixture 'google-crop-save-copy.jpg'
+        $hashBefore = (Get-FileHash -LiteralPath $edited).Hash
+
+        { Restore-PhotoMetadata -OriginalPath $bareOriginal -Path $edited } | Should -Throw '*date taken*'
+        (Get-FileHash -LiteralPath $edited).Hash | Should -Be $hashBefore
+    }
+
+    It 'throws when -Destination is the original' {
+        $original = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        $hashBefore = (Get-FileHash -LiteralPath $original).Hash
+        $edited = Copy-Fixture 'google-crop-save-copy.jpg'
+
+        { Restore-PhotoMetadata -OriginalPath $original -Path $edited -Destination $original } |
+            Should -Throw '*original*'
+        (Get-FileHash -LiteralPath $original).Hash | Should -Be $hashBefore
+    }
+
+    It 'removes a half-written -Destination when the restore fails' {
+        $notAPhoto = Join-Path $TestDrive 'not-a-photo.jpg'
+        Set-Content -LiteralPath $notAPhoto -Value 'not a jpeg'
+        $out = Join-Path $TestDrive 'failed-out.jpg'
+
+        { Restore-PhotoMetadata -OriginalPath $Source -Path $notAPhoto -Destination $out } | Should -Throw
+        Test-Path -LiteralPath $out | Should -BeFalse
+    }
+}
+
+Describe 'Restore-PhotoMetadata paths' -Skip:(-not $HasExifTool) {
+    It 'writes a relative -Destination under the current PowerShell location' {
+        $edited = Copy-Fixture 'google-crop-save-copy.jpg'
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Push-Location $dir
+        try {
+            $written = Restore-PhotoMetadata -OriginalPath $Source -Path $edited -Destination '.\relative-out.jpg'
+        } finally { Pop-Location }
+
+        $written | Should -Be (Join-Path $dir 'relative-out.jpg')
+        Test-Path -LiteralPath (Join-Path $dir 'relative-out.jpg') | Should -BeTrue
+    }
+
+    It 'reads and restores files whose names are not ASCII: <_>' -ForEach @(
+        'Café photo.jpg', '日本語 写真.jpg'
+    ) {
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $original = Join-Path $dir ("original " + $_)
+        $edited = Join-Path $dir ("edited " + $_)
+        Copy-Item -LiteralPath $Source -Destination $original
+        Copy-Item -LiteralPath (Join-Path $Fixtures 'google-crop-in-place.jpg') -Destination $edited
+
+        (Get-PhotoMetadata -Path $original)['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 14:30:15'
+        Restore-PhotoMetadata -OriginalPath $original -Path $edited | Out-Null
+        (Get-PhotoMetadata -Path $edited).Contains('IFD0:Software') | Should -BeFalse
     }
 }

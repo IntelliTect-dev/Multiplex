@@ -38,12 +38,12 @@ Recorded flows:
 
 ### batchexecute
 
-It looks like Google's usual web RPC envelope (to confirm against a passing reference): a form-encoded POST whose `f.req`
+From general knowledge of Google's web RPC envelope, not read from these recordings (to confirm against a passing reference): a form-encoded POST whose `f.req`
 holds `[[[rpcid, "<json args>", null, "generic"]]]`, with `rpcids=<id,...>`,
 `source-path`, `f.sid`, `bl`, `hl` and `_reqid` in the query, and the `at`
-(XSRF) token in the body. The response is the `)]}'` -prefixed chunked
-`wrb.fr` format. Auth is the Google sign-in cookies plus the `at` token from
-the page; there is no bearer header.
+(XSRF) token in the body. The response is expected to be the `)]}'` -prefixed chunked
+`wrb.fr` format, and auth the Google sign-in cookies plus the `at` token from
+the page rather than a bearer header. Both are unconfirmed.
 
 RPC ids seen, with what the page was doing when each was sent:
 
@@ -61,14 +61,14 @@ re-run after a fix to the scrubber (it crashed on that recording's size, #377).
 ### Image URLs
 
 A photo is addressed by an opaque `<token>` (`AP1Gc...`), and options follow
-`=`:
+`=`. The meanings below are inferred from when each URL was fetched:
 
 | Suffix | Meaning |
 |---|---|
-| `=w<W>-h<H>-s-no-gm` | A thumbnail of at most W x H |
-| `=s0-d-I` | The original file, as an attachment ("Download") |
+| `=w<W>-h<H>-s-no-gm` | Grid thumbnails (probably at most W x H) |
+| `=s0-d-I` | Fetched for Download; probably the original file |
 | `...=0` | The form the Download button finally fetched, with `Content-Disposition: attachment` |
-| `=mm,dash-rf-vf,dr.sdr,sdrCodec.vp9.h264` | A video stream manifest (motion photos / videos) |
+| `=mm,dash-rf-vf,dr.sdr,sdrCodec.vp9.h264` | Probably a video stream manifest (videos, motion photos) |
 
 The download returned the original bytes: an original-quality upload came back
 byte-identical (see [metadata-roundtrip.md](metadata-roundtrip.md)).

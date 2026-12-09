@@ -23,7 +23,9 @@ $script:PixelTags = @(
     'ImageWidth', 'ImageHeight', 'ExifImageWidth', 'ExifImageHeight',
     'Orientation', 'ColorSpace', 'YCbCrSubSampling', 'YCbCrPositioning',
     'ThumbnailImage', 'ThumbnailOffset', 'ThumbnailLength', 'PreviewImage',
-    'IFD1:*', 'ICC_Profile:*', 'ICC-header:*', 'JFIF:*'
+    'IFD1:*', 'ICC_Profile:*', 'ICC-*:*', 'JFIF:*',
+    'XMP-tiff:ImageWidth', 'XMP-tiff:ImageHeight', 'XMP-tiff:ImageLength', 'XMP-tiff:Orientation',
+    'XMP-exif:PixelXDimension', 'XMP-exif:PixelYDimension', 'XMP-mwg-rs:*'
 )
 
 # Bookkeeping that every writer rewrites and nobody reads as photo metadata.
@@ -45,13 +47,26 @@ function Get-ExifToolPath {
 }
 
 function Invoke-ExifTool {
+    # Arguments go through a UTF-8 argument file: on Windows ExifTool cannot
+    # read non-ASCII file names from its command line. Standard error is kept
+    # apart from the output, so a warning never corrupts the JSON it returns.
     param([Parameter(Mandatory)][string[]]$Arguments)
     $exe = Get-ExifToolPath
-    $output = & $exe @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "ExifTool failed (exit $LASTEXITCODE): $($output -join [Environment]::NewLine)"
+    $argFile = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllLines($argFile, [string[]](@('-charset', 'filename=utf8') + $Arguments),
+            [Text.UTF8Encoding]::new($false))
+        $errors = [System.Collections.Generic.List[string]]::new()
+        $output = & $exe -@ $argFile 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $errors.Add("$_") } else { "$_" }
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "ExifTool failed (exit $LASTEXITCODE): $((@($errors) + @($output)) -join [Environment]::NewLine)"
+        }
+        return $output
+    } finally {
+        Remove-Item -LiteralPath $argFile -ErrorAction SilentlyContinue
     }
-    return $output
 }
 
 function Test-TagMatch {
@@ -61,7 +76,7 @@ function Test-TagMatch {
     foreach ($p in $Patterns) {
         if ($p -notlike '*:*') { if ($name -eq $p) { return $true }; continue }
         $pg, $pn = $p -split ':', 2
-        if ($group -eq $pg -and ($pn -eq '*' -or $pn -eq $name)) { return $true }
+        if ($group -like $pg -and ($pn -eq '*' -or $pn -eq $name)) { return $true }
     }
     return $false
 }
@@ -75,7 +90,7 @@ function Get-PhotoMetadata {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
     $resolved = (Resolve-Path -LiteralPath $Path).ProviderPath
-    $json = Invoke-ExifTool -Arguments @('-json', '-G1', '-a', '-n', '-charset', 'filename=utf8', $resolved)
+    $json = Invoke-ExifTool -Arguments @('-json', '-G1', '-a', '-n', $resolved)
     $record = @($json -join "`n" | ConvertFrom-Json -AsHashtable -NoEnumerate)[0]
     if ($record -is [System.Collections.IList]) { $record = $record[0] }
     $tags = [ordered]@{}
@@ -138,7 +153,17 @@ function Restore-PhotoMetadata {
         other tag from the original -- EXIF, GPS, IPTC and XMP, including the
         date taken with its time zone and the location. The embedded
         thumbnail is dropped, because the original's would show the uncropped
-        picture. The pixels are not touched.
+        picture, and so are XMP image sizes and face regions. The pixels are
+        not touched.
+
+        The copy is trusted on how its pixels look: when it has no Orientation
+        or ICC profile, the result has none either, even if the original had
+        one. That is right when an editor baked a rotation into the pixels,
+        and wrong when a tool stripped the tags without rotating.
+
+        Throws, and changes nothing, when the copy has a date taken or a
+        location that the original lacks: that usually means the wrong
+        original. Throws when -Destination is the original.
 
         Writes to -Destination when given (the copy is left alone); otherwise
         rewrites -Path in place.
@@ -152,23 +177,55 @@ function Restore-PhotoMetadata {
         [string]$Destination
     )
     $original = (Resolve-Path -LiteralPath $OriginalPath).ProviderPath
-    $target = (Resolve-Path -LiteralPath $Path).ProviderPath
+    $source = (Resolve-Path -LiteralPath $Path).ProviderPath
+
+    # Refuse a restore that would remove the date taken or the location: an
+    # original without them (a stripped download, the wrong file) would
+    # otherwise wipe them from the copy without a word.
+    $originalTags = Get-PhotoMetadata -Path $original
+    $copyTags = Get-PhotoMetadata -Path $source
+    foreach ($need in @{ Name = 'DateTimeOriginal'; Label = 'date taken' }, @{ Name = 'GPSLatitude'; Label = 'location' }) {
+        $inCopy = @($copyTags.Keys) -like "*:$($need.Name)"
+        $inOriginal = @($originalTags.Keys) -like "*:$($need.Name)"
+        if ($inCopy -and -not $inOriginal) {
+            throw "The original '$original' has no $($need.Label) but the copy has one; restoring would remove it. Check that -OriginalPath is the right file."
+        }
+    }
+
+    $target = $source
+    $wroteDestination = $false
     if ($Destination) {
-        $Destination = [IO.Path]::GetFullPath($Destination)
-        if (-not $PSCmdlet.ShouldProcess($Destination, "Write $target with the metadata of $original")) { return }
-        Copy-Item -LiteralPath $target -Destination $Destination -Force
-        $target = $Destination
-    } elseif (-not $PSCmdlet.ShouldProcess($target, "Replace the metadata with that of $original")) {
+        $Destination = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Destination)
+        if ([string]::Equals($Destination, $original, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "-Destination is the original '$original'; writing there would replace it."
+        }
+        if (-not [string]::Equals($Destination, $source, [StringComparison]::OrdinalIgnoreCase)) {
+            if (-not $PSCmdlet.ShouldProcess($Destination, "Write $source with the metadata of $original")) { return }
+            Copy-Item -LiteralPath $source -Destination $Destination -Force -ErrorAction Stop
+            $target = $Destination
+            $wroteDestination = $true
+        }
+    }
+    if (-not $wroteDestination -and -not $PSCmdlet.ShouldProcess($target, "Replace the metadata with that of $original")) {
         return
     }
 
+    # Pixel tags stay the copy's; everything else comes from the original.
     $keepFromCopy = 'Orientation', 'ColorSpace', 'ICC_Profile', 'ExifImageWidth', 'ExifImageHeight', 'YCbCrSubSampling'
-    $exifArgs = @('-overwrite_original', '-charset', 'filename=utf8', '-all=', '-tagsFromFile', '@')
+    $neverFromOriginal = $keepFromCopy + 'ThumbnailImage', 'PreviewImage', 'IFD1:all',
+        'XMP-tiff:ImageWidth', 'XMP-tiff:ImageHeight', 'XMP-tiff:ImageLength', 'XMP-tiff:Orientation',
+        'XMP-exif:PixelXDimension', 'XMP-exif:PixelYDimension', 'XMP-mwg-rs:all'
+    $exifArgs = @('-overwrite_original', '-all=', '-tagsFromFile', '@')
     $exifArgs += $keepFromCopy | ForEach-Object { "-$_" }
     $exifArgs += '-tagsFromFile', $original, '-all:all'
-    $exifArgs += ($keepFromCopy + 'ThumbnailImage' + 'IFD1:all') | ForEach-Object { "--$_" }
+    $exifArgs += $neverFromOriginal | ForEach-Object { "--$_" }
     $exifArgs += $target
-    Invoke-ExifTool -Arguments $exifArgs | Out-Null
+    try {
+        Invoke-ExifTool -Arguments $exifArgs | Out-Null
+    } catch {
+        if ($wroteDestination) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
+        throw
+    }
     return $target
 }
 
