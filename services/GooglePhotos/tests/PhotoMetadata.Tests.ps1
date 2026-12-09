@@ -244,3 +244,233 @@ Describe 'Restore-PhotoMetadata paths' -Skip:(-not $HasExifTool) {
         (Get-PhotoMetadata -Path $edited).Contains('IFD0:Software') | Should -BeFalse
     }
 }
+
+Describe 'Restore-PhotoMetadata on real phone photo shapes' -Skip:(-not $HasExifTool) {
+    BeforeAll {
+        # Wrap a JPEG and a second, embedded JPEG into one Multi-Picture
+        # Format file -- the layout of an Ultra HDR photo, whose second image
+        # is the gain map for the first one's pixels.
+        function New-MpfJpeg([byte[]]$Primary, [byte[]]$Second) {
+            $be = { param([long]$v, [int]$n) $b = [BitConverter]::GetBytes([uint32]$v); [array]::Reverse($b); $b[(4 - $n)..3] }
+            $ifdCount = 3; $ifdSize = 2 + 12 * $ifdCount + 4; $entriesOffset = 8 + $ifdSize
+            $tiffLen = $entriesOffset + 32
+            $segLen = 2 + 4 + $tiffLen          # length field + "MPF\0" + TIFF block
+            $app2Total = 2 + $segLen            # marker + segment
+            $primaryLen = $Primary.Length + $app2Total
+            $tiffStartInFile = 2 + 2 + 2 + 4    # SOI, APP2 marker, length, "MPF\0"
+            $secondOffset = $primaryLen - $tiffStartInFile
+            $t = [System.Collections.Generic.List[byte]]::new()
+            $t.AddRange([byte[]](0x4D, 0x4D, 0x00, 0x2A)); $t.AddRange([byte[]](& $be 8 4))
+            $t.AddRange([byte[]](& $be $ifdCount 2))
+            $t.AddRange([byte[]](0xB0, 0x00, 0x00, 0x07)); $t.AddRange([byte[]](& $be 4 4)); $t.AddRange([byte[]][char[]]'0100')
+            $t.AddRange([byte[]](0xB0, 0x01, 0x00, 0x04)); $t.AddRange([byte[]](& $be 1 4)); $t.AddRange([byte[]](& $be 2 4))
+            $t.AddRange([byte[]](0xB0, 0x02, 0x00, 0x07)); $t.AddRange([byte[]](& $be 32 4)); $t.AddRange([byte[]](& $be $entriesOffset 4))
+            $t.AddRange([byte[]](& $be 0 4))
+            $t.AddRange([byte[]](& $be 0x20030000 4)); $t.AddRange([byte[]](& $be $primaryLen 4)); $t.AddRange([byte[]](& $be 0 4)); $t.AddRange([byte[]](0, 0, 0, 0))
+            $t.AddRange([byte[]](& $be 0 4)); $t.AddRange([byte[]](& $be $Second.Length 4)); $t.AddRange([byte[]](& $be $secondOffset 4)); $t.AddRange([byte[]](0, 0, 0, 0))
+            $out = [System.Collections.Generic.List[byte]]::new()
+            $out.AddRange([byte[]](0xFF, 0xD8, 0xFF, 0xE2)); $out.AddRange([byte[]](& $be $segLen 2))
+            $out.AddRange([byte[]](0x4D, 0x50, 0x46, 0x00)); $out.AddRange($t)
+            $out.AddRange([byte[]]$Primary[2..($Primary.Length - 1)])
+            $out.AddRange($Second)
+            , $out.ToArray()
+        }
+    }
+
+    It 'copies camera values exactly, without rounding them' {
+        $original = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-n', '-ExposureTime=0.008333', '-ShutterSpeedValue=6.906891',
+            '-ApertureValue=1.695994', '-FNumber=1.79', '-FocalLength=4.44', $original)
+        $edited = Copy-Fixture 'google-crop-save-copy.jpg'
+
+        Restore-PhotoMetadata -OriginalPath $original -Path $edited | Out-Null
+
+        $rows = Compare-PhotoMetadata -OriginalPath $original -CopyPath $edited |
+            Where-Object Tag -in 'ExifIFD:ExposureTime', 'ExifIFD:ShutterSpeedValue', 'ExifIFD:ApertureValue', 'ExifIFD:FNumber', 'ExifIFD:FocalLength'
+        $rows.Count | Should -Be 5
+        ($rows | Where-Object Status -ne 'Kept') | Should -BeNullOrEmpty -Because ($rows | Out-String)
+    }
+
+    It 'keeps the copy''s embedded second image (an Ultra HDR gain map)' {
+        $primary = [IO.File]::ReadAllBytes((Join-Path $Fixtures 'google-crop-save-copy.jpg'))
+        $secondPath = Copy-Fixture 'google-crop-in-place.jpg'
+        Remove-AllMetadata $secondPath
+        $second = [IO.File]::ReadAllBytes($secondPath)
+        $edited = Join-Path $TestDrive 'ultra-hdr-like.jpg'
+        [IO.File]::WriteAllBytes($edited, (New-MpfJpeg $primary $second))
+        (Get-PhotoMetadata -Path $edited).Contains('MPImage2:MPImageLength') | Should -BeTrue -Because 'the fixture must be a valid MPF file'
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $edited | Out-Null
+
+        $m = Get-PhotoMetadata -Path $edited
+        $m['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 14:30:15'
+        $m['MPImage2:MPImageLength'] | Should -Be "$($second.Length)"
+        $bytes = [IO.File]::ReadAllBytes($edited)
+        $tail = [byte[]]$bytes[($bytes.Length - $second.Length)..($bytes.Length - 1)]
+        [Convert]::ToBase64String($tail) | Should -Be ([Convert]::ToBase64String($second))
+    }
+}
+
+Describe 'Compare-PhotoMetadata number precision' {
+    # ExifTool stores a number as a fraction of its own choosing, so a value
+    # copied exactly can read back a few parts per billion away (a real phone
+    # photo's 1731/1000000 s came back as 0.001731000009).
+    BeforeAll {
+        Mock -ModuleName PhotoMetadata Get-PhotoMetadata -ParameterFilter { $Path -eq 'original' } {
+            [ordered]@{ 'ExifIFD:ExposureTime' = '0.001731'; 'ExifIFD:FocalLength' = '6.809999943'; 'IFD0:Model' = 'Pixel 1' }
+        }
+        Mock -ModuleName PhotoMetadata Get-PhotoMetadata -ParameterFilter { $Path -eq 'copy' } {
+            [ordered]@{ 'ExifIFD:ExposureTime' = '0.001731000009'; 'ExifIFD:FocalLength' = '6.9'; 'IFD0:Model' = 'Pixel 10' }
+        }
+        $script:Rows = Compare-PhotoMetadata -OriginalPath 'original' -CopyPath 'copy'
+    }
+
+    It 'treats a number within a millionth as kept' {
+        ($Rows | Where-Object Tag -eq 'ExifIFD:ExposureTime').Status | Should -Be 'Kept'
+    }
+
+    It 'treats a real numeric change as changed' {
+        ($Rows | Where-Object Tag -eq 'ExifIFD:FocalLength').Status | Should -Be 'Changed'
+    }
+
+    It 'compares text exactly' {
+        ($Rows | Where-Object Tag -eq 'IFD0:Model').Status | Should -Be 'Changed'
+    }
+}
+
+Describe 'Restore-PhotoMetadataFromSidecar' -Skip:(-not $HasExifTool) {
+    # Google Takeout writes the date taken (as UTC) and the location to a JSON
+    # file beside each photo. The synthetic sidecar matches the source photo:
+    # 2026-11-20 03:30:15 UTC (14:30:15 at +11:00), 17.7334 S 168.3273 E.
+    BeforeAll {
+        $script:Sidecar = Join-Path $Fixtures 'metadata-roundtrip-source.jpg.supplemental-metadata.json'
+
+        function New-Sidecar([scriptblock]$Change) {
+            $j = Get-Content -LiteralPath $Sidecar -Raw | ConvertFrom-Json
+            & $Change $j
+            $p = Join-Path $TestDrive ([guid]::NewGuid().ToString('n') + '.json')
+            $j | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $p
+            $p
+        }
+    }
+
+    It 'writes the date taken and the location onto a photo that has neither' {
+        $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bare
+
+        $result = Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $Sidecar -UtcOffset '+11:00'
+
+        $m = Get-PhotoMetadata -Path $bare
+        $m['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 14:30:15'
+        $m['ExifIFD:OffsetTimeOriginal'] | Should -Be '+11:00'
+        [Math]::Abs([double]$m['Composite:GPSLatitude'] - (-17.7334)) | Should -BeLessThan 1e-6
+        [Math]::Abs([double]$m['Composite:GPSLongitude'] - (168.3273)) | Should -BeLessThan 1e-6
+        [Math]::Abs([double]$m['GPS:GPSAltitude'] - (31.5)) | Should -BeLessThan 1e-6
+        $result.DateTaken | Should -Be 'Written'
+        $result.Location | Should -Be 'Written'
+    }
+
+    It 'writes the date taken as UTC when no offset is known' {
+        $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bare
+
+        Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $Sidecar | Out-Null
+
+        $m = Get-PhotoMetadata -Path $bare
+        $m['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 03:30:15'
+        $m['ExifIFD:OffsetTimeOriginal'] | Should -Be '+00:00'
+    }
+
+    It 'changes nothing when the photo already agrees with the sidecar' {
+        $photo = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        $hash = (Get-FileHash -LiteralPath $photo).Hash
+
+        $result = Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $Sidecar
+
+        (Get-FileHash -LiteralPath $photo).Hash | Should -Be $hash
+        $result.DateTaken | Should -Be 'Matches'
+        $result.Location | Should -Be 'Matches'
+    }
+
+    It 'treats a date taken without an offset as matching when it is the same moment in local time' {
+        $photo = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-OffsetTimeOriginal=', '-OffsetTime=', '-OffsetTimeDigitized=', $photo)
+
+        (Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $Sidecar).DateTaken | Should -Be 'Matches'
+    }
+
+    It 'refuses to overwrite a different date taken, and does with -Force' {
+        $photo = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        $other = New-Sidecar { param($j) $j.photoTakenTime.timestamp = '1795149015' }   # one hour later
+        $hash = (Get-FileHash -LiteralPath $photo).Hash
+
+        { Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $other } | Should -Throw '*date taken*'
+        (Get-FileHash -LiteralPath $photo).Hash | Should -Be $hash
+
+        Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $other -Force | Out-Null
+        $m = Get-PhotoMetadata -Path $photo
+        $m['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 15:30:15'
+        $m['ExifIFD:OffsetTimeOriginal'] | Should -Be '+11:00'
+    }
+
+    It 'refuses to overwrite a different location' {
+        $photo = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        $other = New-Sidecar { param($j) $j.geoData.latitude = -18.0 }
+
+        { Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $other } | Should -Throw '*location*'
+    }
+
+    It 'writes no location when the sidecar has none' {
+        $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bare
+        $noPlace = New-Sidecar { param($j)
+            $j.geoData.latitude = 0.0; $j.geoData.longitude = 0.0; $j.geoData.altitude = 0.0
+            $j.PSObject.Properties.Remove('geoDataExif') }
+
+        $result = Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $noPlace
+
+        $result.Location | Should -Be 'NotInSidecar'
+        (Get-PhotoMetadata -Path $bare).Contains('Composite:GPSLatitude') | Should -BeFalse
+        (Get-PhotoMetadata -Path $bare)['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 03:30:15'
+    }
+
+    It 'falls back to the location from the uploaded file (geoDataExif)' {
+        $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bare
+        $exifOnly = New-Sidecar { param($j) $j.geoData.latitude = 0.0; $j.geoData.longitude = 0.0 }
+
+        Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $exifOnly | Out-Null
+
+        [Math]::Abs([double](Get-PhotoMetadata -Path $bare)['Composite:GPSLatitude'] - (-17.7334)) | Should -BeLessThan 1e-6
+    }
+
+    It 'writes to -Destination and leaves the input alone' {
+        $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Remove-AllMetadata $bare
+        $hash = (Get-FileHash -LiteralPath $bare).Hash
+        $out = Join-Path $TestDrive 'from-sidecar.jpg'
+
+        Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $Sidecar -Destination $out | Out-Null
+
+        (Get-FileHash -LiteralPath $bare).Hash | Should -Be $hash
+        (Get-PhotoMetadata -Path $out)['ExifIFD:DateTimeOriginal'] | Should -Be '2026:11:20 03:30:15'
+    }
+}
+
+Describe 'Restore-PhotoMetadataFromSidecar time tolerance' -Skip:(-not $HasExifTool) {
+    # Real Takeout sidecars can sit a second or two away from the photo's own time.
+    It 'treats a date taken two seconds from the sidecar as matching, with and without an offset' {
+        $sidecarPath = Join-Path $Fixtures 'metadata-roundtrip-source.jpg.supplemental-metadata.json'
+        $j = Get-Content -LiteralPath $sidecarPath -Raw | ConvertFrom-Json
+        $j.photoTakenTime.timestamp = '1795145413'
+        $offByOne = Join-Path $TestDrive 'off-by-two.json'
+        $j | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $offByOne
+
+        $withOffset = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        (Restore-PhotoMetadataFromSidecar -Path $withOffset -SidecarPath $offByOne).DateTaken | Should -Be 'Matches'
+
+        $noOffset = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-OffsetTimeOriginal=', '-OffsetTime=', '-OffsetTimeDigitized=', $noOffset)
+        (Restore-PhotoMetadataFromSidecar -Path $noOffset -SidecarPath $offByOne).DateTaken | Should -Be 'Matches'
+    }
+}
