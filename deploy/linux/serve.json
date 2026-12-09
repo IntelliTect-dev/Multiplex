@@ -1,11 +1,17 @@
 {
   "TCP": {
-    "443": { "HTTPS": true }
+    "443": { "HTTPS": true },
+    "80": { "HTTP": true }
   },
   "Web": {
     "${TS_CERT_DOMAIN}:443": {
       "Handlers": {
         "/": { "Proxy": "http://127.0.0.1:5190" }
+      }
+    },
+    "${TS_CERT_DOMAIN}:80": {
+      "Handlers": {
+        "/": { "Redirect": "301:https://${TS_CERT_DOMAIN}${REQUEST_URI}" }
       }
     }
   },

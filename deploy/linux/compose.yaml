@@ -9,7 +9,8 @@ services:
   tailscale:
     # A tailnet device of its own, named "multiplex": the address belongs to Multiplex, not to this box,
     # and the box's own Tailscale (if any) is left alone. serve.json proxies HTTPS on 443 to the server
-    # and opens 443 to the internet with Funnel. The device does not see a change to this one-file
+    # and opens 443 to the internet with Funnel. Plain HTTP on 80, tailnet only, redirects to HTTPS on the
+    # full name, so the short name http://multiplex works (#368). The device does not see a change to this one-file
     # mount until it is recreated, which every deploy does.
     image: tailscale/tailscale:stable
     hostname: multiplex

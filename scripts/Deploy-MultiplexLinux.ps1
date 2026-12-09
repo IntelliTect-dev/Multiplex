@@ -9,7 +9,8 @@ Builds the server on this PC, uploads it, and runs it on the server as two Docke
 browsers, and a Tailscale device named "multiplex" that serves it over HTTPS at
 https://multiplex.<your-tailnet>.ts.net, to your tailnet and, through Tailscale Funnel, to the
 internet, where Claude's and ChatGPT's connectors call from. Funnel needs no incoming port: the
-device carries the traffic over its own outgoing Tailscale connection. Every page needs a Microsoft
+device carries the traffic over its own outgoing Tailscale connection. On the tailnet only, the
+short address http://multiplex redirects to the full HTTPS address. Every page needs a Microsoft
 sign-in, and every MCP call a token.
 
 Run it again to update the server. Re-running is safe: until the new image has built and the

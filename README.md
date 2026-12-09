@@ -94,7 +94,8 @@ server over SSH, where it runs as two Docker containers (`deploy/linux`): the
 server, with Google Chrome and a virtual display for the sign-in browsers, and
 a Tailscale device named `multiplex` that serves it over HTTPS at
 `https://multiplex.<your-tailnet>.ts.net`, to your tailnet and, through
-Tailscale Funnel, to the internet.
+Tailscale Funnel, to the internet. On the tailnet, the short address
+`http://multiplex` also works: it redirects to the full HTTPS address.
 
 ```powershell
 ./scripts/Deploy-MultiplexLinux.ps1 -Target me@192.168.1.20

@@ -536,12 +536,24 @@ Describe 'the tools this PC runs' {
 }
 
 Describe 'what the Linux host publishes' {
-    It 'serves HTTPS on 443 only, through Tailscale''s HTTPS proxy to the server on loopback' {
+    It 'serves HTTPS on 443 through Tailscale''s HTTPS proxy to the server on loopback, and plain HTTP only on 80' {
         $serve = Get-Content (Join-Path $script:DeployFolder 'serve.json') -Raw | ConvertFrom-Json -AsHashtable
-        @($serve.TCP.Keys) | Should -Be @('443')
+        @($serve.TCP.Keys | Sort-Object) | Should -Be @('443', '80')
         $serve.TCP['443'].HTTPS | Should -BeTrue
-        @($serve.Web.Keys) | Should -Be @('${TS_CERT_DOMAIN}:443')
+        $serve.TCP['80'].HTTP | Should -BeTrue
+        $serve.TCP['80'].ContainsKey('HTTPS') | Should -BeFalse
+        @($serve.Web.Keys | Sort-Object) | Should -Be @('${TS_CERT_DOMAIN}:443', '${TS_CERT_DOMAIN}:80')
         $serve.Web['${TS_CERT_DOMAIN}:443'].Handlers['/'].Proxy | Should -Be 'http://127.0.0.1:5190'
+    }
+
+    It 'sends plain HTTP, such as the short name http://multiplex, to the full HTTPS address with the same path and query (#368)' {
+        # Tailscale resolves the short MagicDNS name, but its certificate covers only the full name,
+        # so the short name works only over HTTP. Port 80 redirects and never proxies to the server.
+        $serve = Get-Content (Join-Path $script:DeployFolder 'serve.json') -Raw | ConvertFrom-Json -AsHashtable
+        $handlers = $serve.Web['${TS_CERT_DOMAIN}:80'].Handlers
+        @($handlers.Keys) | Should -Be @('/')
+        $handlers['/'].Redirect | Should -BeExactly '301:https://${TS_CERT_DOMAIN}${REQUEST_URI}'
+        $handlers['/'].ContainsKey('Proxy') | Should -BeFalse -Because 'plain HTTP must never reach the server'
     }
 
     It 'opens 443, and only 443, to the internet through Funnel: Claude''s and ChatGPT''s connectors call from their own clouds, off the tailnet (#108)' {
@@ -549,6 +561,7 @@ Describe 'what the Linux host publishes' {
         $serve.ContainsKey('AllowFunnel') | Should -BeTrue -Because 'the owner opened the Linux host to the internet (#108)'
         @($serve.AllowFunnel.Keys) | Should -Be @('${TS_CERT_DOMAIN}:443')
         $serve.AllowFunnel['${TS_CERT_DOMAIN}:443'] | Should -BeTrue
+        $serve.AllowFunnel.ContainsKey('${TS_CERT_DOMAIN}:80') | Should -BeFalse -Because 'the HTTP redirect is for the tailnet only (#368)'
     }
 
     It 'never forwards raw TCP: it would drop the forwarding headers, and every caller would look like the host itself (#80)' {
