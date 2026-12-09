@@ -156,7 +156,7 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
                 "The place added is not in the throwaway list.");
 
             await client.ChangeListItemAsync(session, handle, place.PlaceId, add: false, ct);
-            Assert.Equal(0, (await client.GetListAsync(session, handle, null, ct)).Places.Count);
+            Assert.True((await client.GetListAsync(session, handle, null, ct)).Places.Count == 0, "The throwaway list is not empty after the place was removed.");
         }
         finally
         {
