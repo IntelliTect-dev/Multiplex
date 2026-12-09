@@ -93,10 +93,11 @@ public sealed record GoogleMapsBootstrap(string Kei, IReadOnlyList<string?> Writ
 /// <summary>
 /// A saved list, as both the list of lists (<c>mas</c> <c>[29][3]</c> and <c>[30][3]</c>) and one list (<c>getlist</c>
 /// <c>[0]</c>) describe it. <see cref="ListId"/> is this service's own handle: Google's id with the list's type and flags,
-/// which every later call about the list must send back.
+/// which every later call about the list must send back. It is null for one of Google's built-in lists (such as Want to
+/// go) that Google gives no id yet: seen on 2026-12-09 for built-in lists holding no places (#370).
 /// </summary>
 public sealed record GoogleMapsSavedList(
-    string ListId,
+    string? ListId,
     string Name,
     string? Description,
     int? PlaceCount,
@@ -106,7 +107,29 @@ public sealed record GoogleMapsSavedList(
     DateTimeOffset? CreatedAt,
     DateTimeOffset? UpdatedAt);
 
-public sealed record GoogleMapsListsAnswer(IReadOnlyList<GoogleMapsSavedList> Lists);
+public sealed record GoogleMapsListsAnswer(IReadOnlyList<GoogleMapsSavedList> Lists)
+{
+    /// <summary>When these lists were read from Google Maps (in the server's browser); later changes made here are included.</summary>
+    public DateTimeOffset? AsOf { get; init; }
+
+    /// <summary>Where the lists came from and how old they are, in words.</summary>
+    public string? Note { get; init; }
+}
+
+/// <summary>
+/// The person's saved lists as last read in the server's browser (#370), kept inside their encrypted session snapshot:
+/// <see cref="Lists"/> and <see cref="FetchedAt"/> from the last read that worked (null when none has), and
+/// <see cref="AttemptedAt"/> for the last read that did not, so a failing read is not tried again at once.
+/// </summary>
+public sealed record GoogleMapsListsCache(IReadOnlyList<GoogleMapsSavedList>? Lists, DateTimeOffset? FetchedAt, DateTimeOffset? AttemptedAt = null)
+{
+    /// <summary>The last read of either kind, the one the throttle counts from.</summary>
+    public DateTimeOffset? LastAttempt => (FetchedAt, AttemptedAt) switch
+    {
+        ({ } f, { } a) => f > a ? f : a,
+        (var f, var a) => f ?? a,
+    };
+}
 
 /// <summary>A place saved in a list.</summary>
 public sealed record GoogleMapsListItem(

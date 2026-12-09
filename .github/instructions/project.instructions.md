@@ -157,7 +157,9 @@ The exceptions still apply. **Stop and ask only when:**
   Polarsteps' own page shown live, and the password never reaches Multiplex. **Google Maps
   connector (signed in, `/googlemaps/mcp`; "Google Maps - Signed In" before #371): Google sign-in and session renewal,
   approved by the owner 2026-12-06** (the mirrored live browser on Google's own sign-in page, for that connector only;
-  the signed-out Google Maps - No Sign-In connector still uses no browser). **Facebook and
+  the signed-out Google Maps - No Sign-In connector still uses no browser); **and reading the person's list of saved lists,
+  approved by the owner 2026-12-09 (#370)**: Google Maps' own page in the server's browser makes the lists call, at sign-in and
+  at most once a day after (the service never computes or replays Google's BotGuard key). **Facebook and
   Instagram are not approved yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
@@ -286,8 +288,8 @@ A missing item is an Important finding for a new or changed tool.
   reviews RPC and directions; public, signed out, no cookies, direct HTTPS) for
   `/googlemaps-noauth/mcp`. Pause on any refusal, as for Google Flights
   (`services/GoogleMaps/src/GoogleMaps.Multiplex/README.md`).
-- The same Google Maps endpoints signed in, plus the saved-list endpoints
-  (`/locationhistory/preview/mas`, `/maps/preview/entitylist/*`), with the person's stored
+- The same Google Maps endpoints signed in, plus the saved-list endpoints (`/maps/preview/entitylist/*`; the list of lists,
+  `/locationhistory/preview/mas`, only through Google's own page in the server's browser, #370), with the person's stored
   Google session and `authuser=<their email>`, for `/googlemaps/mcp` (`/googlemaps-signedin/mcp` before #371). Sign-in and
   renewal are the mirrored browser on `accounts.google.com`; changes are never retried.
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket

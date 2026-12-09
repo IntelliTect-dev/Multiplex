@@ -22,7 +22,7 @@ public sealed class GoogleMapsListRequestsTests
     public void SignedIn_EveryCallNamesTheAccountByEmail()
     {
         Assert.Equal(Email, Query(GoogleMapsRequests.MapsPage(Email), "authuser"));
-        Assert.Equal(Email, Query(GoogleMapsRequests.Lists(Email, Page.Kei), "authuser"));
+
         Assert.Equal(Email, Query(GoogleMapsRequests.Search("coffee", 5, null, Email), "authuser"));
         Assert.Equal(Email, Query(GoogleMapsRequests.Place("0x1:0x2", Email), "authuser"));
         Assert.Equal(Email, Query(GoogleMapsRequests.ReviewsUrlFor(Email), "authuser"));
@@ -42,18 +42,9 @@ public sealed class GoogleMapsListRequestsTests
     public void ASignedInCall_NeverNamesTheAccountByIndex(string index)
     {
         Assert.Throws<ArgumentException>(() => GoogleMapsRequests.MapsPage(index));
-        Assert.Throws<ArgumentException>(() => GoogleMapsRequests.Lists(index, Page.Kei));
+        Assert.Throws<ArgumentException>(() => GoogleMapsRequests.GetList(index, OwnList, Page.Kei, null));
     }
 
-    [Fact]
-    public void TheListOfLists_SendsThePagesKei_AndSectionsOf50()
-    {
-        var pb = Pb(GoogleMapsRequests.Lists(Email, Page.Kei));
-
-        Assert.StartsWith("!2m2!1sfakeKeiValue0000000001!7e81!7m1!1i50!9m0!12m1!1i50!15m1!1i50", pb);
-        Assert.EndsWith("!23m2!1i50!3b1!24m2!1i50!3b1!38m2!1i50!3b1", pb);
-        Assert.Equal("/locationhistory/preview/mas", GoogleMapsRequests.Lists(Email, Page.Kei).AbsolutePath);
-    }
 
     [Fact]
     public void GetList_ForWantToGo_SendsItsTypeAndBothFlags()

@@ -41,6 +41,8 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
 
     private static string Pb(FakeGoogleMaps.Request r) => Query(r, "pb") ?? "";
 
+    private static readonly object OwnList = new { listId = "1.1.fakeOwnListId000000001" };
+
     [Fact]
     public async Task TheSignedInAddress_ListsEveryMapsToolAndTheListTools_UnderItsOwnPrefix()
     {
@@ -210,7 +212,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         await signedOut.CallAsync("googlemaps-noauth_search", new { query = "coffee" });
         _app.Google.Next = null;
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("paused until", text);
@@ -218,17 +220,16 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     }
 
     [Fact]
-    public async Task ListLists_LoadsTheSignedInPage_ThenAsksForTheListsWithItsKei()
+    public async Task GetList_LoadsTheSignedInPage_ThenReadsTheListByIdOverPlainHttp()
     {
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.False(isError, text);
-        var lists = JsonDocument.Parse(text).RootElement.GetProperty("lists");
-        Assert.Equal("3.1-9.fakeWantToGoListId0000000000001", lists[0].GetProperty("listId").GetString());
-        Assert.Equal(["/maps", "/locationhistory/preview/mas"], Requests.Select(r => r.Url.AbsolutePath));
+        Assert.Equal(["/maps", "/maps/preview/entitylist/getlist"], Requests.Select(r => r.Url.AbsolutePath));
         Assert.All(Requests, r => Assert.Equal(Email, Query(r, "authuser")));
         Assert.All(Requests, r => Assert.Equal(Cookie, r.Headers["Cookie"]));
-        Assert.StartsWith("!2m2!1sfakeKeiValue0000000001!7e81", Pb(Requests[1]));
+        Assert.Contains("!1sfakeKeiValue0000000001!7e81", Pb(Requests[1]));
+        Assert.DoesNotContain(Requests, r => r.Url.AbsolutePath == "/locationhistory/preview/mas");
     }
 
     [Fact]
@@ -317,11 +318,11 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(GoogleMapsFixture.Read("signedin-maps-page-signed-out.html")) }
             : null;
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.False(isError, text);
         Assert.Equal(1, _app.Refresher.Calls[Email]);
-        Assert.Equal(["/maps", "/maps", "/locationhistory/preview/mas"], Requests.Select(r => r.Url.AbsolutePath));
+        Assert.Equal(["/maps", "/maps", "/maps/preview/entitylist/getlist"], Requests.Select(r => r.Url.AbsolutePath));
         Assert.Equal("SID=fake-sid-2", Requests[^1].Headers["Cookie"]);
     }
 
@@ -343,7 +344,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     public async Task AnUnusualTrafficMessage_InTheMapsPage_IsNotABlock()
     {
         // The signed-in page's text holds Google's own messages; only a redirect to the check or a refusal is a block.
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.False(isError, text);
     }
@@ -404,7 +405,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         _app.Store.Data[(TestPeople.OwnerOf(), GoogleMapsServiceRegistration.SignedInSlug, Email)] =
             GoogleMapsSession.ToSnapshotJson("other@example.test", "SID=fake-other", DateTimeOffset.UnixEpoch);
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("Reconnect", text);
@@ -466,7 +467,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         Assert.True(changeError);
         Assert.Contains($"HTTP {(int)status}", changeText);
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.False(isError, text);
     }
@@ -480,7 +481,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl" });
         var before = Requests.Count;
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("paused", text);
@@ -490,14 +491,14 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Fact]
     public async Task ARedirectNamedInAnError_DoesNotEchoTheAccount()
     {
-        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/locationhistory/preview/mas"
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps/preview/entitylist/getlist"
             ? new HttpResponseMessage(HttpStatusCode.Found)
             {
                 Headers = { Location = new Uri("https://www.google.com/maps/elsewhere?hl=en&authuser=someone%40example.test&gl=us") },
             }
             : null;
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("/maps/elsewhere?hl=en&gl=us", text);
@@ -512,10 +513,10 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         var pages = 0;
         // The first and third page loads show nobody signed in; the first is renewed, the third falls in the cooldown.
         _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps" && pages++ is 0 or 2 ? SignedOutPage() : null;
-        var (firstError, firstText) = await _mcp.CallAsync(Tool + "list_lists");
+        var (firstError, firstText) = await _mcp.CallAsync(Tool + "get_list", OwnList);
         Assert.False(firstError, firstText);
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("try again shortly", text);
@@ -529,7 +530,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         _app.Refresher.Next[Email] = () => throw new TimeoutException("the browser did not answer");
         _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps" ? SignedOutPage() : null;
 
-        var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("try again shortly", text);
@@ -543,10 +544,10 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         _app.SignIn(Email, "SID=fake-friend-sid", TestPeople.Friend);
         var friend = _app.McpFor(Email, TestPeople.Friend);
 
-        var (ownerError, ownerText) = await _mcp.CallAsync(Tool + "list_lists");
+        var (ownerError, ownerText) = await _mcp.CallAsync(Tool + "get_list", OwnList);
         var ownerCookies = Requests.Select(r => r.Headers["Cookie"]).Distinct().ToList();
         var seen = Requests.Count;
-        var (friendError, friendText) = await friend.CallAsync(Tool + "list_lists");
+        var (friendError, friendText) = await friend.CallAsync(Tool + "get_list", OwnList);
 
         Assert.False(ownerError, ownerText);
         Assert.False(friendError, friendText);
@@ -559,7 +560,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     {
         var friend = _app.McpFor(Email, TestPeople.Friend);
 
-        var (isError, text) = await friend.CallAsync(Tool + "list_lists");
+        var (isError, text) = await friend.CallAsync(Tool + "get_list", OwnList);
 
         Assert.True(isError);
         Assert.Contains("no Google sign-in", text);
@@ -583,7 +584,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Fact]
     public async Task ReadsReuseTheMapsPage_ForAFewMinutes_WhileEveryChangeReadsItAgain()
     {
-        await _mcp.CallAsync(Tool + "list_lists");
+        await _mcp.CallAsync(Tool + "get_list", OwnList);
         await _mcp.CallAsync(Tool + "get_list", new { listId = "1.1.fakeOwnListId000000001" });
         await _mcp.CallAsync(Tool + "get_list", new { listId = "1.1.fakeOwnListId000000001", pageToken = "ZmFrZS1saXN0LXBhZ2UtdG9rZW4tMX5+fj8+Pg==" });
         Assert.Single(Requests, r => r.Url.AbsolutePath == "/maps");
@@ -592,7 +593,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         Assert.Equal(2, Requests.Count(r => r.Url.AbsolutePath == "/maps"));
 
         _app.Clock.Advance(GoogleMapsClient.BootstrapLifetime + TimeSpan.FromSeconds(1));
-        await _mcp.CallAsync(Tool + "list_lists");
+        await _mcp.CallAsync(Tool + "get_list", OwnList);
         Assert.Equal(3, Requests.Count(r => r.Url.AbsolutePath == "/maps"));
     }
 }

@@ -9,7 +9,9 @@ namespace Multiplex.Web.Services.GoogleMaps.SignIn;
 /// approved the mirrored browser for this connector's Google sign-in and session renewal only (2026-12-06, issue #96).
 /// The person signs in on Google's own page, shown live; the password never reaches Multiplex. Signed in means: the page
 /// is Google Maps (<c>www.google.com/maps</c>), Google's session cookie is set, and the page names the account's email.
-/// Unproven until the owner signs in once: Google may refuse a browser it thinks is automated.
+/// Unproven until the owner signs in once: Google may refuse a browser it thinks is automated. The capture also reads the
+/// person's saved lists in the same browser, through Google's own page (<see cref="GoogleMapsSavedListsPage"/>, #370),
+/// at sign-in and at every session renewal, and keeps them in the snapshot.
 /// </summary>
 public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
 {
@@ -69,9 +71,17 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
             throw new InvalidOperationException("Google's session cookie disappeared before it could be captured.");
         var account = await ReadAccountAsync(page).ConfigureAwait(false)
                       ?? throw new InvalidOperationException("Google Maps did not say which account is signed in.");
+        var capturedAt = DateTimeOffset.UtcNow;
+        // The session is read first: the lists are a bonus, and pressing Saved moves the page on.
+        var lists = await GoogleMapsSavedListsPage.ReadAsync(page, ListsTimeout, ct).ConfigureAwait(false);
         return GoogleMapsSession.ToSnapshotJson(account.AccountId, string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}")),
-            DateTimeOffset.UtcNow);
+            capturedAt, lists is null
+                ? new GoogleMapsListsCache(null, null, DateTimeOffset.UtcNow)
+                : new GoogleMapsListsCache(lists, DateTimeOffset.UtcNow));
     }
+
+    /// <summary>How long the capture waits for Google's page to read the saved lists before storing the session without them.</summary>
+    public TimeSpan ListsTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// The account from what the page shows: <paramref name="wiz"/> (Google's page data, the email alone) or the account

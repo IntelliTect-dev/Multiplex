@@ -23,8 +23,6 @@ public static partial class GoogleMapsRequests
         public const int Update = 29;
     }
 
-    /// <summary>Each section of the list-of-lists answer holds up to this many entries.</summary>
-    public const int ListSectionSize = 50;
 
     /// <summary>A <c>getlist</c> page holds up to this many places.</summary>
     public const int ListPageSize = 500;
@@ -32,14 +30,8 @@ public static partial class GoogleMapsRequests
     /// <summary>The signed-in <c>/maps</c> page, read for its <c>kEI</c>, write tokens and <c>at</c>.</summary>
     public static Uri MapsPage(string authUser) => new($"{Origin}/maps?{Common(RequireAuthUser(authUser))}");
 
-    /// <summary>
-    /// The person's saved lists: <c>/locationhistory/preview/mas</c> with the page's sections of 50, without the
-    /// first load's viewport and camera blocks (the page's own later call leaves them out too).
-    /// </summary>
-    public static Uri Lists(string authUser, string kei) =>
-        Url("/locationhistory/preview/mas", authUser,
-            $"!2m2!1s{RequireKei(kei)}!7e81!7m1!1i{ListSectionSize}!9m0!12m1!1i{ListSectionSize}!15m1!1i{ListSectionSize}"
-            + $"!23m2!1i{ListSectionSize}!3b1!24m2!1i{ListSectionSize}!3b1!38m2!1i{ListSectionSize}!3b1");
+    // No list-of-lists request: Google refuses every plain-HTTP form of it (#370). The lists are read in the browser,
+    // through Google's own page (SignIn/GoogleMapsSavedListsPage.cs).
 
     /// <summary>One page of a list's places; <paramref name="pageToken"/> is the previous page's <c>[1]</c>.</summary>
     public static Uri GetList(string authUser, GoogleMapsListHandle list, string kei, string? pageToken)
