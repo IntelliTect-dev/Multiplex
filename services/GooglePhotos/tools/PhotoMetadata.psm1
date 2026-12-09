@@ -65,7 +65,7 @@ function Invoke-ExifTool {
         }
         return $output
     } finally {
-        Remove-Item -LiteralPath $argFile -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $argFile -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false
     }
 }
 
