@@ -154,10 +154,10 @@ The exceptions still apply. **Stop and ask only when:**
   browser use needs the owner's approval for that provider and that use case. The rule and
   the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
   mirrored live browser sign-in on 2026-11-28, the same as TripIt's: the person signs in on
-  Polarsteps' own page shown live, and the password never reaches Multiplex. **Google Maps -
-  Signed In connector: Google sign-in and session renewal, approved by the owner 2026-12-06**
-  (the mirrored live browser on Google's own sign-in page, for that connector only; the
-  signed-out Google Maps connector still uses no browser). **Facebook and
+  Polarsteps' own page shown live, and the password never reaches Multiplex. **Google Maps
+  connector (signed in, `/googlemaps/mcp`; "Google Maps - Signed In" before #371): Google sign-in and session renewal,
+  approved by the owner 2026-12-06** (the mirrored live browser on Google's own sign-in page, for that connector only;
+  the signed-out Google Maps - No Sign-In connector still uses no browser). **Facebook and
   Instagram are not approved yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
@@ -284,11 +284,11 @@ A missing item is an Important finding for a new or changed tool.
   its live tests sparingly (`services/GoogleFlights/NOTES.md`).
 - Google Maps' own web endpoints on `www.google.com` (place search, place details, the
   reviews RPC and directions; public, signed out, no cookies, direct HTTPS) for
-  `/googlemaps/mcp`. Pause on any refusal, as for Google Flights
+  `/googlemaps-noauth/mcp`. Pause on any refusal, as for Google Flights
   (`services/GoogleMaps/src/GoogleMaps.Multiplex/README.md`).
 - The same Google Maps endpoints signed in, plus the saved-list endpoints
   (`/locationhistory/preview/mas`, `/maps/preview/entitylist/*`), with the person's stored
-  Google session and `authuser=<their email>`, for `/googlemaps-signedin/mcp`. Sign-in and
+  Google session and `authuser=<their email>`, for `/googlemaps/mcp` (`/googlemaps-signedin/mcp` before #371). Sign-in and
   renewal are the mirrored browser on `accounts.google.com`; changes are never retried.
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for

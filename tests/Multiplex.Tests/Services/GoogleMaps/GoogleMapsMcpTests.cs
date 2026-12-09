@@ -25,7 +25,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
             services.AddSingleton(new GoogleMapsGate(new SiteGate(
                 new SiteGateOptions { Site = "Google Maps", PageSpacing = TimeSpan.Zero, PageJitter = TimeSpan.Zero }, TimeProvider.System)));
         }));
-        _mcp = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps/mcp");
+        _mcp = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
     }
 
     public void Dispose() => _factory.Dispose();
@@ -35,7 +35,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["googlemaps_get_directions", "googlemaps_get_place", "googlemaps_get_reviews", "googlemaps_search"],
+        Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_place", "googlemaps-noauth_get_reviews", "googlemaps-noauth_search"],
             tools.Select(t => t.GetProperty("name").GetString()).Order());
         Assert.All(tools, t => Assert.True(t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()));
     }
@@ -45,13 +45,13 @@ public sealed class GoogleMapsMcpTests : IDisposable
     {
         var amazon = new McpTestClient(_factory.CreateClient(), token: null, path: "/amazon/mcp");
 
-        Assert.DoesNotContain(await amazon.ListToolsAsync(), t => t.GetProperty("name").GetString()!.StartsWith("googlemaps_"));
+        Assert.DoesNotContain(await amazon.ListToolsAsync(), t => t.GetProperty("name").GetString()!.StartsWith("googlemaps"));
     }
 
     [Fact]
     public async Task Search_ReturnsThePlaces_AskedForWithoutCookies()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_search", new { query = "coffee shops in Spokane WA", limit = 5 });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "coffee shops in Spokane WA", limit = 5 });
 
         Assert.False(isError, text);
         var answer = JsonDocument.Parse(text).RootElement;
@@ -70,7 +70,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task GetPlace_ReturnsTheDetails()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
 
         Assert.False(isError, text);
         var place = JsonDocument.Parse(text).RootElement;
@@ -82,17 +82,17 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task GetPlace_WithSomethingThatIsNotAPlaceId_FailsWithoutAskingGoogle()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "Rockwood Bakery" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "Rockwood Bakery" });
 
         Assert.True(isError);
-        Assert.Contains("googlemaps_search", text);
+        Assert.Contains("googlemaps-noauth_search", text);
         Assert.Empty(_google.Requests);
     }
 
     [Fact]
     public async Task GetReviews_PostsTheRpc_AndReturnsTheReviews()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_reviews",
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_reviews",
             new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1", sort = "newest" });
 
         Assert.False(isError, text);
@@ -110,7 +110,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task GetDirections_SendsTheOptions_AndReturnsRoutesAndAShareLink()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_directions", new
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_directions", new
         {
             stops = new[] { "Spokane, WA", "Cheney, WA", "Medical Lake, WA" },
             avoidHighways = true,
@@ -129,7 +129,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task GetDirections_InTransit_AtATime()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_directions", new
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_directions", new
         {
             stops = new[] { "Spokane, WA", "Cheney, WA" },
             travelMode = "transit",
@@ -151,8 +151,8 @@ public sealed class GoogleMapsMcpTests : IDisposable
             return response;
         };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_search", new { query = "pizza" });
-        var (againIsError, againText) = await _mcp.CallAsync("googlemaps_search", new { query = "pizza" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "pizza" });
+        var (againIsError, againText) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "pizza" });
 
         Assert.True(isError);
         Assert.Contains("paused", text);
@@ -166,7 +166,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     {
         _google.Next = () => new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("") };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x1:0x2" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x1:0x2" });
 
         Assert.True(isError);
         Assert.Contains("paused", text);
@@ -177,8 +177,8 @@ public sealed class GoogleMapsMcpTests : IDisposable
     {
         _google.Next = () => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("") };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x1:0x2" });
-        var (againIsError, againText) = await _mcp.CallAsync("googlemaps_search", new { query = "pizza" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x1:0x2" });
+        var (againIsError, againText) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "pizza" });
 
         Assert.True(isError);
         Assert.Contains("403", text);
@@ -197,7 +197,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
                 Encoding.UTF8, "text/html"),
         };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_search", new { query = "pizza" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "pizza" });
 
         Assert.True(isError);
         Assert.Contains("unusual traffic", text);
@@ -211,8 +211,8 @@ public sealed class GoogleMapsMcpTests : IDisposable
         var place = GoogleMapsFixture.Read("place-rockwood.json").Replace("Rockwood Bakery", "Unusual Traffic Bakery", StringComparison.Ordinal);
         _google.Next = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(place, Encoding.UTF8, "application/json") };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
-        var (againIsError, againText) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+        var (againIsError, againText) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
 
         Assert.False(isError, text);
         Assert.Equal("Unusual Traffic Bakery", JsonDocument.Parse(text).RootElement.GetProperty("name").GetString());
@@ -230,9 +230,9 @@ public sealed class GoogleMapsMcpTests : IDisposable
             ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.")
             : new IOException("The response ended prematurely."));
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x1:0x2" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x1:0x2" });
         _google.Next = null;
-        var (againIsError, againText) = await _mcp.CallAsync("googlemaps_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+        var (againIsError, againText) = await _mcp.CallAsync("googlemaps-noauth_get_place", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
 
         Assert.True(isError);
         Assert.Contains("could not be reached", text);
@@ -243,7 +243,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task Search_ReturnsNoMoreThanTheLimit()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_search", new { query = "coffee shops in Spokane WA", limit = 3 });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "coffee shops in Spokane WA", limit = 3 });
 
         Assert.False(isError, text);
         Assert.Equal(3, JsonDocument.Parse(text).RootElement.GetProperty("results").GetArrayLength());
@@ -252,7 +252,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task Search_WithALimitOverTwenty_IsRefusedWithoutAskingGoogle()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_search", new { query = "pizza", limit = 50 });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search", new { query = "pizza", limit = 50 });
 
         Assert.True(isError);
         Assert.Contains("1 to 20", text);
@@ -265,7 +265,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [InlineData("next Monday")]
     public async Task GetDirections_WithATimeThatIsNotALocalTime_SaysToGiveOneWithNoTimeZone(string departAt)
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_directions",
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_directions",
             new { stops = new[] { "Spokane, WA", "Cheney, WA" }, departAt });
 
         Assert.True(isError);
@@ -286,7 +286,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
             Content = new StringContent($")]}}'\n\n123\n[[\"wrb.fr\",\"qv9Egd\",{payload},null,null,null,\"generic\"]]\n"),
         };
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps_get_reviews", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_reviews", new { placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
 
         Assert.False(isError, text);
         var answer = JsonDocument.Parse(text).RootElement;

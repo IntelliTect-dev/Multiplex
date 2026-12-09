@@ -30,7 +30,12 @@ catch (ProviderException e) when (checkOnly)
 builder.Services.AddSingleton(catalog);
 
 // The host machinery (#231): OAuth for MCP clients, sign-in to Multiplex and to each site, and MCP routing.
-catalog.Register(builder.AddMultiplexServer());
+var server = builder.AddMultiplexServer();
+catalog.Register(server);
+// #371: the signed-in Google Maps connector moved from /googlemaps-signedin/mcp to /googlemaps/mcp; its people's stored
+// Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
+server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
+    Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.SignedInSlug);
 // Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
 builder.Services.AddChatGptSignInCompletion();
 

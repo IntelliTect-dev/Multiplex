@@ -60,6 +60,7 @@ app.Run();
 |---|---|
 | `builder.AddMultiplexServer()` (also on `IServiceCollection`, with the configuration) | Registers everything above. Call it once. Returns a `MultiplexServerBuilder` |
 | `MultiplexServerBuilder.AddService(service, toolTypes)` | Serves a `MultiplexService` (from `Multiplex.Hosting`) at `/{slug}/mcp`: requires a token there, adds its sign-in definition, and serves its tool classes. Refuses a service or tool class that does not fit, naming every problem |
+| `MultiplexServerBuilder.MoveSiteData(fromSlug, toSlug)` | A service's slug changed: when the server starts, moves each person's stored sign-ins (`users/{owner}/sites/{from}`) to the new slug, never deleting anything (a folder in the way is moved aside), and doing nothing when run again. Grants and tokens are not moved; the old address is 404 |
 | `MultiplexServerBuilder.UseIconFile(slug, file)` | Serves another PNG as a service's icon. By default it is `wwwroot/icons/{slug}.png` |
 | `MultiplexServerBuilder.Services`, `.Configuration`, `.Mcp` | The app's services and configuration, and the MCP server for anything `AddService` does not cover |
 | `app.MapMultiplexServer()` | Adds WebSockets, routing, the sign-in cookie, rate limits, the access gate and authorization, then maps `/healthz`, the OAuth endpoints, sign-out, each `/{slug}/mcp`, the icons, the connect pages and the hand-over pages. Call it after the app's exception handler and before its own pages |

@@ -70,14 +70,17 @@ public class HomePageTests(WebApplicationFactory<Program> factory) : IClassFixtu
         }
     }
 
-    [Fact]
-    public async Task Add_to_Claude_names_the_signed_in_Google_Maps_connector_without_double_parentheses()
+    [Theory]
+    [InlineData("googlemaps", "Google Maps (Multiplex)", "/googlemaps/mcp")]
+    [InlineData("googlemaps-noauth", "Google Maps - No Sign-In (Multiplex)", "/googlemaps-noauth/mcp")]
+    public async Task Add_to_Claude_names_each_Google_Maps_connector_the_signed_in_one_plainly(string slug, string connectorName, string path)
     {
         var html = await _client.GetStringAsync("/");
 
-        var link = TagWithText(ItemFor(html, "googlemaps-signedin"), "a", "Add to Claude");
+        var link = TagWithText(ItemFor(html, slug), "a", "Add to Claude");
         var query = QueryHelpers.ParseQuery(new Uri(Attribute(link, "href")!).Query);
-        Assert.Equal("Google Maps - Signed In (Multiplex)", query["connectorName"].ToString());
+        Assert.Equal(connectorName, query["connectorName"].ToString());
+        Assert.EndsWith(path, query["connectorUrl"].ToString());
     }
 
     [Fact]

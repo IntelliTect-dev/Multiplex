@@ -12,8 +12,8 @@ public sealed class GoogleMapsSignInDefinitionTests
     [Fact]
     public void ItSignsIn_ToTheSignedInConnectorOnly_StartingOnGooglesOwnPage_AndReturningToMaps()
     {
-        Assert.Equal("googlemaps-signedin", _definition.Slug);
-        Assert.Equal("Google Maps - Signed In", _definition.DisplayName);
+        Assert.Equal("googlemaps", _definition.Slug);
+        Assert.Equal("Google Maps", _definition.DisplayName);
         Assert.Equal("accounts.google.com", _definition.SignInStartUrl.Host);
         Assert.Contains(Uri.EscapeDataString("https://www.google.com/maps"), _definition.SignInStartUrl.Query);
         Assert.Equal("https://www.google.com/maps?hl=en", _definition.RefreshUrl.AbsoluteUri);

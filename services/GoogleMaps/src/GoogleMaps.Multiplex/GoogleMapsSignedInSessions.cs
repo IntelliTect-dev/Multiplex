@@ -50,7 +50,7 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             if (state.LastRefresh is { } last && now - last < RefreshCooldown) return null;
             state.LastRefresh = now;
 
-            log.LogInformation("Renewing the Google Maps - Signed In session of account {Account}.", AccountTag(accountId));
+            log.LogInformation("Renewing the Google Maps session of account {Account}.", AccountTag(accountId));
             string? json;
             try
             {
@@ -58,7 +58,7 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                log.LogError("Renewing the Google Maps - Signed In session of account {Account} failed ({Error}).", AccountTag(accountId), ex.GetType().Name);
+                log.LogError("Renewing the Google Maps session of account {Account} failed ({Error}).", AccountTag(accountId), ex.GetType().Name);
                 return null;
             }
             // Null: the refresher found the account signed out and has already revoked its grants.
@@ -77,7 +77,7 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
         if (json is null) return null;
         var session = GoogleMapsSession.FromSnapshotJson(json);
         if (session is not null && string.Equals(session.Email, accountId, StringComparison.OrdinalIgnoreCase)) return session;
-        log.LogWarning("The stored Google Maps - Signed In session of account {Account} is unusable.", AccountTag(accountId));
+        log.LogWarning("The stored Google Maps session of account {Account} is unusable.", AccountTag(accountId));
         return null;
     }
 
@@ -112,18 +112,18 @@ public sealed class GoogleMapsSignedInContext(
     ILogger<GoogleMapsSignedInContext> log)
 {
     public const string RetryShortlyMessage =
-        "Could not renew your Google sign-in for Google Maps - Signed In just now; try again shortly. If this keeps " +
-        "happening, reconnect the Google Maps - Signed In connector.";
+        "Could not renew your Google sign-in for Google Maps just now; try again shortly. If this keeps " +
+        "happening, reconnect the Google Maps connector.";
 
     public const string ReconnectMessage =
-        "Your Google sign-in for Google Maps - Signed In has ended. Reconnect the Google Maps - Signed In connector " +
+        "Your Google sign-in for Google Maps has ended. Reconnect the Google Maps connector " +
         "(in Claude or ChatGPT, open the connector and choose Connect) to sign in again, then retry.";
 
     public (string Owner, string AccountId) Account =>
         SiteClaims.AccountOf(httpContext.HttpContext?.User) is { } a && a.Site == GoogleMapsServiceRegistration.SignedInSlug
             ? (a.Owner, a.AccountId)
             // The access gate authenticates every request to this address before it gets here.
-            : throw new McpException("This request is not signed in to a Google account. Reconnect the Google Maps - Signed In connector.");
+            : throw new McpException("This request is not signed in to a Google account. Reconnect the Google Maps connector.");
 
     /// <summary>
     /// Runs <paramref name="call"/> with the account's session. When Google did not show it signed in (always before any
@@ -135,7 +135,7 @@ public sealed class GoogleMapsSignedInContext(
         try
         {
             var session = await sessions.LoadAsync(requestServices, owner, accountId, ct).ConfigureAwait(false)
-                          ?? throw new McpException("There is no Google sign-in for this account yet. Reconnect the Google Maps - Signed In connector to sign in.");
+                          ?? throw new McpException("There is no Google sign-in for this account yet. Reconnect the Google Maps connector to sign in.");
             try
             {
                 return await call(session).ConfigureAwait(false);
@@ -153,7 +153,7 @@ public sealed class GoogleMapsSignedInContext(
         }
         catch (SiteException ex)
         {
-            log.LogDebug(ex, "Google Maps - Signed In call failed for account {Account}.", GoogleMapsSessions.AccountTag(accountId));
+            log.LogDebug(ex, "Google Maps call failed for account {Account}.", GoogleMapsSessions.AccountTag(accountId));
             throw new McpException(ex.Message);
         }
     }

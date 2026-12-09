@@ -32,6 +32,8 @@ public static class SignInServiceCollectionExtensions
         services.TryAddSingleton<LiveSignInRegistry>();
         services.TryAddSingleton<SiteSessionRefresher>();
         services.TryAddSingleton<ISiteSessionRefresher>(sp => sp.GetRequiredService<SiteSessionRefresher>());
+        // First: a renamed service's sign-ins move to its new slug before anything else reads the folders (#371).
+        services.AddHostedService<SiteDataMover>();
         services.AddHostedService<UnownedSiteDataSweeper>();
         services.AddHostedService<StaleProfileSweeper>();
         services.AddHostedService<RetiredAccountListNotice>();

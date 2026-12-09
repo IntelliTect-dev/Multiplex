@@ -5,16 +5,28 @@ namespace Multiplex.Web.Services.GoogleMaps;
 
 public static class GoogleMapsServiceRegistration
 {
-    public const string Slug = "googlemaps";
+    /// <summary>
+    /// The signed-in connector, Google Maps itself: every Google Maps tool plus the person's saved lists (#283). The
+    /// default address since #371.
+    /// </summary>
+    public const string SignedInSlug = "googlemaps";
 
-    /// <summary>The signed-in connector: every Google Maps tool plus the person's saved lists (#283).</summary>
-    public const string SignedInSlug = "googlemaps-signedin";
+    public const string SignedInDisplayName = "Google Maps";
 
-    public const string SignedInDisplayName = "Google Maps - Signed In";
+    /// <summary>The signed-out connector: search, places, the first reviews and directions with no Google sign-in.</summary>
+    public const string SignedOutSlug = "googlemaps-noauth";
+
+    public const string SignedOutDisplayName = "Google Maps - No Sign-In";
+
+    /// <summary>
+    /// The signed-in connector's slug before #371. Its address is no longer served; people's stored sign-ins under it are
+    /// moved to <see cref="SignedInSlug"/> when the server starts.
+    /// </summary>
+    public const string FormerSignedInSlug = "googlemaps-signedin";
 
     /// <summary>
     /// Registers what both Google Maps connectors need; their provider calls it. The signed-out tools are served at
-    /// <c>/googlemaps/mcp</c> and the signed-in ones at <c>/googlemaps-signedin/mcp</c>. Both use one
+    /// <c>/googlemaps-noauth/mcp</c> and the signed-in ones at <c>/googlemaps/mcp</c>. Both use one
     /// <see cref="GoogleMapsClient"/> over plain HTTPS and one <see cref="GoogleMapsGate"/>: they send from the same address.
     /// Only the signed-in connector's sign-in and session renewal use a browser (approved by the owner 2026-12-06).
     /// </summary>

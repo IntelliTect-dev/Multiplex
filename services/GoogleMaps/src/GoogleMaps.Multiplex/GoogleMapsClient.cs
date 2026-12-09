@@ -14,8 +14,8 @@ public sealed record GoogleMapsGate(SiteGate Gate);
 
 /// <summary>
 /// Calls Google Maps' own web endpoints on www.google.com over plain HTTPS, one request at a time through the
-/// <see cref="GoogleMapsGate"/>, and a stop at any block. Both connectors use this one client: Google Maps signed out
-/// (no cookies, <c>authuser=0</c>) and Google Maps - Signed In, which hands each call the person's
+/// <see cref="GoogleMapsGate"/>, and a stop at any block. Both connectors use this one client: Google Maps - No Sign-In
+/// (no cookies, <c>authuser=0</c>) and Google Maps, signed in, which hands each call the person's
 /// <see cref="GoogleMapsSession"/> (their cookies, and their email as <c>authuser</c>). They send from the same address,
 /// so they share the gate and the pause. Google can refuse a whole network for hours, so a refusal (a redirect to its
 /// "unusual traffic" check, HTTP 429 or 403) pauses every call for a while, doubling with each refusal in a row; nothing
@@ -79,7 +79,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
                 ? "Google Maps has more reviews than these, but this service reads only the first page; " +
                   "ask again with another sort (relevant, newest, highest, lowest) for others."
                 : "Signed out, Google Maps gives the first few reviews in each order and no further pages; " +
-                  "ask again with another sort (relevant, newest, highest, lowest) for others. More needs a Google sign-in: the Google Maps - Signed In connector pages through them.");
+                  "ask again with another sort (relevant, newest, highest, lowest) for others. More needs a Google sign-in: the Google Maps connector, signed in, pages through them.");
         }
 
         var token = pageToken is null ? null : GoogleMapsRequests.RequireReviewsToken(pageToken);
@@ -201,7 +201,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         catch (GoogleMapsSignedOutException)
         {
             throw new SiteException("Google Maps did not accept the Google sign-in for this change, so it was not made, and it was " +
-                                    "not sent again. Ask again; if this repeats, reconnect the Google Maps - Signed In connector.");
+                                    "not sent again. Ask again; if this repeats, reconnect the Google Maps connector.");
         }
     }
 

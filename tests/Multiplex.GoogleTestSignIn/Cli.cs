@@ -20,7 +20,7 @@ public sealed class CliHost
 
     public required GhRunner Gh { get; init; }
 
-    /// <summary>The real machine: Chrome at Google's sign-in with the Google Maps - Signed In connector's sign-in definition, and the real gh.</summary>
+    /// <summary>The real machine: Chrome at Google's sign-in with the (signed-in) Google Maps connector's sign-in definition, and the real gh.</summary>
     public static CliHost ForThisMachine() => new()
     {
         Setting = Environment.GetEnvironmentVariable,
@@ -62,7 +62,8 @@ public static class Cli
           dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret copy the saved session to GitHub secrets
 
         GOOGLEMAPS_TEST_ACCOUNT        the test account's email (required)
-        GOOGLEMAPS_TEST_SESSION_FILE   where the session is saved (default: %LOCALAPPDATA%\Multiplex\test-sessions\googlemaps-signedin.json)
+        GOOGLEMAPS_TEST_SESSION_FILE   where the session is saved (default: %LOCALAPPDATA%\Multiplex\test-sessions\googlemaps.json,
+                                       or googlemaps-signedin.json there when only that one exists)
         """;
 
     public static async Task<int> RunAsync(string[] args, CliHost host, CancellationToken ct)
@@ -155,10 +156,10 @@ public static class Cli
         return 0;
     }
 
-    /// <summary>Why <paramref name="snapshot"/> is not a Google Maps - Signed In session of <paramref name="account"/>, or null. Never names the account found.</summary>
+    /// <summary>Why <paramref name="snapshot"/> is not a signed-in Google Maps session of <paramref name="account"/>, or null. Never names the account found.</summary>
     internal static string? Check(string snapshot, string account) =>
         GoogleMapsSession.FromSnapshotJson(snapshot) is not { } session
-            ? "The session is not a Google Maps - Signed In session snapshot."
+            ? "The session is not a signed-in Google Maps session snapshot."
             : !string.Equals(session.Email, account.Trim(), StringComparison.OrdinalIgnoreCase)
                 ? $"The session is not signed in as {TestSessionFile.AccountVariable}."
                 : null;

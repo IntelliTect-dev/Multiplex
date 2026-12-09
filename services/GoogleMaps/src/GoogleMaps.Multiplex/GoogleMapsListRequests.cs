@@ -170,7 +170,7 @@ public sealed partial record GoogleMapsListHandle(string Id, int Type, IReadOnly
         var m = Pattern().Match(listId?.Trim() ?? "");
         if (!m.Success)
             throw new McpException(
-                $"listId '{Short(listId)}' is not a list id from this service: use a listId from googlemaps-signedin_list_lists.");
+                $"listId '{Short(listId)}' is not a list id from this service: use a listId from googlemaps_list_lists.");
         return new GoogleMapsListHandle(m.Groups[3].Value, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
             [.. m.Groups[2].Value.Split('-').Select(f => int.Parse(f, CultureInfo.InvariantCulture))]);
     }
