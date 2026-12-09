@@ -1,0 +1,31 @@
+{
+  "title": "metadata-roundtrip-source.jpg",
+  "description": "MediaVault metadata round-trip test (synthetic)",
+  "imageViews": "0",
+  "creationTime": {
+    "timestamp": "1796787015",
+    "formatted": "Dec 9, 2026, 3:30:15 AM UTC"
+  },
+  "photoTakenTime": {
+    "timestamp": "1795145415",
+    "formatted": "Nov 20, 2026, 3:30:15 AM UTC"
+  },
+  "geoData": {
+    "latitude": -17.7334,
+    "longitude": 168.3273,
+    "altitude": 31.5,
+    "latitudeSpan": 0.0,
+    "longitudeSpan": 0.0
+  },
+  "geoDataExif": {
+    "latitude": -17.7334,
+    "longitude": 168.3273,
+    "altitude": 31.5,
+    "latitudeSpan": 0.0,
+    "longitudeSpan": 0.0
+  },
+  "url": "https://photos.google.com/photo/synthetic-test",
+  "googlePhotosOrigin": {
+    "webUpload": {}
+  }
+}

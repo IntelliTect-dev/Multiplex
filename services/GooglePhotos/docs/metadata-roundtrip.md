@@ -15,8 +15,13 @@ taken? And when an edit loses something, can we put the original metadata back?
   stripped copy. Afterwards every non-pixel tag matches the original; the
   edited pixels and size stay as edited.
 
-Not yet tested: a real camera photo, Magic Eraser (the web editor does not
-offer it), and Google Takeout. See [Still open](#still-open).
+- **Google Takeout (the owner's July 2026 export)** keeps the date taken and the
+  GPS inside the photo files, and its `.json` sidecars agree with them. The
+  sidecar can rebuild both on a file that lost them:
+  `Restore-PhotoMetadataFromSidecar`. See [Google Takeout](#google-takeout).
+
+Not yet tested: Magic Eraser (the web editor does not offer it), and photo
+uploads from the phone apps. See [Still open](#still-open).
 
 ## How it was tested
 
@@ -86,7 +91,7 @@ changes them on purpose, and the restore keeps the edited file's values.
 
 ## Putting the metadata back
 
-`tools/PhotoMetadata.psm1` (needs ExifTool) has three commands:
+`tools/PhotoMetadata.psm1` (needs ExifTool) has four commands:
 
 - `Get-PhotoMetadata -Path <file>` -- every tag as `Group:Tag` -> value.
 - `Compare-PhotoMetadata -OriginalPath <original> -CopyPath <copy>` -- one row
@@ -100,6 +105,16 @@ changes them on purpose, and the restore keeps the edited file's values.
   no Orientation or ICC profile, the result has none either: right when an
   editor baked the rotation into the pixels, wrong when a tool stripped the
   tags without rotating. File names may contain any Unicode characters.
+  Only the metadata blocks (EXIF, XMP, IPTC, Photoshop, the JPEG comment) are
+  replaced: an embedded second image, such as a Pixel phone's Ultra HDR gain
+  map, stays the copy's, and values are copied exactly, not rounded.
+- `Restore-PhotoMetadataFromSidecar -Path <photo> -SidecarPath <json> [-UtcOffset +11:00] [-Destination <file>] [-Force]`
+  -- writes the date taken and the GPS location from a Takeout sidecar when
+  the photo lacks them. It never overwrites a different value without
+  `-Force`: it throws and changes nothing instead. The sidecar's time is UTC;
+  the local time uses `-UtcOffset`, else the offset the photo records, else
+  +00:00. It returns, for the date and the location: Written, Matches,
+  Overwritten or NotInSidecar.
 
 ```powershell
 Import-Module ./services/GooglePhotos/tools/PhotoMetadata.psm1
@@ -107,9 +122,65 @@ Restore-PhotoMetadata -OriginalPath .\IMG_1234.jpg -Path .\IMG_1234-edited.jpg -
 Compare-PhotoMetadata -OriginalPath .\IMG_1234.jpg -CopyPath .\IMG_1234-restored.jpg | Where-Object Status -ne Kept
 ```
 
-The restore needs the original file (or its metadata). That is the open
-question for Takeout and for photos that exist only in Google Photos: see
-below.
+`Restore-PhotoMetadata` needs the original file. Where there is none, as in
+a Takeout, `Restore-PhotoMetadataFromSidecar` uses the sidecar instead.
+
+## Google Takeout
+
+The owner's Takeout from July 2026 is on DAKAR (`E:\GooglePhotos`, 17 zip parts).
+I read one complete part (34,692 entries), read only. No file name,
+coordinate or photo from it is in this repository.
+
+**Every sidecar, part 1 (26,812 sidecars):**
+
+| What the sidecar says | Sidecars |
+|---|---|
+| Has a date taken (`photoTakenTime`) | 26,812 (all) |
+| Has a location (`geoData`) | 16,203 |
+| ... and the location in the file as uploaded (`geoDataExif`) | 16,200 |
+| ... the two more than ~100 m apart (location edited in Google Photos) | 1 |
+| Location only from Google, none in the file as uploaded | 3 |
+| No location at all | 10,609 |
+
+**A sample of 19 photos from 2015 on** (8 JPEGs, 3 `.heic`, and 4 edited
+photos with their originals; phone photos from Pixel, Samsung and iPhone, and one
+Canon camera photo):
+
+| Check | Result |
+|---|---|
+| Date taken in the file | 19 of 19 |
+| ... with a time zone offset | 14 of 19 |
+| ... same moment as the sidecar | 14 of 14 with an offset (equal to the second) |
+| ... without an offset | 5; 4 are a whole number of hours from the sidecar's UTC (the time zone), 1 has no sidecar |
+| GPS in the file | 16 of 19; the 15 with a sidecar are all 0 m from its location |
+| No GPS in the file | 3; their sidecars have no location either |
+| Sidecar found | 18 of 19 |
+| `Restore-PhotoMetadataFromSidecar` on the files as exported | 15 date and location Matches, 3 date Matches and NotInSidecar; nothing written |
+| ... on copies with all metadata removed (16; the 2 JPEG-in-`.heic` files could not be stripped) | date rebuilt on all 16, location on the 15 whose sidecar has one, equal to the file's own GPS; this includes the real HEIC |
+
+So in this Takeout, **the photo files still carry the date taken and the
+location**. The sidecar is a second, matching copy. One Takeout sidecar time
+was a second off the file's, so a match allows 3 seconds.
+
+**Edited photos.** Takeout exports an edit as `<name>-edited.jpg` beside the
+original, and both share one sidecar. In all 4 pairs the edit kept the date
+taken, the offset and the GPS. `Restore-PhotoMetadata` from the original then
+made every tag match, except:
+
+- the edit's own Ultra HDR gain map and the tags that locate it (kept on
+  purpose: they describe the edited pixels);
+- one Google camera blob in extended XMP that ExifTool does not copy
+  (`XMP-GCamera:AuxiliaryCamerasHdrPlusMakernote`);
+- 4 standard tags ExifTool adds to a new EXIF block (resolution and
+  `ComponentsConfiguration`) when the original had none.
+
+Two bugs that the synthetic photo could not show were found and fixed here:
+the restore deleted the Ultra HDR gain map, and it rounded exposure time and
+focal length. Both now have tests.
+
+**`.heic` files that are JPEGs.** 53 of the 67 `.heic` files in part 1 hold
+JPEG data. ExifTool refuses to write to them under that name ("Not a valid
+HEIC"), so rename such a file to `.jpg` before restoring it. Reading works.
 
 ## Repeatable test
 
@@ -117,13 +188,16 @@ below.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-22 tests, all offline, using only the synthetic fixtures. They check that
+37 tests, all offline, using only the synthetic fixtures (and a synthetic
+sidecar). They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`
 both crops and the stripped copy match the original tag for tag, with the
 edited pixels unchanged; that the crop keeps its own orientation, colour
 space and size, and gets no stale thumbnail; that a wrong original is
-refused; and that non-ASCII file names work. They are skipped when ExifTool
+refused; that non-ASCII file names work; that an embedded HDR image and exact
+camera values survive; and that the sidecar restore writes, matches or
+refuses as described. They are skipped when ExifTool
 is not installed, and CI does not run them yet (its runners have no
 ExifTool).
 
@@ -135,14 +209,13 @@ against the source as above.
 
 ## Still open
 
-- **A real camera or phone photo.** The synthetic photo has a clean, small
-  tag set. A phone photo also has maker notes, HEIC containers and motion
-  photo data, which Google may treat differently.
+- **Videos and motion photos.** The Takeout sample covered real phone JPEGs
+  (Pixel, Samsung, iPhone) and one real HEIC. Videos and motion photos were
+  not tested.
 - **Magic Eraser and other AI edits.** The web editor has no Magic Eraser
   (its Tools tab is empty), so this needs a phone.
-- **Google Takeout.** Takeout is known to write some metadata (the date taken
-  and the location) to `.json` sidecar files beside each photo. Whether its
-  photo files keep EXIF, and how well the sidecar maps back, is untested.
+- **The rest of the Takeout.** Only part 1 of 17 was read. Parts 5-17 look
+  like unfinished downloads (each has an `.aria2` control file).
 - **Phone uploads.** This run uploaded through the web page. The Android and
   iOS apps upload differently and may strip or rewrite tags (for example
   location, when the app's "remove geo location" setting is on).
