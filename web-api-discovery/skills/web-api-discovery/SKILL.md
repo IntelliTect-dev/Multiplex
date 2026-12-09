@@ -817,6 +817,20 @@ stays signed in between sessions -- never the operator's daily profile, which
 holds live sessions this must not disturb -- and records every request. Pass
 `-Isolated` for bundled Chromium with a throwaway profile (CI).
 
+**Agents record in the default capture profile** (#384). The default is
+`%LOCALAPPDATA%\har-capture\profile` (`$XDG_DATA_HOME/har-capture/profile`
+elsewhere, or `HAR_CAPTURE_PROFILE` when that is set). The operator's extensions are installed there: the password manager
+(Bitwarden) and Claude in Chrome. So:
+
+- **Do not pass `-Profile`**, and do not create a new capture profile, unless
+  the user asks for one. A new profile has neither extension and none of the
+  sign-ins.
+- **If the default profile is already held** by an open capture Chrome, tell
+  the user and ask what to do. Do not work around it with a new profile or
+  `-Isolated`. Do not close that window: the user may be using it.
+- **`-Browser Native` stays available** for sites that block automated
+  browsers. It uses the same default profile.
+
 **WebSockets are recorded too** (#262). Each socket a page opens is one entry
 with `_resourceType: "websocket"`: its handshake as the request and response,
 and every sent and received frame in `_webSocketMessages` (`type`, `time`,
@@ -838,7 +852,7 @@ killed outright loses the frames of a socket still open.
 | `-Uri` | positional, mandatory. The site to open -- or, with `-Scrub` / `-Catalogue`, which existing capture to run on: the site's URL, the capture's directory, or its `host/stamp` label |
 | `-OutputPath` | default: **this run's own session directory** under `.har-captures/` -- gitignored and stamped. Passing a path appends the host folder, so `-OutputPath D:\refs` writes `D:\refs\app.example.com`; a destination inside a work tree that is not gitignored is warned about, not refused. Receives the **scrubbed** artifacts and the catalogue |
 | `-Describe` | **required.** What the recording is for, in your own words. Omitting it terminates the run -- it never prompts, so the front door and the recorder refuse identically whether a person or an agent invoked them. It helps the AI segment, but that is the smaller half: the store is shared and append-only, its directory names are capture START times, and several sessions record into it at once -- so the description is the only thing that says what a capture was for, and the only part that cannot be reconstructed afterwards. Who made it is recorded for you: see *Which run made a capture*. Never the source of action names |
-| `-Profile`, `-Isolated` | which signed-in identity to record as |
+| `-Profile`, `-Isolated` | which signed-in identity to record as. Omit both for the default capture profile, which holds the operator's extensions; an agent passes either only when the user asks for it (see above) |
 | `-Port` | default 9333; a busy port falls forward to the next free one. Refused with `-Attach`, whose endpoint already names one |
 | `-Browser` | `Playwright` (default) launches the browser here; `Native` starts an ordinary Chrome with no automation flags instead -- the browser a person would use anyway. See below |
 | `-Attach` | record in a Chrome that is already running, given its debugging endpoint. Stopping **detaches** |
@@ -1797,7 +1811,9 @@ recording.
 
 A persistent profile is single-instance, so a second recording against the same
 profile cannot start while one is live. The recorder detects this and names the
-running capture rather than hanging; end it, or use `-Isolated`.
+running capture rather than hanging; end it, or use `-Isolated`. An agent that
+meets this on the default profile tells the user and asks; it does not use
+`-Isolated` or a new profile, and does not close the window, on its own.
 
 - Capture is **unfiltered**: no HAR glob, ever, on a first pass.
 - Polite crawl: respect robots.txt, throttle to ~1 req/sec on automated

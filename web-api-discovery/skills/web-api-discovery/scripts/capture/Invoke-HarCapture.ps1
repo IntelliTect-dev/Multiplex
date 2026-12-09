@@ -235,7 +235,9 @@
     profile until the recording ends, because a persistent profile is
     single-instance; the recorder says so when you pass one.
 
-    Omit it for the default capture profile.
+    Omit it for the default capture profile, %LOCALAPPDATA%\har-capture\profile,
+    where the operator's extensions (password manager, Claude in Chrome) are
+    installed. An agent omits it unless the user asks for another profile.
 
 .PARAMETER Isolated
     Use bundled Chromium with an ephemeral profile instead of system Chrome on
