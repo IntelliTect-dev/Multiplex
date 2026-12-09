@@ -149,6 +149,37 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task ARefreshTokenTheSignedOutConnectorGotAtThisAddress_IsRefused_AndItsGrantRevoked()
+    {
+        // Refreshing must not mint more account-less tokens, or a client would refresh, get 401 again, and never reconnect.
+        // The owner connects once first, so the person is admitted and only the missing account can refuse the refresh.
+        Assert.NotEmpty(await _mcp.ListToolsAsync());
+        var now = _app.Clock.GetUtcNow();
+        var owner = TestPeople.OwnerOf();
+        var store = _app.Services.GetRequiredService<Multiplex.Server.Auth.Store.IAuthStore>();
+        await store.WriteAsync(s =>
+        {
+            s.Grants["signed-out"] = new Multiplex.Server.Auth.Store.GrantRecord(
+                "signed-out", "client", GoogleMapsServiceRegistration.SignedInSlug, null, GoogleMapsSignedInTestApp.Resource,
+                GoogleMapsServiceRegistration.SignedInSlug, now, owner);
+            s.RefreshTokens[Multiplex.Server.Auth.OAuthCrypto.Hash("signed-out-refresh")] =
+                new Multiplex.Server.Auth.Store.RefreshTokenRecord("signed-out", "client", now.AddDays(30));
+            return Multiplex.Server.Auth.Store.StoreWrite.Changed(0);
+        }, CancellationToken.None);
+
+        var response = await _app.Client().PostAsync("/oauth/token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["client_id"] = "client",
+            ["refresh_token"] = "signed-out-refresh",
+        }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_grant", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+        Assert.False(await store.ReadAsync(s => s.Grants.ContainsKey("signed-out"), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task BothConnectors_CoexistInOneHost_EachServingItsOwnTools_AndOnlyTheSignedInOneSendsTheCookie()
     {
         var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");

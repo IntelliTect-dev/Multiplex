@@ -12,20 +12,34 @@ public sealed record SiteDataMove(string FromSlug, string ToSlug);
 /// <item>a folder for the new slug holding no sign-in (no <c>accounts.bin</c>, no session): it is moved aside to
 /// <c>{to}.moved-aside-{time}</c> and the old folder takes its place;</item>
 /// <item>a folder for the new slug holding a sign-in (the person signed in again since): it is kept, and the old folder is
-/// moved aside to <c>{from}.moved-aside-{time}</c>.</item>
+/// moved aside to <c>{from}.moved-aside-{time}</c>, from where it can be merged by hand.</item>
 /// </list>
 /// A folder moved aside has a name no slug can have, so nothing reads it again. Running again changes nothing. Grants
-/// and tokens are not moved: they were issued for the old address. Never stops the server from starting: a person
-/// whose folder cannot be moved now (a file in use) is tried again at the next start.
+/// and tokens are not moved: they were issued for the old address (<see cref="Auth.MovedSiteGrantRevoker"/> revokes
+/// them). Never stops the server from starting: what cannot be moved now (a file in use, a folder it may not read) is
+/// left where it is and tried again at the next start.
 /// </summary>
 public sealed class SiteDataMover(IEnumerable<SiteDataMove> moves, SignInPaths paths, ILogger<SiteDataMover> logger) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         var all = moves.ToList();
-        if (all.Count == 0 || !Directory.Exists(paths.UsersDirectory)) return Task.CompletedTask;
+        if (all.Count == 0) return Task.CompletedTask;
 
-        foreach (var userDir in Directory.GetDirectories(paths.UsersDirectory))
+        string[] userDirs;
+        try
+        {
+            if (!Directory.Exists(paths.UsersDirectory)) return Task.CompletedTask;
+            userDirs = Directory.GetDirectories(paths.UsersDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Could not list people's folders to move renamed services' sign-ins ({Error}); trying again at the next start.",
+                ex.GetType().Name);
+            return Task.CompletedTask;
+        }
+
+        foreach (var userDir in userDirs)
         {
             string owner;
             try
@@ -47,13 +61,36 @@ public sealed class SiteDataMover(IEnumerable<SiteDataMove> moves, SignInPaths p
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    /// <summary>
+    /// What is wrong with <paramref name="moves"/> on a server serving <paramref name="servedSlugs"/>: each must move to
+    /// a served slug, from one no longer served, at most once, and no slug may be both moved to and moved from (a
+    /// chain or a cycle).
+    /// </summary>
+    internal static IReadOnlyList<string> ProblemsOf(IEnumerable<SiteDataMove> moves, IEnumerable<string> servedSlugs)
+    {
+        var all = moves.ToList();
+        var served = servedSlugs.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var problems = new List<string>();
+        foreach (var move in all)
+        {
+            if (!served.Contains(move.ToSlug)) problems.Add($"'{move.ToSlug}' is not a service this server serves (moved to from '{move.FromSlug}')");
+            if (served.Contains(move.FromSlug)) problems.Add($"'{move.FromSlug}' is still served, so its sign-ins cannot move to '{move.ToSlug}'");
+        }
+        problems.AddRange(all.GroupBy(m => m.FromSlug, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+            .Select(g => $"'{g.Key}' is moved twice"));
+        var targets = all.Select(m => m.ToSlug).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        problems.AddRange(all.Select(m => m.FromSlug).Where(targets.Contains).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(s => $"'{s}' is both moved to and moved from (a chain or a cycle)"));
+        return problems;
+    }
+
     private void Move(string owner, SiteDataMove move)
     {
-        var from = paths.EnsureInsideDataPath(paths.SiteDirectory(owner, move.FromSlug));
-        if (!Directory.Exists(from)) return;
-        var to = paths.EnsureInsideDataPath(paths.SiteDirectory(owner, move.ToSlug));
         try
         {
+            var from = paths.EnsureInsideDataPath(paths.SiteDirectory(owner, move.FromSlug));
+            if (!Directory.Exists(from)) return;
+            var to = paths.EnsureInsideDataPath(paths.SiteDirectory(owner, move.ToSlug));
             if (Directory.Exists(to))
             {
                 if (HoldsSignIn(to))
@@ -61,8 +98,9 @@ public sealed class SiteDataMover(IEnumerable<SiteDataMove> moves, SignInPaths p
                     var aside = Aside(from);
                     Directory.Move(from, aside);
                     logger.LogWarning(
-                        "Kept a person's {To} sign-ins and moved their older {From} sign-ins aside to {Aside} instead of over them.",
-                        move.ToSlug, move.FromSlug, Path.GetFileName(aside));
+                        "Kept a person's {To} sign-ins and moved their older {From} sign-ins aside to {Aside} instead of over them. " +
+                        "Merge that folder into {To} by hand to keep any of its accounts.",
+                        move.ToSlug, move.FromSlug, Path.GetFileName(aside), move.ToSlug);
                     return;
                 }
                 var leftover = Aside(to);
@@ -72,7 +110,7 @@ public sealed class SiteDataMover(IEnumerable<SiteDataMove> moves, SignInPaths p
             Directory.Move(from, to);
             logger.LogInformation("Moved a person's {From} sign-ins to {To}.", move.FromSlug, move.ToSlug);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             logger.LogWarning("Could not move a person's {From} sign-ins to {To} yet ({Error}); trying again at the next start.",
                 move.FromSlug, move.ToSlug, ex.GetType().Name);

@@ -9,7 +9,7 @@ Two connectors from one provider, sharing one client, one request builder, one p
 - **Google Maps - No Sign-In** -- `/googlemaps-noauth/mcp`: the same four map tools signed out, over plain HTTPS with no
   browser and no cookies. **Beta.**
 
-**The addresses moved on 2026-12-07** ([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371), the owner's
+**The address swap was decided on 2026-12-07** ([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371), the owner's
 decision): the signed-in connector was `/googlemaps-signedin/mcp` ("Google Maps - Signed In") and the signed-out one was
 `/googlemaps/mcp` ("Google Maps"). See [Moved addresses](#moved-addresses).
 
@@ -233,7 +233,7 @@ service: it is **unproven until the owner signs in once and the live test passes
 
 ## Moved addresses
 
-On 2026-12-07 the owner made the signed-in connector the default
+On 2026-12-07 the owner decided to make the signed-in connector the default
 ([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371)):
 
 | Connector | Before | Since #371 |
@@ -246,13 +246,19 @@ On 2026-12-07 the owner made the signed-in connector the default
   `users/{owner}/sites/googlemaps-signedin` folder (sessions, account list, browser profile) to `sites/googlemaps`, so
   "Continue as" still offers the account and no one signs in to Google again. Nothing is deleted: a `sites/googlemaps`
   folder that holds no sign-in is moved aside to `googlemaps.moved-aside-<time>` first, and if it already holds a
-  sign-in it is kept and the old folder is moved aside instead (`googlemaps-signedin.moved-aside-<time>`). Running it
-  again changes nothing (`Multiplex.Server`'s `MoveSiteData`, `SiteDataMover`).
+  sign-in it is kept and the old folder is moved aside instead (`googlemaps-signedin.moved-aside-<time>`), where it can
+  be merged by hand. Running it again changes nothing (`Multiplex.Server`'s `MoveSiteData`, `SiteDataMover`). A folder
+  that cannot be moved now (a file in use) stays where it is and is tried again at the next start.
+- **Rolling back to an image older than this change makes people sign in to Google again**: their sign-ins now live
+  under `googlemaps`, which an older image treats as the signed-out service, and the old image never moves them back.
 - **Connectors must be added again.** Grants and tokens are not moved: they were issued for the old address and name.
+  When the server starts it revokes every grant, token and pending authorization for `googlemaps-signedin`
+  (`MovedSiteGrantRevoker`).
   - A connector added at `/googlemaps-signedin/mcp` stops working. Remove it, and add Google Maps at `/googlemaps/mcp`;
     the connect page offers the stored Google account under "Continue as".
   - A connector added at `/googlemaps/mcp` for the signed-out service now reaches the signed-in one. Its token names no
-    Google account, so it is refused (401) and the client asks to connect again, which needs a Google sign-in. To keep
+    Google account, so it is refused (401), its refresh token is refused too (`invalid_grant`, which revokes its grant),
+    and the client asks to connect again, which needs a Google sign-in. To keep
     Google Maps without a sign-in, remove it and add Google Maps - No Sign-In at `/googlemaps-noauth/mcp` instead.
 
 ## Tests
