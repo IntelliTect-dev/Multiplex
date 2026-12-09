@@ -20,7 +20,8 @@ public sealed record OAuthResponse(int Status, object? Body)
 /// grant belongs to the person who made it, and works only while that person is still allowed in.
 /// </summary>
 public sealed partial class TokenService(
-    IAuthStore store, AllowedPeople allowed, TimeProvider time, IOptions<MultiplexAuthOptions> options, ILogger<TokenService> logger)
+    IAuthStore store, AllowedPeople allowed, TimeProvider time, IOptions<MultiplexAuthOptions> options, AuthenticatedEndpoints endpoints,
+    ILogger<TokenService> logger)
     : IGrantRevoker
 {
     private const string NotAllowedDescription = "The person this grant belongs to is no longer allowed to use this server.";
@@ -129,6 +130,13 @@ public sealed partial class TokenService(
                 return TokenWrite.RefusedAfterRevoking("The refresh token was already used; the grant has been revoked.");
             }
             if (resource is not null && resource != g.Resource) return TokenWrite.Refused("invalid_target", "resource does not match the grant.");
+            if (g.AccountId is null && endpoints.FindBySlug(g.Site) is { NeedsSiteAccount: true })
+            {
+                // Issued while this address served a service that acts for no one (#371): its tokens are refused here
+                // (ValidateAsync), so refreshing would only mint more of them. End it; the client connects again.
+                s.RevokeGrant(g.Id);
+                return TokenWrite.RefusedAfterRevoking("The grant names no site account, which this service now needs; connect again.");
+            }
 
             s.RefreshTokens[hash] = r with { Used = true };
             Issue(s, g, access, refresh, now);

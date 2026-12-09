@@ -49,6 +49,8 @@ public static class MultiplexServerExtensions
         // site; the ones that act for no one connect through a consent page.
         var auth = services.AddMultiplexAuth(configuration);
         var signIn = services.AddSiteSignIn(configuration);
+        // A renamed service's grants were issued for an address no longer served (MoveSiteData, #371).
+        services.AddHostedService<MovedSiteGrantRevoker>();
 
         // Stateless Streamable HTTP: no Mcp-Session-Id, safe behind a load balancer without sticky sessions.
         var mcp = services
@@ -84,6 +86,7 @@ public static class MultiplexServerExtensions
         McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(served.All,
             app.Services.GetRequiredService<IOptions<AuthenticatedEndpointOptions>>());
         EnsureEverySignInIsForItsService(served.All, app.Services.GetServices<ISiteSignInDefinition>());
+        EnsureSiteDataMovesFit(served.All, app.Services.GetServices<SiteDataMove>());
 
         app.UseWebSockets();
         app.UseRouting();
@@ -98,6 +101,19 @@ public static class MultiplexServerExtensions
         app.MapConnectPages();
         app.MapSiteHandOverPages();
         return app;
+    }
+
+    /// <summary>
+    /// Fails when a move of sign-ins (<see cref="MultiplexServerBuilder.MoveSiteData"/>) goes to a slug no service has,
+    /// comes from one still served, or chains or cycles with another.
+    /// </summary>
+    private static void EnsureSiteDataMovesFit(IEnumerable<MultiplexService> services, IEnumerable<SiteDataMove> moves)
+    {
+        var problems = SiteDataMover.ProblemsOf(moves, services.Select(s => s.Slug));
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"The server cannot start: {string.Join("; ", problems)}.");
+        }
     }
 
     /// <summary>
@@ -156,7 +172,9 @@ public sealed class MultiplexServerBuilder
     /// A service once served at <paramref name="fromSlug"/> is now served at <paramref name="toSlug"/>: when the server
     /// starts, each person's stored sign-ins move to the new slug (<see cref="SiteDataMover"/>; nothing is deleted).
     /// Grants and tokens issued for the old address are not moved: a client connects again at the new one. The old
-    /// address is not served (404) unless a service is added there.
+    /// address is not served (404) unless a service is added there. <see cref="MovedSiteGrantRevoker"/> revokes the old
+    /// address's grants when the server starts. <see cref="MultiplexServerExtensions.MapMultiplexServer"/> fails unless
+    /// <paramref name="toSlug"/> is served, <paramref name="fromSlug"/> is not, and no move chains or cycles with another.
     /// </summary>
     public MultiplexServerBuilder MoveSiteData(string fromSlug, string toSlug)
     {
