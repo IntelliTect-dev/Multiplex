@@ -85,17 +85,19 @@ function Test-TagMatch {
 }
 
 function Test-SameValue {
-    # Text must match exactly. A single number counts as the same within one
-    # part per million: ExifTool stores numbers as fractions of its own
-    # choosing, so an exact copy of 1731/1000000 reads back as 0.001731000009.
+    # Text and whole numbers must match exactly. Two decimal numbers count as
+    # the same within ten parts per billion: ExifTool stores numbers as
+    # fractions of its own choosing, so an exact copy of 1731/1000000 reads
+    # back as 0.001731000009. A GPS shift of a metre is still a change.
     param([string]$A, [string]$B)
     if ($A -ceq $B) { return $true }
+    if ($A -notmatch '^-?\d+\.\d+$' -or $B -notmatch '^-?\d+\.\d+$') { return $false }
     $style = [Globalization.NumberStyles]::Float
     $inv = [Globalization.CultureInfo]::InvariantCulture
     [double]$x = 0; [double]$y = 0
     if ([double]::TryParse($A, $style, $inv, [ref]$x) -and [double]::TryParse($B, $style, $inv, [ref]$y)) {
         $scale = [Math]::Max([Math]::Abs($x), [Math]::Abs($y))
-        return [Math]::Abs($x - $y) -le 1e-6 * $scale
+        return [Math]::Abs($x - $y) -le 1e-8 * $scale
     }
     return $false
 }
@@ -167,13 +169,17 @@ function Restore-PhotoMetadata {
     .SYNOPSIS
         Put the original photo's metadata back onto a downloaded or edited copy.
     .DESCRIPTION
-        Removes every metadata tag from the copy, keeps the copy's own pixel
-        tags (size, orientation, colour space, ICC profile), then copies every
+        Clears the copy's metadata blocks (EXIF, XMP, IPTC, Photoshop, Ducky
+        and the JPEG comment), keeps the copy's own pixel tags (size,
+        orientation, colour space, ICC profile) and any embedded second image
+        (an Ultra HDR gain map) with the XMP that describes it, then copies every
         other tag from the original -- EXIF, GPS, IPTC and XMP, including the
         date taken with its time zone and the location. The embedded
         thumbnail is dropped, because the original's would show the uncropped
         picture, and so are XMP image sizes and face regions. The pixels are
-        not touched.
+        not touched. Values are copied exactly (ExifTool -n), not as printed.
+        Other blocks, such as PNG text chunks, are not cleared. Motion photo
+        tags (XMP-GCamera) still come from the original.
 
         The copy is trusted on how its pixels look: when it has no Orientation
         or ICC profile, the result has none either, even if the original had
@@ -240,7 +246,7 @@ function Restore-PhotoMetadata {
     # metadata blocks are cleared. -n copies values exactly, not as printed
     # (a printed "1/120 s" would round the stored exposure time).
     $copyDescribesItself = 'XMP-hdrgm:all', 'XMP-GContainer:all'
-    $exifArgs = @('-overwrite_original', '-n', '-EXIF:all=', '-XMP:all=', '-IPTC:all=', '-Photoshop:all=', '-Comment=',
+    $exifArgs = @('-overwrite_original', '-n', '-EXIF:all=', '-XMP:all=', '-IPTC:all=', '-Photoshop:all=', '-Ducky:all=', '-Comment=',
         '-tagsFromFile', '@')
     $exifArgs += ($keepFromCopy + $copyDescribesItself) | ForEach-Object { "-$_" }
     $exifArgs += '-tagsFromFile', $original, '-all:all'
@@ -266,9 +272,12 @@ function Get-SidecarPoint {
     # A location block counts only when it is there and not 0,0 (Takeout's "none").
     param($Block)
     if (-not $Block) { return $null }
+    $props = $Block.PSObject.Properties
+    if (-not $props['latitude'] -or -not $props['longitude']) { return $null }
     $lat = [double]$Block.latitude; $lon = [double]$Block.longitude
     if ($lat -eq 0 -and $lon -eq 0) { return $null }
-    [pscustomobject]@{ Latitude = $lat; Longitude = $lon; Altitude = [double]$Block.altitude }
+    $alt = if ($props['altitude']) { [double]$Block.altitude } else { 0.0 }
+    [pscustomobject]@{ Latitude = $lat; Longitude = $lon; Altitude = $alt }
 }
 
 function Get-DistanceMeters([double]$Lat1, [double]$Lon1, [double]$Lat2, [double]$Lon2) {
@@ -278,11 +287,31 @@ function Get-DistanceMeters([double]$Lat1, [double]$Lon1, [double]$Lat2, [double
     2 * 6371000 * [Math]::Asin([Math]::Sqrt($a))
 }
 
-function ConvertTo-Offset([string]$Text) {
-    if ($Text -notmatch '^([+-])(\d{2}):(\d{2})$') { throw "'$Text' is not a UTC offset like +11:00." }
-    $span = [TimeSpan]::new([int]$Matches[2], [int]$Matches[3], 0)
-    if ($Matches[1] -eq '-') { $span = $span.Negate() }
+function ConvertTo-Offset([string]$Text, [switch]$OrNull) {
+    # "+11:00" -> 11:00. A value that is not an offset between -14:00 and
+    # +14:00 throws, or gives $null with -OrNull (for tags read from a file).
+    $span = $null
+    if ($Text -match '^\s*([+-])(\d{2}):(\d{2})\s*$' -and [int]$Matches[3] -lt 60) {
+        $span = [TimeSpan]::new([int]$Matches[2], [int]$Matches[3], 0)
+        if ($Matches[1] -eq '-') { $span = $span.Negate() }
+        if ($span.Duration() -gt [TimeSpan]::FromHours(14)) { $span = $null }
+    }
+    if ($null -eq $span) {
+        if ($OrNull) { return $null }
+        throw "'$Text' is not a UTC offset between -14:00 and +14:00, like +11:00 or -03:30."
+    }
     $span
+}
+
+function ConvertFrom-ExifDate([string]$Text) {
+    # An EXIF date ("2026:11:20 14:30:15", maybe with sub-seconds), or $null
+    # for a placeholder ("0000:00:00 00:00:00", blanks) or anything unreadable.
+    $parsed = [datetime]::MinValue
+    if ($Text.Length -ge 19 -and [datetime]::TryParseExact($Text.Substring(0, 19), 'yyyy:MM:dd HH:mm:ss',
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+        return $parsed
+    }
+    return $null
 }
 
 function Format-Offset([TimeSpan]$Offset) {
@@ -322,29 +351,45 @@ function Restore-PhotoMetadataFromSidecar {
         [switch]$Force
     )
     $source = (Resolve-Path -LiteralPath $Path).ProviderPath
-    $sidecar = Get-Content -LiteralPath (Resolve-Path -LiteralPath $SidecarPath).ProviderPath -Raw -Encoding utf8 | ConvertFrom-Json
+    $sidecarFile = (Resolve-Path -LiteralPath $SidecarPath).ProviderPath
+    if ($Destination) {
+        $Destination = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Destination)
+        if ([string]::Equals($Destination, $sidecarFile, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "-Destination is the sidecar '$sidecarFile'; writing there would replace it."
+        }
+    }
+    $sidecar = Get-Content -LiteralPath $sidecarFile -Raw -Encoding utf8 | ConvertFrom-Json
     $tags = Get-PhotoMetadata -Path $source
     $writes = [System.Collections.Generic.List[string]]::new()
 
     # Date taken.
     $dateStatus = 'NotInSidecar'
-    $stamp = if ($sidecar.PSObject.Properties['photoTakenTime']) { "$($sidecar.photoTakenTime.timestamp)" }
+    $stamp = $null
+    if ($sidecar.PSObject.Properties['photoTakenTime'] -and $sidecar.photoTakenTime -and
+        $sidecar.photoTakenTime.PSObject.Properties['timestamp']) { $stamp = "$($sidecar.photoTakenTime.timestamp)" }
     if ($stamp) {
         $utc = [DateTimeOffset]::FromUnixTimeSeconds([long]$stamp)
-        $fileDate = Get-FirstTag $tags 'DateTimeOriginal'
-        $fileOffset = Get-FirstTag $tags 'OffsetTimeOriginal', 'OffsetTime', 'OffsetTimeDigitized'
-        $offset = if ($UtcOffset) { ConvertTo-Offset $UtcOffset } elseif ($fileOffset) { ConvertTo-Offset $fileOffset } else { [TimeSpan]::Zero }
+        $givenOffset = if ($UtcOffset) { ConvertTo-Offset $UtcOffset }
+        $fileDateText = Get-FirstTag $tags 'DateTimeOriginal'
+        $fileDate = if ($fileDateText) { ConvertFrom-ExifDate $fileDateText }
+        $fileOffset = $null
+        foreach ($name in 'OffsetTimeOriginal', 'OffsetTime', 'OffsetTimeDigitized') {
+            if ($null -eq $fileOffset) { $text = Get-FirstTag $tags $name; if ($text) { $fileOffset = ConvertTo-Offset $text -OrNull } }
+        }
+        $offset = if ($null -ne $givenOffset) { $givenOffset } elseif ($null -ne $fileOffset) { $fileOffset } else { [TimeSpan]::Zero }
         $dateStatus = 'Written'
         if ($fileDate) {
-            $local = [datetime]::ParseExact($fileDate.Substring(0, 19), 'yyyy:MM:dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
-            $same = if ($fileOffset) {
-                [Math]::Abs(([DateTimeOffset]::new($local, (ConvertTo-Offset $fileOffset)) - $utc).TotalSeconds) -le 3
+            $known = if ($null -ne $fileOffset) { $fileOffset } else { $givenOffset }
+            $same = if ($null -ne $known) {
+                [Math]::Abs(([DateTimeOffset]::new($fileDate, $known) - $utc).TotalSeconds) -le 3
             } else {
-                $hours = ($local - $utc.UtcDateTime).TotalHours
-                [Math]::Abs($hours - [Math]::Round($hours)) -le 3 / 3600 -and [Math]::Abs($hours) -le 14
+                # No offset anywhere: the difference is the time zone, which is
+                # a whole number of quarter hours between -12:00 and +14:00.
+                $minutes = ($fileDate - $utc.UtcDateTime).TotalMinutes
+                [Math]::Abs($minutes - 15 * [Math]::Round($minutes / 15)) -le 3 / 60 -and $minutes -ge -12 * 60 -and $minutes -le 14 * 60
             }
             if ($same) { $dateStatus = 'Matches' }
-            elseif (-not $Force) { throw "The photo's date taken ($fileDate $fileOffset) is not the sidecar's ($($utc.UtcDateTime.ToString('u'))). Use -Force to overwrite it." }
+            elseif (-not $Force) { throw "The photo's date taken ($fileDateText) is not the sidecar's ($($utc.UtcDateTime.ToString('u'))). Give -UtcOffset if the photo is in another time zone, or -Force to overwrite it." }
             else { $dateStatus = 'Overwritten' }
         }
         if ($dateStatus -ne 'Matches') {
@@ -362,7 +407,11 @@ function Restore-PhotoMetadataFromSidecar {
     if ($point) {
         $placeStatus = 'Written'
         $lat = $tags['Composite:GPSLatitude']; $lon = $tags['Composite:GPSLongitude']
-        if ($lat -and $lon) {
+        $partial = -not ($lat -and $lon) -and (@($tags.Keys) -match '^(GPS|XMP-exif):GPS(Latitude|Longitude)$').Count -gt 0
+        if ($partial) {
+            if (-not $Force) { throw "The photo has a location that cannot be read fully (GPS without its N/S/E/W references, or only in XMP). Use -Force to overwrite it." }
+            $placeStatus = 'Overwritten'
+        } elseif ($lat -and $lon) {
             $metres = Get-DistanceMeters ([double]$lat) ([double]$lon) $point.Latitude $point.Longitude
             if ($metres -le 10) { $placeStatus = 'Matches' }
             elseif (-not $Force) { throw ("The photo's location is {0:N0} m from the sidecar's. Use -Force to overwrite it." -f $metres) }
@@ -377,13 +426,15 @@ function Restore-PhotoMetadataFromSidecar {
             if ($point.Altitude -ne 0) {
                 $writes.Add('-GPS:GPSAltitude=' + [Math]::Abs($point.Altitude).ToString('R', $inv))
                 $writes.Add('-GPS:GPSAltitudeRef=' + $(if ($point.Altitude -lt 0) { '1' } else { '0' }))
+            } else {
+                # No altitude in the sidecar: do not leave an old one behind.
+                $writes.Add('-GPS:GPSAltitude='); $writes.Add('-GPS:GPSAltitudeRef=')
             }
         }
     }
 
     $target = $source
     if ($Destination) {
-        $Destination = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Destination)
         if (-not [string]::Equals($Destination, $source, [StringComparison]::OrdinalIgnoreCase)) {
             if (-not $PSCmdlet.ShouldProcess($Destination, "Write $source with the date and location of $SidecarPath")) { return }
             Copy-Item -LiteralPath $source -Destination $Destination -Force -ErrorAction Stop

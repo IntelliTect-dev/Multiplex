@@ -113,7 +113,14 @@ changes them on purpose, and the restore keeps the edited file's values.
   the photo lacks them. It never overwrites a different value without
   `-Force`: it throws and changes nothing instead. The sidecar's time is UTC;
   the local time uses `-UtcOffset`, else the offset the photo records, else
-  +00:00. It returns, for the date and the location: Written, Matches,
+  +00:00. A photo's date matches the sidecar within 3 seconds. A date with no
+  offset in the photo is compared with `-UtcOffset` when given; otherwise it
+  matches when it is a whole number of quarter hours (a time zone, -12:00 to
+  +14:00) from the sidecar's UTC. A placeholder date (`0000:00:00 00:00:00`,
+  blanks) counts as missing. A location matches within 10 m; GPS that cannot
+  be read fully (no N/S/E/W reference, or only in XMP) is never overwritten
+  without `-Force`. With `-WhatIf` it reports what it would do and writes
+  nothing. It returns, for the date and the location: Written, Matches,
   Overwritten or NotInSidecar.
 
 ```powershell
@@ -159,8 +166,9 @@ Canon camera photo):
 | ... on copies with all metadata removed (16; the 2 JPEG-in-`.heic` files could not be stripped) | date rebuilt on all 16, location on the 15 whose sidecar has one, equal to the file's own GPS; this includes the real HEIC |
 
 So in this Takeout, **the photo files still carry the date taken and the
-location**. The sidecar is a second, matching copy. One Takeout sidecar time
-was a second off the file's, so a match allows 3 seconds.
+location**. The sidecar is a second, matching copy. For the 2 photos of one
+edited pair, which have no offset in the file, the sidecar's time was 1 hour
+less 1 second away; so a match allows 3 seconds.
 
 **Edited photos.** Takeout exports an edit as `<name>-edited.jpg` beside the
 original, and both share one sidecar. In all 4 pairs the edit kept the date
@@ -188,7 +196,7 @@ HEIC"), so rename such a file to `.jpg` before restoring it. Reading works.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-37 tests, all offline, using only the synthetic fixtures (and a synthetic
+56 tests, all offline, using only the synthetic fixtures (and a synthetic
 sidecar). They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`
@@ -197,7 +205,8 @@ edited pixels unchanged; that the crop keeps its own orientation, colour
 space and size, and gets no stale thumbnail; that a wrong original is
 refused; that non-ASCII file names work; that an embedded HDR image and exact
 camera values survive; and that the sidecar restore writes, matches or
-refuses as described. They are skipped when ExifTool
+refuses as described, in all four hemispheres, below sea level, with negative
+and quarter-hour offsets, placeholder dates and incomplete sidecars. They are skipped when ExifTool
 is not installed, and CI does not run them yet (its runners have no
 ExifTool).
 
