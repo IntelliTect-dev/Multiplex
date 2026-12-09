@@ -21,7 +21,7 @@ taken? And when an edit loses something, can we put the original metadata back?
   `Restore-PhotoMetadataFromSidecar`. See [Google Takeout](#google-takeout).
 
 - **Magic Eraser (Android app)** saves a new item that keeps the date taken but
-  **drops its time zone, the GPS** and 34 other tags, and adds a signed Content
+  **drops 36 tags, including its time zone and the GPS**, and adds a signed Content
   Credential that names no original. `Restore-PhotoMetadata` puts them all
   back; the credential then no longer validates. See [Magic Eraser](#magic-eraser).
 
