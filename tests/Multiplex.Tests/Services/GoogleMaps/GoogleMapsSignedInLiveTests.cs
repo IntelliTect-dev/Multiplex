@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Web.Services.GoogleMaps;
+using Multiplex.Web.Services.GoogleMaps.SignIn;
+using PuppeteerSharp;
 using Xunit.Abstractions;
 
 namespace Multiplex.Tests.Services.GoogleMaps;
@@ -110,14 +112,23 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
         await using var _ = factory;
         var ct = CancellationToken.None;
 
-        var lists = await client.ListListsAsync(session, ct);
-        output.WriteLine($"lists: {lists.Lists.Count}");
-        Assert.NotEmpty(lists.Lists);
-        Assert.All(lists.Lists, l => GoogleMapsListHandle.Parse(l.ListId));
+        // The lists, read as sign-in and the daily refresh read them (#370): Google's own Maps page in a headless browser.
+        var lists = await GoogleMapsLiveBrowser.ReadListsAsync(session, ct);
+        output.WriteLine($"lists read in the browser: {lists.Count}, with an id: {lists.Count(l => l.ListId is not null)}");
+        Assert.NotEmpty(lists);
+        Assert.All(lists.Where(l => l.ListId is not null), l => GoogleMapsListHandle.Parse(l.ListId));
 
-        var page = await client.GetListAsync(session, GoogleMapsListHandle.Parse(lists.Lists[0].ListId), null, ct);
-        output.WriteLine($"first list: {page.Places.Count} places on page one, more: {page.NextPageToken is not null}");
-        Assert.All(page.Places, p => Assert.Matches("^0x[0-9a-f]+:0x[0-9a-f]+$", p.PlaceId));
+        // Every other list call stays plain HTTP, by id.
+        if (lists.FirstOrDefault(l => l.ListId is not null) is { } withId)
+        {
+            var page = await client.GetListAsync(session, GoogleMapsListHandle.Parse(withId.ListId), null, ct);
+            output.WriteLine($"first list with an id: {page.Places.Count} places on page one, more: {page.NextPageToken is not null}");
+            Assert.All(page.Places, p => Assert.Matches("^0x[0-9a-f]+:0x[0-9a-f]+$", p.PlaceId));
+        }
+        else
+        {
+            output.WriteLine("no list has an id yet (only Google's empty built-in lists), so no list was read by id");
+        }
 
         var place = (await client.SearchAsync(RockwoodBakery, 1, null, ct, session)).Results[0];
         var reviews = await client.GetReviewsAsync(place.PlaceId, GoogleMapsReviewSort.Newest, ct, session);
@@ -148,7 +159,72 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
         {
             await client.DeleteListAsync(session, handle, ct);
         }
-        Assert.DoesNotContain((await client.ListListsAsync(session, ct)).Lists, l => l.ListId == created.ListId);
+        Assert.DoesNotContain(await GoogleMapsLiveBrowser.ReadListsAsync(session, ct), l => l.ListId == created.ListId);
+    }
+}
+
+/// <summary>
+/// The live tests' browser: Chrome (<c>MULTIPLEX_CHROMIUM</c>) headless on a fresh profile of its own holding only the
+/// test session's cookies, driven as the server's sign-in browser is (no automation switches). It opens Google Maps, waits
+/// until the page shows the test account signed in, and captures the session with the sign-in definition, which reads the
+/// saved lists through Google's own page. Every page and the browser are closed (CDP Browser.close), and the profile is
+/// deleted. Nothing it reads is printed.
+/// </summary>
+internal static class GoogleMapsLiveBrowser
+{
+    public static async Task<IReadOnlyList<GoogleMapsSavedList>> ReadListsAsync(GoogleMapsSession session, CancellationToken ct)
+    {
+        Assert.True(ChromiumLocator.Path is not null,
+            "The signed-in live read test needs Chrome: set MULTIPLEX_CHROMIUM to its path (CI uses /usr/bin/google-chrome).");
+        var definition = new GoogleMapsSignInDefinition();
+        var profile = Path.Combine(Path.GetTempPath(), "multiplex-tests", "googlemaps-live-" + Guid.NewGuid().ToString("N"));
+        var browser = await Puppeteer.LaunchAsync(new LaunchOptions
+        {
+            ExecutablePath = ChromiumLocator.Path,
+            HeadlessMode = HeadlessMode.True,
+            IgnoreDefaultArgs = true,
+            Args = [$"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--headless=new", "about:blank"],
+            DefaultViewport = new ViewPortOptions { Width = 1280, Height = 900 },
+        });
+        try
+        {
+            var page = (await browser.PagesAsync()).FirstOrDefault() ?? await browser.NewPageAsync();
+            try
+            {
+                foreach (var cookie in session.Cookie.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var eq = cookie.IndexOf('=');
+                    if (eq > 0)
+                        await page.SetCookieAsync(new CookieParam { Name = cookie[..eq], Value = cookie[(eq + 1)..], Url = "https://www.google.com/", Secure = true });
+                }
+                await page.GoToAsync(definition.RefreshUrl.AbsoluteUri, new NavigationOptions { Timeout = 60_000, WaitUntil = [WaitUntilNavigation.DOMContentLoaded] });
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                SiteAccount? account = null;
+                while (account is null && DateTime.UtcNow < deadline)
+                {
+                    account = await definition.TryGetSignedInAccountAsync(page, ct);
+                    if (account is null) await Task.Delay(500, ct);
+                }
+                Assert.True(account is not null, "Google Maps did not show the test session signed in. Sign in to the test account again.");
+                Assert.True(string.Equals(account.AccountId, session.Email, StringComparison.OrdinalIgnoreCase),
+                    "Google Maps showed another account than the test session's.");
+
+                var captured = GoogleMapsSession.FromSnapshotJson(await definition.CaptureSnapshotAsync(page, ct));
+                Assert.NotNull(captured);
+                Assert.True(captured.Lists is { Lists: not null, FetchedAt: not null },
+                    "Google's own Maps page did not give the saved lists in the browser (its Saved view's lists call).");
+                return captured.Lists.Lists!;
+            }
+            finally
+            {
+                await page.CloseAsync();
+            }
+        }
+        finally
+        {
+            await browser.CloseAsync();
+            try { Directory.Delete(profile, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 }
 

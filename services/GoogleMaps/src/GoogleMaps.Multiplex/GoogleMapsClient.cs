@@ -118,13 +118,6 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return page;
     }
 
-    [Description(Docs.ClientListLists)]
-    public async Task<GoogleMapsListsAnswer> ListListsAsync(GoogleMapsSession session, CancellationToken ct)
-    {
-        var bootstrap = await BootstrapAsync(session, ct).ConfigureAwait(false);
-        return GoogleMapsResponses.ParseLists(
-            await GetAsync(GoogleMapsRequests.Lists(session.Email, bootstrap.Kei), session, ct).ConfigureAwait(false));
-    }
 
     [Description(Docs.ClientGetList)]
     public async Task<GoogleMapsListPage> GetListAsync(GoogleMapsSession session, GoogleMapsListHandle list, string? pageToken, CancellationToken ct)

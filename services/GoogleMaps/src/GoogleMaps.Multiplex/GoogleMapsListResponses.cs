@@ -53,7 +53,7 @@ public static partial class GoogleMapsResponses
         var root = Unguard(body);
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 2)
             throw new SiteLayoutChangedException(Site, "the list answer's blocks");
-        var list = root.At(0) is { } header && ReadList(header, owned: null) is { } read
+        var list = root.At(0) is { } header && ReadList(header, owned: null) is { ListId: not null } read
             ? read
             : throw new SiteNotFoundException("Google Maps has no saved list with that listId for this account.");
         // An empty list has no [0][8]; the last page's [1] is "" (an empty list's is; a full list's last page is unproven).
@@ -75,10 +75,11 @@ public static partial class GoogleMapsResponses
 
     private static GoogleMapsSavedList? ReadList(JsonElement e, bool? owned)
     {
-        if (e.Str(0, 0) is not { Length: > 0 } id || e.Int(0, 1) is not { } type) return null;
+        // A built-in list Google has given no id yet (seen with empty ones, #370) has its type but a null [0][0].
+        if (e.Int(0, 1) is not { } type) return null;
         var flags = e.Items(0, 2).Select(f => f.Int(0)).OfType<int>().ToList();
         return new GoogleMapsSavedList(
-            ListId: GoogleMapsListHandle.Of(id, type, flags).ToString(),
+            ListId: e.Str(0, 0) is { Length: > 0 } id ? GoogleMapsListHandle.Of(id, type, flags).ToString() : null,
             Name: e.Str(4) ?? "",
             Description: e.Str(5) is { Length: > 0 } d ? d : null,
             PlaceCount: e.Int(12),

@@ -77,10 +77,10 @@ public static class GoogleMapsSignedInTools
     [McpServerTool(Name = Prefix + "list_lists", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.ListLists)]
     public static Task<CallToolResult> ListLists(
-        GoogleMapsClient maps,
         GoogleMapsSignedInContext account,
+        [Description(Docs.RefreshLists)] bool refresh = false,
         CancellationToken ct = default) =>
-        GoogleMapsTools.Run(() => account.RunAsync(s => maps.ListListsAsync(s, ct), ct));
+        GoogleMapsTools.Run(() => account.ListListsAsync(refresh, ct));
 
     [McpServerTool(Name = Prefix + "get_list", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.GetList)]
@@ -102,7 +102,16 @@ public static class GoogleMapsSignedInTools
         GoogleMapsSignedInContext account,
         [Description(Docs.ListName)] string name,
         CancellationToken ct = default) =>
-        GoogleMapsTools.Run(() => account.RunAsync(s => maps.CreateListAsync(s, name, ct), ct));
+        GoogleMapsTools.Run(async () =>
+        {
+            var created = await account.RunAsync(s => maps.CreateListAsync(s, name, ct), ct).ConfigureAwait(false);
+            await account.UpdateListsAsync(lists =>
+            [
+                .. lists,
+                new GoogleMapsSavedList(created.ListId, created.Name ?? "", null, 0, "private", true, null, null, null),
+            ], ct).ConfigureAwait(false);
+            return created;
+        });
 
     [McpServerTool(Name = Prefix + "rename_list", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.RenameList)]
@@ -114,7 +123,13 @@ public static class GoogleMapsSignedInTools
         CancellationToken ct = default)
     {
         var list = GoogleMapsListHandle.Parse(listId);
-        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.RenameListAsync(s, list, name, ct), ct));
+        return GoogleMapsTools.Run(async () =>
+        {
+            var renamed = await account.RunAsync(s => maps.RenameListAsync(s, list, name, ct), ct).ConfigureAwait(false);
+            await account.UpdateListsAsync(lists =>
+                [.. lists.Select(l => l.ListId == renamed.ListId ? l with { Name = renamed.Name ?? l.Name } : l)], ct).ConfigureAwait(false);
+            return renamed;
+        });
     }
 
     [McpServerTool(Name = Prefix + "add_place", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true),
@@ -172,6 +187,11 @@ public static class GoogleMapsSignedInTools
             }, ct));
         }
         account.RedeemConfirmToken(confirm_token, tool, arguments);
-        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.DeleteListAsync(s, list, ct), ct));
+        return GoogleMapsTools.Run(async () =>
+        {
+            var deleted = await account.RunAsync(s => maps.DeleteListAsync(s, list, ct), ct).ConfigureAwait(false);
+            await account.UpdateListsAsync(lists => [.. lists.Where(l => l.ListId != deleted.ListId)], ct).ConfigureAwait(false);
+            return deleted;
+        });
     }
 }

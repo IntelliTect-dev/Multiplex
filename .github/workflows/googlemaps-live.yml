@@ -25,9 +25,17 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The read test reads the saved lists as the server does (#370): Google's own Maps page in a headless Chrome.
+      # The image's Google Chrome, as ci.yml uses; no display is needed.
+      MULTIPLEX_CHROMIUM: /usr/bin/google-chrome
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # Fails the job if the image ever stops shipping Chrome there: the read test needs it.
+      - name: Check the browser the read test uses
+        run: '"$MULTIPLEX_CHROMIUM" --version'
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6

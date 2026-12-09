@@ -129,7 +129,7 @@ honestly when Google gave no more. Then the saved lists:
 
 | Tool | What it does |
 |---|---|
-| `googlemaps_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated |
+| `googlemaps_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated; `asOf` and a `note` saying how old they are. Served from the copy kept with the session ([below](#saved-lists-read-in-the-browser-and-kept)); `refresh: true` reads them again now |
 | `googlemaps_get_list` | One list and up to 500 of its places a page (placeId, name, address, coordinates, note, added); `nextPageToken` for the next page |
 | `googlemaps_create_list` | Makes a list; answers its listId |
 | `googlemaps_rename_list` | Renames a list |
@@ -147,7 +147,43 @@ retried**, and their errors say what came back, so the agent checks the list bef
 - `create` answered but without the new list's id: the list was probably made, and must not be made again.
 
 A `listId` reads `<type>.<flags>.<id>` (for example
-`1.1.<id>`): the type and flags Google needs to name the list again travel with it.
+`1.1.<id>`): the type and flags Google needs to name the list again travel with it. A built-in list Google has given no
+id yet has a null `listId`: seen on 2026-12-09 for the test account's four built-in lists (Saved places, Favorite places,
+Travel plans, Want to go; types 6, 2, 5 and 3), all empty. Such a list cannot be read or changed here.
+
+### Saved lists: read in the browser, and kept
+
+Google answers HTTP 400 to every plain-HTTP form of the list-of-lists call (`/locationhistory/preview/mas`), with or
+without the session: it most likely needs an `x-maps-bgkey` BotGuard key that only Google's own page script computes
+([#370](https://github.com/IntelliTect-dev/Multiplex/issues/370)). So the service never builds that call, and never
+computes or replays that key. The owner approved browser use for this on 2026-12-09:
+
+- **How the lists are read.** In the server's browser, on Google Maps signed in, the service presses the page's own
+  **Saved** button (`button[jsaction*="navigationrail.saved"]`). Google's page then makes its own lists call, and the
+  service reads that answer from the browser's network events and parses it with the same parser
+  (`SignIn/GoogleMapsSavedListsPage.cs`). It waits up to 30 seconds; when Google refuses or the button never appears,
+  the session is still captured, without lists.
+- **When.** At sign-in, in the mirrored sign-in browser, once the session is captured and while Google Maps is open; and
+  at every renewal of the session in the server's browser (the person's own browser profile, headless, as the session
+  refresher runs it). Each one is one more page action in a browser that is open anyway.
+- **Where they are kept.** Inside the person's session snapshot (`lists`: the lists, `fetched_at`, and `attempted_at`
+  for the last read that did not work), so they are stored per person and Google account under
+  `users/{owner}/sites/googlemaps/sessions/`, encrypted exactly as the session is, and move with it.
+- **`googlemaps_list_lists` serves the kept copy.** It sends nothing to Google while the copy is less than 24 hours old.
+  When it is older, the next query reads the lists again once, through the session refresher (the person's browser
+  profile on Google Maps, headless). Failed reads are throttled too: at most one read per account per 24 hours, counted
+  from the last read, whether it worked or not.
+- **`refresh: true`** reads them again now, at most once every 15 minutes per account (again counted from the last read
+  of either kind); within that time the kept copy is served and the `note` says when a refresh is allowed again.
+- **"As of".** Every answer has `asOf`, when the lists were read, and a `note`. When a read fails, the kept copy is
+  served and the note says so: "Could not read your saved lists from Google Maps just now, so these are the kept copy
+  as of 2026-12-09 10:00 UTC". With no kept copy at all, the tool says the lists have not been read yet and to call it
+  with `refresh: true`, or to reconnect the connector to sign in again, which reads them too. A read that finds the
+  person signed out says to reconnect.
+- **Changes made here are kept.** `create_list`, `rename_list` and `delete_list` update the kept copy once Google
+  accepts the change (best effort: a failure to update it is logged and the next read puts it right). Place counts are
+  as of the last read: `add_place` and `remove_place` do not change them.
+- **Everything else stays plain HTTP**: `get_list` and the changes name a list by its id, as before.
 
 ### Sign-in
 
@@ -198,7 +234,7 @@ The same calls as above with the session's cookies and `authuser=<email>`, plus 
 | Call | Request |
 |---|---|
 | Maps page | `GET /maps?authuser=<email>&hl=en&gl=us`: the page's `kEI`, `APP_OPTIONS[28]` (the write tokens) and `SNlM0e` (`at`) |
-| Lists | `GET /locationhistory/preview/mas?pb=!2m2!1s<kEI>!7e81!7m1!1i50!9m0!12m1!1i50!15m1!1i50!23m2!1i50!3b1!24m2!1i50!3b1!38m2!1i50!3b1`: own lists at `[29][3]`, followed at `[30][3]` |
+| Lists | Not sent by the service: Google's own page sends `GET /locationhistory/preview/mas` in the browser ([above](#saved-lists-read-in-the-browser-and-kept)). Its answer: own lists at `[29][3]`, followed at `[30][3]`; a list's `[0]` is `[<id or null>, <type>, [[<flag>]...]]`, `[4]` its name, `[12]` its place count |
 | One list | `GET /maps/preview/entitylist/getlist?pb=<list>!2e2!3e2!4i500[!5B<page token, base64url>]!6m3!1s<kEI>!7e81!28e2!8i3!16b1`: list `[0]`, places `[0][8]`, next page `[1]` (empty on the last) |
 | Create | `.../entitylist/create?pb=!3s<name>!5m3!1s<kEI>!7e81!28e2!9s<token 27>` |
 | Rename | `.../entitylist/update?pb=<list>!2s<name>!4m3!1s<kEI>!7e81!28e2!6s<token 29>` |
@@ -216,8 +252,10 @@ are.
 Everything signed in is built from shapes recorded on 2026-12-05 and 2026-12-06 and has never been sent by this
 service: it is **unproven until the owner signs in once and the live test passes.** In particular:
 
-- the lists call omits the page's `!15i` viewport and camera blocks, and does not send the `x-maps-diversion-context-bin`
-  or `x-maps-bgkey` headers;
+- reading the lists at sign-in: the browser read was proven on 2026-12-09 against the Google test account (its session
+  in a fresh headless Chrome, Google's Saved button, one lists call answered 200 and parsed), but not yet inside a real
+  mirrored sign-in or a session renewal on the server; a list's answer with ids was seen only in the shapes recorded on
+  2026-12-05 (the test account has only empty built-in lists);
 - the event ids of an item change are made up in the recorded shapes (`_<19>-<2>:<4>`, a context, a 5-digit code);
 - how the last page of a long list is marked (an empty `[1]` was seen only on an empty list);
 - list types other than 1 (own) and 3 (Want to go): 2, 5 and 6 are read but never written;
@@ -277,6 +315,9 @@ On 2026-12-07 the owner decided to make the signed-in connector the default
   (`GoogleMapsListResponsesTests`), the sign-in definition (`GoogleMapsSignInDefinitionTests`), and every signed-in
   tool over `/googlemaps/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
   including both connectors in one host, writes never resent, renewal, and another account's session never used.
+- Saved lists (#370): the kept copy, its daily and explicit refresh and their throttles, and the changes made here
+  (`GoogleMapsSavedListsCacheTests`); reading them through a Maps page's own Saved button, against a fake
+  `www.google.com` in a headless Chrome (`GoogleMapsSavedListsPageTests`, `[ChromiumFact]`).
 - `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the Google test
   account's saved session. **Use a separate throwaway Google account, never your main one: Google may lock an account
   it thinks is automated.** Test-only settings, read only by the test project:
@@ -287,7 +328,9 @@ On 2026-12-07 the owner decided to make the signed-in connector the default
   - `GOOGLEMAPS_ALLOW_WRITES=1`: also needed for the write test, which makes a dated throwaway list, adds and removes a
     place, and deletes the list again, even when the test fails.
 
-  The read test lists the lists, reads one list and a second page of reviews. Each skips, saying why, when a setting is
+  The read test reads the lists as sign-in does: the session's cookies in a fresh headless Chrome (`MULTIPLEX_CHROMIUM`,
+  required), Google Maps signed in as the test account, and the capture pressing Google's own Saved button. Then it reads
+  a list with an id by plain HTTP when there is one, and a second page of reviews. Each skips, saying why, when a setting is
   missing or the file is gone (`GoogleMapsSignedInLiveGateTests` checks that).
 
 #### The Google test account
@@ -335,7 +378,7 @@ dotnet run --project tests/Multiplex.GoogleTestSignIn -- --push-secret
 Then run the **googlemaps live tests** workflow (`.github/workflows/googlemaps-live.yml`) from the Actions tab (Run
 workflow), or `gh workflow run googlemaps-live.yml`. It runs only when started by hand, never on a pull request or push,
 because the repository is public. Like TripIt's functional tests it takes no inputs, and it runs the read tests only:
-the write test runs locally, with `GOOGLEMAPS_ALLOW_WRITES=1`. It runs only from `main`, and it fails when no live test
+the write test runs locally, with `GOOGLEMAPS_ALLOW_WRITES=1`. It points `MULTIPLEX_CHROMIUM` at the runner image's Google Chrome (`/usr/bin/google-chrome`, checked first), which the read test runs headless to read the lists. It runs only from `main`, and it fails when no live test
 passed (every one skipped). This CI path is unproven until its first green run: Google may invalidate a session replayed
 from a GitHub runner's address, and the recovery is to sign in again and push the session again.
 

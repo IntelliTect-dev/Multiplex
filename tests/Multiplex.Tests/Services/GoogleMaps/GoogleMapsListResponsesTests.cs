@@ -67,6 +67,24 @@ public sealed class GoogleMapsListResponsesTests
     }
 
     [Fact]
+    public void GooglesBuiltInListsThatHaveNoIdYet_AreListed_WithNoListId()
+    {
+        // The shape the test account's answer had on 2026-12-09 (#370): four built-in lists, no id, no places.
+        static string Builtin(int type, string flags, string name) =>
+            $"[[null,{type},[{flags}],1,1],1,[1,1],[\"\",\"\",\"fake-share-token-{type}\"],\"{name}\",\"\",null,null,null,[],null,null,0]";
+        var blocks = Enumerable.Repeat("null", 44).ToArray();
+        blocks[29] = $"[null,null,null,[{Builtin(6, "[1],[9],[15]", "Saved places")},{Builtin(3, "[1],[9]", "Want to go")}]]";
+        blocks[30] = "[]";
+
+        var lists = GoogleMapsResponses.ParseLists(")]}'\n[" + string.Join(",", blocks) + "]").Lists;
+
+        Assert.Equal(["Saved places", "Want to go"], lists.Select(l => l.Name));
+        Assert.All(lists, l => Assert.Null(l.ListId));
+        Assert.All(lists, l => Assert.Equal(0, l.PlaceCount));
+        Assert.All(lists, l => Assert.Equal(true, l.Owned));
+    }
+
+    [Fact]
     public void AListOfListsWithoutItsBlocks_IsALayoutChange()
     {
         Assert.Throws<SiteLayoutChangedException>(() => GoogleMapsResponses.ParseLists(")]}'\n[null,null]"));

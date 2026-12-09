@@ -86,8 +86,17 @@ public static class GoogleMapsDocs
     public const string ListLists =
         "Lists the signed-in person's saved Google Maps lists (Want to go, Favorites, their own lists, and lists they " +
         "follow): each one's listId, name, description, number of places, whether it is private, shared or public, whether " +
-        "it is theirs (owned), its share link and when it was created and last changed. Read-only. Pass a listId to " +
-        "googlemaps_get_list, googlemaps_add_place and the other list tools." + Unproven;
+        "it is theirs (owned), its share link and when it was created and last changed. A built-in list Google has given no " +
+        "id yet (seen for empty ones) has a null listId and cannot be read or changed here. Pass a listId to " +
+        "googlemaps_get_list, googlemaps_add_place and the other list tools. Google Maps gives this list only to its own " +
+        "page, so it is read in the server's browser when the person signs in, then kept and read again at most once a " +
+        "day; lists made, renamed or deleted through this connector are updated in the kept copy, but place counts are as " +
+        "of the last read. asOf says when the lists were read, and note says how old they are and whether a read failed " +
+        "(then the kept copy is given). Read-only." + Unproven;
+
+    public const string RefreshLists =
+        "true to read the lists from Google Maps again now, in the server's browser (a few seconds), instead of the kept " +
+        "copy; allowed once every 15 minutes. Default false: the kept copy, read again by itself once a day.";
 
     public const string GetList =
         "Reads the places in one of the signed-in person's saved lists, up to 500 a page: each place's placeId, name, " +
@@ -142,7 +151,6 @@ public static class GoogleMapsDocs
 
     public const string ClientGetDirections = "Gets directions through 2 to 25 stops, signed out or with the person's Google session.";
 
-    public const string ClientListLists = "The person's own saved lists, then the lists they follow, with their Google session.";
 
     public const string ClientGetList = "One page (up to 500 places) of one of the person's saved lists, with their Google session.";
 
