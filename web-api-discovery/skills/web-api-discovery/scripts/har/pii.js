@@ -1745,7 +1745,10 @@ function planPiiReplacements(detections, policy, options) {
         });
     }
     replaceable.length = 0;
-    replaceable.push(...survivors);
+    // One push per item: spreading a capture-sized list into push() passes
+    // every item as an argument and overflows the stack (a 453 MB capture
+    // with 1300+ API calls did, #377).
+    for (const s of survivors) replaceable.push(s);
 
     if (replaceable.length === 0) {
         return { replacements: [], substitutions: [], retained: summariseRetained(retainedDetections, new Set()), ...walk };
@@ -2104,7 +2107,7 @@ function replaceOutsideJsonNumbers(text, replacements, spansOut) {
         while (n < numbers.length && numbers[n].to <= s.from) n++;
         return !(n < numbers.length && numbers[n].from < s.to);
     });
-    if (spansOut) spansOut.push(...kept);
+    if (spansOut) for (const s of kept) spansOut.push(s);
     if (kept.length === spans.length) return replaced;
     let out = '';
     let copiedTo = 0;
