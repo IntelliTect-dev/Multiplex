@@ -52,6 +52,8 @@ uploads from the phone apps. See [Still open](#still-open).
 | Crop, saved in place | re-encoded, 1798x1011 | kept | kept | edited |
 | Either crop, after `Restore-PhotoMetadata` | -- | kept | kept | unchanged by the restore |
 | Copy with all metadata removed, after `Restore-PhotoMetadata` | -- | restored | restored | unchanged by the restore |
+| Magic Eraser on the Android phone (saved as a copy) | re-encoded, 2400x1800 | **date kept, time zone dropped** | **dropped** | edited |
+| Magic Eraser copy, after `Restore-PhotoMetadata` | -- | restored | restored | unchanged by the restore |
 
 ## Results by tag
 
@@ -133,6 +135,46 @@ Compare-PhotoMetadata -OriginalPath .\IMG_1234.jpg -CopyPath .\IMG_1234-restored
 
 `Restore-PhotoMetadata` needs the original file. Where there is none, as in
 a Takeout, `Restore-PhotoMetadataFromSidecar` uses the sidecar instead.
+
+## Magic Eraser
+
+The owner ran Magic Eraser in the Google Photos Android app on the uploaded
+test photo (2026-12-09). The app saved the result as a **new item**, beside
+the original, with the same date. Both were downloaded at original quality;
+the original was still byte-identical to the fixture.
+
+**What the copy keeps.** Only the date taken (`DateTimeOriginal`), without its
+time zone offset, and the picture size. `Software` becomes `Google` and
+`ModifyDate` the time of the edit.
+
+**What the copy drops.** 36 tags: the time zone offsets, all GPS, camera make
+and model, lens, artist, copyright, description, `CreateDate`, and all XMP and
+IPTC. Google's own web page shows no location for the copy either: Google does
+not carry the place over from the original.
+
+**What the copy adds: a Content Credential (C2PA).** A signed manifest in a
+JPEG APP11 segment, made by "Google C2PA SDK for Android". It records:
+
+- the actions `c2pa.opened` and `c2pa.deleted`;
+- the source type `compositeWithTrainedAlgorithmicMedia` (an AI edit);
+- one ingredient with the relationship `parentOf`, but no title, id or hash
+  of the original.
+
+So **nothing in the copy points back to the original.** Pairing an edited copy
+with its original must use the date taken (equal to the second), the picture
+size and the image itself, not an id.
+
+**Restore.** `Restore-PhotoMetadata -OriginalPath <original> -Path <copy>`
+brought back every tag the copy had dropped. After it, `Compare-PhotoMetadata`
+shows no dropped or changed tag; the pixels hash the same as the copy's.
+
+**The Content Credential after a restore.** The restore keeps the copy's
+manifest, but the manifest signs a byte range of the file (here bytes 169 to
+5,356). The restore adds EXIF and XMP in front of it, so the signed range no
+longer lines up and the credential will no longer validate. Whether to keep,
+remove or replace it is an open decision (see below). The copy is not
+committed as a fixture: its credential carries Google's signing certificates
+for the phone app, so it is not purely synthetic.
 
 ## Google Takeout
 
@@ -223,8 +265,15 @@ against the source as above.
 - **Videos and motion photos.** The Takeout sample covered real phone JPEGs
   (Pixel, Samsung, iPhone) and one real HEIC. Videos and motion photos were
   not tested.
-- **Magic Eraser and other AI edits.** The web editor has no Magic Eraser
-  (its Tools tab is empty), so this needs a phone.
+- **Content Credentials after a restore.** The restore leaves an AI-edited
+  copy's C2PA manifest in place, where it no longer validates. Options: keep
+  it, remove it, or remove it and record the AI edit in XMP
+  (`Iptc4xmpExt:DigitalSourceType`).
+- **Edits as versions.** The owner wants an edited photo to replace the
+  original as a new version of the same file (relying on Dropbox file
+  versions), not to sit beside it as a copy. Magic Eraser and phone edits
+  create a separate item, so MediaVault has to pair them and replace the
+  local file itself.
 - **The rest of the Takeout.** Only part 1 of 17 was read. Parts 5-17 look
   like unfinished downloads (each has an `.aria2` control file).
 - **Phone uploads.** This run uploaded through the web page. The Android and
