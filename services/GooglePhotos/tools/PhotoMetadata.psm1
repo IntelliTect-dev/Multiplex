@@ -305,7 +305,7 @@ function ConvertTo-Offset([string]$Text, [switch]$OrNull) {
 
 function ConvertFrom-ExifDate([string]$Text) {
     # An EXIF date ("2026:11:20 14:30:15", maybe with sub-seconds), or $null
-    # for a placeholder ("0000:00:00 00:00:00", blanks) or anything unreadable.
+    # for anything else; the caller tells a placeholder from another format.
     $parsed = [datetime]::MinValue
     if ($Text.Length -ge 19 -and [datetime]::TryParseExact($Text.Substring(0, 19), 'yyyy:MM:dd HH:mm:ss',
             [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
@@ -372,13 +372,20 @@ function Restore-PhotoMetadataFromSidecar {
         $givenOffset = if ($UtcOffset) { ConvertTo-Offset $UtcOffset }
         $fileDateText = Get-FirstTag $tags 'DateTimeOriginal'
         $fileDate = if ($fileDateText) { ConvertFrom-ExifDate $fileDateText }
+        # A placeholder (no digit but 0: "0000:00:00 00:00:00", blanks) is no
+        # date. Any other text that is not an EXIF date is a date in another
+        # format, and is never replaced without -Force.
+        $odd = $fileDateText -and -not $fileDate -and $fileDateText -match '[1-9]'
         $fileOffset = $null
         foreach ($name in 'OffsetTimeOriginal', 'OffsetTime', 'OffsetTimeDigitized') {
             if ($null -eq $fileOffset) { $text = Get-FirstTag $tags $name; if ($text) { $fileOffset = ConvertTo-Offset $text -OrNull } }
         }
         $offset = if ($null -ne $givenOffset) { $givenOffset } elseif ($null -ne $fileOffset) { $fileOffset } else { [TimeSpan]::Zero }
         $dateStatus = 'Written'
-        if ($fileDate) {
+        if ($odd) {
+            if (-not $Force) { throw "The photo's date taken ($fileDateText) is not in the EXIF format, so it cannot be compared with the sidecar's ($($utc.UtcDateTime.ToString('u'))). Use -Force to overwrite it." }
+            $dateStatus = 'Overwritten'
+        } elseif ($fileDate) {
             $known = if ($null -ne $fileOffset) { $fileOffset } else { $givenOffset }
             $same = if ($null -ne $known) {
                 [Math]::Abs(([DateTimeOffset]::new($fileDate, $known) - $utc).TotalSeconds) -le 3

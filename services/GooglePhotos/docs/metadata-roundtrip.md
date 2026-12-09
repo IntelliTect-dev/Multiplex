@@ -117,7 +117,9 @@ changes them on purpose, and the restore keeps the edited file's values.
   offset in the photo is compared with `-UtcOffset` when given; otherwise it
   matches when it is a whole number of quarter hours (a time zone, -12:00 to
   +14:00) from the sidecar's UTC. A placeholder date (`0000:00:00 00:00:00`,
-  blanks) counts as missing. A location matches within 10 m; GPS that cannot
+  blanks) counts as missing; a date in another format (`2026-11-21 10:00:00`)
+  is never replaced without `-Force`. An unreadable offset in the photo is
+  ignored. A location matches within 10 m; GPS that cannot
   be read fully (no N/S/E/W reference, or only in XMP) is never overwritten
   without `-Force`. With `-WhatIf` it reports what it would do and writes
   nothing. It returns, for the date and the location: Written, Matches,
@@ -196,7 +198,7 @@ HEIC"), so rename such a file to `.jpg` before restoring it. Reading works.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-56 tests, all offline, using only the synthetic fixtures (and a synthetic
+59 tests, all offline, using only the synthetic fixtures (and a synthetic
 sidecar). They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`

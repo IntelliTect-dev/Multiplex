@@ -584,6 +584,7 @@ Describe 'Restore-PhotoMetadataFromSidecar edge cases' -Skip:(-not $HasExifTool)
 
     It 'rejects an impossible -UtcOffset with a clear message' {
         $bare = Copy-Fixture 'metadata-roundtrip-source.jpg'; Remove-AllMetadata $bare
+        { Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $Sidecar -UtcOffset '+15:00' } | Should -Throw '*-14:00*+14:00*'
         { Restore-PhotoMetadataFromSidecar -Path $bare -SidecarPath $Sidecar -UtcOffset '+99:99' } | Should -Throw '*-14:00*+14:00*'
     }
 }
@@ -610,5 +611,32 @@ Describe 'Compare-PhotoMetadata embedded images' -Skip:(-not $HasExifTool) {
         Mock -ModuleName PhotoMetadata Get-PhotoMetadata -ParameterFilter { $Path -eq 'c' } { [ordered]@{ 'MPImage2:MPImageLength' = '20' } }
         Compare-PhotoMetadata -OriginalPath 'o' -CopyPath 'c' | Should -BeNullOrEmpty
         (Compare-PhotoMetadata -OriginalPath 'o' -CopyPath 'c' -IncludePixelTags).Count | Should -Be 3
+    }
+}
+
+Describe 'Restore-PhotoMetadataFromSidecar with an odd date format' -Skip:(-not $HasExifTool) {
+    It 'refuses to replace a readable date in another format, and does with -Force (<_>)' -ForEach @('2026-11-21 10:00:00', '2026:11:21') {
+        $sidecarPath = Join-Path $Fixtures 'metadata-roundtrip-source.jpg.supplemental-metadata.json'
+        $photo = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-n', "-DateTimeOriginal=$_", $photo)
+        (Get-PhotoMetadata -Path $photo)['ExifIFD:DateTimeOriginal'] | Should -Be $_ -Because 'the test must start from that format'
+        $hash = (Get-FileHash -LiteralPath $photo).Hash
+
+        { Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $sidecarPath } | Should -Throw '*date taken*'
+        (Get-FileHash -LiteralPath $photo).Hash | Should -Be $hash
+
+        (Restore-PhotoMetadataFromSidecar -Path $photo -SidecarPath $sidecarPath -Force).DateTaken | Should -Be 'Overwritten'
+    }
+}
+
+Describe 'Restore-PhotoMetadata clears editor blocks' -Skip:(-not $HasExifTool) {
+    It 'removes an editor''s Ducky block from the copy' {
+        $edited = Copy-Fixture 'google-crop-save-copy.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-Ducky:Quality=80', $edited)
+        (Get-PhotoMetadata -Path $edited).Contains('Ducky:Quality') | Should -BeTrue -Because 'the test must start with a Ducky block'
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $edited | Out-Null
+
+        (Get-PhotoMetadata -Path $edited).Contains('Ducky:Quality') | Should -BeFalse
     }
 }
