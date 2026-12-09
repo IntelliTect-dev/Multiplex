@@ -89,7 +89,8 @@ public static class ConnectEndpoints
         string? snapshot;
         try
         {
-            snapshot = await services.GetRequiredService<ISiteSessionRefresher>().RefreshAsync(person.Owner, site.Slug, account.AccountId, ct);
+            snapshot = await services.GetRequiredService<ISiteSessionRefresher>().RefreshAsync(person.Owner, site.Slug, account.AccountId,
+                SiteCaptureKind.ContinueAs, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

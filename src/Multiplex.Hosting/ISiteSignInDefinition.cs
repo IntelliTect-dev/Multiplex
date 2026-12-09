@@ -45,6 +45,19 @@ public interface ISiteSignInDefinition
     Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct);
 
     /// <summary>
+    /// <see cref="CaptureSnapshotAsync(IPage, CancellationToken)"/> for a capture of <paramref name="kind"/>; the host calls
+    /// this one. A site that reads more on some captures than on others (data only its page can read) overrides it.
+    /// </summary>
+    Task<string> CaptureSnapshotAsync(IPage page, SiteCaptureKind kind, CancellationToken ct) => CaptureSnapshotAsync(page, ct);
+
+    /// <summary>
+    /// The snapshot to store, given the one stored before (<paramref name="previous"/>, null when none) and the one just
+    /// captured. The host calls it right before every store of a capture, so a site can carry over what this capture did
+    /// not read. Must not throw; the host stores <paramref name="captured"/> unchanged if it does.
+    /// </summary>
+    string MergeSnapshot(string? previous, string captured) => captured;
+
+    /// <summary>
     /// True only on a positive signed-out signal (the site's login page). A block page, an
     /// error or a timeout is <em>not</em> signed out: that would revoke the account's grants.
     /// </summary>

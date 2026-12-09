@@ -76,12 +76,9 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             }
             // Null: the refresher found the account signed out and has already revoked its grants.
             if (json is null) throw new GoogleMapsSignedOutException(GoogleMapsSignedInContext.ReconnectMessage);
+            // The host stored it, with the kept lists carried over (GoogleMapsSignInDefinition.MergeSnapshot): a renewal reads none.
             if (Usable(accountId, json) is not { } renewed || renewed.Cookie == rejected.Cookie) return null;
-            if (renewed.Lists?.Lists is not null || rejected.Lists?.Lists is null) return renewed;
-            // The renewal could not read the lists this time: keep the ones already kept, noting the attempt.
-            var kept = renewed with { Lists = new GoogleMapsListsCache(rejected.Lists.Lists, rejected.Lists.FetchedAt, renewed.Lists?.AttemptedAt) };
-            await Store(services).SetAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, kept.ToSnapshotJson(), ct).ConfigureAwait(false);
-            return kept;
+            return renewed;
         }
         finally
         {
@@ -92,8 +89,11 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
     /// <summary>How long the kept saved lists are served before the next query reads them again in the browser (#370).</summary>
     public static readonly TimeSpan ListsMaxAge = TimeSpan.FromHours(24);
 
-    /// <summary>How soon an explicit refresh of the saved lists may follow the last read, whether that read worked or not.</summary>
-    public static readonly TimeSpan ListsRefreshCooldown = TimeSpan.FromMinutes(15);
+    /// <summary>
+    /// How soon a fresh read asked for (googlemaps_refresh_lists) may follow the last read, whether that read worked or not:
+    /// at most once an hour (owner, 2026-12-09).
+    /// </summary>
+    public static readonly TimeSpan ListsRefreshCooldown = TimeSpan.FromHours(1);
 
     public async Task<GoogleMapsListsAnswer> ListListsAsync(IServiceProvider services, string owner, string accountId, bool refresh,
         CancellationToken ct)
@@ -107,21 +107,21 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
             var now = time.GetUtcNow();
             var last = session.Lists?.LastAttempt;
             var stale = session.Lists is not { Lists: not null, FetchedAt: { } fetched } || now - fetched >= ListsMaxAge;
-            var failed = false;
+            var read = ListsRead.NotAsked;
             DateTimeOffset? notBefore = null;
             if (refresh && last is { } l && now - l < ListsRefreshCooldown)
-                notBefore = l + ListsRefreshCooldown;
-            else if (refresh || (stale && (last is null || now - last >= ListsMaxAge)))
-                (session, failed) = await ReadListsAsync(services, owner, accountId, session, now, ct).ConfigureAwait(false);
+                throw new SiteException(TooSoonMessage(l + ListsRefreshCooldown, session.Lists));
+            if (refresh || (stale && (last is null || now - last >= ListsMaxAge)))
+                (session, read) = await ReadListsAsync(services, owner, accountId, session, now, ct).ConfigureAwait(false);
             else if (stale)
                 notBefore = last + ListsMaxAge;
 
             if (session.Lists is not { Lists: { } lists, FetchedAt: { } asOf })
             {
                 var refreshAfter = session.Lists?.LastAttempt is { } a && now - a < ListsRefreshCooldown ? a + ListsRefreshCooldown : (DateTimeOffset?)null;
-                throw new SiteException(NoListsMessage(failed, refreshAfter));
+                throw new SiteException(NoListsMessage(read == ListsRead.Failed, refreshAfter));
             }
-            return new GoogleMapsListsAnswer(lists) { AsOf = asOf, Note = ListsNote(asOf, failed, refresh, notBefore) };
+            return new GoogleMapsListsAnswer(lists) { AsOf = asOf, Note = ListsNote(asOf, read, notBefore) };
         }
         finally
         {
@@ -136,9 +136,7 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
         await state.Lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (await LoadAsync(services, owner, accountId, ct).ConfigureAwait(false) is not { Lists: { Lists: { } lists } cache } session) return;
-            var changed = session with { Lists = cache with { Lists = change(lists) } };
-            await Store(services).SetAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, changed.ToSnapshotJson(), ct)
+            await PatchListsAsync(services, owner, accountId, cache => cache is { Lists: { } lists } ? cache with { Lists = change(lists) } : null, ct)
                 .ConfigureAwait(false);
         }
         finally
@@ -147,65 +145,123 @@ public sealed class GoogleMapsSessions(TimeProvider time, ILogger<GoogleMapsSess
         }
     }
 
+    /// <summary>How a read of the lists in the browser went.</summary>
+    private enum ListsRead
+    {
+        /// <summary>No read was due or asked for.</summary>
+        NotAsked,
+
+        /// <summary>New lists were read and stored.</summary>
+        Read,
+
+        /// <summary>A read was tried and gave no lists; the attempt is noted so a failing read waits.</summary>
+        Failed,
+
+        /// <summary>
+        /// The host had just refreshed this account and gave back the stored session without opening the browser: nothing
+        /// was tried, so nothing is noted and the next query may try.
+        /// </summary>
+        NotTried,
+    }
+
     /// <summary>
     /// Reads the lists again through the host's refresher: it opens the person's own browser profile on Google Maps and
-    /// captures the session, and the capture lets Google's page read the lists (<c>SignIn/GoogleMapsSavedListsPage</c>).
-    /// What comes back is stored: the new lists, or the kept ones with this attempt noted so a failing read waits.
+    /// captures the session, and that capture (<see cref="SiteCaptureKind.Requested"/>) lets Google's page read the lists
+    /// (<c>SignIn/GoogleMapsSavedListsPage</c>). The host stores the capture merged with the kept lists, attempt noted;
+    /// when the refresher fails outright, only the attempt is noted here, on the session stored now.
     /// </summary>
-    private async Task<(GoogleMapsSession Session, bool Failed)> ReadListsAsync(IServiceProvider services, string owner, string accountId,
+    private async Task<(GoogleMapsSession Session, ListsRead Read)> ReadListsAsync(IServiceProvider services, string owner, string accountId,
         GoogleMapsSession session, DateTimeOffset now, CancellationToken ct)
     {
         log.LogInformation("Reading the saved Google Maps lists of account {Account} in the browser.", AccountTag(accountId));
         GoogleMapsSession? fresh = null;
         if (services.GetService<ISiteSessionRefresher>() is { } refresher)
         {
-            string? json;
             try
             {
-                json = await refresher.RefreshAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, ct).ConfigureAwait(false);
+                var json = await refresher.RefreshAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, SiteCaptureKind.Requested, ct)
+                    .ConfigureAwait(false);
                 // Null: the refresher found the account signed out and has already revoked its grants.
                 if (json is null) throw new GoogleMapsSignedOutException(GoogleMapsSignedInContext.ReconnectMessage);
                 fresh = Usable(accountId, json);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not GoogleMapsSignedOutException)
+            catch (Exception ex) when (ex is not GoogleMapsSignedOutException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
                 log.LogError("Reading the saved Google Maps lists of account {Account} failed ({Error}).", AccountTag(accountId), ex.GetType().Name);
             }
         }
 
-        var read = fresh?.Lists is { Lists: not null, FetchedAt: { } at } && (session.Lists?.FetchedAt is not { } before || at > before);
-        var result = read
-            ? fresh!
-            : (fresh ?? session) with { Lists = new GoogleMapsListsCache(session.Lists?.Lists, session.Lists?.FetchedAt, now) };
-        if (!read) log.LogWarning("Google Maps gave no saved lists for account {Account}; keeping the last ones.", AccountTag(accountId));
-        await Store(services).SetAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, result.ToSnapshotJson(), ct).ConfigureAwait(false);
-        return (result, !read);
+        var before = session.Lists;
+        if (fresh?.Lists is { Lists: not null, FetchedAt: { } at } && (before?.FetchedAt is not { } fetched || at > fetched))
+            return (fresh, ListsRead.Read);
+        if (fresh?.Lists?.AttemptedAt is { } tried && (before?.LastAttempt is not { } previous || tried > previous))
+        {
+            log.LogWarning("Google Maps gave no saved lists for account {Account}; keeping the last ones.", AccountTag(accountId));
+            return (fresh, ListsRead.Failed);
+        }
+        if (fresh is not null) return (fresh, ListsRead.NotTried);
+
+        log.LogWarning("Google Maps gave no saved lists for account {Account}; keeping the last ones.", AccountTag(accountId));
+        var noted = await PatchListsAsync(services, owner, accountId,
+            cache => new GoogleMapsListsCache(cache?.Lists, cache?.FetchedAt, now), ct).ConfigureAwait(false);
+        return (noted ?? session with { Lists = new GoogleMapsListsCache(before?.Lists, before?.FetchedAt, now) }, ListsRead.Failed);
+    }
+
+    /// <summary>
+    /// Changes only the lists of the session stored now, read right before it is written back, so a session the host
+    /// stored meanwhile is kept. <paramref name="change"/> returns null to leave it as it is. The host's own lock on the
+    /// account is not reachable from a provider; the window is the store's read and write, nothing else.
+    /// </summary>
+    private async Task<GoogleMapsSession?> PatchListsAsync(IServiceProvider services, string owner, string accountId,
+        Func<GoogleMapsListsCache?, GoogleMapsListsCache?> change, CancellationToken ct)
+    {
+        if (await LoadAsync(services, owner, accountId, ct).ConfigureAwait(false) is not { } stored) return null;
+        if (change(stored.Lists) is not { } lists) return stored;
+        var patched = stored with { Lists = lists };
+        await Store(services).SetAsync(owner, GoogleMapsServiceRegistration.SignedInSlug, accountId, patched.ToSnapshotJson(), ct).ConfigureAwait(false);
+        return patched;
     }
 
     internal static string When(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
 
     private const string KeptSince = "changes made through this connector since then are included";
 
-    private static string ListsNote(DateTimeOffset asOf, bool failed, bool refresh, DateTimeOffset? notBefore) => (failed, notBefore) switch
+    private static string RefreshTool => GoogleMapsServiceRegistration.SignedInSlug + "_refresh_lists";
+
+    private static string ListsNote(DateTimeOffset asOf, ListsRead read, DateTimeOffset? notBefore) => (read, notBefore) switch
     {
-        (true, _) =>
+        (ListsRead.Failed, _) =>
             $"Could not read your saved lists from Google Maps just now, so these are the kept copy as of {When(asOf)}; {KeptSince}. " +
-            "Ask again later with refresh=true, or reconnect the Google Maps connector if this keeps happening.",
-        (false, { } next) when refresh =>
-            $"Your saved lists were read from Google Maps a few minutes ago; refresh again after {When(next)}. These are as of {When(asOf)}; {KeptSince}.",
-        (false, { } next) =>
+            $"Try {RefreshTool} later, or reconnect the Google Maps connector if this keeps happening.",
+        (ListsRead.NotTried, _) =>
+            $"Google Maps was checked for this account moments ago, so these are the kept copy as of {When(asOf)}; {KeptSince}. " +
+            $"Call {RefreshTool} in a minute to read them now.",
+        (_, { } next) =>
             $"These are the kept copy as of {When(asOf)}; {KeptSince}. The last daily read from Google Maps did not work; it is tried " +
-            $"again after {When(next)}, or ask now with refresh=true.",
+            $"again after {When(next)}, or call {RefreshTool} to read them now.",
         _ =>
             $"Your saved lists as of {When(asOf)}, read from Google Maps in the server's browser and kept; {KeptSince}. They are read " +
-            "again once a day, or now with refresh=true.",
+            $"again once a day, or now with {RefreshTool}.",
     };
+
+    /// <summary>A fresh read asked for within the hour: when the next one is allowed, and whether the last one worked.</summary>
+    private static string TooSoonMessage(DateTimeOffset next, GoogleMapsListsCache? cache)
+    {
+        var lastFailed = cache?.AttemptedAt is { } attempted && (cache.FetchedAt is not { } fetched || attempted > fetched);
+        var kept = cache is { Lists: not null, FetchedAt: { } asOf }
+            ? $" {GoogleMapsServiceRegistration.SignedInSlug}_list_lists serves the kept copy, as of {When(asOf)}."
+            : "";
+        return (lastFailed
+                   ? "The last read of your saved lists from Google Maps, less than an hour ago, did not work."
+                   : "Your saved lists were read from Google Maps less than an hour ago.") +
+               $" A fresh read is allowed once an hour: the next one is allowed after {When(next)}." + kept;
+    }
 
     private static string NoListsMessage(bool failed, DateTimeOffset? notBefore) =>
         "Your saved lists have not been read from Google Maps yet: Google Maps gives them only to its own page, so this connector " +
         "reads them in the server's browser when you sign in, then at most once a day." +
         (failed ? " Reading them just now did not work." : "") +
-        $" Call {GoogleMapsServiceRegistration.SignedInSlug}_list_lists with refresh=true to try again" +
+        $" Call {RefreshTool} to try again" +
         (notBefore is { } next ? $" (allowed after {When(next)})" : "") +
         ", or reconnect the Google Maps connector to sign in again, which reads them too.";
 

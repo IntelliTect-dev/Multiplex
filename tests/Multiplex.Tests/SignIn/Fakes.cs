@@ -63,9 +63,16 @@ public sealed class FakeRefresher : ISiteSessionRefresher
 
     public ConcurrentQueue<(string Owner, string Site, string AccountId)> Calls { get; } = new();
 
-    public Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct)
+    /// <summary>The kind of capture each call asked for.</summary>
+    public ConcurrentQueue<SiteCaptureKind> Kinds { get; } = new();
+
+    public Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        RefreshAsync(owner, site, accountId, SiteCaptureKind.Renewal, ct);
+
+    public Task<string?> RefreshAsync(string owner, string site, string accountId, SiteCaptureKind kind, CancellationToken ct)
     {
         Calls.Enqueue((owner, site, accountId));
+        Kinds.Enqueue(kind);
         if (Failure is not null) return Task.FromException<string?>(Failure);
         return Task.FromResult(Result);
     }

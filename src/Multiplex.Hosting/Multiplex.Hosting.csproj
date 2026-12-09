@@ -16,9 +16,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
-    <VersionPrefix>1.1.0</VersionPrefix>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <VersionPrefix>1.2.0</VersionPrefix>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
     <PackageId>Multiplex.Hosting</PackageId>
     <Authors>IntelliTect</Authors>
     <Description>Contracts for a Multiplex provider: the services it adds, its MCP tools, its site sign-in and confirm tokens.</Description>

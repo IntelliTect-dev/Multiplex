@@ -29,45 +29,49 @@ public static class GoogleMapsSavedListsPage
 
     private static readonly TimeSpan ButtonPoll = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>How long to wait for the page to draw its Saved button; the longer wait is only for Google's answer.</summary>
+    public static readonly TimeSpan ButtonTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// The saved lists Google's own page reads when its Saved button is pressed, or null when they could not be read
-    /// within <paramref name="timeout"/>: no Saved button, Google refused the call, or its answer was not in the known
-    /// layout. Never throws for those; the caller keeps what it had. <paramref name="page"/> must be Google Maps, signed
-    /// in to the account the lists are for. The answer's content is never logged.
+    /// within <paramref name="timeout"/>: no Saved button within <see cref="ButtonTimeout"/>, or no answer from Google that
+    /// it accepted and that is in the known layout (a refused or unreadable answer does not end the wait; a later one may
+    /// still come). Never throws for those; the caller keeps what it had. <paramref name="page"/> must be Google Maps,
+    /// signed in to the account the lists are for. The answer's content is never logged.
     /// </summary>
-    public static async Task<IReadOnlyList<GoogleMapsSavedList>?> ReadAsync(IPage page, TimeSpan timeout, CancellationToken ct)
+    public static Task<IReadOnlyList<GoogleMapsSavedList>?> ReadAsync(IPage page, TimeSpan timeout, CancellationToken ct) =>
+        ReadAsync(page, ButtonTimeout, timeout, ct);
+
+    internal static async Task<IReadOnlyList<GoogleMapsSavedList>?> ReadAsync(IPage page, TimeSpan buttonTimeout, TimeSpan timeout,
+        CancellationToken ct)
     {
-        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<IReadOnlyList<GoogleMapsSavedList>>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         async void OnResponse(object? sender, ResponseCreatedEventArgs e)
         {
             try
             {
-                if (!IsListsCall(e.Response.Url)) return;
-                answer.TrySetResult(e.Response.Ok ? await e.Response.TextAsync().ConfigureAwait(false) : null);
+                if (!IsListsCall(e.Response.Url) || !e.Response.Ok) return;
+                answer.TrySetResult(GoogleMapsResponses.ParseLists(await e.Response.TextAsync().ConfigureAwait(false)).Lists);
             }
             catch (Exception)
             {
-                // The body was gone (the page moved on): no lists this time.
-                answer.TrySetResult(null);
+                // The body was gone, or not in the known layout: wait on, for another answer, until the deadline.
             }
         }
 
         page.Response += OnResponse;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout);
+        using var buttonDeadline = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        buttonDeadline.CancelAfter(buttonTimeout);
         try
         {
             while (!await TryPressSavedAsync(page).ConfigureAwait(false))
-                await Task.Delay(ButtonPoll, deadline.Token).ConfigureAwait(false);
-            var body = await answer.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
-            return body is null ? null : GoogleMapsResponses.ParseLists(body).Lists;
+                await Task.Delay(ButtonPoll, buttonDeadline.Token).ConfigureAwait(false);
+            return await answer.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (SiteException)
         {
             return null;
         }

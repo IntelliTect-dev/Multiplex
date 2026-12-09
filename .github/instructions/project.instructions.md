@@ -49,7 +49,8 @@ with the catalog of services, is `spec/product.md`.
   the `Multiplex.Hosting` package (`.github/workflows/hosting-package.yml`):
   `IMultiplexProvider`, `MultiplexService`, `McpEndpointAttribute`,
   `ISiteSignInDefinition`, `SiteAccount`, `ISiteSessionStore`,
-  `ISiteSessionRefresher`, `SiteClaims`, `ConfirmTokens`, `ServiceStage`. Its
+  `ISiteSessionRefresher`, `SiteCaptureKind`, `SiteClaims`, `ConfirmTokens`, `ServiceStage`
+  (1.2: the capture kind and `ISiteSignInDefinition.MergeSnapshot`, #370). Its
   assembly version is what the version rule compares: raise the minor version
   when the contracts gain something, the major one for a breaking change.
 - `src/Multiplex.Server/Mcp/McpEndpointRouting.cs` -- every service added is mapped to
@@ -158,8 +159,9 @@ The exceptions still apply. **Stop and ask only when:**
   connector (signed in, `/googlemaps/mcp`; "Google Maps - Signed In" before #371): Google sign-in and session renewal,
   approved by the owner 2026-12-06** (the mirrored live browser on Google's own sign-in page, for that connector only;
   the signed-out Google Maps - No Sign-In connector still uses no browser); **and reading the person's list of saved lists,
-  approved by the owner 2026-12-09 (#370)**: Google Maps' own page in the server's browser makes the lists call, at sign-in and
-  at most once a day after (the service never computes or replays Google's BotGuard key). **Facebook and
+  approved by the owner 2026-12-09 (#370)**: Google Maps' own page in the server's browser makes the lists call, at a live sign-in
+  or "Continue as", then at most once a day on a query, or at most once an hour when asked (`googlemaps_refresh_lists`),
+  never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Facebook and
   Instagram are not approved yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The

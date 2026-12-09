@@ -113,9 +113,12 @@ public static partial class GoogleMapsResponses
 
     /// <summary><c>[seconds, nanos]</c>.</summary>
     private static DateTimeOffset? Time(JsonElement? pair) =>
-        pair.At(0) is { ValueKind: JsonValueKind.Number } s && s.TryGetInt64(out var seconds) && seconds > 0
+        pair.At(0) is { ValueKind: JsonValueKind.Number } s && s.TryGetInt64(out var seconds) && seconds > 0 && seconds <= MaxUnixSeconds
             ? DateTimeOffset.FromUnixTimeSeconds(seconds)
             : null;
+
+    /// <summary>The last second <see cref="DateTimeOffset"/> can hold (9999-12-31); a later one is no time at all.</summary>
+    private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
     /// <summary>
     /// The account is named on the page when its email appears as a whole address (nothing of an address right before

@@ -48,6 +48,25 @@ public sealed record GoogleMapsSession(string Email, string Cookie, DateTimeOffs
         return root.ToJsonString();
     }
 
+    /// <summary>
+    /// The snapshot to keep after a capture (<see cref="ISiteSignInDefinition.MergeSnapshot"/>): <paramref name="captured"/>,
+    /// carrying over the lists kept in <paramref name="previous"/> when this capture read none (a renewal does not read
+    /// them; a read can fail), with this capture's attempt noted. Only for the same account. Never throws.
+    /// </summary>
+    public static string Merge(string? previous, string captured)
+    {
+        if (FromSnapshotJson(captured) is not { } next || next.Lists?.Lists is not null) return captured;
+        if (FromSnapshotJson(previous) is not { Lists: { } kept } before
+            || !string.Equals(before.Email, next.Email, StringComparison.OrdinalIgnoreCase))
+            return captured;
+        var attempted = (kept.AttemptedAt, next.Lists?.AttemptedAt) switch
+        {
+            ({ } a, { } b) => a > b ? a : b,
+            (var a, var b) => a ?? b,
+        };
+        return (next with { Lists = new GoogleMapsListsCache(kept.Lists, kept.FetchedAt, attempted) }).ToSnapshotJson();
+    }
+
     private static string Time(DateTimeOffset at) => at.ToString("O", CultureInfo.InvariantCulture);
 
     /// <summary>

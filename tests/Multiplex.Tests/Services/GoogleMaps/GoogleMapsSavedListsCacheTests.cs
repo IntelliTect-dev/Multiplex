@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.Services.TripIt;
 using Multiplex.Web.Services.GoogleMaps;
+using Multiplex.Web.Services.GoogleMaps.SignIn;
 
 namespace Multiplex.Tests.Services.GoogleMaps;
 
@@ -45,9 +46,14 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
 
     private int Refreshes => _app.Refresher.Calls.GetValueOrDefault(Email);
 
-    private async Task<JsonElement> ListListsAsync(bool? refresh = null)
+    private async Task<JsonElement> ListListsAsync() => await CallOkAsync("list_lists");
+
+    /// <summary>googlemaps_refresh_lists: a fresh read now, at most once an hour (owner, 2026-12-09).</summary>
+    private async Task<JsonElement> RefreshListsAsync() => await CallOkAsync("refresh_lists");
+
+    private async Task<JsonElement> CallOkAsync(string tool)
     {
-        var (isError, text) = refresh is { } r ? await _mcp.CallAsync(Tool + "list_lists", new { refresh = r }) : await _mcp.CallAsync(Tool + "list_lists");
+        var (isError, text) = await _mcp.CallAsync(Tool + tool);
         Assert.False(isError, text);
         return JsonDocument.Parse(text).RootElement;
     }
@@ -80,6 +86,7 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
         Assert.Equal(["Coffee Crawl", "Tacos"], Names(answer));
         Assert.Equal(Now, answer.GetProperty("asOf").GetDateTimeOffset());
         Assert.Equal(1, Refreshes);
+        Assert.Equal([SiteCaptureKind.Requested], _app.Refresher.Kinds);
         Assert.Equal("SID=fake-sid-2", Stored().Cookie);
         Assert.Equal(["Coffee Crawl", "Tacos"], Stored().Lists!.Lists!.Select(l => l.Name));
         Assert.Empty(_app.Google.Requests);
@@ -142,7 +149,7 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
         var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
 
         Assert.True(isError);
-        Assert.Contains("refresh=true", text);
+        Assert.Contains(Tool + "refresh_lists", text);
         Assert.Contains("reconnect", text, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(_app.Google.Requests);
     }
@@ -155,11 +162,11 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
 
         var (isError, text) = await _mcp.CallAsync(Tool + "list_lists");
         Assert.True(isError);
-        Assert.Contains("refresh=true", text);
+        Assert.Contains(Tool + "refresh_lists", text);
         Assert.DoesNotContain("allowed after", text);
         Assert.Equal(0, Refreshes);
 
-        Assert.Equal(["Coffee Crawl"], Names(await ListListsAsync(refresh: true)));
+        Assert.Equal(["Coffee Crawl"], Names(await RefreshListsAsync()));
         Assert.Equal(1, Refreshes);
     }
 
@@ -188,21 +195,30 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
     }
 
     [Fact]
-    public async Task AnExplicitRefresh_ReadsAFreshCopyAgain_ButNotTwiceWithinTheCooldown()
+    public async Task TheRefreshTool_ReadsAFreshCopy_AtMostOnceAnHour_AndSaysWhenTheNextReadIsAllowed()
     {
-        SignIn(new GoogleMapsListsCache(Kept, Now - TimeSpan.FromHours(1)));
+        Assert.Equal(TimeSpan.FromHours(1), GoogleMapsSessions.ListsRefreshCooldown);
+        SignIn(new GoogleMapsListsCache(Kept, Now - TimeSpan.FromHours(2)));
         RefreshGives([List(OwnListId, "Coffee Crawl"), List("1.1.fakeNewListId000000001", "Tacos")]);
 
-        Assert.Equal(["Coffee Crawl", "Tacos"], Names(await ListListsAsync(refresh: true)));
+        Assert.Equal(["Coffee Crawl", "Tacos"], Names(await RefreshListsAsync()));
+        Assert.Equal(1, Refreshes);
+        var read = Now;
+
+        // 59 minutes later (moved in the store: the test's sign-in token would not outlive an hour of clock).
+        read = Now - TimeSpan.FromMinutes(59);
+        SignIn(new GoogleMapsListsCache(Stored().Lists!.Lists, read), Stored().Cookie);
+        var (isError, text) = await _mcp.CallAsync(Tool + "refresh_lists");
+        Assert.True(isError);
+        Assert.Equal(1, Refreshes);
+        Assert.Contains("allowed after " + (read + TimeSpan.FromHours(1)).ToString("yyyy-MM-dd HH:mm 'UTC'"), text);
+        Assert.Contains(Tool + "list_lists", text);
+        // The kept copy is still served, and list_lists itself never reads before the day is up.
+        Assert.Equal(["Coffee Crawl", "Tacos"], Names(await ListListsAsync()));
         Assert.Equal(1, Refreshes);
 
-        _app.Clock.Advance(GoogleMapsSessions.ListsRefreshCooldown - TimeSpan.FromMinutes(1));
-        var again = await ListListsAsync(refresh: true);
-        Assert.Equal(1, Refreshes);
-        Assert.Contains("refresh again after", again.GetProperty("note").GetString());
-
-        _app.Clock.Advance(TimeSpan.FromMinutes(1));
-        await ListListsAsync(refresh: true);
+        SignIn(new GoogleMapsListsCache(Stored().Lists!.Lists, Now - TimeSpan.FromHours(1)), Stored().Cookie);
+        await RefreshListsAsync();
         Assert.Equal(2, Refreshes);
     }
 
@@ -262,6 +278,124 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
         Assert.Equal("SID=fake-sid-2", Stored().Cookie);
         Assert.Equal(fetched, Stored().Lists!.FetchedAt);
         Assert.Equal(["Coffee Crawl", "Want to go"], Stored().Lists!.Lists!.Select(l => l.Name));
+        // A renewal asks only for the session: the lists are read at sign-in, and when due or asked for.
+        Assert.Equal([SiteCaptureKind.Renewal], _app.Refresher.Kinds);
+    }
+
+    [Fact]
+    public async Task ARenewalThatGetsBackTheSameCookie_StillKeepsTheLists()
+    {
+        var fetched = Now - TimeSpan.FromHours(2);
+        SignIn(new GoogleMapsListsCache(Kept, fetched));
+        _app.Refresher.Next[Email] = () => GoogleMapsSession.ToSnapshotJson(Email, Cookie, Now);
+        _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps"
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(GoogleMapsFixture.Read("signedin-maps-page-signed-out.html")) }
+            : null;
+
+        var (isError, _) = await _mcp.CallAsync(Tool + "get_list", new { listId = OwnListId });
+
+        Assert.True(isError);
+        Assert.Equal(1, Refreshes);
+        Assert.Equal(fetched, Stored().Lists!.FetchedAt);
+        Assert.Equal(["Coffee Crawl", "Want to go"], Stored().Lists!.Lists!.Select(l => l.Name));
+    }
+
+    [Fact]
+    public async Task WhenTheHostHasJustRefreshed_AndGivesBackTheStoredSession_ItIsNotCalledAFailedRead()
+    {
+        var fetched = Now - TimeSpan.FromHours(30);
+        SignIn(new GoogleMapsListsCache(Kept, fetched));
+        _app.Refresher.Cooldown = true;
+
+        var answer = await ListListsAsync();
+
+        Assert.Equal(["Coffee Crawl", "Want to go"], Names(answer));
+        Assert.DoesNotContain("Could not read", answer.GetProperty("note").GetString());
+        Assert.Null(Stored().Lists!.AttemptedAt);
+
+        _app.Refresher.Cooldown = false;
+        RefreshGives([List(OwnListId, "Coffee Crawl")]);
+        Assert.Equal(["Coffee Crawl"], Names(await ListListsAsync()));
+        Assert.Equal(2, Refreshes);
+    }
+
+    [Fact]
+    public async Task ARefreshTooSoon_AfterAReadThatFailed_SaysItFailed_NotThatItWorked()
+    {
+        SignIn(new GoogleMapsListsCache(Kept, Now - TimeSpan.FromHours(3), Now - TimeSpan.FromMinutes(5)));
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "refresh_lists");
+
+        Assert.True(isError);
+        Assert.Equal(0, Refreshes);
+        Assert.Contains("did not work", text);
+        Assert.DoesNotContain("were read from Google Maps", text);
+        Assert.Contains("allowed after", text);
+    }
+
+    [Fact]
+    public async Task AFailedRead_NotesTheAttempt_OnTheSessionStoredNow_NotOnTheOneReadBefore()
+    {
+        var fetched = Now - TimeSpan.FromHours(30);
+        SignIn(new GoogleMapsListsCache(Kept, fetched));
+        _app.Refresher.Next[Email] = () =>
+        {
+            // Meanwhile the session was renewed and stored.
+            SignIn(new GoogleMapsListsCache(Kept, fetched), "SID=fake-sid-3");
+            throw new TimeoutException("the browser did not answer");
+        };
+
+        await ListListsAsync();
+
+        Assert.Equal("SID=fake-sid-3", Stored().Cookie);
+        Assert.Equal(Now, Stored().Lists!.AttemptedAt);
+        Assert.Equal(fetched, Stored().Lists!.FetchedAt);
+    }
+
+    [Fact]
+    public async Task TwoQueriesAtOnce_OnAStaleCopy_OpenTheBrowserOnce()
+    {
+        SignIn(new GoogleMapsListsCache(Kept, Now - TimeSpan.FromHours(25)));
+        RefreshGives([List(OwnListId, "Coffee Crawl")]);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _app.Refresher.Gate = gate;
+
+        var first = ListListsAsync();
+        var second = ListListsAsync();
+        var waited = TimeSpan.Zero;
+        while (Refreshes == 0 && waited < TimeSpan.FromSeconds(20))
+        {
+            await Task.Delay(50);
+            waited += TimeSpan.FromMilliseconds(50);
+        }
+        await Task.Delay(300);
+        gate.SetResult();
+
+        Assert.Equal(["Coffee Crawl"], Names(await first));
+        Assert.Equal(["Coffee Crawl"], Names(await second));
+        Assert.Equal(1, Refreshes);
+    }
+
+    [Fact]
+    public async Task AListRenamedOrDeletedByAnIdWithOtherFlags_IsStillMatchedInTheKeptCopy()
+    {
+        SignIn(new GoogleMapsListsCache(Kept, Now - TimeSpan.FromHours(1)));
+        var (isError, text) = await _mcp.CallAsync(Tool + "rename_list", new { listId = "1.1-2.fakeOwnListId000000001", name = "Best coffee" });
+        Assert.False(isError, text);
+
+        Assert.Equal(["Best coffee", "Want to go"], Names(await ListListsAsync()));
+    }
+
+    [Fact]
+    public async Task ACreatedList_GoesAfterTheLastOwnedList()
+    {
+        SignIn(new GoogleMapsListsCache(
+            [List(OwnListId, "Coffee Crawl"), List("1.1.fakeSharedList00000001", "Friends' picks") with { Owned = false }], Now - TimeSpan.FromHours(1)));
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "create_list", new { name = "Coffee Crawl 2" });
+        Assert.False(isError, text);
+
+        Assert.Equal(["Coffee Crawl", "Coffee Crawl 2", "Friends' picks"], Names(await ListListsAsync()));
     }
 
     [Fact]
@@ -279,12 +413,17 @@ public sealed class GoogleMapsSavedListsCacheTests : IDisposable
     }
 
     [Fact]
-    public async Task TheListsTool_HasARefreshParameter_AndSaysWhereTheListsComeFrom()
+    public async Task TheListsTool_ServesTheCopy_AndTheRefreshToolReadsAgain_OneWayEach()
     {
-        var tool = (await _mcp.ListToolsAsync()).Single(t => t.GetProperty("name").GetString() == Tool + "list_lists");
+        var tools = await _mcp.ListToolsAsync();
+        var list = tools.Single(t => t.GetProperty("name").GetString() == Tool + "list_lists");
+        var refresh = tools.Single(t => t.GetProperty("name").GetString() == Tool + "refresh_lists");
 
-        Assert.True(tool.GetProperty("inputSchema").GetProperty("properties").TryGetProperty("refresh", out _));
-        Assert.Contains("once a day", tool.GetProperty("description").GetString());
+        Assert.False(list.GetProperty("inputSchema").TryGetProperty("properties", out var properties)
+                     && properties.TryGetProperty("refresh", out _));
+        Assert.Contains("once a day", list.GetProperty("description").GetString());
+        Assert.Contains(Tool + "refresh_lists", list.GetProperty("description").GetString());
+        Assert.Contains("once an hour", refresh.GetProperty("description").GetString());
     }
 }
 
@@ -335,5 +474,97 @@ public sealed class GoogleMapsSessionSnapshotTests
 
         Assert.DoesNotContain("Secret list", session.ToString());
         Assert.DoesNotContain("fake-secret", session.ToString());
+    }
+}
+
+/// <summary>
+/// What the host stores after a capture (#370): Google Maps' merge carries the kept lists over a capture that read none, so
+/// neither a renewal, nor a sign-in again or "Continue as" whose read failed, loses them.
+/// </summary>
+public sealed class GoogleMapsSnapshotMergeTests
+{
+    private const string Email = "someone@example.test";
+    private static readonly DateTimeOffset At = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
+    private static readonly ISiteSignInDefinition Definition = new GoogleMapsSignInDefinition();
+
+    private static readonly IReadOnlyList<GoogleMapsSavedList> Kept =
+        [new GoogleMapsSavedList("1.1.fakeOwnListId000000001", "Coffee Crawl", null, 3, "private", true, null, null, null)];
+
+    private static string Previous => GoogleMapsSession.ToSnapshotJson(Email, "SID=old", At, new GoogleMapsListsCache(Kept, At));
+
+    [Fact]
+    public void ACaptureThatReadNoLists_KeepsTheListsAlreadyKept_WithItsNewCookie()
+    {
+        var merged = GoogleMapsSession.FromSnapshotJson(
+            Definition.MergeSnapshot(Previous, GoogleMapsSession.ToSnapshotJson(Email, "SID=new", At.AddHours(1))))!;
+
+        Assert.Equal("SID=new", merged.Cookie);
+        Assert.Equal(Kept, merged.Lists!.Lists!);
+        Assert.Equal(At, merged.Lists.FetchedAt);
+        Assert.Null(merged.Lists.AttemptedAt);
+    }
+
+    [Fact]
+    public void ACaptureWhoseReadFailed_KeepsTheLists_AndNotesTheAttempt()
+    {
+        var merged = GoogleMapsSession.FromSnapshotJson(Definition.MergeSnapshot(Previous,
+            GoogleMapsSession.ToSnapshotJson(Email, "SID=new", At.AddHours(1), new GoogleMapsListsCache(null, null, At.AddHours(1)))))!;
+
+        Assert.Equal(Kept, merged.Lists!.Lists!);
+        Assert.Equal(At, merged.Lists.FetchedAt);
+        Assert.Equal(At.AddHours(1), merged.Lists.AttemptedAt);
+    }
+
+    [Fact]
+    public void ACaptureThatReadLists_IsKeptAsItIs()
+    {
+        var captured = GoogleMapsSession.ToSnapshotJson(Email, "SID=new", At.AddHours(1), new GoogleMapsListsCache([], At.AddHours(1)));
+
+        Assert.Equal(captured, Definition.MergeSnapshot(Previous, captured));
+    }
+
+    [Fact]
+    public void AnotherAccountsLists_AreNeverCarriedOver()
+    {
+        var captured = GoogleMapsSession.ToSnapshotJson("other@example.test", "SID=new", At.AddHours(1));
+
+        Assert.Equal(captured, Definition.MergeSnapshot(Previous, captured));
+    }
+}
+
+/// <summary>The sessions themselves, without the MCP layer: what a caller's cancellation leaves behind.</summary>
+public sealed class GoogleMapsSessionsListsTests
+{
+    private const string Email = "someone@example.test";
+    private const string Owner = "owner-1";
+
+    [Fact]
+    public async Task ACallerWhoCancelsDuringTheRead_LeavesTheKeptCopyAsItWas_AndTheNextQueryCanRead()
+    {
+        var store = new GoogleMapsSignedInTestApp.SessionStore();
+        var refresher = new GoogleMapsSignedInTestApp.HostLikeRefresher(store);
+        var services = new ServiceCollection()
+            .AddSingleton<ISiteSessionStore>(store).AddSingleton<ISiteSessionRefresher>(refresher).BuildServiceProvider();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+        var sessions = new GoogleMapsSessions(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<GoogleMapsSessions>.Instance);
+        var fetched = clock.GetUtcNow() - TimeSpan.FromHours(30);
+        var before = GoogleMapsSession.ToSnapshotJson(Email, "SID=fake", DateTimeOffset.UnixEpoch, new GoogleMapsListsCache(
+            [new GoogleMapsSavedList("1.1.fakeOwnListId000000001", "Coffee Crawl", null, 3, "private", true, null, null, null)], fetched));
+        store.Data[(Owner, GoogleMapsServiceRegistration.SignedInSlug, Email)] = before;
+        refresher.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancel = new CancellationTokenSource();
+
+        var read = sessions.ListListsAsync(services, Owner, Email, refresh: false, cancel.Token);
+        cancel.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        Assert.Equal(before, store.Data[(Owner, GoogleMapsServiceRegistration.SignedInSlug, Email)]);
+
+        refresher.Gate = null;
+        refresher.Next[Email] = () => GoogleMapsSession.ToSnapshotJson(Email, "SID=fake-2", clock.GetUtcNow(),
+            new GoogleMapsListsCache([], clock.GetUtcNow()));
+        var answer = await sessions.ListListsAsync(services, Owner, Email, refresh: false, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(answer.Lists);
     }
 }
