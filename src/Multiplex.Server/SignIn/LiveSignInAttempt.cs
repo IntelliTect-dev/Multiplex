@@ -265,13 +265,16 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     {
         _services.Logger.LogInformation("Live sign-in to {Site} reached account {AccountId}.", Slug, account.AccountId);
 
-        var snapshot = await Definition.CaptureSnapshotAsync(page, ct);
+        var captured = await Definition.CaptureSnapshotAsync(page, SiteCaptureKind.SignIn, ct);
         await CloseBrowserAsync();
 
         using (await _services.Manager.LockAccountAsync(Owner, Slug, account.AccountId, ct))
         {
             await _services.Manager.PromoteProfileAsync(Owner, Slug, TempProfile, account.AccountId, ct);
             _profileKept = true;
+            // A sign-in again to an account already kept: the site may carry over what this capture did not read.
+            var snapshot = SnapshotMerge.Merge(Definition, await _services.Store.GetAsync(Owner, Slug, account.AccountId, ct), captured,
+                _services.Logger);
             await _services.Store.SetAsync(Owner, Slug, account.AccountId, snapshot, ct);
             await _services.Index.UpsertAsync(Owner, account, ct);
         }

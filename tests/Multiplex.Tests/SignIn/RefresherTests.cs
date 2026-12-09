@@ -59,6 +59,43 @@ public sealed class RefresherTests
     }
 
     [ChromiumFact]
+    public async Task Refresh_captures_for_the_kind_asked_and_stores_the_sites_merge_with_the_stored_session()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var profile = host.Get<SignInPaths>().AccountProfile(Owner, "stub", s_account.AccountId);
+        await SignInDirectlyAsync(profile, site);
+        await host.Get<SiteSessionStore>().SetAsync(Owner, "stub", s_account.AccountId, "kept-before", CancellationToken.None);
+        host.Definition.Merge = (previous, captured) => captured + "|" + previous;
+
+        var result = await host.Get<ISiteSessionRefresher>().RefreshAsync(Owner, "stub", s_account.AccountId, SiteCaptureKind.Requested,
+            CancellationToken.None);
+
+        Assert.Equal([SiteCaptureKind.Requested], host.Definition.Captures);
+        Assert.EndsWith("|kept-before", result);
+        Assert.Contains($"{StubLoginSite.CookieName}=", result);
+        Assert.Equal(result, await host.Get<ISiteSessionStore>().GetAsync(Owner, "stub", s_account.AccountId, CancellationToken.None));
+    }
+
+    [ChromiumFact]
+    public async Task A_plain_refresh_is_a_renewal_and_a_merge_that_throws_stores_the_capture_as_it_is()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        var profile = host.Get<SignInPaths>().AccountProfile(Owner, "stub", s_account.AccountId);
+        await SignInDirectlyAsync(profile, site);
+        await host.Get<SiteSessionStore>().SetAsync(Owner, "stub", s_account.AccountId, "kept-before", CancellationToken.None);
+        host.Definition.Merge = (_, _) => throw new InvalidOperationException("merge broke");
+
+        var result = await host.Get<ISiteSessionRefresher>().RefreshAsync(Owner, "stub", s_account.AccountId, CancellationToken.None);
+
+        Assert.Equal([SiteCaptureKind.Renewal], host.Definition.Captures);
+        Assert.Contains($"{StubLoginSite.CookieName}=", result);
+        Assert.DoesNotContain("kept-before", result);
+        Assert.Equal(result, await host.Get<ISiteSessionStore>().GetAsync(Owner, "stub", s_account.AccountId, CancellationToken.None));
+    }
+
+    [ChromiumFact]
     public async Task Unreachable_site_is_a_refresh_failure_not_a_sign_out()
     {
         // The definition points at a port nobody listens on: neither signed in nor signed out.

@@ -50,7 +50,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
 
         Assert.Equal(
             ["add_place", "create_list", "delete_list", "get_directions", "get_list", "get_place", "get_reviews", "list_lists",
-             "remove_place", "rename_list", "search"],
+             "refresh_lists", "remove_place", "rename_list", "search"],
             tools.Select(t => t.GetProperty("name").GetString()!).Select(n => n[Tool.Length..]).Order());
         Assert.All(tools, t => Assert.StartsWith(Tool, t.GetProperty("name").GetString()));
     }
@@ -58,6 +58,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Theory]
     [InlineData("search", true, false)]
     [InlineData("list_lists", true, false)]
+    [InlineData("refresh_lists", true, false)]
     [InlineData("get_list", true, false)]
     [InlineData("create_list", false, false)]
     [InlineData("rename_list", false, false)]
@@ -75,6 +76,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Theory]
     [InlineData("get_reviews")]
     [InlineData("list_lists")]
+    [InlineData("refresh_lists")]
     [InlineData("get_list")]
     [InlineData("create_list")]
     [InlineData("rename_list")]
@@ -190,7 +192,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         var signedInTools = (await _mcp.ListToolsAsync()).Select(t => t.GetProperty("name").GetString()!).ToList();
         Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_place", "googlemaps-noauth_get_reviews", "googlemaps-noauth_search"], plainTools.Order());
         Assert.Empty(plainTools.Intersect(signedInTools));
-        Assert.Equal(11, signedInTools.Count);
+        Assert.Equal(12, signedInTools.Count);
 
         var (plainError, plainText) = await signedOut.CallAsync("googlemaps-noauth_search", new { query = "coffee", limit = 2 });
         var (signedInError, signedInText) = await _mcp.CallAsync(Tool + "search", new { query = "coffee", limit = 2 });
@@ -515,6 +517,8 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         _app.Google.When = r => r.RequestUri!.AbsolutePath == "/maps" && pages++ is 0 or 2 ? SignedOutPage() : null;
         var (firstError, firstText) = await _mcp.CallAsync(Tool + "get_list", OwnList);
         Assert.False(firstError, firstText);
+        // Within the minute, the session stored now is one Google does not show signed in either.
+        _app.SignIn(Email, "SID=fake-sid-3");
 
         var (isError, text) = await _mcp.CallAsync(Tool + "get_list", OwnList);
 
@@ -606,7 +610,9 @@ internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
 
     public FakeGoogleMaps Google { get; } = new();
     public SessionStore Store { get; } = new();
-    public FakeRefresher Refresher { get; } = new();
+    public HostLikeRefresher Refresher { get; }
+
+    public GoogleMapsSignedInTestApp() => Refresher = new HostLikeRefresher(Store);
 
     /// <summary>Stores <paramref name="person"/>'s session for the Google account <paramref name="email"/>.</summary>
     public void SignIn(string email, string cookie, string person = TestPeople.Owner) =>
@@ -635,6 +641,40 @@ internal sealed class GoogleMapsSignedInTestApp : AuthTestApp
                 (await new OAuthDriver(this, person).ConnectAsync(OAuthDriver.Account(email, GoogleMapsServiceRegistration.SignedInSlug), Resource,
                     GoogleMapsServiceRegistration.SignedInSlug)).AccessToken),
             "/googlemaps/mcp");
+
+    /// <summary>
+    /// The host's refresher as Google Maps sees it: the capture comes from <see cref="Next"/>, then, as the host does, is merged
+    /// into the stored snapshot by Google Maps' own <see cref="ISiteSignInDefinition.MergeSnapshot"/>, stored and returned.
+    /// Records each capture's kind. <see cref="Cooldown"/> answers as the host does within its one-minute cooldown: the
+    /// stored snapshot, nothing captured. <see cref="Gate"/>, when set, holds every call until it completes.
+    /// </summary>
+    public sealed class HostLikeRefresher(SessionStore store) : ISiteSessionRefresher
+    {
+        private static readonly ISiteSignInDefinition s_definition = new Multiplex.Web.Services.GoogleMaps.SignIn.GoogleMapsSignInDefinition();
+
+        public ConcurrentDictionary<string, Func<string?>> Next { get; } = new();
+        public ConcurrentDictionary<string, int> Calls { get; } = new();
+        public ConcurrentQueue<SiteCaptureKind> Kinds { get; } = new();
+        public bool Cooldown { get; set; }
+        public TaskCompletionSource? Gate { get; set; }
+
+        public Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct) =>
+            RefreshAsync(owner, site, accountId, SiteCaptureKind.Renewal, ct);
+
+        public async Task<string?> RefreshAsync(string owner, string site, string accountId, SiteCaptureKind kind, CancellationToken ct)
+        {
+            Calls.AddOrUpdate(accountId, 1, (_, n) => n + 1);
+            if (Gate is { } gate) await gate.Task.WaitAsync(ct);
+            var previous = await store.GetAsync(owner, site, accountId, ct);
+            if (Cooldown) return previous;
+            Kinds.Enqueue(kind);
+            var captured = Next.TryGetValue(accountId, out var next) ? next() : null;
+            if (captured is null) return null;
+            var merged = previous is null ? captured : s_definition.MergeSnapshot(previous, captured);
+            await store.SetAsync(owner, site, accountId, merged, ct);
+            return merged;
+        }
+    }
 
     /// <summary>Sessions by person (owner), site and account, as the real store keeps them.</summary>
     public sealed class SessionStore : ISiteSessionStore

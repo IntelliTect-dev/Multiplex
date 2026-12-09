@@ -48,6 +48,21 @@ public sealed class StubSignInDefinition(Uri baseUrl, string slug = StubSignInDe
     public Task<bool> IsSignedOutAsync(IPage page) =>
         Task.FromResult(Uri.TryCreate(page.Url, UriKind.Absolute, out var url) && url.AbsolutePath.StartsWith("/login", StringComparison.Ordinal));
 
+    /// <summary>The kind of every capture the host asked for.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<SiteCaptureKind> Captures { get; } = new();
+
+    /// <summary>When set, the site's merge of the stored snapshot (first) into the capture (second).</summary>
+    public Func<string, string, string>? Merge { get; set; }
+
+    public Task<string> CaptureSnapshotAsync(IPage page, SiteCaptureKind kind, CancellationToken ct)
+    {
+        Captures.Enqueue(kind);
+        return CaptureSnapshotAsync(page, ct);
+    }
+
+    public string MergeSnapshot(string? previous, string captured) =>
+        Merge is { } merge && previous is not null ? merge(previous, captured) : captured;
+
     private sealed class Fetch
     {
         [JsonPropertyName("status")] public int Status { get; set; }

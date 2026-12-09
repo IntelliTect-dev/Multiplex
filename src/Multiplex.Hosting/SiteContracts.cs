@@ -34,7 +34,32 @@ public interface ISiteSessionStore
 /// </summary>
 public interface ISiteSessionRefresher
 {
+    /// <summary>A refresh because the site rejected the session: <see cref="SiteCaptureKind.Renewal"/>.</summary>
     Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct);
+
+    /// <summary>
+    /// A refresh for <paramref name="kind"/>, which the host passes to
+    /// <see cref="ISiteSignInDefinition.CaptureSnapshotAsync(PuppeteerSharp.IPage, SiteCaptureKind, CancellationToken)"/>.
+    /// The stored snapshot is merged with the capture (<see cref="ISiteSignInDefinition.MergeSnapshot"/>) before it is kept.
+    /// </summary>
+    Task<string?> RefreshAsync(string owner, string site, string accountId, SiteCaptureKind kind, CancellationToken ct) =>
+        RefreshAsync(owner, site, accountId, ct);
+}
+
+/// <summary>Why the host captures a session, so a site may read more on some captures than on others.</summary>
+public enum SiteCaptureKind
+{
+    /// <summary>The session was rejected and is being renewed in the background: capture only what the session needs.</summary>
+    Renewal,
+
+    /// <summary>The person has just signed in on the live page.</summary>
+    SignIn,
+
+    /// <summary>The person chose "Continue as" one of their saved accounts.</summary>
+    ContinueAs,
+
+    /// <summary>The site's own service asked for a fresh capture of everything the page gives (e.g. data read only in the browser).</summary>
+    Requested,
 }
 
 /// <summary>Claim names on a validated request's principal.</summary>

@@ -89,14 +89,18 @@ public static class GoogleMapsDocs
         "it is theirs (owned), its share link and when it was created and last changed. A built-in list Google has given no " +
         "id yet (seen for empty ones) has a null listId and cannot be read or changed here. Pass a listId to " +
         "googlemaps_get_list, googlemaps_add_place and the other list tools. Google Maps gives this list only to its own " +
-        "page, so it is read in the server's browser when the person signs in, then kept and read again at most once a " +
-        "day; lists made, renamed or deleted through this connector are updated in the kept copy, but place counts are as " +
-        "of the last read. asOf says when the lists were read, and note says how old they are and whether a read failed " +
-        "(then the kept copy is given). Read-only." + Unproven;
+        "page, so it is read in the server's browser when the person signs in, then kept and read again by itself at most " +
+        "once a day; googlemaps_refresh_lists reads it again now. Lists made, renamed or deleted through this connector " +
+        "are updated in the kept copy, but place counts are as of the last read. asOf says when the lists were read, and " +
+        "note says how old they are and whether a read failed (then the kept copy is given). Google gives one page of " +
+        "lists, about 50. Read-only." + Unproven;
 
     public const string RefreshLists =
-        "true to read the lists from Google Maps again now, in the server's browser (a few seconds), instead of the kept " +
-        "copy; allowed once every 15 minutes. Default false: the kept copy, read again by itself once a day.";
+        "Reads the signed-in person's saved Google Maps lists again now, in the server's browser (a few seconds), keeps " +
+        "them, and answers them as googlemaps_list_lists does. Allowed at most once an hour per account, counted from the " +
+        "last read whether it worked or not; sooner, it answers an error saying when the next read is allowed (the kept " +
+        "copy is still served by googlemaps_list_lists). Use it only when the lists may have changed outside this " +
+        "connector: googlemaps_list_lists already reads them again by itself once a day. Read-only." + Unproven;
 
     public const string GetList =
         "Reads the places in one of the signed-in person's saved lists, up to 500 a page: each place's placeId, name, " +

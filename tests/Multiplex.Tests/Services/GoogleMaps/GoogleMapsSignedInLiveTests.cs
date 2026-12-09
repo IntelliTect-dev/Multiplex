@@ -115,8 +115,10 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
         // The lists, read as sign-in and the daily refresh read them (#370): Google's own Maps page in a headless browser.
         var lists = await GoogleMapsLiveBrowser.ReadListsAsync(session, ct);
         output.WriteLine($"lists read in the browser: {lists.Count}, with an id: {lists.Count(l => l.ListId is not null)}");
-        Assert.NotEmpty(lists);
-        Assert.All(lists.Where(l => l.ListId is not null), l => GoogleMapsListHandle.Parse(l.ListId));
+        // Counts and booleans only: a failure must never print a list's name.
+        Assert.True(lists.Count > 0, "Google Maps gave no saved lists at all.");
+        Assert.True(lists.Where(l => l.ListId is not null).All(l => GoogleMapsSignedInTools.SameList(l.ListId, l.ListId)),
+            "A listId read in the browser is not one this service can use.");
 
         // Every other list call stays plain HTTP, by id.
         if (lists.FirstOrDefault(l => l.ListId is not null) is { } withId)
@@ -150,16 +152,19 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
         try
         {
             await client.ChangeListItemAsync(session, handle, place.PlaceId, add: true, ct);
-            Assert.Contains((await client.GetListAsync(session, handle, null, ct)).Places, p => p.PlaceId == place.PlaceId);
+            Assert.True((await client.GetListAsync(session, handle, null, ct)).Places.Any(p => p.PlaceId == place.PlaceId),
+                "The place added is not in the throwaway list.");
 
             await client.ChangeListItemAsync(session, handle, place.PlaceId, add: false, ct);
-            Assert.Empty((await client.GetListAsync(session, handle, null, ct)).Places);
+            Assert.Equal(0, (await client.GetListAsync(session, handle, null, ct)).Places.Count);
         }
         finally
         {
             await client.DeleteListAsync(session, handle, ct);
         }
-        Assert.DoesNotContain(await GoogleMapsLiveBrowser.ReadListsAsync(session, ct), l => l.ListId == created.ListId);
+        // Google's own id, whatever type and flags the two listIds carry (as the kept copy matches it).
+        Assert.False((await GoogleMapsLiveBrowser.ReadListsAsync(session, ct)).Any(l => GoogleMapsSignedInTools.SameList(l.ListId, created.ListId)),
+            "The deleted throwaway list is still among the saved lists.");
     }
 }
 
@@ -222,8 +227,30 @@ internal static class GoogleMapsLiveBrowser
         }
         finally
         {
-            await browser.CloseAsync();
-            try { Directory.Delete(profile, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try
+            {
+                await browser.CloseAsync();
+            }
+            finally
+            {
+                await DeleteProfileAsync(profile);
+            }
+        }
+    }
+
+    /// <summary>Chrome may hold its profile's files a moment after it exits: try a few times, then leave it to the temp folder.</summary>
+    private static async Task DeleteProfileAsync(string profile)
+    {
+        for (var attempt = 1; attempt <= 5 && Directory.Exists(profile); attempt++)
+        {
+            try
+            {
+                Directory.Delete(profile, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(500 * attempt);
+            }
         }
     }
 }

@@ -28,7 +28,10 @@ public sealed class SiteSessionRefresher(
 {
     private readonly ConcurrentDictionary<string, LastRefresh> _last = new(StringComparer.Ordinal);
 
-    public async Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct)
+    public Task<string?> RefreshAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        RefreshAsync(owner, site, accountId, SiteCaptureKind.Renewal, ct);
+
+    public async Task<string?> RefreshAsync(string owner, string site, string accountId, SiteCaptureKind kind, CancellationToken ct)
     {
         var definition = definitions.FirstOrDefault(d => string.Equals(d.Slug, site, StringComparison.OrdinalIgnoreCase))
             ?? throw new SiteRefreshException($"No sign-in definition for site '{site}'.");
@@ -45,7 +48,7 @@ public sealed class SiteSessionRefresher(
 
             try
             {
-                var snapshot = await RefreshLockedAsync(owner, definition, accountId, ct);
+                var snapshot = await RefreshLockedAsync(owner, definition, accountId, kind, ct);
                 _last[key] = new LastRefresh(time.GetUtcNow(), null);
                 return snapshot;
             }
@@ -57,7 +60,8 @@ public sealed class SiteSessionRefresher(
         }
     }
 
-    private async Task<string?> RefreshLockedAsync(string owner, ISiteSignInDefinition definition, string accountId, CancellationToken ct)
+    private async Task<string?> RefreshLockedAsync(string owner, ISiteSignInDefinition definition, string accountId, SiteCaptureKind kind,
+        CancellationToken ct)
     {
         var site = definition.Slug;
         var profile = manager.Paths.AccountProfile(owner, site, accountId);
@@ -91,7 +95,8 @@ public sealed class SiteSessionRefresher(
                     return null;
                 }
 
-                var snapshot = await definition.CaptureSnapshotAsync(page, ct);
+                var captured = await definition.CaptureSnapshotAsync(page, kind, ct);
+                var snapshot = SnapshotMerge.Merge(definition, await store.GetAsync(owner, site, accountId, ct), captured, logger);
                 await store.SetAsync(owner, site, accountId, snapshot, ct);
                 await index.UpsertAsync(owner, account, ct);
                 logger.LogInformation("Refreshed the {Site} session for account {AccountId}.", site, accountId);
@@ -143,6 +148,26 @@ public sealed class SiteSessionRefresher(
     }
 
     private sealed record LastRefresh(DateTimeOffset At, Exception? Failure);
+}
+
+/// <summary>The site's <see cref="ISiteSignInDefinition.MergeSnapshot"/>, guarded: a merge that throws keeps the capture as it is.</summary>
+internal static class SnapshotMerge
+{
+    public static string Merge(ISiteSignInDefinition definition, string? previous, string captured, ILogger logger)
+    {
+        if (previous is null) return captured;
+        try
+        {
+            return definition.MergeSnapshot(previous, captured);
+        }
+        catch (Exception ex)
+        {
+            // The type only: a message could carry snapshot content.
+            logger.LogWarning("Merging the stored {Site} session into the new capture failed ({Error}); storing the capture as it is.",
+                definition.Slug, ex.GetType().Name);
+            return captured;
+        }
+    }
 }
 
 /// <summary>Loads a site's refresh page in a profile and waits until it shows signed in or signed out.</summary>

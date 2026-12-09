@@ -23,11 +23,15 @@ public sealed class GoogleMapsSavedListsPageTests : IAsyncLifetime
 
     private string _mapsPage = MapsPage(withSavedButton: true);
 
-    private static string MapsPage(bool withSavedButton) =>
+    /// <summary>Google Maps with, perhaps, its Saved button; pressed, the page asks for the lists <paramref name="calls"/> times, one after another.</summary>
+    private static string MapsPage(bool withSavedButton, int calls = 1) =>
         $$"""
         <html><body>
-        <script>window.WIZ_global_data = { oPEP7c: '{{Email}}' };</script>
-        {{(withSavedButton ? "<button jsaction=\"navigationrail.saved\" onclick=\"fetch('/locationhistory/preview/mas?pb=!2m3!1sfake').then(r => r.text())\">Saved</button>" : "")}}
+        <script>
+        window.WIZ_global_data = { oPEP7c: '{{Email}}' };
+        async function saved() { for (let i = 0; i < {{calls}}; i++) await fetch('/locationhistory/preview/mas?pb=!2m3!1sfake').then(r => r.text()); }
+        </script>
+        {{(withSavedButton ? "<button jsaction=\"navigationrail.saved\" onclick=\"saved()\">Saved</button>" : "")}}
         </body></html>
         """;
 
@@ -85,7 +89,7 @@ public sealed class GoogleMapsSavedListsPageTests : IAsyncLifetime
         _lists = () => new ResponseData { Status = HttpStatusCode.BadRequest, Body = "400. That's an error." };
         await OpenMapsAsync();
 
-        Assert.Null(await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.Null(await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(3), CancellationToken.None));
     }
 
     [ChromiumFact]
@@ -94,7 +98,74 @@ public sealed class GoogleMapsSavedListsPageTests : IAsyncLifetime
         _lists = () => new ResponseData { Status = HttpStatusCode.OK, Body = ")]}'\n[null,null]" };
         await OpenMapsAsync();
 
-        Assert.Null(await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(10), CancellationToken.None));
+        Assert.Null(await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(3), CancellationToken.None));
+    }
+
+    [ChromiumFact]
+    public async Task ARefusedOrUnreadableAnswer_DoesNotEndTheWait_ALaterGoodOneIsRead()
+    {
+        var answers = new Queue<ResponseData>([
+            new ResponseData { Status = HttpStatusCode.BadRequest, Body = "" },
+            new ResponseData { Status = HttpStatusCode.OK, Body = ")]}'\n[null,null]" },
+            new ResponseData { Status = HttpStatusCode.OK, Body = GoogleMapsFixture.Read("signedin-lists.json") },
+        ]);
+        _lists = () => answers.Dequeue();
+        _mapsPage = MapsPage(withSavedButton: true, calls: 3);
+        await OpenMapsAsync();
+
+        var lists = await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        Assert.Equal(["Want to go", "Coffee Crawl", "Friends' picks"], lists!.Select(l => l.Name));
+    }
+
+    [ChromiumFact]
+    public async Task APageWithNoSavedButton_IsGivenUpOnAfterTheButtonWait_NotTheWholeWaitForTheAnswer()
+    {
+        _mapsPage = MapsPage(withSavedButton: false);
+        await OpenMapsAsync();
+        var started = DateTime.UtcNow;
+
+        Assert.Null(await GoogleMapsSavedListsPage.ReadAsync(_page, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(60), CancellationToken.None));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+    }
+
+    [ChromiumFact]
+    public async Task AnAnswerWithATimeOutOfRange_StillCapturesTheSession()
+    {
+        var body = System.Text.RegularExpressions.Regex.Replace(GoogleMapsFixture.Read("signedin-lists.json"), @"\[1\d{9},", "[100000000000000000,");
+        _lists = () => new ResponseData { Status = HttpStatusCode.OK, Body = body };
+        await OpenMapsAsync();
+
+        var session = GoogleMapsSession.FromSnapshotJson(
+            await new GoogleMapsSignInDefinition { ListsTimeout = TimeSpan.FromSeconds(5) }.CaptureSnapshotAsync(_page, SiteCaptureKind.SignIn,
+                CancellationToken.None))!;
+
+        Assert.Equal(Email, session.Email);
+        Assert.Equal(3, session.Lists!.Lists!.Count);
+    }
+
+    [ChromiumFact]
+    public async Task ARenewal_CapturesTheSessionOnly_WithoutPressingSaved()
+    {
+        await OpenMapsAsync();
+
+        var session = GoogleMapsSession.FromSnapshotJson(
+            await new GoogleMapsSignInDefinition().CaptureSnapshotAsync(_page, SiteCaptureKind.Renewal, CancellationToken.None))!;
+
+        Assert.Equal(Email, session.Email);
+        Assert.Null(session.Lists);
+        Assert.DoesNotContain(GoogleMapsSavedListsPage.ListsPath, _requested);
+    }
+
+    [ChromiumFact]
+    public async Task ContinueAs_ReadsTheListsToo()
+    {
+        await OpenMapsAsync();
+
+        var session = GoogleMapsSession.FromSnapshotJson(
+            await new GoogleMapsSignInDefinition().CaptureSnapshotAsync(_page, SiteCaptureKind.ContinueAs, CancellationToken.None))!;
+
+        Assert.Equal(3, session.Lists!.Lists!.Count);
     }
 
     [ChromiumFact]

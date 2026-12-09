@@ -88,6 +88,11 @@ app.Run();
 A tool reaches the person and account it acts for, and their session, through `Multiplex.Hosting`:
 `SiteClaims.AccountOf(user)`, `ISiteSessionStore` and `ISiteSessionRefresher`. `ConfirmTokens` is registered too.
 
+Every capture the host stores (a live sign-in, "Continue as", a refresh) passes its kind (`SiteCaptureKind`: `SignIn`,
+`ContinueAs`, `Renewal`, `Requested`) to the site's `CaptureSnapshotAsync`, and is merged with the snapshot stored
+before by the site's `MergeSnapshot` (default: the capture as it is; a merge that throws stores the capture as it is).
+Both are default interface members since `Multiplex.Hosting` 1.2, so an older provider is unchanged.
+
 ## Configuration
 
 | Key | Description |

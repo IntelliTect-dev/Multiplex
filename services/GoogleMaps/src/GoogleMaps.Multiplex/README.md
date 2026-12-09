@@ -129,7 +129,8 @@ honestly when Google gave no more. Then the saved lists:
 
 | Tool | What it does |
 |---|---|
-| `googlemaps_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated; `asOf` and a `note` saying how old they are. Served from the copy kept with the session ([below](#saved-lists-read-in-the-browser-and-kept)); `refresh: true` reads them again now |
+| `googlemaps_list_lists` | The person's own lists (Want to go, Favorites, their own lists) and the lists they follow: listId, name, description, place count, sharing (private, shared, public), owned, share link, created and updated; `asOf` and a `note` saying how old they are. Served from the copy kept with the session ([below](#saved-lists-read-in-the-browser-and-kept)), read again by itself once a day |
+| `googlemaps_refresh_lists` | Reads the lists again now in the server's browser and answers them as `list_lists` does; at most once an hour per account, and sooner it says when the next read is allowed |
 | `googlemaps_get_list` | One list and up to 500 of its places a page (placeId, name, address, coordinates, note, added); `nextPageToken` for the next page |
 | `googlemaps_create_list` | Makes a list; answers its listId |
 | `googlemaps_rename_list` | Renames a list |
@@ -137,7 +138,7 @@ honestly when Google gave no more. Then the saved lists:
 | `googlemaps_remove_place` | Takes a place off a list (destructive) |
 | `googlemaps_delete_list` | Deletes a list (destructive), in two steps: the first call answers what would be deleted (name, place count) and a `confirmToken`; only the second call, with that token and the same list, deletes it |
 
-The four map tools and `list_lists`/`get_list` are read-only; the other five change the account and are **never
+The four map tools and `list_lists`/`refresh_lists`/`get_list` are read-only; the other five change the account and are **never
 retried**, and their errors say what came back, so the agent checks the list before trying once more:
 
 - no answer, or a server error (5xx, its status named): the change may or may not have been made;
@@ -161,11 +162,22 @@ computes or replays that key. The owner approved browser use for this on 2026-12
 - **How the lists are read.** In the server's browser, on Google Maps signed in, the service presses the page's own
   **Saved** button (`button[jsaction*="navigationrail.saved"]`). Google's page then makes its own lists call, and the
   service reads that answer from the browser's network events and parses it with the same parser
-  (`SignIn/GoogleMapsSavedListsPage.cs`). It waits up to 30 seconds; when Google refuses or the button never appears,
-  the session is still captured, without lists.
-- **When.** At sign-in, in the mirrored sign-in browser, once the session is captured and while Google Maps is open; and
-  at every renewal of the session in the server's browser (the person's own browser profile, headless, as the session
-  refresher runs it). Each one is one more page action in a browser that is open anyway.
+  (`SignIn/GoogleMapsSavedListsPage.cs`). It waits up to 10 seconds for the button and up to 30 seconds for an answer
+  Google accepts in the known layout (a refused or unreadable answer does not end the wait). When there is none, or
+  anything else goes wrong, the session is still captured, without lists: reading them never fails a sign-in.
+- **When.** Only at these captures, each one more page action in a browser that is open anyway:
+  - a live sign-in, in the mirrored sign-in browser, once the session is captured and while Google Maps is open;
+  - "Continue as" a saved account, in the person's own browser profile (headless);
+  - a read that is due (24 hours, on a `list_lists` query) or asked for (`googlemaps_refresh_lists`), through the
+    session refresher.
+
+  A plain session renewal (Google stopped showing the session signed in) reads the session only, never the lists. The
+  host tells the capture which kind it is (`SiteCaptureKind`, Multiplex.Hosting 1.2).
+- **Nothing kept is lost.** The host stores every capture merged with the snapshot stored before
+  (`ISiteSignInDefinition.MergeSnapshot`). A capture that read no lists (a renewal, or a read that failed at a sign-in
+  again or "Continue as") keeps the lists already kept, with the failed attempt noted.
+- **Google's page size.** Google's Saved view asks for one page of lists, about 50; a person with more lists than that
+  gets the first page only. Unproven past that size: no account with more lists was tried.
 - **Where they are kept.** Inside the person's session snapshot (`lists`: the lists, `fetched_at`, and `attempted_at`
   for the last read that did not work), so they are stored per person and Google account under
   `users/{owner}/sites/googlemaps/sessions/`, encrypted exactly as the session is, and move with it.
@@ -173,15 +185,18 @@ computes or replays that key. The owner approved browser use for this on 2026-12
   When it is older, the next query reads the lists again once, through the session refresher (the person's browser
   profile on Google Maps, headless). Failed reads are throttled too: at most one read per account per 24 hours, counted
   from the last read, whether it worked or not.
-- **`refresh: true`** reads them again now, at most once every 15 minutes per account (again counted from the last read
-  of either kind); within that time the kept copy is served and the `note` says when a refresh is allowed again.
+- **`googlemaps_refresh_lists`** reads them again now, at most once an hour per account (owner, 2026-12-09; counted from
+  the last read of either kind). Sooner, it answers an error that says when the next read is allowed and whether the
+  last one worked; `list_lists` still serves the kept copy. When the host has refreshed the account within the last
+  minute, it gives back the stored session without opening the browser: that is not counted as a failed read.
 - **"As of".** Every answer has `asOf`, when the lists were read, and a `note`. When a read fails, the kept copy is
   served and the note says so: "Could not read your saved lists from Google Maps just now, so these are the kept copy
   as of 2026-12-09 10:00 UTC". With no kept copy at all, the tool says the lists have not been read yet and to call it
-  with `refresh: true`, or to reconnect the connector to sign in again, which reads them too. A read that finds the
+  `googlemaps_refresh_lists`, or to reconnect the connector to sign in again, which reads them too. A read that finds the
   person signed out says to reconnect.
 - **Changes made here are kept.** `create_list`, `rename_list` and `delete_list` update the kept copy once Google
-  accepts the change (best effort: a failure to update it is logged and the next read puts it right). Place counts are
+  accepts the change (best effort: a failure to update it is logged and the next read puts it right). A list is matched
+  by Google's own id, whatever type and flags its `listId` carries; a new list goes after the person's last own list. Place counts are
   as of the last read: `add_place` and `remove_place` do not change them.
 - **Everything else stays plain HTTP**: `get_list` and the changes name a list by its id, as before.
 
@@ -315,8 +330,8 @@ On 2026-12-07 the owner decided to make the signed-in connector the default
   (`GoogleMapsListResponsesTests`), the sign-in definition (`GoogleMapsSignInDefinitionTests`), and every signed-in
   tool over `/googlemaps/mcp` with a fake Google and a fake session store (`GoogleMapsSignedInMcpTests`),
   including both connectors in one host, writes never resent, renewal, and another account's session never used.
-- Saved lists (#370): the kept copy, its daily and explicit refresh and their throttles, and the changes made here
-  (`GoogleMapsSavedListsCacheTests`); reading them through a Maps page's own Saved button, against a fake
+- Saved lists (#370): the kept copy, its daily read and the hourly refresh tool, the changes made here, the merge that
+  keeps the lists over a capture that read none, and a caller's cancellation (`GoogleMapsSavedListsCacheTests`); reading them through a Maps page's own Saved button, against a fake
   `www.google.com` in a headless Chrome (`GoogleMapsSavedListsPageTests`, `[ChromiumFact]`).
 - `GoogleMapsSignedInLiveTests` (`[GoogleMapsSignedInLiveFact]`): against the real Google Maps with the Google test
   account's saved session. **Use a separate throwaway Google account, never your main one: Google may lock an account

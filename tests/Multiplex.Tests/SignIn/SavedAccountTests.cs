@@ -116,6 +116,7 @@ public sealed class SavedAccountTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.SeeOther, continued.StatusCode);
         Assert.StartsWith("https://client.example.test/callback?code=", continued.Headers.Location!.AbsoluteUri);
         Assert.Equal((s_owner, "stub", s_account.AccountId), Assert.Single(_refresher.Calls));
+        Assert.Equal([SiteCaptureKind.ContinueAs], _refresher.Kinds); // the site may read more than at a renewal
         var completed = Assert.Single(_host.Completer.Completed);
         Assert.Equal(("p1", s_owner), (completed.PendingId, completed.Owner));
         Assert.Equal(s_account.AccountId, completed.Account!.AccountId);

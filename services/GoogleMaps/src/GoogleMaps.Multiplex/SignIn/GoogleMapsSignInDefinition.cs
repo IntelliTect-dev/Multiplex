@@ -11,9 +11,10 @@ namespace Multiplex.Web.Services.GoogleMaps.SignIn;
 /// is Google Maps (<c>www.google.com/maps</c>), Google's session cookie is set, and the page names the account's email.
 /// Unproven until the owner signs in once: Google may refuse a browser it thinks is automated. The capture also reads the
 /// person's saved lists in the same browser, through Google's own page (<see cref="GoogleMapsSavedListsPage"/>, #370),
-/// at sign-in and at every session renewal, and keeps them in the snapshot.
+/// at a live sign-in, at "Continue as" and when the service asks (a daily or requested read), never at a plain session
+/// renewal, and keeps them in the snapshot. <see cref="MergeSnapshot"/> carries the kept lists over a capture that read none.
 /// </summary>
-public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
+public sealed partial class GoogleMapsSignInDefinition(ILogger<GoogleMapsSignInDefinition>? log = null) : ISiteSignInDefinition
 {
     public const string SiteSlug = GoogleMapsServiceRegistration.SignedInSlug;
     internal const string WebOrigin = "https://www.google.com";
@@ -64,7 +65,10 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
         IsSignInPage(page.Url)
         || (IsMapsPage(page.Url) && !HasSessionCookie(await page.GetCookiesAsync(WebOrigin + "/").ConfigureAwait(false)));
 
-    public async Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct)
+    /// <summary>A capture that reads the lists too, as at a sign-in.</summary>
+    public Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct) => CaptureSnapshotAsync(page, SiteCaptureKind.SignIn, ct);
+
+    public async Task<string> CaptureSnapshotAsync(IPage page, SiteCaptureKind kind, CancellationToken ct)
     {
         var cookies = await page.GetCookiesAsync(WebOrigin + "/").ConfigureAwait(false);
         if (!HasSessionCookie(cookies))
@@ -72,12 +76,32 @@ public sealed partial class GoogleMapsSignInDefinition : ISiteSignInDefinition
         var account = await ReadAccountAsync(page).ConfigureAwait(false)
                       ?? throw new InvalidOperationException("Google Maps did not say which account is signed in.");
         var capturedAt = DateTimeOffset.UtcNow;
+        var cookie = string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
+        // A renewal needs the session only: the lists are read at sign-in, and when the service asks (#370).
+        if (kind == SiteCaptureKind.Renewal) return GoogleMapsSession.ToSnapshotJson(account.AccountId, cookie, capturedAt);
         // The session is read first: the lists are a bonus, and pressing Saved moves the page on.
-        var lists = await GoogleMapsSavedListsPage.ReadAsync(page, ListsTimeout, ct).ConfigureAwait(false);
-        return GoogleMapsSession.ToSnapshotJson(account.AccountId, string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}")),
-            capturedAt, lists is null
-                ? new GoogleMapsListsCache(null, null, DateTimeOffset.UtcNow)
-                : new GoogleMapsListsCache(lists, DateTimeOffset.UtcNow));
+        var lists = await ReadListsAsync(page, ct).ConfigureAwait(false);
+        return GoogleMapsSession.ToSnapshotJson(account.AccountId, cookie, capturedAt, lists is null
+            ? new GoogleMapsListsCache(null, null, DateTimeOffset.UtcNow)
+            : new GoogleMapsListsCache(lists, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>Carries the kept lists over a capture that read none (<see cref="GoogleMapsSession.Merge"/>).</summary>
+    public string MergeSnapshot(string? previous, string captured) => GoogleMapsSession.Merge(previous, captured);
+
+    /// <summary>The lists, or null for any fault: reading them must never fail the sign-in or the renewal it rides on.</summary>
+    private async Task<IReadOnlyList<GoogleMapsSavedList>?> ReadListsAsync(IPage page, CancellationToken ct)
+    {
+        try
+        {
+            return await GoogleMapsSavedListsPage.ReadAsync(page, ListsTimeout, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The type only: a message could carry page content.
+            log?.LogWarning("Reading the saved Google Maps lists at capture failed ({Error}); storing the session without them.", ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>How long the capture waits for Google's page to read the saved lists before storing the session without them.</summary>

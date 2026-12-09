@@ -23,6 +23,9 @@ public sealed class LiveMirrorTests
         await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
         host.Completer.Add("p1", "stub", clientName: "Claude");
         var client = host.NewClient();
+        // The person signed in to this account before: the site may carry over what the new capture did not read.
+        await host.Get<SiteSessionStore>().SetAsync(TestPeople.OwnerOf(), "stub", StubLoginSite.AccountId, "kept-before", CancellationToken.None);
+        host.Definition.Merge = (previous, captured) => captured + "|" + previous;
 
         await client.SignInAsync();
         var (started, _) = await client.StartSignInAsync("p1");
@@ -65,6 +68,8 @@ public sealed class LiveMirrorTests
         // Session stored encrypted, under the person; temp profile became the account's profile.
         var snapshot = await host.Get<ISiteSessionStore>().GetAsync(owner, "stub", StubLoginSite.AccountId, CancellationToken.None);
         Assert.Contains($"{StubLoginSite.CookieName}=", snapshot);
+        Assert.EndsWith("|kept-before", snapshot);
+        Assert.Equal([SiteCaptureKind.SignIn], host.Definition.Captures);
         await attempt.Completion;
         Assert.Empty(host.TempProfiles());
         Assert.True(Directory.Exists(Path.Combine(host.ProfilesDirectory, StubLoginSite.AccountId)));

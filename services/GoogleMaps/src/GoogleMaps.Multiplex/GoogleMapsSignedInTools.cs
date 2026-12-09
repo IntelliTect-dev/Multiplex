@@ -76,11 +76,13 @@ public static class GoogleMapsSignedInTools
 
     [McpServerTool(Name = Prefix + "list_lists", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.ListLists)]
-    public static Task<CallToolResult> ListLists(
-        GoogleMapsSignedInContext account,
-        [Description(Docs.RefreshLists)] bool refresh = false,
-        CancellationToken ct = default) =>
-        GoogleMapsTools.Run(() => account.ListListsAsync(refresh, ct));
+    public static Task<CallToolResult> ListLists(GoogleMapsSignedInContext account, CancellationToken ct = default) =>
+        GoogleMapsTools.Run(() => account.ListListsAsync(refresh: false, ct));
+
+    [McpServerTool(Name = Prefix + "refresh_lists", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.RefreshLists)]
+    public static Task<CallToolResult> RefreshLists(GoogleMapsSignedInContext account, CancellationToken ct = default) =>
+        GoogleMapsTools.Run(() => account.ListListsAsync(refresh: true, ct));
 
     [McpServerTool(Name = Prefix + "get_list", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.GetList)]
@@ -105,11 +107,8 @@ public static class GoogleMapsSignedInTools
         GoogleMapsTools.Run(async () =>
         {
             var created = await account.RunAsync(s => maps.CreateListAsync(s, name, ct), ct).ConfigureAwait(false);
-            await account.UpdateListsAsync(lists =>
-            [
-                .. lists,
-                new GoogleMapsSavedList(created.ListId, created.Name ?? "", null, 0, "private", true, null, null, null),
-            ], ct).ConfigureAwait(false);
+            await account.UpdateListsAsync(lists => AfterLastOwned(lists,
+                new GoogleMapsSavedList(created.ListId, created.Name ?? "", null, 0, "private", true, null, null, null)), ct).ConfigureAwait(false);
             return created;
         });
 
@@ -127,7 +126,7 @@ public static class GoogleMapsSignedInTools
         {
             var renamed = await account.RunAsync(s => maps.RenameListAsync(s, list, name, ct), ct).ConfigureAwait(false);
             await account.UpdateListsAsync(lists =>
-                [.. lists.Select(l => l.ListId == renamed.ListId ? l with { Name = renamed.Name ?? l.Name } : l)], ct).ConfigureAwait(false);
+                [.. lists.Select(l => SameList(l.ListId, renamed.ListId) ? l with { Name = renamed.Name ?? l.Name } : l)], ct).ConfigureAwait(false);
             return renamed;
         });
     }
@@ -190,8 +189,34 @@ public static class GoogleMapsSignedInTools
         return GoogleMapsTools.Run(async () =>
         {
             var deleted = await account.RunAsync(s => maps.DeleteListAsync(s, list, ct), ct).ConfigureAwait(false);
-            await account.UpdateListsAsync(lists => [.. lists.Where(l => l.ListId != deleted.ListId)], ct).ConfigureAwait(false);
+            await account.UpdateListsAsync(lists => [.. lists.Where(l => !SameList(l.ListId, deleted.ListId))], ct).ConfigureAwait(false);
             return deleted;
         });
+    }
+
+    /// <summary>
+    /// The same list in the kept copy: Google's own id matches, whatever type and flags the two listIds carry (a listId
+    /// from another call may spell them differently). A list without an id (a built-in one) is never matched.
+    /// </summary>
+    internal static bool SameList(string? kept, string? changed) => IdOf(kept) is { } id && id == IdOf(changed);
+
+    private static string? IdOf(string? listId)
+    {
+        if (listId is null) return null;
+        try
+        {
+            return GoogleMapsListHandle.Parse(listId).Id;
+        }
+        catch (McpException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A new list goes where Google shows it: after the person's own lists, before the ones shared with them.</summary>
+    internal static IReadOnlyList<GoogleMapsSavedList> AfterLastOwned(IReadOnlyList<GoogleMapsSavedList> lists, GoogleMapsSavedList created)
+    {
+        var at = lists.Select((l, i) => (l, i)).LastOrDefault(x => x.l.Owned == true, (null!, -1)).Item2 + 1;
+        return [.. lists.Take(at), created, .. lists.Skip(at)];
     }
 }
