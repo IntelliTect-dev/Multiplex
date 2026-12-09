@@ -20,8 +20,12 @@ taken? And when an edit loses something, can we put the original metadata back?
   sidecar can rebuild both on a file that lost them:
   `Restore-PhotoMetadataFromSidecar`. See [Google Takeout](#google-takeout).
 
-Not yet tested: Magic Eraser (the web editor does not offer it), and photo
-uploads from the phone apps. See [Still open](#still-open).
+- **Magic Eraser (Android app)** saves a new item that keeps the date taken but
+  **drops its time zone, the GPS** and 34 other tags, and adds a signed Content
+  Credential that names no original. `Restore-PhotoMetadata` puts them all
+  back; the credential then no longer validates. See [Magic Eraser](#magic-eraser).
+
+Not yet tested: photo uploads from the phone apps. See [Still open](#still-open).
 
 ## How it was tested
 
@@ -139,17 +143,18 @@ a Takeout, `Restore-PhotoMetadataFromSidecar` uses the sidecar instead.
 ## Magic Eraser
 
 The owner ran Magic Eraser in the Google Photos Android app on the uploaded
-test photo (2026-12-09). The app saved the result as a **new item**, beside
+test photo (2026-12-09 US time; the copy's `ModifyDate`, in the phone's local
+time, says 2026-12-10). The app saved the result as a **new item**, beside
 the original, with the same date. Both were downloaded at original quality;
 the original was still byte-identical to the fixture.
 
 **What the copy keeps.** Only the date taken (`DateTimeOriginal`), without its
-time zone offset, and the picture size. `Software` becomes `Google` and
-`ModifyDate` the time of the edit.
+time zone offset, and the picture size. It adds `Software` = `Google` and an
+sRGB ICC profile, and sets `ModifyDate` to the time of the edit.
 
-**What the copy drops.** 36 tags: the time zone offsets, all GPS, camera make
-and model, lens, artist, copyright, description, `CreateDate`, and all XMP and
-IPTC. Google's own web page shows no location for the copy either: Google does
+**What the copy drops.** 36 tags, including the time zone offsets, the
+sub-second time, all GPS, camera make and model, lens, exposure settings,
+unique id, artist, copyright, description, `CreateDate`, and all XMP and IPTC. Google's own web page shows no location for the copy either: Google does
 not carry the place over from the original.
 
 **What the copy adds: a Content Credential (C2PA).** A signed manifest in a
@@ -161,17 +166,19 @@ JPEG APP11 segment, made by "Google C2PA SDK for Android". It records:
   of the original.
 
 So **nothing in the copy points back to the original.** Pairing an edited copy
-with its original must use the date taken (equal to the second), the picture
-size and the image itself, not an id.
+with its original must use the date taken (equal to the second) and the image
+itself, not an id. The size helps for Magic Eraser, which keeps it; a crop
+changes it.
 
 **Restore.** `Restore-PhotoMetadata -OriginalPath <original> -Path <copy>`
 brought back every tag the copy had dropped. After it, `Compare-PhotoMetadata`
 shows no dropped or changed tag; the pixels hash the same as the copy's.
 
 **The Content Credential after a restore.** The restore keeps the copy's
-manifest, but the manifest signs a byte range of the file (here bytes 169 to
-5,356). The restore adds EXIF and XMP in front of it, so the signed range no
-longer lines up and the credential will no longer validate. Whether to keep,
+manifest. The manifest hashes the whole file except its own segment, which it
+locates by byte offset (here bytes 169 to 5,356). The restore rewrites the
+metadata in front of it, so the hashed bytes change and the offset no longer
+points at the manifest: the credential will no longer validate. Whether to keep,
 remove or replace it is an open decision (see below). The copy is not
 committed as a fixture: its credential carries Google's signing certificates
 for the phone app, so it is not purely synthetic.
