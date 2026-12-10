@@ -85,12 +85,24 @@ function entry(req) {
     };
 }
 
+// A secret-shaped parameter that sits ONLY in postData.mimeType (the header
+// says something else): the scrub reached it there on main, so dropping the
+// body must not carry it into the descriptor raw.
+const MIME_SECRET = 'ZZsecretparamvalue0123456789abcdef';
+const capturedDescriptor = {
+    bodyRetained: false, declaredLength: 99999, retainedLength: 500,
+    mimeType: 'video/mp4', parts: null,
+};
+
 const entries = [
     entry(request('application/binary', protoBody, [{ name: 'content-length', value: String(Buffer.byteLength(protoBody, 'latin1')) }])),
     entry(request('image/jpeg', jpegBody)),
     entry(request('application/x-protobuf; charset=binary', protoWithToken)),
     entry(request('application/octet-stream', JSON_AS_OCTETS)),
     entry(request('application/x-www-form-urlencoded', PLACEHOLDER)),
+    entry({ ...request('Application/OCTET-STREAM; access_token=' + MIME_SECRET, protoBody), headers: [{ name: 'content-type', value: 'application/octet-stream' }] }),
+    entry({ ...request('video/mp4', jpegBody), [KEY]: capturedDescriptor }),
+    entry({ ...request('', protoBody, []), headers: [{ name: 'Content-Type', value: 'application/binary' }] }),
 ];
 
 function writeHar(file, list) {
@@ -142,6 +154,41 @@ test('a binary body with no grammar is removed and described, never kept', () =>
     assert.strictEqual(list[0].request[KEY].declaredLength, Buffer.byteLength(protoBody, 'latin1'));
     assert.strictEqual(list[1].request[KEY].declaredLength, null, 'no content-length header: the length is unknown, not zero');
     assert.strictEqual(list[2].request[KEY].mimeType, 'application/x-protobuf; charset=binary');
+});
+
+test('the descriptor holds exactly the #442 fields plus droppedBy -- no bytes, hash or prefix', () => {
+    for (const i of [0, 1, 2]) {
+        assert.deepStrictEqual(Object.keys(scrubbed()[i].request[KEY]).sort(),
+            ['bodyRetained', 'declaredLength', 'droppedBy', 'mimeType', 'retainedLength']);
+    }
+});
+
+test('FALSIFIER: a secret only in the declared type of a dropped body does not survive the scrub', () => {
+    const list = scrubbed();
+    assert.strictEqual(list[5].request.postData, undefined, 'an upper-case binary type was not recognised');
+    assert.ok(!fs.readFileSync(outPath, 'utf8').includes(MIME_SECRET), 'the declared type carried a secret past the scrub');
+});
+
+test('an existing capture descriptor is kept, with what the capture knew', () => {
+    const d = scrubbed()[6].request[KEY];
+    assert.strictEqual(scrubbed()[6].request.postData, undefined);
+    assert.strictEqual(d.declaredLength, 99999);
+    assert.strictEqual(d.retainedLength, 0);
+    assert.ok('parts' in d, 'the parts from the capture were discarded');
+});
+
+test('a body with no type of its own is judged by its Content-Type header', () => {
+    const req = scrubbed()[7].request;
+    assert.strictEqual(req.postData, undefined, 'a body declared binary only in its header was kept');
+    assert.strictEqual(req[KEY].mimeType, 'application/binary');
+});
+
+test('the gate reports a non-string declared type instead of crashing', () => {
+    const odd = entry(request('application/x-www-form-urlencoded', PLACEHOLDER));
+    odd.request.postData.mimeType = 5;
+    const g = gateOver([odd], 'ref-odd-type');
+    assert.deepStrictEqual(hollowIndexes(g.said), [0], g.said.slice(0, 800));
+    assert.ok(!/TypeError/.test(g.said), 'the gate crashed');
 });
 
 test('FALSIFIER: nothing of a dropped body reaches the scrubbed file', () => {
