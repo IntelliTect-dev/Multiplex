@@ -73,13 +73,15 @@ public sealed class ChatGptAddBrowserTests
         try
         {
             // Polled on a timer: the new tab has the focus, and a background tab gets no animation frames.
-        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent === 'Connected'",
+            // ChatGPT joins the row's list of connected agents (#398) instead of saying Connected a second time.
+            await page.WaitForFunctionAsync($"() => document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent === 'Connected: ChatGPT'",
                 new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
         }
         catch (WaitTaskTimeoutException)
         {
-            Assert.Fail($"row says \"{await StatusAsync(page)}\"; ChatGPT saw: {string.Join(", ", chatGpt.Requests.Select(r => r.Method + " " + r.Path))}");
+            Assert.Fail($"row says \"{await StatusAsync(page)}\" / \"{await page.EvaluateExpressionAsync<string>($"document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent")}\"; ChatGPT saw: {string.Join(", ", chatGpt.Requests.Select(r => r.Method + " " + r.Path))}");
         }
+        Assert.Equal("", await StatusAsync(page)); // ChatGPT is named once on the row, not twice
     }
 
     [ChromiumFact]

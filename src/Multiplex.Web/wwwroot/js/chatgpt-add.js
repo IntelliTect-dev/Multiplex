@@ -23,6 +23,25 @@ function show(slug, text) {
   if (status) status.textContent = text;
 }
 
+// The row's list of connected agents (#398), from Multiplex's own sign-ins. ChatGPT reporting a connection joins that
+// list instead of saying Connected a second time, and a row ChatGPT is connected to never says "Not added". Where the
+// page shows no list (nobody signed in), the ChatGPT status says Connected as before.
+function markConnected(slug) {
+  const list = document.querySelector(`[data-service="${CSS.escape(slug)}"] [data-connections]`);
+  if (!list) {
+    show(slug, 'Connected');
+    return;
+  }
+  const agents = list.dataset.connections ? list.dataset.connections.split('|') : [];
+  if (!agents.some((a) => a.toLowerCase() === 'chatgpt')) {
+    agents.push('ChatGPT');
+    agents.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    list.dataset.connections = agents.join('|');
+    list.textContent = `Connected: ${agents.join(', ')}`;
+  }
+  show(slug, '');
+}
+
 function token() {
   const input = form?.querySelector('input[name="__RequestVerificationToken"]');
   return input ? input.value : '';
@@ -47,7 +66,7 @@ async function load() {
     const body = await response.json();
     ready = true;
     for (const service of body.services ?? []) {
-      if (service.connected) show(service.slug, 'Connected');
+      if (service.connected) markConnected(service.slug);
       else if (service.added) show(service.slug, 'Added, not signed in yet');
     }
   } catch {
@@ -80,7 +99,7 @@ async function poll(slug) {
       continue;
     }
     if (body.connected) {
-      show(slug, 'Connected');
+      markConnected(slug);
       return;
     }
     if (body.fallback) {
@@ -123,7 +142,7 @@ document.addEventListener('click', async (event) => {
     }
     if (body.connected) {
       tab.close();
-      show(slug, 'Connected');
+      markConnected(slug);
     } else if (body.authorizeUrl) {
       tab.location.href = body.authorizeUrl;
       show(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');

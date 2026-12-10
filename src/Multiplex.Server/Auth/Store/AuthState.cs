@@ -70,6 +70,14 @@ public sealed class AuthState
         RemoveWhere(Clients, c => c.LastUsedAt + AuthLifetimes.UnusedClient <= now && !clientsInUse.Contains(c.ClientId));
     }
 
+    /// <summary>
+    /// Whether a grant can still act: it has an access token that has not expired, or a refresh token that is unused and has
+    /// not expired. The same test <see cref="Prune"/> keeps a grant by.
+    /// </summary>
+    public bool IsLive(GrantRecord grant, DateTimeOffset now) =>
+        AccessTokens.Values.Any(t => t.GrantId == grant.Id && t.ExpiresAt > now)
+        || RefreshTokens.Values.Any(t => t.GrantId == grant.Id && !t.Used && t.ExpiresAt > now);
+
     /// <summary>The registered client, unless it has gone unused long enough to be pruned.</summary>
     public RegisteredClient? FindClient(string clientId, DateTimeOffset now) =>
         Clients.TryGetValue(clientId, out var client)
@@ -137,8 +145,11 @@ public sealed record AuthorizationCodeRecord(
     string? AccountId,
     DateTimeOffset ExpiresAt,
     string? RedeemedGrantId = null,
-    string? Owner = null);
+    string? Owner = null,
+    string? ClientName = null);
 
+/// <param name="ClientName">The client's display name when it was authorized (e.g. "Claude"), kept so the home page can name
+/// the agent without fetching its metadata document (#398); null in grants saved before it existed.</param>
 public sealed record GrantRecord(
     string Id,
     string ClientId,
@@ -147,7 +158,8 @@ public sealed record GrantRecord(
     string Resource,
     string Scope,
     DateTimeOffset CreatedAt,
-    string? Owner = null);
+    string? Owner = null,
+    string? ClientName = null);
 
 public sealed record AccessTokenRecord(
     string GrantId,
