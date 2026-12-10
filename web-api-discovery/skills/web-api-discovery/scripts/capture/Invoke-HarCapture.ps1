@@ -237,8 +237,15 @@
 
     Omit it for the default capture profile, %LOCALAPPDATA%\har-capture\profile.
     That is the profile the operator sets up once: sign-ins, plus any
-    extensions they install there (a password manager, Claude in Chrome). An
-    agent omits it unless the user asks for another profile.
+    extensions they install there (a password manager, Claude in Chrome).
+
+    -Profile clean is the named clean profile,
+    %LOCALAPPDATA%\har-capture\profile-clean: only the operator's password
+    manager and Claude in Chrome, for throwaway/test accounts. The first run
+    creates it empty; the operator installs the two extensions there.
+
+    An agent omits -Profile, or passes -Profile clean for throwaway/test
+    accounts, unless the user asks for another profile.
 
 .PARAMETER Isolated
     Use bundled Chromium with an ephemeral profile instead of system Chrome on
