@@ -129,7 +129,7 @@ exit 0
 
     function Invoke-AutoDeploy($FakeHost) {
         $job = Join-Path $script:DeployFolder 'auto-deploy.sh'
-        $wrapper = 'p() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf "%s" "$1"; fi; }; export HOME="$(p "$1")"; export PATH="$(p "$2"):/usr/bin:/bin"; exec bash "$(p "$3")"'
+        $wrapper = 'p() { if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf "%s" "$1"; fi; }; unset XDG_CONFIG_HOME; export HOME="$(p "$1")"; export PATH="$(p "$2"):/usr/bin:/bin"; exec bash "$(p "$3")"'
         $output = & $script:Bash --noprofile --norc -c $wrapper '_' $FakeHost.Home $FakeHost.Bin (Resolve-Path $job).Path 2>&1
         $calls = Join-Path $FakeHost.Home 'calls.log'
         $notified = Join-Path $FakeHost.Home 'notified'
