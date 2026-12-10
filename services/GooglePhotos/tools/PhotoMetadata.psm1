@@ -164,6 +164,24 @@ function Compare-PhotoMetadata {
     }
 }
 
+function Get-ContentCredentialArgument($Tags) {
+    # A C2PA Content Credential (a signed JUMBF store, as Google's Magic Eraser
+    # writes) signs the file's bytes, so any metadata write breaks it. Returns
+    # the ExifTool arguments that remove it and keep what it said in XMP: the
+    # IPTC digital source type (an AI edit, say) and an xmpMM:History entry
+    # naming the editor. Returns nothing when the photo has no credential.
+    if ("$($Tags['JUMBF:JUMDLabel'])" -notmatch '(^|, )c2pa(,|$)') { return @() }
+    $escape = { param($Text) $Text -replace '([|,{}\[\]=])', '|$1' }
+    $editor = Get-FirstTag $Tags 'Claim_Generator_InfoName', 'Claim_generator'
+    if (-not $editor) { $editor = 'unknown editor' }
+    $source = @("$(Get-FirstTag $Tags 'ActionsDigitalSourceType')" -split ',\s*' | Where-Object { $_ }) | Select-Object -First 1
+    $note = 'Content Credential removed when the original metadata was restored, because the restore broke its signature'
+    $arguments = @('-JUMBF:all=')
+    if ($source) { $arguments += "-XMP-iptcExt:DigitalSourceType=$source" }
+    $arguments += "-XMP-xmpMM:History+={action=edited,softwareAgent=$(& $escape $editor),parameters=$(& $escape $note)}"
+    $arguments
+}
+
 function Restore-PhotoMetadata {
     <#
     .SYNOPSIS
@@ -180,6 +198,12 @@ function Restore-PhotoMetadata {
         not touched. Values are copied exactly (ExifTool -n), not as printed.
         Other blocks, such as PNG text chunks, are not cleared. Motion photo
         tags (XMP-GCamera) still come from the original.
+
+        A C2PA Content Credential in the copy (Google's Magic Eraser adds one)
+        signs the file's bytes, so the restore would break it. It is removed,
+        and what it said is kept in XMP: the IPTC digital source type (for
+        example compositeWithTrainedAlgorithmicMedia, an AI edit) and an
+        xmpMM:History entry naming the editor.
 
         The copy is trusted on how its pixels look: when it has no Orientation
         or ICC profile, the result has none either, even if the original had
@@ -252,6 +276,7 @@ function Restore-PhotoMetadata {
     $exifArgs += '-tagsFromFile', $original, '-all:all'
     $exifArgs += ($copyDescribesItself + 'MPF:all') | ForEach-Object { "--$_" }
     $exifArgs += $neverFromOriginal | ForEach-Object { "--$_" }
+    $exifArgs += Get-ContentCredentialArgument $copyTags
     $exifArgs += $target
     try {
         Invoke-ExifTool -Arguments $exifArgs | Out-Null
@@ -328,6 +353,9 @@ function Restore-PhotoMetadataFromSidecar {
         The sidecar's photoTakenTime is a UTC moment. It is written as
         DateTimeOriginal in local time with OffsetTimeOriginal, using
         -UtcOffset, else the offset the photo already records, else +00:00.
+        When it writes, a C2PA Content Credential in the photo is removed and
+        recorded in XMP, as Restore-PhotoMetadata does; when nothing needs
+        writing the file, and its credential, are left alone.
         The location comes from geoData, else from geoDataExif (the location
         in the file as uploaded); 0,0 means none.
 
@@ -450,7 +478,7 @@ function Restore-PhotoMetadataFromSidecar {
     }
     if ($writes.Count -gt 0 -and ($target -ne $source -or $PSCmdlet.ShouldProcess($target, "Write the date and location of $SidecarPath"))) {
         try {
-            Invoke-ExifTool -Arguments (@('-overwrite_original', '-n') + $writes + $target) | Out-Null
+            Invoke-ExifTool -Arguments (@('-overwrite_original', '-n') + $writes + (Get-ContentCredentialArgument $tags) + $target) | Out-Null
         } catch {
             if ($target -ne $source) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
             throw

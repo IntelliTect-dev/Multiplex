@@ -57,6 +57,54 @@ BeforeAll {
     function Remove-AllMetadata([string]$Path) {
         Invoke-TestExifTool @('-overwrite_original', '-all=', $Path)
     }
+
+    # A synthetic C2PA Content Credential, laid out as Google's Magic Eraser
+    # writes one (a JUMBF store in a JPEG APP11 segment, with a claim naming
+    # the editor and an actions assertion), but unsigned. Google's real copy is
+    # not committed: its credential carries the phone app's certificates.
+    function ConvertTo-Cbor($Value) {
+        $out = [System.Collections.Generic.List[byte]]::new()
+        function Add-Head([int]$Major, [int]$Length) {
+            if ($Length -lt 24) { $out.Add([byte](($Major -shl 5) -bor $Length)) }
+            elseif ($Length -lt 256) { $out.Add([byte](($Major -shl 5) -bor 24)); $out.Add([byte]$Length) }
+            else { $out.Add([byte](($Major -shl 5) -bor 25)); $out.Add([byte]($Length -shr 8)); $out.Add([byte]($Length -band 255)) }
+        }
+        function Add-Item($Item) {
+            if ($Item -is [string]) { $bytes = [Text.Encoding]::UTF8.GetBytes($Item); Add-Head 3 $bytes.Length; $out.AddRange($bytes) }
+            elseif ($Item -is [System.Collections.IDictionary]) { Add-Head 5 $Item.Count; foreach ($k in $Item.Keys) { Add-Item ([string]$k); Add-Item $Item[$k] } }
+            elseif ($Item -is [array]) { Add-Head 4 $Item.Count; foreach ($i in $Item) { Add-Item $i } }
+            else { throw "Unsupported CBOR value $Item" }
+        }
+        Add-Item $Value
+        , $out.ToArray()
+    }
+
+    function New-JumbfBox([string]$Type, [byte[]]$Payload) {
+        $len = 8 + $Payload.Length
+        , ([byte[]](@([byte]($len -shr 24), [byte](($len -shr 16) -band 255), [byte](($len -shr 8) -band 255), [byte]($len -band 255)) + [Text.Encoding]::ASCII.GetBytes($Type) + $Payload))
+    }
+
+    function New-JumbfSuperbox([string]$ContentType, [string]$Label, [byte[][]]$Children) {
+        $uuid = [Text.Encoding]::ASCII.GetBytes($ContentType) + [byte[]](0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71)
+        $jumd = New-JumbfBox 'jumd' ([byte[]]($uuid + [byte]0x03 + [Text.Encoding]::ASCII.GetBytes($Label) + [byte]0))
+        $body = [System.Collections.Generic.List[byte]]::new(); $body.AddRange($jumd); foreach ($c in $Children) { $body.AddRange($c) }
+        New-JumbfBox 'jumb' $body.ToArray()
+    }
+
+    function Add-SyntheticC2pa([string]$Path, [string]$Generator = 'Synthetic AI Editor', [string]$SourceType = 'http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia') {
+        $action = [ordered]@{ action = 'c2pa.edited' }
+        if ($SourceType) { $action.digitalSourceType = $SourceType }
+        $actions = New-JumbfSuperbox 'cbor' 'c2pa.actions.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor ([ordered]@{ actions = @(, $action) }))))
+        $assertions = New-JumbfSuperbox 'c2as' 'c2pa.assertions' @(, $actions)
+        $claim = New-JumbfSuperbox 'c2cl' 'c2pa.claim.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor ([ordered]@{ instanceID = 'synthetic-instance'; claim_generator_info = @(, [ordered]@{ name = $Generator }) }))))
+        $manifest = New-JumbfSuperbox 'c2ma' 'urn:c2pa:synthetic-manifest' @($assertions, $claim)
+        $store = New-JumbfSuperbox 'c2pa' 'c2pa' @(, $manifest)
+        $payload = [byte[]](0x4A, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01) + $store
+        $segLen = 2 + $payload.Length
+        $jpeg = [IO.File]::ReadAllBytes($Path)
+        $segment = [byte[]](0xFF, 0xEB, [byte]($segLen -shr 8), [byte]($segLen -band 255)) + $payload
+        [IO.File]::WriteAllBytes($Path, [byte[]]($jpeg[0..1] + $segment + $jpeg[2..($jpeg.Length - 1)]))
+    }
 }
 
 Describe 'Compare-PhotoMetadata' -Skip:(-not $HasExifTool) {
@@ -638,5 +686,116 @@ Describe 'Restore-PhotoMetadata clears editor blocks' -Skip:(-not $HasExifTool) 
         Restore-PhotoMetadata -OriginalPath $Source -Path $edited | Out-Null
 
         (Get-PhotoMetadata -Path $edited).Contains('Ducky:Quality') | Should -BeFalse
+    }
+}
+
+Describe 'Restore-PhotoMetadata and Content Credentials (C2PA)' -Skip:(-not $HasExifTool) {
+    BeforeAll {
+        $script:AiSource = 'http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia'
+    }
+
+    It 'removes the credential the restore would break, and records the AI edit and the editor in XMP' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy
+        (Get-PhotoMetadata -Path $copy)['JUMBF:JUMDLabel'] | Should -Be 'c2pa' -Because 'the test must start with a credential'
+        $pixels = Get-ImageDataHash $copy
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        @($after.Keys) -like 'JUMBF:*' | Should -BeNullOrEmpty
+        @($after.Keys) -like 'CBOR:*' | Should -BeNullOrEmpty
+        $after['XMP-iptcExt:DigitalSourceType'] | Should -Be $AiSource
+        $after['XMP-xmpMM:HistoryAction'] | Should -Be 'edited'
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Synthetic AI Editor'
+        $after['XMP-xmpMM:HistoryParameters'] | Should -BeLike '*Content Credential*removed*'
+        foreach ($tag in $DateAndPlace) { $after[$tag] | Should -Be (Get-PhotoMetadata -Path $Source)[$tag] }
+        Get-ImageDataHash $copy | Should -Be $pixels
+    }
+
+    It 'reports only the AI-edit note as added, after the restore' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy
+        $restored = Restore-PhotoMetadata -OriginalPath $Source -Path $copy
+
+        $rows = Compare-PhotoMetadata -OriginalPath $Source -CopyPath $restored | Where-Object Status -ne 'Kept'
+        $rows | Where-Object Status -ne 'Added' | Should -BeNullOrEmpty
+        ($rows.Tag | Sort-Object) -join ',' | Should -Be (@('XMP-iptcExt:DigitalSourceType', 'XMP-xmpMM:HistoryAction',
+            'XMP-xmpMM:HistoryParameters', 'XMP-xmpMM:HistorySoftwareAgent') -join ',')
+    }
+
+    It 'records the edit without a source type when the credential gives none' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy -Generator 'Plain Editor' -SourceType ''
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        @($after.Keys) -like 'JUMBF:*' | Should -BeNullOrEmpty
+        $after.Contains('XMP-iptcExt:DigitalSourceType') | Should -BeFalse
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Plain Editor'
+    }
+
+    It 'keeps an editor name with commas and braces whole' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy -Generator 'Editor, Inc. {beta}=[2]|x'
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        (Get-PhotoMetadata -Path $copy)['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Editor, Inc. {beta}=[2]|x'
+    }
+
+    It 'adds no note to a copy that has no credential' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        $after.Contains('XMP-iptcExt:DigitalSourceType') | Should -BeFalse
+        @($after.Keys) -like 'XMP-xmpMM:History*' | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the original''s own edit history and adds the new edit after it' {
+        $original = Copy-Fixture 'metadata-roundtrip-source.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-XMP-xmpMM:History={action=saved,softwareAgent=Earlier App}', $original)
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy
+
+        Restore-PhotoMetadata -OriginalPath $original -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        $after['XMP-xmpMM:HistoryAction'] | Should -Be 'saved, edited'
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Earlier App, Synthetic AI Editor'
+    }
+}
+
+Describe 'Restore-PhotoMetadataFromSidecar and Content Credentials (C2PA)' -Skip:(-not $HasExifTool) {
+    BeforeAll {
+        $script:SidecarPath = Join-Path $Fixtures 'metadata-roundtrip-source.jpg.supplemental-metadata.json'
+    }
+
+    It 'removes the credential and records the AI edit when it writes into the file' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-GPS:all=', $copy)
+        Add-SyntheticC2pa $copy
+
+        (Restore-PhotoMetadataFromSidecar -Path $copy -SidecarPath $SidecarPath).Location | Should -Be 'Written'
+
+        $after = Get-PhotoMetadata -Path $copy
+        @($after.Keys) -like 'JUMBF:*' | Should -BeNullOrEmpty
+        $after['XMP-iptcExt:DigitalSourceType'] | Should -BeLike '*compositeWithTrainedAlgorithmicMedia'
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Synthetic AI Editor'
+    }
+
+    It 'leaves the file, and its still-valid credential, alone when nothing needs writing' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy
+        $hash = (Get-FileHash -LiteralPath $copy).Hash
+
+        $result = Restore-PhotoMetadataFromSidecar -Path $copy -SidecarPath $SidecarPath
+
+        $result.DateTaken | Should -Be 'Matches'
+        $result.Location | Should -Be 'Matches'
+        (Get-FileHash -LiteralPath $copy).Hash | Should -Be $hash
     }
 }

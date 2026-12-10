@@ -23,7 +23,8 @@ taken? And when an edit loses something, can we put the original metadata back?
 - **Magic Eraser (Android app)** saves a new item that keeps the date taken but
   **drops 36 tags, including its time zone and the GPS**, and adds a signed Content
   Credential that names no original. `Restore-PhotoMetadata` puts them all
-  back; the credential then no longer validates. See [Magic Eraser](#magic-eraser).
+  back, removes the credential (the restore would break its signature) and
+  records the AI edit in XMP instead. See [Magic Eraser](#magic-eraser).
 
 Not yet tested: photo uploads from the phone apps. See [Still open](#still-open).
 
@@ -178,8 +179,23 @@ shows no dropped or changed tag; the pixels hash the same as the copy's.
 manifest. The manifest hashes the whole file except its own segment, which it
 locates by byte offset (here bytes 169 to 5,356). The restore rewrites the
 metadata in front of it, so the hashed bytes change and the offset no longer
-points at the manifest: the credential will no longer validate. Whether to keep,
-remove or replace it is an open decision (see below). The copy is not
+points at the manifest: the credential would no longer validate.
+
+So, as the owner chose on 2026-12-10, both restores **remove the credential
+and record what it said in XMP**:
+
+- `Iptc4xmpExt:DigitalSourceType` gets the credential's source type
+  (`compositeWithTrainedAlgorithmicMedia` here), so the photo still says it
+  was edited with AI;
+- `xmpMM:History` gets an `edited` entry naming the editor from the claim
+  (`Google C2PA SDK for Android` here) and noting that the credential was
+  removed.
+
+On the real copy, `Compare-PhotoMetadata` against the original then shows
+those 4 XMP tags as added and nothing else changed. The sidecar restore does
+the same when it writes; when the photo already agrees with the sidecar it
+writes nothing, and the still-valid credential stays. The tests use a
+synthetic, unsigned credential built the same way. The copy is not
 committed as a fixture: its credential carries Google's signing certificates
 for the phone app, so it is not purely synthetic.
 
@@ -247,7 +263,7 @@ HEIC"), so rename such a file to `.jpg` before restoring it. Reading works.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-59 tests, all offline, using only the synthetic fixtures (and a synthetic
+67 tests, all offline, using only the synthetic fixtures (and a synthetic
 sidecar). They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`
@@ -257,7 +273,9 @@ space and size, and gets no stale thumbnail; that a wrong original is
 refused; that non-ASCII file names work; that an embedded HDR image and exact
 camera values survive; and that the sidecar restore writes, matches or
 refuses as described, in all four hemispheres, below sea level, with negative
-and quarter-hour offsets, placeholder dates and incomplete sidecars. They are skipped when ExifTool
+and quarter-hour offsets, placeholder dates and incomplete sidecars; and that
+both restores remove a Content Credential and record the AI edit in XMP. They
+are skipped when ExifTool
 is not installed, and CI does not run them yet (its runners have no
 ExifTool).
 
@@ -272,10 +290,6 @@ against the source as above.
 - **Videos and motion photos.** The Takeout sample covered real phone JPEGs
   (Pixel, Samsung, iPhone) and one real HEIC. Videos and motion photos were
   not tested.
-- **Content Credentials after a restore.** The restore leaves an AI-edited
-  copy's C2PA manifest in place, where it no longer validates. Options: keep
-  it, remove it, or remove it and record the AI edit in XMP
-  (`Iptc4xmpExt:DigitalSourceType`).
 - **Edits as versions.** The owner wants an edited photo to replace the
   original as a new version of the same file (relying on Dropbox file
   versions), not to sit beside it as a copy. Magic Eraser and phone edits
