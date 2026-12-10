@@ -106,8 +106,13 @@ echo "cosign $*" >> "$HOME/calls.log"
 echo '{"payloadType":"application/vnd.in-toto+json"}'
 '@
         }
-        if ($Systemd -and -not $NoPwsh) { Set-LfFile (Join-Path $h.Bin 'pwsh') "#!/bin/bash
-exit 0
+        # Always faked, so the host running the tests never decides: its own pwsh and systemd stay out of it.
+        Set-LfFile (Join-Path $h.Bin 'pwsh') "#!/bin/bash
+exit $(if ($NoPwsh) { 127 } else { 0 })
+"
+        if (-not $Systemd) { Set-LfFile (Join-Path $h.Bin 'systemctl') "#!/bin/bash
+echo 'Failed to connect to bus' >&2
+exit 1
 " }
         if ($Systemd) {
             Set-LfFile (Join-Path $h.Bin 'systemctl') @'
