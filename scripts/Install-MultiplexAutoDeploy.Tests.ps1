@@ -53,7 +53,7 @@ BeforeAll {
     # A host with Multiplex deployed by hand, and fake docker, cosign, flock and sleep on PATH. Files in
     # $HOME/fake change how the fakes answer; every call is logged in $HOME/calls.log.
     function New-FakeHost {
-        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve', [string] $EnvLine = "MULTIPLEX_IMAGE='multiplex-server:manual'")
+        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve', [string] $EnvLine = "MULTIPLEX_IMAGE='multiplex-server:manual'", [switch] $Systemd)
         $root = Join-Path ([IO.Path]::GetTempPath()) "mx-auto-$([guid]::NewGuid().ToString('N'))"
         $h = [pscustomobject]@{ Root = $root; Home = (Join-Path $root 'home'); Bin = (Join-Path $root 'bin') }
         $mx = Join-Path $h.Home 'multiplex'
@@ -81,6 +81,7 @@ case "$*" in
     [ -f "$F/pull-login-refused" ] && { echo 'Error response from daemon: error from registry: denied'; exit 1; }; [ -f "$F/pull-fails" ] && exit 1; exit 0 ;;
   "run --rm --entrypoint dotnet"*) [ -f "$F/providers-fail" ] && { echo "provider 'polarsteps' does not fit"; exit 1; }; echo 'built in: tripit' ;;
   "create "*) echo cid123 ;;
+  "cp cid123:/deploy/jobs/. "*) [ -f "$F/no-jobs" ] && exit 1; printf 'job\n' > "$3/Job.ps1"; printf 'unit\n' > "$3/mx-job.service"; printf 'timer\n' > "$3/mx-job.timer" ;;
   "cp cid123:/deploy/"*) f="${2#cid123:/deploy/}"; [ -f "$F/missing-$f" ] && exit 1
     if [ "$f" = auto-deploy.sh ] && [ -f "$F/bad-job" ]; then echo 'if then fi (' > "$3"; else printf 'from image: %s\n' "$f" > "$3"; fi ;;
   "rm -f cid123") ;;
@@ -103,6 +104,14 @@ echo "cosign $*" >> "$HOME/calls.log"
 [ -f "$HOME/fake/forged-denied" ] && { echo 'Error: none of the expected identities matched what was in the certificate, got subjects [https://github.com/evil/denied-401-unauthorized/.github/workflows/a.yml@refs/heads/main]' >&2; exit 1; }
 [ -f "$HOME/fake/cosign-login-refused" ] && { echo 'Error: GET https://ghcr.io/token?scope=repository%3Aintellitect-dev%2Fmultiplex-server%3Apull&service=ghcr.io: UNAUTHORIZED: authentication required' >&2; exit 1; }
 echo '{"payloadType":"application/vnd.in-toto+json"}'
+'@
+        }
+        if ($Systemd) {
+            Set-LfFile (Join-Path $h.Bin 'systemctl') @'
+#!/bin/bash
+echo "systemctl $*" >> "$HOME/calls.log"
+[ "$*" = '--user enable --now mx-job.timer' ] && [ -f "$HOME/fake/timer-fails" ] && { echo 'Failed to enable unit'; exit 1; }
+exit 0
 '@
         }
         Set-LfFile (Join-Path $h.Bin 'flock') "#!/bin/bash`n[ -f `"`$HOME/fake/locked`" ] && exit 1`nexit 0`n"
@@ -452,5 +461,90 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         $r = Invoke-AutoDeploy $script:FakeHost
         $r.ExitCode | Should -Be 0
         $r.Calls | Should -BeNullOrEmpty
+    }
+
+    Context 'scheduled jobs (#396)' {
+        BeforeAll {
+            function Get-JobFile($FakeHost, [string] $Name) { Join-Path $FakeHost.Home 'multiplex' 'jobs' $Name }
+            function Get-UnitFile($FakeHost, [string] $Name) { Join-Path $FakeHost.Home '.config' 'systemd' 'user' $Name }
+            function Get-JobsFrom($FakeHost) {
+                $path = Join-Path $FakeHost.Home 'multiplex' '.jobs-installed'
+                if (Test-Path $path) { (Get-Content -Raw $path).Trim() }
+            }
+        }
+
+        It 'installs the jobs from the image it deployed and starts their timers' {
+            $script:FakeHost = New-FakeHost -Systemd
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            (Get-Content -Raw (Get-JobFile $script:FakeHost 'Job.ps1')).Trim() | Should -Be 'job'
+            (Get-Content -Raw (Get-UnitFile $script:FakeHost 'mx-job.service')).Trim() | Should -Be 'unit'
+            (Get-Content -Raw (Get-UnitFile $script:FakeHost 'mx-job.timer')).Trim() | Should -Be 'timer'
+            $reload = [array]::IndexOf($r.Calls, 'systemctl --user daemon-reload')
+            $reload | Should -BeGreaterOrEqual 0
+            [array]::IndexOf($r.Calls, 'systemctl --user enable --now mx-job.timer') | Should -BeGreaterThan $reload
+            Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@$($script:Digest)"
+            $r.Notified | Should -BeNullOrEmpty
+        }
+
+        It 'keeps the scripts and their settings readable by the owner only' -Skip:$IsWindows {
+            $script:FakeHost = New-FakeHost -Systemd
+            Invoke-AutoDeploy $script:FakeHost | Out-Null
+            (Get-Item (Split-Path (Get-JobFile $script:FakeHost 'Job.ps1'))).UnixFileMode | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+            (Get-Item (Get-JobFile $script:FakeHost 'Job.ps1')).UnixFileMode | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite')
+        }
+
+        It 'keeps the jobs'' own sign-in and state when it installs them again' {
+            $script:FakeHost = New-FakeHost -Systemd
+            Set-LfFile (Get-JobFile $script:FakeHost 'tripit-job.json') '{"refresh_token":"kept"}'
+            Invoke-AutoDeploy $script:FakeHost | Out-Null
+            (Get-Content -Raw (Get-JobFile $script:FakeHost 'tripit-job.json')).Trim() | Should -Be '{"refresh_token":"kept"}'
+        }
+
+        It 'installs the running image''s jobs on a run with nothing new to deploy, once' {
+            $script:FakeHost = New-FakeHost -Systemd -Last $script:Digest -EnvLine "MULTIPLEX_IMAGE='$($script:Repo)@sha256:running'"
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Calls | Should -Contain "docker create $($script:Repo)@sha256:running"
+            $r.Calls | Should -Contain 'systemctl --user enable --now mx-job.timer'
+            $r.Calls | Should -Not -Contain "docker pull -q $($script:Repo)@$($script:Digest)"
+            Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@sha256:running"
+
+            Remove-Item (Join-Path $script:FakeHost.Home 'calls.log')
+            $again = Invoke-AutoDeploy $script:FakeHost
+            $again.ExitCode | Should -Be 0
+            $again.Calls | Where-Object { $_ -like 'docker create*' -or $_ -like 'systemctl*' } | Should -BeNullOrEmpty
+        }
+
+        It 'reports timers that do not start, keeps the server it deployed, and tries again on the next run' {
+            $script:FakeHost = New-FakeHost -Systemd -Flags 'timer-fails'
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Last | Should -Be $script:Digest
+            $r.Notified | Should -HaveCount 1
+            $r.Notified[0] | Should -Match 'could not start the scheduled jobs'' timers: mx-job\.timer'
+            Get-JobsFrom $script:FakeHost | Should -BeNullOrEmpty
+
+            Remove-Item (Join-Path $script:FakeHost.Home 'fake' 'timer-fails')
+            Invoke-AutoDeploy $script:FakeHost | Out-Null
+            Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@$($script:Digest)"
+        }
+
+        It 'deploys an image that carries no jobs, and installs none' {
+            $script:FakeHost = New-FakeHost -Systemd -Flags 'no-jobs'
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Output | Should -Match 'no scheduled jobs'
+            $r.Calls | Should -Not -Contain 'systemctl --user daemon-reload'
+        }
+
+        It 'deploys on a host without systemd user timers, saying the jobs were not installed' {
+            $script:FakeHost = New-FakeHost
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Last | Should -Be $script:Digest
+            $r.Output | Should -Match 'need systemd user timers'
+            Test-Path (Join-Path $script:FakeHost.Home 'multiplex' 'jobs') | Should -BeFalse
+        }
     }
 }

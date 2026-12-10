@@ -32,6 +32,10 @@ readonly VERIFY_FAILS="$ROOT/.auto-deploy-verify-fails"
 readonly NOTIFIED="$ROOT/.auto-deploy-notified"
 readonly BACKUP="$ROOT/.auto-deploy-previous"
 readonly FILES='compose.yaml serve.json chrome-seccomp.json'
+# The scheduled jobs (#396): their scripts, the image they were last installed from, and where their timers go.
+readonly JOBS="$ROOT/jobs"
+readonly JOBS_FROM="$ROOT/.jobs-installed"
+readonly UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 readonly HEALTH_TRIES=40 HEALTH_INTERVAL=3
 # Transient failures in a row before a person hears of them (12 runs = about an hour).
 readonly TRANSIENT_NOTIFY_AFTER=12
@@ -112,6 +116,57 @@ healthy() {
     fi
 }
 
+# Installs the scheduled jobs (#396) that image $1 carries in /deploy/jobs, once per image: the scripts to
+# ~/multiplex/jobs (owner only) and the systemd user units, then enables and starts every timer. The jobs' own
+# settings and state in ~/multiplex/jobs are kept. A failure is reported but never touches the running server.
+install_jobs() {
+    local image="$1" cid dir f dest mode timers=''
+    [ -n "$image" ] || return 0
+    [ "$(cat "$JOBS_FROM" 2>/dev/null)" = "$image" ] && return 0
+    if ! systemctl --user show-environment >/dev/null 2>&1; then
+        log 'Scheduled jobs need systemd user timers, which this host does not offer; they were not installed.'
+        echo "$image" > "$JOBS_FROM"
+        return 0
+    fi
+    dir=$(mktemp -d "$ROOT/.jobs.XXXXXX") || { notify "Multiplex auto-deploy could not install the scheduled jobs: no folder in $ROOT."; return 0; }
+    if ! cid=$(docker create "$image" 2>&1); then
+        rm -rf "$dir"
+        log "Could not open $image to take its scheduled jobs: $cid"
+        return 0
+    fi
+    if ! docker cp "$cid:/deploy/jobs/." "$dir/" >/dev/null 2>&1; then
+        docker rm -f "$cid" >/dev/null 2>&1
+        rm -rf "$dir"
+        log 'This image has no scheduled jobs.'
+        echo "$image" > "$JOBS_FROM"
+        return 0
+    fi
+    docker rm -f "$cid" >/dev/null 2>&1
+    if ! { mkdir -p "$JOBS" "$UNITS" && chmod 700 "$JOBS"; }; then
+        rm -rf "$dir"
+        notify "Multiplex auto-deploy could not install the scheduled jobs: could not make $JOBS or $UNITS."
+        return 0
+    fi
+    for f in "$dir"/*; do
+        [ -f "$f" ] || continue
+        case "$f" in
+            *.service | *.timer) dest="$UNITS" mode=644 ;;
+            *) dest="$JOBS" mode=600 ;;
+        esac
+        install -m "$mode" "$f" "$dest/" \
+            || { rm -rf "$dir"; notify "Multiplex auto-deploy could not install the scheduled job file $(basename "$f")."; return 0; }
+        case "$f" in *.timer) timers="$timers $(basename "$f")" ;; esac
+    done
+    rm -rf "$dir"
+    if [ -n "$timers" ] && ! out=$(systemctl --user daemon-reload 2>&1 && systemctl --user enable --now $timers 2>&1); then
+        log "$out"
+        notify "Multiplex auto-deploy could not start the scheduled jobs' timers:$timers."
+        return 0
+    fi
+    echo "$image" > "$JOBS_FROM"
+    log "Installed the scheduled jobs; timers:${timers:- none}."
+}
+
 # Puts back the image and files from $BACKUP, then reports with $1 as the cause.
 rollback() {
     local previous
@@ -137,7 +192,9 @@ if ! digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.M
     transient "could not read $IMAGE_REPO:main: $digest"
 fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
-[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && { rm -f "$TRANSIENT"; exit 0; }
+# Nothing new to deploy: the running image's scheduled jobs are installed if they are not yet (the first run of a
+# job that came from an image without them, or a failed install).
+[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && { rm -f "$TRANSIENT"; install_jobs "$(image_in .env)"; exit 0; }
 
 new="$IMAGE_REPO@$digest"
 short="${digest:7:12}"
@@ -217,3 +274,4 @@ docker image ls --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_REPO" 2
     [ "$ref" = "$new" ] || [ "$ref" = "$previous" ] || [[ "$ref" == *'<none>' ]] || docker image rm "$ref" >/dev/null 2>&1 || true
 done
 log "Deployed $new: it runs, /healthz answers and Chrome starts."
+install_jobs "$new"

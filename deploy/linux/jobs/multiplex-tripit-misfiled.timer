@@ -1,0 +1,11 @@
+# Runs the TripIt job (#396) every hour; a run missed while the host was off runs at the next boot.
+[Unit]
+Description=Multiplex: hourly TripIt misfiled-plans job
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+# The hourly TripIt job (#396). auto-deploy.sh installs it from the verified image.
+[Unit]
+Description=Multiplex: move misfiled TripIt plans and notify the owner
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env pwsh -NoProfile -NonInteractive -File %h/multiplex/jobs/Invoke-TripItMisfiledJob.ps1
+TimeoutStartSec=15min
