@@ -117,7 +117,8 @@ healthy() {
 }
 
 # Installs the scheduled jobs (#396) that image $1 carries in /deploy/jobs, once per image: the scripts to
-# ~/multiplex/jobs (owner only) and the systemd user units, then enables and starts every timer. The jobs' own
+# ~/multiplex/jobs (owner only) and the systemd user units, then enables and (re)starts every timer, so a changed
+# schedule applies. A job a later image drops is not removed. The jobs' own
 # settings and state in ~/multiplex/jobs are kept. A failure is reported but never touches the running server.
 install_jobs() {
     local image="$1" cid dir f dest mode timers=''
@@ -126,6 +127,11 @@ install_jobs() {
     if ! systemctl --user show-environment >/dev/null 2>&1; then
         log 'Scheduled jobs need systemd user timers, which this host does not offer; they were not installed.'
         echo "$image" > "$JOBS_FROM"
+        return 0
+    fi
+    if ! command -v pwsh >/dev/null 2>&1; then
+        notify 'Multiplex auto-deploy did not install the scheduled jobs: they need PowerShell (pwsh) on this server, at a path such as /usr/bin. Install it; the next run installs them.'
+        log 'Scheduled jobs need pwsh, which is not installed; they were not installed.'
         return 0
     fi
     dir=$(mktemp -d "$ROOT/.jobs.XXXXXX") || { notify "Multiplex auto-deploy could not install the scheduled jobs: no folder in $ROOT."; return 0; }
@@ -137,8 +143,7 @@ install_jobs() {
     if ! docker cp "$cid:/deploy/jobs/." "$dir/" >/dev/null 2>&1; then
         docker rm -f "$cid" >/dev/null 2>&1
         rm -rf "$dir"
-        log 'This image has no scheduled jobs.'
-        echo "$image" > "$JOBS_FROM"
+        log 'Took no scheduled jobs from this image (it may carry none); the next run looks again.'
         return 0
     fi
     docker rm -f "$cid" >/dev/null 2>&1
@@ -158,7 +163,7 @@ install_jobs() {
         case "$f" in *.timer) timers="$timers $(basename "$f")" ;; esac
     done
     rm -rf "$dir"
-    if [ -n "$timers" ] && ! out=$(systemctl --user daemon-reload 2>&1 && systemctl --user enable --now $timers 2>&1); then
+    if [ -n "$timers" ] && ! out=$(systemctl --user daemon-reload 2>&1 && systemctl --user enable $timers 2>&1 && systemctl --user restart $timers 2>&1); then
         log "$out"
         notify "Multiplex auto-deploy could not start the scheduled jobs' timers:$timers."
         return 0
@@ -192,9 +197,14 @@ if ! digest=$(docker buildx imagetools inspect "$IMAGE_REPO:main" --format '{{.M
     transient "could not read $IMAGE_REPO:main: $digest"
 fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || transient "the registry answered '$digest' for $IMAGE_REPO:main, not a digest."
-# Nothing new to deploy: the running image's scheduled jobs are installed if they are not yet (the first run of a
-# job that came from an image without them, or a failed install).
-[ "$(cat "$STATE" 2>/dev/null)" = "$digest" ] && { rm -f "$TRANSIENT"; install_jobs "$(image_in .env)"; exit 0; }
+# Nothing new to deploy: when the server runs this verified digest, its scheduled jobs are installed if they are not
+# yet (the first run of a job that came from an image without them, or a failed install). A digest given up on, or a
+# manual deploy, installs nothing here.
+if [ "$(cat "$STATE" 2>/dev/null)" = "$digest" ]; then
+    rm -f "$TRANSIENT"
+    [ "$(image_in .env)" = "$IMAGE_REPO@$digest" ] && install_jobs "$IMAGE_REPO@$digest"
+    exit 0
+fi
 
 new="$IMAGE_REPO@$digest"
 short="${digest:7:12}"

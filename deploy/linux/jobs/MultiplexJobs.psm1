@@ -249,9 +249,15 @@ A plan label without its confirmation code and with short dates: "NZ 5061 AKL â†
 function Format-TripItPlanLabel {
     param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Plan)
     $label = $Plan -replace '\s*\([^()]*\)\s*$', ''
-    return [regex]::Replace($label, '\b(\d{4})-(\d{2})-(\d{2})\b', {
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    return [regex]::Replace($label, '\b\d{4}-\d{2}-\d{2}\b', {
         param($m)
-        [datetime]::ParseExact($m.Value, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture).ToString('MMM d', [Globalization.CultureInfo]::InvariantCulture)
+        $date = [datetime]::MinValue
+        # A date that does not parse stays as it is: a label must never stop a run that has already moved plans.
+        if ([datetime]::TryParseExact($m.Value, 'yyyy-MM-dd', $invariant, [Globalization.DateTimeStyles]::None, [ref]$date)) {
+            return $date.ToString('MMM d', $invariant)
+        }
+        return $m.Value
     })
 }
 
@@ -279,9 +285,12 @@ function Get-TripItMisfiledNotice {
     }
     $seen = @{}
     foreach ($skipped in @($Result.skipped)) {
-        $key = "$($skipped.plan_uuid)|$($skipped.reason)"
+        $id = if ($skipped.plan_uuid) { $skipped.plan_uuid } else { "$($skipped.type) $($skipped.plan)" }
+        $key = "$id|$($skipped.reason)"
         if (-not $State.skipped.ContainsKey($key)) {
-            $messages.Add("TripIt: left $(Format-TripItPlan $skipped) in '$($skipped.from_trip.name)': $($skipped.reason)")
+            # Trip IDs in a reason mean nothing on a phone.
+            $reason = $skipped.reason -replace '\s*\((?:[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})\)', ''
+            $messages.Add("TripIt: left $(Format-TripItPlan $skipped) in '$($skipped.from_trip.name)': $reason")
         }
         $seen[$key] = $true
     }
@@ -329,6 +338,20 @@ function Invoke-TripItMisfiledJob {
     [CmdletBinding()]
     param()
     $null = Get-PushoverSetting
+    # One run at a time: two runs would present the same refresh token, and the server then ends the sign-in.
+    $lockPath = Join-Path (Get-MultiplexJobRoot) 'jobs' '.tripit-job.lock'
+    New-Item -ItemType Directory -Force -Path (Split-Path $lockPath) | Out-Null
+    try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch {
+        if (-not ($_.Exception -is [IO.IOException] -or $_.Exception.InnerException -is [IO.IOException])) { throw }
+        Write-Host 'Another run of the TripIt job is in progress; skipping this one.'
+        return $true
+    }
+    try { return Invoke-TripItMisfiledRun }
+    finally { $lock.Dispose() }
+}
+
+function Invoke-TripItMisfiledRun {
     $state = Read-TripItJobState
     $succeeded = $true
     try {
