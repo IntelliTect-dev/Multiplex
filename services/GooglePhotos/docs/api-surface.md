@@ -43,8 +43,10 @@ Confirmed from the browse reference:
 
 - **Request.** `POST /_/PhotosUi/data/batchexecute`, form-encoded, body keys
   `f.req` and `at` (the page's XSRF token). `f.req` is
-  `[[[rpcid, "<json args as a string>", null, "generic"]]]`; the last element
-  is `"1"`, `"2"`, ... when one request batches several RPCs. Query keys:
+  `[[[rpcid, "<json args as a string>", null, <tag>]]]`. The tag is
+  `"generic"` on start-up, `rJ0tlb`, `ZSBAec` and `EzkLib` calls, and `"1"` or
+  `"2"` on the detail calls, also when the request holds one RPC. It follows
+  the RPC, not the batch size. Query keys:
   `rpcids`, `source-path`, `f.sid`, `bl`, `hl`, `soc-app`, `soc-platform`,
   `soc-device`, `_reqid`, `rt`.
 - **Headers.** The Google sign-in cookies, `x-same-domain`, and
@@ -58,30 +60,45 @@ Shapes below use `[i]` for a position in the decoded JSON array. Types:
 *key* is a 44-character media key, *ms* a Unix time in milliseconds, *url* a
 content URL (see [Image URLs](#image-urls)).
 
-#### Library page and search -- `EzkLib`
+#### Month search -- `EzkLib`
 
-One RPC lists the library (newest first) and runs a search.
+Every `EzkLib` call in the recording was sent from a search page. It returns the
+items of a search, with paging. Two request forms were seen, and both are
+**month searches**:
 
-- **Request.** `[4]` page size (50), `[2]` the next-page token from the last
-  response (omitted on the first page), `[6]` 1, `[10]` a number string.
-  For the plain library `[7]` is a filter structure. For a **search**,
-  `[7]` is `[<query text>]`, `[8]` is 3 and `[9]` is `[1, 1]`. A date range is
-  searched as text: the recorded "Nov 15 - Dec 9" search went out as a
-  13-character text query, the length of a month and year. No date-range
-  argument was seen.
-- **Response.** `[0]` a list of items, `[1]` the next-page token (empty on the
-  last page). Each item:
+- **Structured month.** `[7]` is
+  `[null, [[[null, null, null, [[<year>, <month>, 0]]]]]]`. Every item returned
+  has a taken time in that year and month.
+- **Text.** `[7]` is `[<query text>]`, `[8]` is 3 and `[9]` is `[1, 1]`. The
+  recorded query had the shape `<Month> <year>`, and every item returned fell
+  in that month.
 
-  | Position | Content |
-  |---|---|
-  | `[0]` | media key |
-  | `[1][0]`, `[1][1]`, `[1][2]` | base image url, width, height |
-  | `[2]` | taken time (ms) |
-  | `[3]` | a 27-character id (stable per item; probably a dedup key) |
-  | `[4]` | time-zone offset of the taken time, in ms |
-  | `[5]` | a second time (ms); probably upload or last change |
-  | `[6]` | `[<32-character id>]` |
-  | `[15]` | an object keyed by large numbers: extension fields |
+Other request positions: `[4]` a requested count (50 or 100; null on a
+continuation), `[2]` the next-page token from the last response (omitted on
+the first page), `[6]` 1 or 2, `[10]` a number string.
+
+No date-**range** search was seen: the recorded "Nov 15 - Dec 9" search went
+out as month searches. A client can cover a range with one month search per
+month and filter on the taken time.
+
+**Response.** `[0]` a list of items, `[1]` the next-page token (empty on the
+last page). Each item:
+
+| Position | Content |
+|---|---|
+| `[0]` | media key |
+| `[1][0]`, `[1][1]`, `[1][2]` | base image url, width, height |
+| `[2]` | taken time (ms) |
+| `[3]` | a unique id per item, usually 27 characters. The same id is `VrseUb` `[0][3]`, `fDcn4b` `[11]`, and what `CuHOKd` returns; probably a dedup key |
+| `[4]` | time-zone offset of the taken time, in ms (a multiple of 15 minutes) |
+| `[5]` | a second time (ms), at or after the taken time; probably upload or last change |
+| `[6]` | `[<32-character id>]`, the same on every item; probably the owner |
+| `[15]` | an object keyed by large numbers: extension fields |
+
+**Library listing is not yet documented.** On the library page (`/`) the only
+data RPC while the grid scrolled was `rJ0tlb`. The grid items probably come
+from data embedded in the page HTML (`AF_initDataCallback` blocks), which this
+document does not cover yet.
 
 #### Date index -- `rJ0tlb`
 
@@ -92,7 +109,7 @@ next call. A client can use it to find which pages cover a date range.
 
 #### Item detail -- `VrseUb`
 
-Sent when a photo opens. **Request** `[<media key>, ..., [5] 1]`.
+Sent when a photo opens. **Request** `[<media key>, ..., [5] 1]`, usually with `[7]` = `[1]`.
 **Response:**
 
 | Position | Content |
@@ -101,7 +118,7 @@ Sent when a photo opens. **Request** `[<media key>, ..., [5] 1]`.
 | `[1]` | the **original download** url: `photos.fife.usercontent.google.com/pw/<token>=s0-d-I` |
 | `[3]` | probably the owner and sharing block |
 | `[7]` | a second download url: `lh3.google.com/pwu/<token>=s0-d-U-I` |
-| `[12]` | the base image url |
+| `[12]` | a second image url (a different token from `[0][1][0]`, no options) |
 
 #### Info panel -- `fDcn4b`
 
@@ -111,24 +128,26 @@ Sent when the info panel opens. **Request** `[<media key>]`.
 | Position | Content |
 |---|---|
 | `[0]` | media key |
-| `[1]` | description (empty when none) |
+| `[1]` | probably the description (empty in every sample) |
 | `[2]` | file name |
 | `[3]` | taken time (ms) |
 | `[4]` | time-zone offset (ms) |
 | `[5]` | size in bytes (probably) |
 | `[6]`, `[7]` | width, height |
-| `[9][0]` | **location**: two integers on the scale of degrees x 10^7. Which is latitude and which is longitude is not yet confirmed |
+| `[9][0]` | **location**: `[latitude x 10^7, longitude x 10^7]`. The order is inferred: in every sample only the second value exceeds 90 degrees. All samples are from one area |
 | `[9][3]` | a small integer; probably the location's source or accuracy |
 | `[13]` | a second location with place names |
-| `[18]`, `[19]` | related items (for example the other half of a motion photo) with their urls |
-| `[20]` | people and their face boxes |
+| `[18]` | probably an album or collection the item belongs to (the same shape as the collection entries of `O3G8Nd`) |
+| `[19]` | a related media item (key, url, width, height), for example the other half of a motion photo |
+| `[20]` | people: an id per person, each linked to a 56-character face id |
+| `[21]` | face boxes: `[[<face id>], [four floats], ...]` |
 | `[23]` | camera: `[0]` make, `[1]` model, `[3]` f-number, `[4]` focal length, `[5]` ISO, `[6]` exposure time |
 
 #### Other RPCs
 
 | RPC id | Request | What it does |
 |---|---|---|
-| `ZSBAec` | `[[[["<typed text>", null, n]], ...]]` | Search suggestions as the user types (places, things, people, months) |
+| `ZSBAec` | `[[[["<typed text>", null, n]], ...]]` | Search suggestions: sent at page start with no text, then as the user types |
 | `CuHOKd` | `[[[[<media key>]]]]` | Returns the item's dedup id; sent with the detail view |
 | `xPf9xf` | `[[null, [[<media key>]]]]` | Per-item state sent with the detail view; role not tied down |
 | `yQelMe` | `[null, null, null, [[5]]]` | A list of recent items with taken time; probably "memories" |
@@ -143,7 +162,7 @@ A photo is addressed by an opaque `<token>` (`AP1Gc...`), and options follow
 | Suffix | Meaning |
 |---|---|
 | `=w<W>-h<H>-no` | Grid thumbnail, at most W x H. Append to the base url from `EzkLib` `[1][0]` |
-| `=w<W>-h<H>-k-rw-no` | The same, as WebP |
+| `=w<W>-h<H>-k-rw-no` | A small WebP placeholder (32 to 72 px wide) |
 | `=w<W>-h<H>-s-no-gm` | A large view in the photo viewer |
 | `=s0-d-I` | Fetched for Download; probably the original file |
 | `...=0` | The form the Download button finally fetched, with `Content-Disposition: attachment` |
@@ -160,8 +179,12 @@ byte-identical (see [metadata-roundtrip.md](metadata-roundtrip.md)).
   no secret. The 49 binary bodies that also failed before #382 now pass. Until
   the recording passes, its shapes stay undocumented here.
 - **Delete** was not recorded in either session.
-- **Location order.** The info panel's location pair is not yet tied to
-  latitude and longitude.
+- **Library listing.** The library grid's items come from the page, not an
+  RPC; that path is not documented yet.
+- **Date ranges.** Only month searches were seen. A date-range argument, if
+  the app has one, was not recorded.
+- **Location order** rests on samples from one area; one sample elsewhere
+  would confirm it.
 - **The catalogue** for the browse run is still all "Observed"; no row is
   confirmed yet.
 - **`/_/PhotosUi/idv/`** is unexplained.
