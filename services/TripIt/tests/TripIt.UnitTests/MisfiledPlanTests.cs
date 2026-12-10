@@ -416,9 +416,70 @@ public sealed class MisfiledPlanTests
     [Fact]
     public async Task A_traveler_who_may_be_me_is_skipped_not_moved()
     {
+        // A first name that only starts mine ("PA" for Pat) is still ambiguous.
         var (ops, _) = Setup(
             [MyTripJson()],
-            Air(Air1, MyTrip, ["PATJ", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+            Air(Air1, MyTrip, ["PA", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Contains("may be you", Assert.Single(report.Skipped).Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("PATJORDAN", "EXAMPLE")] // airlines run first and middle name together
+    [InlineData("PAT JORDAN", "EXAMPLE")]
+    [InlineData("Pat J", "Example")]
+    [InlineData("PATJ", "example")]
+    public async Task On_a_flight_my_last_name_and_a_first_name_starting_with_mine_is_me(string first, string last)
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, [first, last], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Empty(report.Skipped);
+    }
+
+    [Fact]
+    public async Task On_a_flight_a_relative_whose_first_name_starts_with_mine_counts_as_me()
+    {
+        // The booking cannot tell "PATRICK" (a relative) from "PAT RICK" run together, so both
+        // count as me and the plan stays where it is: leaving it is the safe mistake.
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["PATRICK", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Empty(report.Skipped);
+    }
+
+    [Fact]
+    public async Task A_first_name_starting_with_mine_under_another_last_name_is_not_me()
+    {
+        var (ops, _) = Setup(
+            [MyTripJson()],
+            Air(Air1, MyTrip, ["PATRICK", "OTHERNAME"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00")));
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Equal(["Patrick Othername"], Assert.Single(report.Misfiled).People);
+        Assert.Empty(report.Skipped);
+    }
+
+    [Fact]
+    public async Task A_non_flight_plan_for_a_first_name_starting_with_mine_is_still_skipped_as_maybe_me()
+    {
+        var (ops, _) = Build([MyTripJson()], [], lodging:
+            $$$"""
+            {"uuid":"{{{Hotel}}}","trip_uuid":"{{{MyTrip}}}","supplier_name":"Hotel Example","supplier_conf_num":"H1",
+             "StartDateTime":{"date":"2026-12-20"},"Guest":{"first_name":"PATJORDAN","last_name":"EXAMPLE"}}
+            """);
 
         var report = await ops.FindMisfiledPlansAsync(default);
 
