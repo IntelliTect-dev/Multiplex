@@ -831,17 +831,17 @@ Chrome, for throwaway/test accounts or when the user asks. It lives beside the
 default, at `%LOCALAPPDATA%\har-capture\profile-clean` (a name becomes
 `profile-<name>` under the same folder; `HAR_CAPTURE_PROFILE` does not move
 it). The first `-Profile clean` run creates it empty, and the operator
-installs the two extensions there. An agent never installs extensions or
-signs in there. So:
+installs the two extensions there. An agent never installs extensions there
+or signs in to them; a site sign-in follows *Signing in*, as in any profile.
+So:
 
 - **Do not pass `-Profile`** except `-Profile clean` as above, and create no
   other capture profile unless the user asks for one. A new profile has none
   of those extensions and none of the sign-ins.
 - **If the profile is already held** (default or clean) by an open capture
-  Chrome, tell
-  the user and ask what to do. Do not work around it with a new profile or
-  `-Isolated`. Do not close that window: the user may be using it. When you
-  ask, offer `-Attach` to that window's endpoint (`cdpEndpoint` in its
+  Chrome, tell the user and ask what to do. Do not work around it with the
+  other profile, a new profile or `-Isolated`. Do not close that window: the
+  user may be using it. When you ask, offer `-Attach` to that window's endpoint (`cdpEndpoint` in its
   `session.json`): it records in the same profile.
 - `-Isolated` is still right for CI and for the recorder's own tests; it is
   not a way to record a real site.
@@ -1829,11 +1829,11 @@ recording.
 A persistent profile is single-instance, so a second recording against the same
 profile cannot start while one is live. The recorder detects this and names the
 running capture rather than hanging; end it, or use `-Isolated`. An agent that
-meets this on the default or clean profile tells the user and asks. On its own it does
-not close the window or take whatever remedy the recorder's message suggests
-(`-Isolated`, a different `-Profile`). When it asks, it offers `-Attach` to
-that window's endpoint (`cdpEndpoint` in its `session.json`): it records in
-the same profile.
+meets this on the default or clean profile tells the user and asks. On its
+own it does not close the window or take whatever remedy the recorder's
+message suggests (`-Isolated`, a different `-Profile`). When it asks, it
+offers `-Attach` to that window's endpoint (`cdpEndpoint` in its
+`session.json`): it records in the same profile.
 
 - Capture is **unfiltered**: no HAR glob, ever, on a first pass.
 - Polite crawl: respect robots.txt, throttle to ~1 req/sec on automated
