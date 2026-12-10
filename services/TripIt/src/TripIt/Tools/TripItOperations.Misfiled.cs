@@ -109,7 +109,10 @@ public sealed partial class TripItOperations
         {
             var from = new MisfiledTripRef(trip.Trip.Uuid, trip.Trip.DisplayName ?? "");
             var (travelers, unnamed) = Travelers(type, plan);
-            if (travelers.Count == 0 || travelers.Any(t => t.SameAs(self))) continue;
+            // Airlines often run my first and middle names together ("MARKSTUART"): on a flight, a
+            // first name that starts with mine under my last name is me, not a maybe.
+            if (travelers.Count == 0
+                || travelers.Any(t => t.SameAs(self) || (type == TripItObjectType.Air && t.StartsAs(self)))) continue;
 
             var uuid = TripItJson.Str(plan, "uuid") ?? "";
             var journey = type == TripItObjectType.Air ? OutboundJourney(plan) : null;
@@ -349,6 +352,14 @@ public sealed partial class TripItOperations
         public bool SameAs(Person other)
             => string.Equals(FirstWord(First), FirstWord(other.First), StringComparison.OrdinalIgnoreCase)
                && string.Equals(Last, other.Last, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// My last name, and a first name that starts with mine: "MARKSTUART", "MARK STUART" or
+        /// "MARK S" for Mark. A relative named "MARKUS" matches too; the names cannot tell them apart.
+        /// </summary>
+        public bool StartsAs(Person self)
+            => string.Equals(Last, self.Last, StringComparison.OrdinalIgnoreCase)
+               && First.StartsWith(self.First, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>The same traveler on two plans: the whole first name and the last name match.</summary>
         public bool IsSamePerson(Person other)
