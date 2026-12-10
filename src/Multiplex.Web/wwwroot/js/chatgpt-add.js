@@ -23,15 +23,33 @@ function show(slug, text) {
   if (status) status.textContent = text;
 }
 
+function connectionsOf(slug) {
+  return document.querySelector(`[data-service="${CSS.escape(slug)}"] [data-connections]`);
+}
+
+// While ChatGPT has the app but its sign-in is not finished, the row shows only ChatGPT's note, not "Not added" beside
+// it (owner's N56). A list that names an agent stays. Any other outcome shows the list again.
+function showAddedNotSignedIn(slug, text) {
+  const list = connectionsOf(slug);
+  if (list && list.textContent === 'Not added') list.hidden = true;
+  show(slug, text);
+}
+
+function showConnections(slug) {
+  const list = connectionsOf(slug);
+  if (list) list.hidden = false;
+}
+
 // The row's list of connected agents (#398), from Multiplex's own sign-ins. ChatGPT reporting a connection joins that
 // list instead of saying Connected a second time, and a row ChatGPT is connected to never says "Not added". Where the
 // page shows no list (nobody signed in), the ChatGPT status says Connected as before.
 function markConnected(slug) {
-  const list = document.querySelector(`[data-service="${CSS.escape(slug)}"] [data-connections]`);
+  const list = connectionsOf(slug);
   if (!list) {
     show(slug, 'Connected');
     return;
   }
+  list.hidden = false;
   let agents = [];
   try { agents = JSON.parse(list.dataset.connections || '[]'); } catch { agents = []; }
   if (!agents.some((a) => a.toLowerCase() === 'chatgpt')) {
@@ -68,7 +86,7 @@ async function load() {
     ready = true;
     for (const service of body.services ?? []) {
       if (service.connected) markConnected(service.slug);
-      else if (service.added) show(service.slug, 'Added, not signed in yet');
+      else if (service.added) showAddedNotSignedIn(service.slug, 'Added, not signed in yet');
     }
   } catch {
     // Not ready: the link keeps its old behaviour.
@@ -104,10 +122,12 @@ async function poll(slug) {
       return;
     }
     if (body.fallback) {
+      showConnections(slug);
       show(slug, `${body.message} Reload this page after you finish the sign-in.`);
       return;
     }
   }
+  showConnections(slug);
   show(slug, 'Not connected yet. Finish the sign-in, then reload this page.');
 }
 
@@ -146,12 +166,13 @@ document.addEventListener('click', async (event) => {
       markConnected(slug);
     } else if (body.authorizeUrl) {
       tab.location.href = body.authorizeUrl;
-      show(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');
+      showAddedNotSignedIn(slug, 'Added. Sign in on the new tab; this row says Connected when ChatGPT has it.');
       // The add is done: a second click now reuses this connector and opens a fresh sign-in.
       busy.delete(slug);
       waitUntilConnected(slug);
     } else {
       tab.location.href = link.href;
+      showConnections(slug);
       const how = (await copied) ? 'the address is copied' : 'copy the address shown above';
       show(slug, `${body.message ?? 'ChatGPT could not add it.'} ChatGPT's page is open and ${how}: add it there by hand.`);
     }
