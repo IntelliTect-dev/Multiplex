@@ -257,4 +257,48 @@ Describe 'the host''s scheduled jobs (#396)' {
             }
         }
     }
+
+    Describe 'review follow-ups' {
+        It 'leaves a date that does not parse as it is' {
+            Format-TripItPlanLabel 'DL 1 MSN → GEG 2026-02-30 (X1)' | Should -BeExactly 'DL 1 MSN → GEG 2026-02-30'
+        }
+
+        It 'drops trip IDs from a skip reason' {
+            $skipped = $script:Skipped.PSObject.Copy()
+            $skipped.reason = "More than one trip could take it: 'Spokane' (0a1b2c3d-4e5f-6789-abcd-ef0123456789)."
+            (Get-TripItMisfiledNotice -Result ([pscustomobject]@{ moved = @(); skipped = @($skipped) }) -State @{ skipped = @{}; error = $null; pending = @() }).Messages |
+                Should -BeExactly @("TripIt: left Hotel Dec 9 (Hanna) in 'NZ': More than one trip could take it: 'Spokane'.")
+        }
+
+        It 'tells apart two skipped plans that have no plan ID' {
+            $a = $script:Skipped.PSObject.Copy(); $a.plan_uuid = ''; $a.plan = 'Hotel A 2026-12-09'
+            $b = $script:Skipped.PSObject.Copy(); $b.plan_uuid = ''; $b.plan = 'Hotel B 2026-12-10'
+            (Get-TripItMisfiledNotice -Result ([pscustomobject]@{ moved = @(); skipped = @($a, $b) }) -State @{ skipped = @{}; error = $null; pending = @() }).Messages |
+                Should -HaveCount 2
+        }
+
+        It 'skips a run while another one is running' {
+            Set-Pushover; Set-SignedIn
+            $lockPath = Join-Path $env:MULTIPLEX_ROOT 'jobs' '.tripit-job.lock'
+            $held = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+            try { Invoke-TripItMisfiledJob 6>$null | Should -BeTrue }
+            finally { $held.Dispose() }
+            Should -Invoke Invoke-RestMethod -ModuleName MultiplexJobs -ParameterFilter { $Uri -like '*/oauth/token' } -Times 0 -Exactly
+        }
+
+        It 'ends the run 1, saying why and without prompting, when Pushover is not set up' {
+            $script = Join-Path $PSScriptRoot '..' 'deploy' 'linux' 'jobs' 'Invoke-TripItMisfiledJob.ps1'
+            $output = $null | pwsh -NoProfile -NonInteractive -File $script 2>&1
+            $LASTEXITCODE | Should -Be 1
+            "$output" | Should -Match 'FAILED: Pushover is not set up'
+        }
+
+        It 'has a timer that runs the job file the deploy installs, every hour' {
+            $jobs = Join-Path $PSScriptRoot '..' 'deploy' 'linux' 'jobs'
+            $service = Get-Content -Raw (Join-Path $jobs 'multiplex-tripit-misfiled.service')
+            $service -match '(?m)^ExecStart=/usr/bin/env pwsh -NoProfile -NonInteractive -File %h/multiplex/jobs/(\S+)$' | Should -BeTrue
+            Test-Path (Join-Path $jobs $Matches[1]) | Should -BeTrue
+            Get-Content -Raw (Join-Path $jobs 'multiplex-tripit-misfiled.timer') | Should -Match '(?m)^OnCalendar=hourly$'
+        }
+    }
 }

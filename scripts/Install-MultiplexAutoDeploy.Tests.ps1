@@ -53,7 +53,7 @@ BeforeAll {
     # A host with Multiplex deployed by hand, and fake docker, cosign, flock and sleep on PATH. Files in
     # $HOME/fake change how the fakes answer; every call is logged in $HOME/calls.log.
     function New-FakeHost {
-        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve', [string] $EnvLine = "MULTIPLEX_IMAGE='multiplex-server:manual'", [switch] $Systemd)
+        param([string[]] $Flags = @(), [string] $Last, [switch] $NoCosign, [string] $Serve = 'old serve', [string] $EnvLine = "MULTIPLEX_IMAGE='multiplex-server:manual'", [switch] $Systemd, [switch] $NoPwsh)
         $root = Join-Path ([IO.Path]::GetTempPath()) "mx-auto-$([guid]::NewGuid().ToString('N'))"
         $h = [pscustomobject]@{ Root = $root; Home = (Join-Path $root 'home'); Bin = (Join-Path $root 'bin') }
         $mx = Join-Path $h.Home 'multiplex'
@@ -106,11 +106,14 @@ echo "cosign $*" >> "$HOME/calls.log"
 echo '{"payloadType":"application/vnd.in-toto+json"}'
 '@
         }
+        if ($Systemd -and -not $NoPwsh) { Set-LfFile (Join-Path $h.Bin 'pwsh') "#!/bin/bash
+exit 0
+" }
         if ($Systemd) {
             Set-LfFile (Join-Path $h.Bin 'systemctl') @'
 #!/bin/bash
 echo "systemctl $*" >> "$HOME/calls.log"
-[ "$*" = '--user enable --now mx-job.timer' ] && [ -f "$HOME/fake/timer-fails" ] && { echo 'Failed to enable unit'; exit 1; }
+[ "$*" = '--user restart mx-job.timer' ] && [ -f "$HOME/fake/timer-fails" ] && { echo 'Failed to enable unit'; exit 1; }
 exit 0
 '@
         }
@@ -482,7 +485,10 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
             (Get-Content -Raw (Get-UnitFile $script:FakeHost 'mx-job.timer')).Trim() | Should -Be 'timer'
             $reload = [array]::IndexOf($r.Calls, 'systemctl --user daemon-reload')
             $reload | Should -BeGreaterOrEqual 0
-            [array]::IndexOf($r.Calls, 'systemctl --user enable --now mx-job.timer') | Should -BeGreaterThan $reload
+            $enable = [array]::IndexOf($r.Calls, 'systemctl --user enable mx-job.timer')
+            $enable | Should -BeGreaterThan $reload
+            # restart, not start: a timer already running takes a changed schedule.
+            [array]::IndexOf($r.Calls, 'systemctl --user restart mx-job.timer') | Should -BeGreaterThan $enable
             Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@$($script:Digest)"
             $r.Notified | Should -BeNullOrEmpty
         }
@@ -502,13 +508,13 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
         }
 
         It 'installs the running image''s jobs on a run with nothing new to deploy, once' {
-            $script:FakeHost = New-FakeHost -Systemd -Last $script:Digest -EnvLine "MULTIPLEX_IMAGE='$($script:Repo)@sha256:running'"
+            $script:FakeHost = New-FakeHost -Systemd -Last $script:Digest -EnvLine "MULTIPLEX_IMAGE='$($script:Repo)@$($script:Digest)'"
             $r = Invoke-AutoDeploy $script:FakeHost
             $r.ExitCode | Should -Be 0 -Because $r.Output
-            $r.Calls | Should -Contain "docker create $($script:Repo)@sha256:running"
-            $r.Calls | Should -Contain 'systemctl --user enable --now mx-job.timer'
+            $r.Calls | Should -Contain "docker create $($script:Repo)@$($script:Digest)"
+            $r.Calls | Should -Contain 'systemctl --user enable mx-job.timer'
             $r.Calls | Should -Not -Contain "docker pull -q $($script:Repo)@$($script:Digest)"
-            Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@sha256:running"
+            Get-JobsFrom $script:FakeHost | Should -Be "$($script:Repo)@$($script:Digest)"
 
             Remove-Item (Join-Path $script:FakeHost.Home 'calls.log')
             $again = Invoke-AutoDeploy $script:FakeHost
@@ -536,6 +542,25 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
             $r.ExitCode | Should -Be 0 -Because $r.Output
             $r.Output | Should -Match 'no scheduled jobs'
             $r.Calls | Should -Not -Contain 'systemctl --user daemon-reload'
+            # A copy that failed for another reason is tried again on the next run.
+            Get-JobsFrom $script:FakeHost | Should -BeNullOrEmpty
+        }
+
+        It 'installs nothing on a quiet run while the server runs an image it did not verify' {
+            $script:FakeHost = New-FakeHost -Systemd -Last $script:Digest
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Calls | Where-Object { $_ -like 'docker create*' -or $_ -like 'systemctl*' } | Should -BeNullOrEmpty
+        }
+
+        It 'tells a person that the jobs need PowerShell, and installs them once it is there' {
+            $script:FakeHost = New-FakeHost -Systemd -NoPwsh
+            $r = Invoke-AutoDeploy $script:FakeHost
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Last | Should -Be $script:Digest
+            $r.Notified | Should -HaveCount 1
+            $r.Notified[0] | Should -Match 'need PowerShell \(pwsh\)'
+            Get-JobsFrom $script:FakeHost | Should -BeNullOrEmpty
         }
 
         It 'deploys on a host without systemd user timers, saying the jobs were not installed' {
