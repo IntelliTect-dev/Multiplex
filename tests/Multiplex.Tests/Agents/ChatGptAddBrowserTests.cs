@@ -67,6 +67,7 @@ public sealed class ChatGptAddBrowserTests
             new WaitForOptions { Timeout = 15_000 });
         await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
         await signInTab;
+        Assert.False(await ConnectionsShownAsync(page)); // only ChatGPT's "Added. Sign in..." note while it waits (N56)
 
         // The person finishes the sign-in on that tab; ChatGPT now lists the connector as connected.
         chatGpt
@@ -84,6 +85,7 @@ public sealed class ChatGptAddBrowserTests
             Assert.Fail($"row says \"{await StatusAsync(page)}\" / \"{await page.EvaluateExpressionAsync<string>($"document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent")}\"; ChatGPT saw: {string.Join(", ", chatGpt.Requests.Select(r => r.Method + " " + r.Path))}");
         }
         Assert.Equal("", await StatusAsync(page)); // ChatGPT is named once on the row, not twice
+        Assert.True(await ConnectionsShownAsync(page));
     }
 
     [ChromiumFact]
@@ -170,6 +172,29 @@ public sealed class ChatGptAddBrowserTests
         await using var __ = browser;
 
         Assert.Equal("", await StatusAsync(page));
+        Assert.True(await ConnectionsShownAsync(page));
+        Assert.Equal("Not added", await ConnectionsAsync(page));
+    }
+
+    [ChromiumFact]
+    public async Task When_ChatGPT_refuses_after_saying_added_the_row_shows_its_list_again()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[{"connector_id":"asdk_app_1","release":{"display_name":"Amazon (Multiplex)"}}]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+        Assert.False(await ConnectionsShownAsync(page));
+        chatGpt.On("GET", "/backend-api/ps/plugins/list", "<html>bot check</html>", HttpStatusCode.Forbidden, "text/html");
+
+        var fallbackTab = browser.WaitForTargetAsync(t => t.Url.StartsWith("https://chatgpt.com/plugins", StringComparison.Ordinal),
+            new WaitForOptions { Timeout = 15_000 });
+        await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
+        await fallbackTab;
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent.includes('by hand')",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+
         Assert.True(await ConnectionsShownAsync(page));
         Assert.Equal("Not added", await ConnectionsAsync(page));
     }
