@@ -445,6 +445,20 @@ public sealed class MisfiledPlanTests
     }
 
     [Fact]
+    public async Task On_a_flight_a_run_together_name_is_me_when_my_profile_first_name_has_two_words()
+    {
+        var (ops, _) = Build(
+            [MyTripJson()],
+            [Air(Air1, MyTrip, ["PATJORDAN", "EXAMPLE"], Leg("HOM", "EXF", "Falls City", "2026-12-18T09:00", "2026-12-18T11:00"))],
+            profile: """{"Profile":{"@attributes":{"ref":"p1"},"public_display_name":"Pat Example","first_name":"Pat Jordan","last_name":"Example"}}""");
+
+        var report = await ops.FindMisfiledPlansAsync(default);
+
+        Assert.Empty(report.Misfiled);
+        Assert.Empty(report.Skipped);
+    }
+
+    [Fact]
     public async Task On_a_flight_a_relative_whose_first_name_starts_with_mine_counts_as_me()
     {
         // The booking cannot tell "PATRICK" (a relative) from "PAT RICK" run together, so both
@@ -572,17 +586,17 @@ public sealed class MisfiledPlanTests
         => Build(trips, air);
 
     private static (TripItOperations Ops, FakeHandler Handler) Build(string[] trips, string[] air, string? lodging = null,
-        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false)
+        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false, string profile = Profile)
     {
-        var (client, handler) = Script(trips, air, lodging, failMoveOf, failReplaces, failAddressSearch);
+        var (client, handler) = Script(trips, air, lodging, failMoveOf, failReplaces, failAddressSearch, profile);
         return (new TripItOperations(client), handler);
     }
 
     private static (TripItClient Client, FakeHandler Handler) Script(string[] trips, string[] air, string? lodging = null,
-        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false)
+        string? failMoveOf = null, int failReplaces = 0, bool failAddressSearch = false, string profile = Profile)
     {
         var (client, handler, _) = FakeTripIt.Create();
-        handler.OnJson("/api/v2/get/profile", Profile);
+        handler.OnJson("/api/v2/get/profile", profile);
         handler.OnJson("/api/v2/list/trip", $$$"""
             {"timestamp":"1","Trip":[{{{string.Join(",", trips)}}}],
              "AirObject":[{{{string.Join(",", air)}}}],
