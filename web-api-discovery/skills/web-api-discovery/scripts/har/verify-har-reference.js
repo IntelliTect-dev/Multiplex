@@ -356,8 +356,12 @@ function checkHollowRequestBody(entries, report) {
         // Names the file (the caller prefixes it) and the entry index, and
         // quotes NOTHING of the body: a finding that echoed the placeholder
         // would be one habit away from echoing a real payload.
+        // The declared type and the size are the wire's own description of the
+        // body, not its content: they tell the operator which recogniser is
+        // missing without anyone opening the file.
+        const declared = (postData.mimeType || '').split(';')[0].trim() || 'no declared type';
         report(
-            `entry ${i}: request body is present but carries NO payload structure -- ` +
+            `entry ${i}: request body is present but carries NO payload structure (${declared}, ${postData.text.length} chars) -- ` +
             'nothing in it separates one component from another, so it stands in for a ' +
             'body rather than being one. This is a wholesale REPLACEMENT, not a ' +
             'truncation: there is no truncation marker to go looking for. Re-extract ' +
