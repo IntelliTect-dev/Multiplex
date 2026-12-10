@@ -140,4 +140,37 @@ public sealed class ChatGptAddBrowserTests
         Assert.Equal("Connected: chatgpt", await ConnectionsAsync(page));
         Assert.Equal("", await StatusAsync(page));
     }
+
+    private static Task<bool> ConnectionsShownAsync(IPage page) =>
+        page.EvaluateExpressionAsync<bool>($"!document.querySelector('[data-service=\"{Slug}\"] [data-connections]').hidden");
+
+    [ChromiumFact]
+    public async Task A_row_ChatGPT_has_added_but_not_signed_in_shows_only_ChatGPTs_note()
+    {
+        // The owner's N56: no "Not added" beside "Added, not signed in yet".
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[{"connector_id":"asdk_app_1","release":{"display_name":"Amazon (Multiplex)"}}]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+
+        Assert.Equal("Added, not signed in yet", await StatusAsync(page));
+        Assert.False(await ConnectionsShownAsync(page));
+    }
+
+    [ChromiumFact]
+    public async Task A_row_with_no_sign_in_and_no_ChatGPT_note_still_says_Not_added()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+
+        Assert.Equal("", await StatusAsync(page));
+        Assert.True(await ConnectionsShownAsync(page));
+        Assert.Equal("Not added", await ConnectionsAsync(page));
+    }
 }
