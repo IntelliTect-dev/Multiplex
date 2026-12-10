@@ -18,7 +18,8 @@ public sealed class ChatGptAddBrowserTests
 {
     private const string Slug = "amazon";
 
-    private static async Task<(SignInTestHost Host, IBrowser Browser, IPage Page)> OpenHomeAsync(FakeChatGptSite chatGpt)
+    private static async Task<(SignInTestHost Host, IBrowser Browser, IPage Page)> OpenHomeAsync(FakeChatGptSite chatGpt,
+        Func<SignInTestHost, string, Task>? seed = null)
     {
         var host = new SignInTestHost(new SignInTestOptions
         {
@@ -28,6 +29,7 @@ public sealed class ChatGptAddBrowserTests
         var baseUrl = host.StartKestrel();
         var (person, cookie) = await TestPeople.SignInAsync(host.Services);
         await host.Get<ChatGptSessions>().SetAsync(person.Owner, new ChatGptSession("token", "acct", "device", null), CancellationToken.None);
+        if (seed is not null) await seed(host, person.Owner);
         var browser = await Puppeteer.LaunchAsync(new LaunchOptions
         {
             HeadlessMode = HeadlessMode.True,
@@ -105,5 +107,36 @@ public sealed class ChatGptAddBrowserTests
         await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent.includes('by hand')",
             new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
         Assert.Contains("bot check", await StatusAsync(page));
+    }
+
+    private static FakeChatGptSite ChatGptReportsConnected() => new FakeChatGptSite()
+        .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[{"connector_id":"asdk_app_1","release":{"display_name":"Amazon (Multiplex)"}}]}""")
+        .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[{"connector_id":"asdk_app_1","auth_status":"ACTIVE"}]}""");
+
+    private static Task<string> ConnectionsAsync(IPage page) =>
+        page.EvaluateExpressionAsync<string>($"document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent");
+
+    [ChromiumFact]
+    public async Task ChatGPT_joins_a_row_that_already_lists_another_agent_in_order()
+    {
+        var (host, browser, page) = await OpenHomeAsync(ChatGptReportsConnected(),
+            (h, owner) => ConnectedAgentsTests.GrantAsync(h, owner, Slug, "Claude", "https://claude.ai/oauth/mcp-oauth-client-metadata"));
+        await using var _ = host;
+        await using var __ = browser;
+
+        Assert.Equal("Connected: ChatGPT, Claude", await ConnectionsAsync(page));
+        Assert.Equal("", await StatusAsync(page));
+    }
+
+    [ChromiumFact]
+    public async Task ChatGPT_already_on_the_row_from_its_Multiplex_sign_in_is_not_added_twice()
+    {
+        var (host, browser, page) = await OpenHomeAsync(ChatGptReportsConnected(),
+            (h, owner) => ConnectedAgentsTests.GrantAsync(h, owner, Slug, "chatgpt", "https://chatgpt.com/oauth/client.json"));
+        await using var _ = host;
+        await using var __ = browser;
+
+        Assert.Equal("Connected: chatgpt", await ConnectionsAsync(page));
+        Assert.Equal("", await StatusAsync(page));
     }
 }

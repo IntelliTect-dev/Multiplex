@@ -32,11 +32,12 @@ function markConnected(slug) {
     show(slug, 'Connected');
     return;
   }
-  const agents = list.dataset.connections ? list.dataset.connections.split('|') : [];
+  let agents = [];
+  try { agents = JSON.parse(list.dataset.connections || '[]'); } catch { agents = []; }
   if (!agents.some((a) => a.toLowerCase() === 'chatgpt')) {
     agents.push('ChatGPT');
     agents.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-    list.dataset.connections = agents.join('|');
+    list.dataset.connections = JSON.stringify(agents);
     list.textContent = `Connected: ${agents.join(', ')}`;
   }
   show(slug, '');

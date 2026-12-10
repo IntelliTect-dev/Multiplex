@@ -34,7 +34,7 @@ else
             {
                 @* Which agents this person has connected to the service (#398), tied to its name like the buttons. *@
                 var agents = Model.AgentsOn(service);
-                <span class="connections" aria-describedby="@nameId" data-connections="@string.Join("|", agents)">@(agents.Count == 0 ? "Not added" : $"Connected: {string.Join(", ", agents)}")</span>
+                <span class="connections" role="status" aria-describedby="@nameId" data-connections="@System.Text.Json.JsonSerializer.Serialize(agents)">@(agents.Count == 0 ? "Not added" : $"Connected: {string.Join(", ", agents)}")</span>
             }
             @if (service.StageNotice is { } notice)
             {
