@@ -91,14 +91,25 @@ BeforeAll {
         New-JumbfBox 'jumb' $body.ToArray()
     }
 
-    function Add-SyntheticC2pa([string]$Path, [string]$Generator = 'Synthetic AI Editor', [string]$SourceType = 'http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia') {
-        $action = [ordered]@{ action = 'c2pa.edited' }
-        if ($SourceType) { $action.digitalSourceType = $SourceType }
-        $actions = New-JumbfSuperbox 'cbor' 'c2pa.actions.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor ([ordered]@{ actions = @(, $action) }))))
-        $assertions = New-JumbfSuperbox 'c2as' 'c2pa.assertions' @(, $actions)
-        $claim = New-JumbfSuperbox 'c2cl' 'c2pa.claim.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor ([ordered]@{ instanceID = 'synthetic-instance'; claim_generator_info = @(, [ordered]@{ name = $Generator }) }))))
-        $manifest = New-JumbfSuperbox 'c2ma' 'urn:c2pa:synthetic-manifest' @($assertions, $claim)
-        $store = New-JumbfSuperbox 'c2pa' 'c2pa' @(, $manifest)
+    function Add-SyntheticC2pa([string]$Path, [string]$Generator = 'Synthetic AI Editor',
+            [string]$SourceType = 'http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia',
+            [object[]]$Manifests) {
+        # One manifest by default. -Manifests: a list of @{ Generator; SourceTypes }
+        # in file order (the last is the active one); a $null Generator leaves
+        # the claim without one, an empty source type gives an action without one.
+        if (-not $Manifests) { $Manifests = @(@{ Generator = $Generator; SourceTypes = @($SourceType) }) }
+        $built = foreach ($m in $Manifests) {
+            $actionList = @(foreach ($t in $m.SourceTypes) {
+                $a = [ordered]@{ action = 'c2pa.edited' }; if ($t) { $a.digitalSourceType = $t }; $a
+            })
+            $actions = New-JumbfSuperbox 'cbor' 'c2pa.actions.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor ([ordered]@{ actions = $actionList }))))
+            $assertions = New-JumbfSuperbox 'c2as' 'c2pa.assertions' @(, $actions)
+            $claimMap = [ordered]@{ instanceID = 'synthetic-instance' }
+            if ($m.Generator) { $claimMap.claim_generator_info = @(, [ordered]@{ name = $m.Generator }) }
+            $claim = New-JumbfSuperbox 'c2cl' 'c2pa.claim.v2' @(, (New-JumbfBox 'cbor' (ConvertTo-Cbor $claimMap)))
+            , (New-JumbfSuperbox 'c2ma' "urn:c2pa:synthetic-manifest-$([guid]::NewGuid().ToString('n').Substring(0, 8))" @($assertions, $claim))
+        }
+        $store = New-JumbfSuperbox 'c2pa' 'c2pa' ([byte[][]]@($built))
         $payload = [byte[]](0x4A, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01) + $store
         $segLen = 2 + $payload.Length
         $jpeg = [IO.File]::ReadAllBytes($Path)
@@ -745,6 +756,57 @@ Describe 'Restore-PhotoMetadata and Content Credentials (C2PA)' -Skip:(-not $Has
         (Get-PhotoMetadata -Path $copy)['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Editor, Inc. {beta}=[2]|x'
     }
 
+    It 'records the AI source type and the active editor when there are several actions and manifests' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        $capture = 'http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture'
+        Add-SyntheticC2pa $copy -Manifests @(
+            @{ Generator = 'Camera App'; SourceTypes = @($capture) },
+            @{ Generator = 'Editor App'; SourceTypes = @($capture, $AiSource, '') })
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        $after['XMP-iptcExt:DigitalSourceType'] | Should -Be $AiSource
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Editor App'
+    }
+
+    It 'names an unknown editor when the claim gives none' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy -Manifests @(@{ Generator = $null; SourceTypes = @($AiSource) })
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        (Get-PhotoMetadata -Path $copy)['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'unknown editor'
+    }
+
+    It 'treats line breaks in the credential as text, never as more ExifTool arguments' {
+        $other = Copy-Fixture 'google-crop-in-place.jpg'
+        $otherHash = (Get-FileHash -LiteralPath $other).Hash
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy -Generator "Editor`n-Comment=INJECTED" -SourceType "$AiSource`r`n$other"
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        $after['File:Comment'] | Should -Be (Get-PhotoMetadata -Path $Source)['File:Comment']
+        $after['File:Comment'] | Should -Not -Be 'INJECTED'
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -BeLike 'Editor?-Comment=INJECTED'
+        (Get-FileHash -LiteralPath $other).Hash | Should -Be $otherHash
+    }
+
+    It 'keeps the AI-edit note when the restore runs again on a restored copy' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Add-SyntheticC2pa $copy
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        Restore-PhotoMetadata -OriginalPath $Source -Path $copy | Out-Null
+
+        $after = Get-PhotoMetadata -Path $copy
+        $after['XMP-iptcExt:DigitalSourceType'] | Should -Be $AiSource
+        $after['XMP-xmpMM:HistoryAction'] | Should -Be 'edited'
+        $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Synthetic AI Editor'
+    }
+
     It 'adds no note to a copy that has no credential' {
         $copy = Copy-Fixture 'google-crop-save-copy.jpg'
 
@@ -785,6 +847,16 @@ Describe 'Restore-PhotoMetadataFromSidecar and Content Credentials (C2PA)' -Skip
         @($after.Keys) -like 'JUMBF:*' | Should -BeNullOrEmpty
         $after['XMP-iptcExt:DigitalSourceType'] | Should -BeLike '*compositeWithTrainedAlgorithmicMedia'
         $after['XMP-xmpMM:HistorySoftwareAgent'] | Should -Be 'Synthetic AI Editor'
+    }
+
+    It 'keeps the photo''s own edit history and adds the new edit after it' {
+        $copy = Copy-Fixture 'google-crop-save-copy.jpg'
+        Invoke-TestExifTool @('-overwrite_original', '-GPS:all=', '-XMP-xmpMM:History={action=saved,softwareAgent=Earlier App}', $copy)
+        Add-SyntheticC2pa $copy
+
+        Restore-PhotoMetadataFromSidecar -Path $copy -SidecarPath $SidecarPath | Out-Null
+
+        (Get-PhotoMetadata -Path $copy)['XMP-xmpMM:HistoryAction'] | Should -Be 'saved, edited'
     }
 
     It 'leaves the file, and its still-valid credential, alone when nothing needs writing' {

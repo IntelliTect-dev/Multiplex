@@ -164,22 +164,56 @@ function Compare-PhotoMetadata {
     }
 }
 
-function Get-ContentCredentialArgument($Tags) {
+$script:CredentialNote = 'Content Credential removed when the original metadata was restored, because the restore broke its signature'
+
+function Get-ContentCredentialArgument {
     # A C2PA Content Credential (a signed JUMBF store, as Google's Magic Eraser
     # writes) signs the file's bytes, so any metadata write breaks it. Returns
     # the ExifTool arguments that remove it and keep what it said in XMP: the
     # IPTC digital source type (an AI edit, say) and an xmpMM:History entry
     # naming the editor. Returns nothing when the photo has no credential.
-    if ("$($Tags['JUMBF:JUMDLabel'])" -notmatch '(^|, )c2pa(,|$)') { return @() }
+    #
+    # -KeepNote: the caller clears all XMP. When the photo has no credential
+    # but carries the note an earlier restore wrote, write that note again so
+    # a second restore does not erase the record of the AI edit.
+    param([string]$Path, $Tags, [switch]$KeepNote)
+    # Text from the file must not break out of its argument-file line.
+    $clean = { param($Text) ($Text -replace '[\x00-\x1F\x7F]', ' ').Trim() }
     $escape = { param($Text) $Text -replace '([|,{}\[\]=])', '|$1' }
-    $editor = Get-FirstTag $Tags 'Claim_Generator_InfoName', 'Claim_generator'
-    if (-not $editor) { $editor = 'unknown editor' }
-    $source = @("$(Get-FirstTag $Tags 'ActionsDigitalSourceType')" -split ',\s*' | Where-Object { $_ }) | Select-Object -First 1
-    $note = 'Content Credential removed when the original metadata was restored, because the restore broke its signature'
-    $arguments = @('-JUMBF:all=')
-    if ($source) { $arguments += "-XMP-iptcExt:DigitalSourceType=$source" }
-    $arguments += "-XMP-xmpMM:History+={action=edited,softwareAgent=$(& $escape $editor),parameters=$(& $escape $note)}"
-    $arguments
+    $note = { param($Editor, $Source)
+        $out = @()
+        if ($Source) { $out += "-XMP-iptcExt:DigitalSourceType=$(& $clean $Source)" }
+        $out += "-XMP-xmpMM:History+={action=edited,softwareAgent=$(& $escape (& $clean $Editor)),parameters=$(& $escape $script:CredentialNote)}"
+        $out
+    }
+
+    if ("$($Tags['JUMBF:JUMDLabel'])" -match '(^|, )c2pa(,|$)') {
+        # Read every value in file order: a store can hold several manifests
+        # (the last is the active one) and a manifest several actions.
+        $lines = @(Invoke-ExifTool -Arguments @('-args', '-a', '-G1', '-CBOR:Claim_Generator_InfoName', '-CBOR:Claim_generator',
+            '-CBOR:ActionsDigitalSourceType', $Path))
+        $values = { param($Name) $lines | Where-Object { $_ -like "-CBOR:$Name=*" } | ForEach-Object { $_.Substring($_.IndexOf('=') + 1) } }
+        $editor = @(& $values 'Claim_Generator_InfoName') + @(& $values 'Claim_generator') | Where-Object { "$_".Trim() } | Select-Object -Last 1
+        if (-not $editor) { $editor = 'unknown editor' }
+        $sources = @(& $values 'ActionsDigitalSourceType' | ForEach-Object { $_ -split ',\s*' } | Where-Object { $_ })
+        # Prefer an AI source type: the reason the owner keeps the note.
+        $source = @($sources | Where-Object { $_ -match 'algorithmicMedia|compositeSynthetic' }) | Select-Object -Last 1
+        if (-not $source) { $source = $sources | Select-Object -Last 1 }
+        return @('-JUMBF:all=') + (& $note $editor $source)
+    }
+
+    if ($KeepNote -and @($Tags.Keys) -like 'XMP-xmpMM:History*') {
+        $record = @((Invoke-ExifTool -Arguments @('-json', '-struct', '-XMP-xmpMM:History', '-XMP-iptcExt:DigitalSourceType', $Path)) -join "`n" |
+            ConvertFrom-Json)[0]
+        $mine = @($record.History | Where-Object { $_.PSObject.Properties['Parameters'] -and $_.Parameters -eq $script:CredentialNote }) |
+            Select-Object -Last 1
+        if ($mine) {
+            $editor = if ($mine.PSObject.Properties['SoftwareAgent']) { "$($mine.SoftwareAgent)" } else { 'unknown editor' }
+            $source = if ($record.PSObject.Properties['DigitalSourceType']) { "$($record.DigitalSourceType)" }
+            return & $note $editor $source
+        }
+    }
+    return @()
 }
 
 function Restore-PhotoMetadata {
@@ -276,7 +310,7 @@ function Restore-PhotoMetadata {
     $exifArgs += '-tagsFromFile', $original, '-all:all'
     $exifArgs += ($copyDescribesItself + 'MPF:all') | ForEach-Object { "--$_" }
     $exifArgs += $neverFromOriginal | ForEach-Object { "--$_" }
-    $exifArgs += Get-ContentCredentialArgument $copyTags
+    $exifArgs += Get-ContentCredentialArgument -Path $source -Tags $copyTags -KeepNote
     $exifArgs += $target
     try {
         Invoke-ExifTool -Arguments $exifArgs | Out-Null
@@ -478,7 +512,7 @@ function Restore-PhotoMetadataFromSidecar {
     }
     if ($writes.Count -gt 0 -and ($target -ne $source -or $PSCmdlet.ShouldProcess($target, "Write the date and location of $SidecarPath"))) {
         try {
-            Invoke-ExifTool -Arguments (@('-overwrite_original', '-n') + $writes + (Get-ContentCredentialArgument $tags) + $target) | Out-Null
+            Invoke-ExifTool -Arguments (@('-overwrite_original', '-n') + $writes + (Get-ContentCredentialArgument -Path $source -Tags $tags) + $target) | Out-Null
         } catch {
             if ($target -ne $source) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue -WhatIf:$false -Confirm:$false }
             throw

@@ -181,7 +181,7 @@ locates by byte offset (here bytes 169 to 5,356). The restore rewrites the
 metadata in front of it, so the hashed bytes change and the offset no longer
 points at the manifest: the credential would no longer validate.
 
-So, as the owner chose on 2026-12-10, both restores **remove the credential
+So, as the owner chose (2026-12-10 UTC), both restores **remove the credential
 and record what it said in XMP**:
 
 - `Iptc4xmpExt:DigitalSourceType` gets the credential's source type
@@ -190,6 +190,10 @@ and record what it said in XMP**:
 - `xmpMM:History` gets an `edited` entry naming the editor from the claim
   (`Google C2PA SDK for Android` here) and noting that the credential was
   removed.
+
+When a credential holds several manifests or actions, the note takes the
+editor from the last (active) manifest and prefers an AI source type over a
+plain capture. Running the restore again on a restored copy keeps the note.
 
 On the real copy, `Compare-PhotoMetadata` against the original then shows
 those 4 XMP tags as added and nothing else changed. The sidecar restore does
@@ -263,7 +267,7 @@ HEIC"), so rename such a file to `.jpg` before restoring it. Reading works.
 Invoke-Pester -Path services/GooglePhotos/tests/PhotoMetadata.Tests.ps1 -Output Detailed
 ```
 
-67 tests, all offline, using only the synthetic fixtures (and a synthetic
+72 tests, all offline, using only the synthetic fixtures (and a synthetic
 sidecar). They check that
 Google's crops kept the date, time zone and GPS; that a copy with every tag
 removed is reported as missing them; and that after `Restore-PhotoMetadata`
