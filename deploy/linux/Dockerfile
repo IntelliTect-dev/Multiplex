@@ -37,6 +37,8 @@ COPY check-chrome.sh /check-chrome.sh
 # The compose files and the auto-deploy job travel inside the image (#328): the host's auto-deploy
 # takes them from an image whose provenance it has verified, never from an unsigned upload.
 COPY compose.yaml serve.json chrome-seccomp.json auto-deploy.sh /deploy/
+# The host's scheduled jobs (#396), which auto-deploy.sh installs from this verified image with their systemd timers.
+COPY jobs/ /deploy/jobs/
 
 USER app
 WORKDIR /app
