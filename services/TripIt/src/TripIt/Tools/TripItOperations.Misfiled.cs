@@ -356,10 +356,12 @@ public sealed partial class TripItOperations
         /// <summary>
         /// My last name, and a first name that starts with mine: "MARKSTUART", "MARK STUART" or
         /// "MARK S" for Mark. A relative named "MARKUS" matches too; the names cannot tell them apart.
+        /// Spaces are ignored, so "MARKSTUART" is also Mark Stuart.
         /// </summary>
         public bool StartsAs(Person self)
             => string.Equals(Last, self.Last, StringComparison.OrdinalIgnoreCase)
-               && First.StartsWith(self.First, StringComparison.OrdinalIgnoreCase);
+               && First.Replace(" ", "", StringComparison.Ordinal)
+                   .StartsWith(self.First.Replace(" ", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
 
         /// <summary>The same traveler on two plans: the whole first name and the last name match.</summary>
         public bool IsSamePerson(Person other)
@@ -368,7 +370,8 @@ public sealed partial class TripItOperations
 
         /// <summary>
         /// Not clearly me, nor clearly someone else: my last name, and one first name starts the
-        /// other ("MARKJ" for Mark). Moving my own booking is the costly mistake, so these are left alone.
+        /// other ("MA" for Mark; "MARKJ" too, but on a flight <see cref="StartsAs"/> already counts
+        /// that as me). Moving my own booking is the costly mistake, so these are left alone.
         /// </summary>
         public bool MayBe(Person self)
         {

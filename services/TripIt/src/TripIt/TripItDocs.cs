@@ -115,8 +115,9 @@ public static class TripItDocs
         "Finds misfiled plans: bookings TripIt filed into an upcoming trip the signed-in person travels on although they " +
         "are not among the plan's travelers (such as family members' flights they forwarded). For each it names the trip " +
         "it belongs in: an existing trip the person plans but does not travel on for the same people, or a new one named " +
-        "'<YYYY>-<MM>: <names> <destination>'. Plans it cannot place for sure are listed as skipped, with the reason. An " +
-        "empty list means nothing is misfiled. Changes nothing; tripit_move_misfiled_plans moves them.";
+        "'<YYYY>-<MM>: <names> <destination>'. Plans it cannot place for sure are listed as skipped, with the reason. On a " +
+        "flight, a traveler with the person's last name whose first name starts with theirs ('MARKSTUART' for Mark) counts " +
+        "as the person, so that flight is neither moved nor listed. An empty list means nothing is misfiled. Changes nothing; tripit_move_misfiled_plans moves them.";
 
     // ── Diagnostics ──────────────────────────────────────────────────────────
 
