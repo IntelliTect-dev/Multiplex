@@ -1039,20 +1039,29 @@ function walk(node, ctx) {
 // nothing has checked, and gate 7 rightly refuses it. A body labelled binary
 // that IS text in a known grammar stays, and the gates read it as usual.
 // Returns true when the body was dropped.
-function dropUnreadableBinaryBody(req) {
+function dropUnreadableBinaryBody(req, ctx) {
     const postData = req && req.postData;
-    if (!postData || !isUnreadableBinaryBody(postData.text, postData.mimeType)) return false;
-    const header = Array.isArray(req.headers)
-        ? req.headers.find((h) => h && typeof h.name === 'string' && h.name.toLowerCase() === 'content-length')
-        : null;
-    const declared = header && /^\d+$/.test(String(header.value).trim()) ? Number(String(header.value).trim()) : null;
+    if (!postData) return false;
+    const header = (name) => (Array.isArray(req.headers)
+        ? req.headers.find((h) => h && typeof h.name === 'string' && h.name.toLowerCase() === name)
+        : null);
+    // The body's own type, else the request's Content-Type header.
+    const own = typeof postData.mimeType === 'string' ? postData.mimeType.trim() : '';
+    const typeHeader = header('content-type');
+    const mimeType = own || (typeHeader && typeof typeHeader.value === 'string' ? typeHeader.value : '');
+    if (!isUnreadableBinaryBody(postData.text, mimeType)) return false;
+    const length = header('content-length');
+    const declared = length && /^\d+$/.test(String(length.value).trim()) ? Number(String(length.value).trim()) : null;
     const existing = req[BODY_DESCRIPTOR_KEY];
     req[BODY_DESCRIPTOR_KEY] = {
         ...(existing && typeof existing === 'object' ? existing : {}),
         bodyRetained: false,
         declaredLength: existing && Number.isInteger(existing.declaredLength) ? existing.declaredLength : declared,
         retainedLength: 0,
-        mimeType: typeof postData.mimeType === 'string' ? postData.mimeType : '',
+        // Scrubbed like the postData.mimeType it came from: the descriptor is
+        // added during this object's walk, after its keys were listed, so the
+        // walk would not reach it again.
+        mimeType: scrubString(mimeType, ctx),
         droppedBy: 'scrub',
     };
     delete req.postData;
@@ -1069,7 +1078,7 @@ function walkKey(node, k, ctx) {
         node[k] = scrubCookieArray(node[k], ctx);
     } else if (k === 'queryString' || k === 'params') {
         node[k] = scrubNameValuePairs(node[k], ctx);
-    } else if (k === 'postData' && dropUnreadableBinaryBody(node)) {
+    } else if (k === 'postData' && dropUnreadableBinaryBody(node, ctx)) {
         // Dropped and described (Multiplex #382): nothing left to scrub.
     } else if (k === 'postData') {
         // A form-body-only secret name (`at`, #280) is replaced here and

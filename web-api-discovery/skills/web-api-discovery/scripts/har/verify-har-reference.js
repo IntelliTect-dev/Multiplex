@@ -359,7 +359,9 @@ function checkHollowRequestBody(entries, report) {
         // The declared type and the size are the wire's own description of the
         // body, not its content: they tell the operator which recogniser is
         // missing without anyone opening the file.
-        const declared = (postData.mimeType || '').split(';')[0].trim() || 'no declared type';
+        // Mime-token characters only, and short: the type comes from the file.
+        const declared = (typeof postData.mimeType === 'string' ? postData.mimeType : '')
+            .split(';')[0].trim().replace(/[^A-Za-z0-9!#$&^_.+\/-]/g, '?').slice(0, 80) || 'no declared type';
         report(
             `entry ${i}: request body is present but carries NO payload structure (${declared}, ${postData.text.length} chars) -- ` +
             'nothing in it separates one component from another, so it stands in for a ' +
