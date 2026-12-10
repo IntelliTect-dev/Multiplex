@@ -129,7 +129,7 @@ install_jobs() {
         echo "$image" > "$JOBS_FROM"
         return 0
     fi
-    if ! command -v pwsh >/dev/null 2>&1; then
+    if ! pwsh -NoProfile -NonInteractive -Command "exit 0" >/dev/null 2>&1; then
         notify 'Multiplex auto-deploy did not install the scheduled jobs: they need PowerShell (pwsh) on this server, at a path such as /usr/bin. Install it; the next run installs them.'
         log 'Scheduled jobs need pwsh, which is not installed; they were not installed.'
         return 0

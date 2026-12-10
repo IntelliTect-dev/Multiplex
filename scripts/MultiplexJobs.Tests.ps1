@@ -67,6 +67,7 @@ Describe 'the host''s scheduled jobs (#396)' {
 
         It 'names a setting that is missing' {
             Set-Content -Path (Join-Path $env:MULTIPLEX_ROOT 'pushover.env') -Value 'PUSHOVER_APP_TOKEN=app'
+            if (-not $IsWindows) { chmod 600 (Join-Path $env:MULTIPLEX_ROOT 'pushover.env') }
             { Send-Notification -Message 'hi' } | Should -Throw '*has no PUSHOVER_USER_KEY*'
         }
 
