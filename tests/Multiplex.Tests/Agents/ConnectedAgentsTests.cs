@@ -21,6 +21,19 @@ public sealed class ConnectedAgentsTests : IAsyncDisposable
     public enum Token { Access, Refresh, UsedRefresh, Expired, None }
 
     /// <summary>Puts a grant for <paramref name="owner"/> on <paramref name="site"/> in the real store, with one token of the given kind.</summary>
+    internal static Task GrantAsync(SignInTestHost host, string owner, string site, string? clientName, string clientId)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var resource = host.Get<AuthenticatedEndpoints>().All.Single(e => e.Slug == site).Resource;
+        return host.Get<IAuthStore>().WriteAsync(s =>
+        {
+            var id = Guid.NewGuid().ToString("N");
+            s.Grants[id] = new GrantRecord(id, clientId, site, null, resource, site, now, owner, clientName);
+            s.AccessTokens[Guid.NewGuid().ToString("N")] = new AccessTokenRecord(id, clientId, site, null, resource, site, now.AddHours(1), owner);
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+    }
+
     private Task GrantAsync(string owner, string site, string? clientName, Token token, string clientId = "https://claude.ai/oauth/mcp-oauth-client-metadata")
     {
         var now = DateTimeOffset.UtcNow;
@@ -73,6 +86,7 @@ public sealed class ConnectedAgentsTests : IAsyncDisposable
         var html = await HomeAsync();
 
         Assert.Equal("Connected: ChatGPT, Claude", StatusOf(html, "tripit").Text);
+        Assert.Contains("data-connections=\"[&quot;ChatGPT&quot;,&quot;Claude&quot;]\"", StatusOf(html, "tripit").Tag);
         Assert.Equal("Not added", StatusOf(html, "amazon").Text);
     }
 
@@ -116,6 +130,7 @@ public sealed class ConnectedAgentsTests : IAsyncDisposable
         var html = await HomeAsync();
 
         Assert.Contains("aria-describedby=\"service-tripit\"", StatusOf(html, "tripit").Tag);
+        Assert.Contains("role=\"status\"", StatusOf(html, "tripit").Tag);
     }
 
     [Fact]
