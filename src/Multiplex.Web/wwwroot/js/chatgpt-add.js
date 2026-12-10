@@ -31,7 +31,7 @@ function connectionsOf(slug) {
 // it (owner's N56). A list that names an agent stays. Any other outcome shows the list again.
 function showAddedNotSignedIn(slug, text) {
   const list = connectionsOf(slug);
-  if (list && list.textContent === 'Not added') list.hidden = true;
+  if (list && (list.dataset.connections || '[]') === '[]') list.hidden = true;
   show(slug, text);
 }
 
