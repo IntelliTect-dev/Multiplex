@@ -85,7 +85,7 @@ public sealed partial class TokenService(
             if (resource is not null && resource != c.Resource) return TokenWrite.Refused("invalid_target", "resource does not match the authorization request.");
             if (!PersonAdmission.Allows(s, c.Owner!, people)) return TokenWrite.Refused("invalid_grant", NotAllowedDescription);
 
-            var g = new GrantRecord(OAuthCrypto.NewId(), c.ClientId, c.Site, c.AccountId, c.Resource, c.Scope, now, c.Owner);
+            var g = new GrantRecord(OAuthCrypto.NewId(), c.ClientId, c.Site, c.AccountId, c.Resource, c.Scope, now, c.Owner, c.ClientName);
             s.Grants[g.Id] = g;
             s.AuthorizationCodes[codeHash] = c with { RedeemedGrantId = g.Id };
             Issue(s, g, access, refresh, now);

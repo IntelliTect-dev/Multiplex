@@ -7,8 +7,24 @@ namespace Multiplex.Web.Pages;
 /// The home page: each service's MCP address, with a way to add it to Claude or ChatGPT from the browser,
 /// on a phone or a laptop alike (#114). A connector added on the account also appears in the phone apps.
 /// </summary>
-public class IndexModel(AuthenticatedEndpoints endpoints) : PageModel
+public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected) : PageModel
 {
+    /// <summary>
+    /// For the signed-in person, the agents connected to each service, by slug (#398): their still-valid Multiplex
+    /// sign-ins, named by client. Null when nobody is signed in (the page opened on the host itself), so no status shows.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Connections { get; private set; }
+
+    public async Task OnGetAsync(CancellationToken ct)
+    {
+        if (Multiplex.Server.Identity.MultiplexIdentity.PersonOf(User) is { } person)
+            Connections = await connected.ForPersonAsync(person.Owner, ct);
+    }
+
+    /// <summary>The agents connected to <paramref name="service"/>, or none.</summary>
+    public IReadOnlyList<string> AgentsOn(AuthenticatedEndpoint service) =>
+        Connections?.GetValueOrDefault(service.Slug) ?? [];
+
     /// <summary>
     /// ChatGPT's page for adding a custom MCP server. It takes no prefilled address, so the button that
     /// opens it also copies the address.

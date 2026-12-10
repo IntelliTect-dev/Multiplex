@@ -141,7 +141,7 @@ public sealed partial class AuthorizationServer(
                 s.PendingAuthorizations.Remove(pendingId);
                 s.AuthorizationCodes[OAuthCrypto.Hash(code)] = new AuthorizationCodeRecord(
                     p!.ClientId, p.RedirectUri, p.CodeChallenge, p.Resource, p.Scope, p.Site, account?.AccountId,
-                    now + AuthLifetimes.AuthorizationCode, Owner: owner);
+                    now + AuthLifetimes.AuthorizationCode, Owner: owner, ClientName: p.ClientName);
             }
             return new StoreWrite<(PendingAuthorizationRecord?, string?)>((p, problem), Changed: problem is null);
         }, ct);

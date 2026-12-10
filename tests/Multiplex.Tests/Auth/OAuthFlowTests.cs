@@ -606,4 +606,16 @@ public class OAuthFlowTests(AuthTestApp app) : IClassFixture<AuthTestApp>
             return false;
         }
     }
+
+    [Fact]
+    public async Task The_grant_keeps_the_clients_name_from_the_authorization()
+    {
+        // The home page names connected agents from the grant (#398), with no call to fetch a client's document.
+        var tokens = await _driver.ConnectAsync();
+
+        var names = await app.Services.GetRequiredService<Multiplex.Server.Auth.Store.IAuthStore>()
+            .ReadAsync(s => s.Grants.Values.Where(g => g.ClientId == tokens.ClientId).Select(g => g.ClientName).ToList(), CancellationToken.None);
+
+        Assert.Equal(["Claude"], names);
+    }
 }
