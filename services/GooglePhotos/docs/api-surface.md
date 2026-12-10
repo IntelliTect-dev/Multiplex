@@ -77,8 +77,8 @@ Other request positions: `[4]` a requested count (50 or 100; null on a
 continuation), `[2]` the next-page token from the last response (omitted on
 the first page), `[6]` 1 or 2, `[10]` a number string.
 
-No date-**range** search was seen: the recorded "Nov 15 - Dec 9" search went
-out as month searches. A client can cover a range with one month search per
+No date-**range** search was seen: the recording of the "Nov 15 - Dec 9"
+search holds only month searches. A client can cover a range with one month search per
 month and filter on the taken time.
 
 **Response.** `[0]` a list of items, `[1]` the next-page token (empty on the
@@ -91,7 +91,7 @@ last page). Each item:
 | `[2]` | taken time (ms) |
 | `[3]` | a unique id per item, usually 27 characters. The same id is `VrseUb` `[0][3]`, `fDcn4b` `[11]`, and what `CuHOKd` returns; probably a dedup key |
 | `[4]` | time-zone offset of the taken time, in ms (a multiple of 15 minutes) |
-| `[5]` | a second time (ms), at or after the taken time; probably upload or last change |
+| `[5]` | a second time (ms), almost always at or after the taken time; probably upload or last change |
 | `[6]` | `[<32-character id>]`, the same on every item; probably the owner |
 | `[15]` | an object keyed by large numbers: extension fields |
 
@@ -139,7 +139,7 @@ Sent when the info panel opens. **Request** `[<media key>]`.
 | `[13]` | a second location with place names |
 | `[18]` | probably an album or collection the item belongs to (the same shape as the collection entries of `O3G8Nd`) |
 | `[19]` | a related media item (key, url, width, height), for example the other half of a motion photo |
-| `[20]` | people: an id per person, each linked to a 56-character face id |
+| `[20]` | probably people: an id per entry, some linked to a 56-character face id |
 | `[21]` | face boxes: `[[<face id>], [four floats], ...]` |
 | `[23]` | camera: `[0]` make, `[1]` model, `[3]` f-number, `[4]` focal length, `[5]` ISO, `[6]` exposure time |
 
@@ -179,8 +179,8 @@ byte-identical (see [metadata-roundtrip.md](metadata-roundtrip.md)).
   no secret. The 49 binary bodies that also failed before #382 now pass. Until
   the recording passes, its shapes stay undocumented here.
 - **Delete** was not recorded in either session.
-- **Library listing.** The library grid's items come from the page, not an
-  RPC; that path is not documented yet.
+- **Library listing.** No RPC listed the library grid's items; they probably
+  come from the page HTML. That path is not documented yet.
 - **Date ranges.** Only month searches were seen. A date-range argument, if
   the app has one, was not recorded.
 - **Location order** rests on samples from one area; one sample elsewhere
