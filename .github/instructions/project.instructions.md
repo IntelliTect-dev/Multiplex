@@ -153,7 +153,8 @@ The exceptions still apply. **Stop and ask only when:**
   do (such as signing in).
 - **Record HAR captures in the default capture profile** (#384, #387):
   `%LOCALAPPDATA%\har-capture\profile`, which has Bitwarden and Claude in Chrome
-  installed. On DAKAR it opens the owner's michaelis.net Chrome profile.
+  installed. On DAKAR it opens the owner's michaelis.net Chrome profile (the
+  last-used profile in that folder; see #286).
   `-Profile clean` (`%LOCALAPPDATA%\har-capture\profile-clean`) is the blank
   profile with only Bitwarden and Claude in Chrome. It also holds the personal
   Gmail test account for Gemini recordings, kept apart from the owner's
