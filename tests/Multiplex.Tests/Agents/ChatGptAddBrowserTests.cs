@@ -136,6 +136,7 @@ public sealed class ChatGptAddBrowserTests
         await using var _ = host;
         await using var __ = browser;
 
+        Assert.Equal("true", await page.EvaluateExpressionAsync<string>("document.body.dataset.chatgptReady"));
         Assert.Equal("Connected: chatgpt", await ConnectionsAsync(page));
         Assert.Equal("", await StatusAsync(page));
     }
