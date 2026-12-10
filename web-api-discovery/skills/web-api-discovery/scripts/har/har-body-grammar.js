@@ -571,7 +571,36 @@ function bodyCarriesPayloadStructure(text, mimeType) {
     return isStructuredBody(text, mimeType) || isBase64Body(text);
 }
 
+// A DECLARED binary type (Multiplex #382). Google Photos' web client POSTs
+// protobuf bytes as `application/binary`; uploads go as `image/*`, `video/*`
+// or `application/octet-stream`. The label alone proves nothing -- a JSON
+// document sent as octet-stream is still JSON -- so this only says what the
+// sender CLAIMED. `isUnreadableBinaryBody` pairs it with "belongs to no
+// grammar" before anything acts on it.
+const BINARY_TYPES = new Set([
+    'application/binary', 'application/octet-stream',
+    'application/protobuf', 'application/x-protobuf', 'application/x-protobuffer',
+    'application/vnd.google.protobuf', 'application/grpc', 'application/grpc+proto',
+    'application/grpc-web', 'application/grpc-web+proto',
+]);
+
+function isBinaryMimeType(mimeType) {
+    if (typeof mimeType !== 'string') return false;
+    const base = mimeType.split(';')[0].trim().toLowerCase();
+    return BINARY_TYPES.has(base) || /^(image|video|audio)\//.test(base);
+}
+
+// A body the sender declared binary AND that belongs to no wire grammar: the
+// bytes of a photo or a protobuf message, which no secret gate can read. The
+// scrub drops such a body and records the #442 descriptor in its place.
+function isUnreadableBinaryBody(text, mimeType) {
+    return typeof text === 'string' && text.trim() !== '' &&
+        isBinaryMimeType(mimeType) && !bodyCarriesPayloadStructure(text, mimeType);
+}
+
 module.exports = {
+    isBinaryMimeType,
+    isUnreadableBinaryBody,
     hasCompositeJsonRoot,
     isFormUrlEncodedBody,
     isMultipartBody,

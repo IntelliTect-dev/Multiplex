@@ -95,6 +95,8 @@ const harRemembered = require(path.join(__dirname, 'har-remembered.js'));
 const msSessionTokens = require(path.join(__dirname, 'ms-session-tokens.js'));
 // Which WebSocket frames are text, and binary frames that carry text (#262).
 const wsFrames = require(path.join(__dirname, 'websocket-frames.js'));
+const { isUnreadableBinaryBody } = require(path.join(__dirname, 'har-body-grammar.js'));
+const { DESCRIPTOR_KEY: BODY_DESCRIPTOR_KEY } = require(path.join(__dirname, '..', 'capture', 'request-body-descriptor.js'));
 
 function parseArgs(argv) {
     const out = {};
@@ -1029,6 +1031,35 @@ function walk(node, ctx) {
     return node;
 }
 
+// A request body the sender declared binary and that belongs to no wire
+// grammar -- protobuf bytes, a photo -- is DROPPED, and the unretained-body
+// descriptor (#442) says a body was sent and not kept: its mime type and
+// declared length. Never the bytes, a hash or a prefix. No secret gate can
+// read such a body, so keeping it would put content in a reference that
+// nothing has checked, and gate 7 rightly refuses it. A body labelled binary
+// that IS text in a known grammar stays, and the gates read it as usual.
+// Returns true when the body was dropped.
+function dropUnreadableBinaryBody(req) {
+    const postData = req && req.postData;
+    if (!postData || !isUnreadableBinaryBody(postData.text, postData.mimeType)) return false;
+    const header = Array.isArray(req.headers)
+        ? req.headers.find((h) => h && typeof h.name === 'string' && h.name.toLowerCase() === 'content-length')
+        : null;
+    const declared = header && /^\d+$/.test(String(header.value).trim()) ? Number(String(header.value).trim()) : null;
+    const existing = req[BODY_DESCRIPTOR_KEY];
+    req[BODY_DESCRIPTOR_KEY] = {
+        ...(existing && typeof existing === 'object' ? existing : {}),
+        bodyRetained: false,
+        declaredLength: existing && Number.isInteger(existing.declaredLength) ? existing.declaredLength : declared,
+        retainedLength: 0,
+        mimeType: typeof postData.mimeType === 'string' ? postData.mimeType : '',
+        droppedBy: 'scrub',
+    };
+    delete req.postData;
+    req.bodySize = -1;
+    return true;
+}
+
 // One key of an object, as `walk` scrubs it. Shared so the streaming scrub
 // walks the envelope around `log.entries` with exactly the rules `walk` uses.
 function walkKey(node, k, ctx) {
@@ -1038,6 +1069,8 @@ function walkKey(node, k, ctx) {
         node[k] = scrubCookieArray(node[k], ctx);
     } else if (k === 'queryString' || k === 'params') {
         node[k] = scrubNameValuePairs(node[k], ctx);
+    } else if (k === 'postData' && dropUnreadableBinaryBody(node)) {
+        // Dropped and described (Multiplex #382): nothing left to scrub.
     } else if (k === 'postData') {
         // A form-body-only secret name (`at`, #280) is replaced here and
         // nowhere else -- the reach the gate's own `replaceFormSecretFields`
