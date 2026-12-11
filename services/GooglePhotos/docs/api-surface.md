@@ -1,22 +1,42 @@
 # Google Photos web API surface (#375) -- first notes
 
-**Status: browse shapes documented; upload, edit and delete not yet.** These
-notes come from two recorded sessions of photos.google.com on 2026-12-09
-(signed in, Chrome, the web-api-discovery skill). Since the scrubber fix in
-#382 the scrubbed **browse** recording passes the reference gate, so the
-shapes below are read from it. The **upload** recording still fails the gate
-(see [Gaps](#gaps)), and the project rule is to read shapes only from a
-recording that passes it. No cookie, token, personal photo or personal value
-is in this repository: shapes are given as positions and types only.
+**Status: every feature the web app offers is recorded, or listed in the
+[coverage checklist](#coverage-checklist) with the reason it is not.** These
+notes come from recorded sessions of photos.google.com (signed in, Chrome, the
+web-api-discovery skill): two on 2026-12-09 and five on 2026-12-11. Shapes are
+read only from references that pass the reference gate. No cookie, token,
+personal photo or personal value is in this repository: shapes are given as
+positions and types only.
+
+All writes on 2026-12-11 ran on synthetic test items (generated images and one
+generated video) in test albums. Every test item, creation and test album was
+deleted forever at the end of the session; nothing in the owner's own library
+was changed.
 
 Recorded flows:
 
-1. **Browse** -- open the library, scroll the grid, search a date range
-   (Nov 15 - Dec 9 2026), open a photo's info panel, load thumbnails, download
-   one original.
-2. **Upload and edit (#377)** -- upload one synthetic JPEG at original quality,
-   create the album "MediaVault metadata test" holding it, open its info panel,
-   download it, crop it (save copy, and save in place), download the edits.
+1. **Browse** (2026-12-09) -- open the library, scroll the grid, search a date
+   range, open a photo's info panel, load thumbnails, download one original.
+2. **Upload and edit (#377)** (2026-12-09) -- upload one synthetic JPEG,
+   create an album holding it, crop it (save copy, and save in place).
+3. **Upload and albums** (2026-12-11, part 1) -- upload 8 synthetic files
+   (6 photos, a face drawing, a video), create two albums, rename one, add a
+   text block and a location to an album, add photos to an album from the
+   picker, remove a photo from an album.
+4. **Info edits and editor** (part 2) -- set a description, favorite and
+   unfavorite, set date, time and time zone, add, edit and remove a location,
+   archive and unarchive, add to and remove from a Documents category, rotate,
+   crop (save copy and save in place), revert.
+5. **Search and collections** (part 3) -- free-text, date and place search,
+   recently added, People, Places, Documents, Favorites, Videos and Screenshots
+   views, one person page (read only).
+6. **Sharing and account views, read only** (part 4) -- Updates, albums
+   "Shared with me", one shared album and its activity, the partner page,
+   Archive, Trash, Settings, Storage, Print store, Locked Folder.
+7. **Downloads, creations, trash and delete** (part 5) -- download one item,
+   a whole album and a 12-item selection, create a collage, an animation and a
+   highlight video, play and download a video, move to Trash, restore, delete
+   forever (selected test items only), delete albums.
 
 ## Hosts
 
@@ -36,6 +56,12 @@ Recorded flows:
 | GET | `photos.fife.usercontent.google.com/accounts/SetOSID` | 1 | Probably the sign-in hand-off to the content host |
 | GET | `photos.fife.usercontent.google.com/generate_204` | 1 | Connectivity check |
 | GET | `lh3.googleusercontent.com/fife/<token>`, `lh3.google.com/fife/<token>` | 6 + 6 | Image bytes |
+| POST | `photos.google.com/_/upload/uploadmedia/interactive` | 2 per file | Resumable upload: `start`, then `upload, finalize` (see [Upload](#upload)) |
+| GET | `photos.google.com/search/<query id>` | -- | Search page. The id is URL-safe base64 of a small protobuf holding the query text and a time; `/search/_tra_` is "Recently added" |
+| GET | `photos.google.com/share/<id>?key=<key>` | -- | A shared album, opened by its link |
+| GET | `photos.google.com/partner/<id>` | -- | The partner-sharing page |
+| GET | `photos.google.com/lockedfolder` | -- | Redirects to an `accounts.google.com` passkey challenge before it shows anything |
+| GET | `lh3.googleusercontent.com/printing/<token>`, `lh3.google.com/rd-printing/<token>` | -- | Print store product images |
 
 ### batchexecute
 
@@ -72,6 +98,19 @@ items of a search, with paging. Two request forms were seen, and both are
 - **Text.** `[7]` is `[<query text>]`, `[8]` is 3 and `[9]` is `[1, 1]`. The
   recorded query had the shape `<Month> <year>`, and every item returned fell
   in that month.
+
+The 2026-12-11 recording (part 3) adds more `[7]` query forms. `EzkLib` is
+the one search RPC for every search the app runs:
+
+| `[7]` | Search |
+|---|---|
+| `[<text>]` | Free text. The search is semantic (it matched objects in photos, a date written as "November 22 2026", and a place name), not only file names or captions |
+| `[null, [[[[[null, <person cluster key>]]]]]]` | One person's photos (the People page links here) |
+| `[<text>, [[[null x 13, [[[]]]]]]]` | Text with an extra filter block (sent from the search page's filter chips) |
+| `[null, [[[null, null, null, null, [<type>]]]]]]` | A media-type collection, such as Videos or Screenshots |
+
+On these forms `[2]` carries the page token from the second page on, and
+`[8]` is null or a number.
 
 Other request positions: `[4]` a requested count (50 or 100; null on a
 continuation), `[2]` the next-page token from the last response (omitted on
@@ -150,9 +189,156 @@ Sent when the info panel opens. **Request** `[<media key>]`.
 | `ZSBAec` | `[[[["<typed text>", null, n]], ...]]` | Search suggestions: sent at page start with no text, then as the user types |
 | `CuHOKd` | `[[[[<media key>]]]]` | Returns the item's dedup id; sent with the detail view |
 | `xPf9xf` | `[[null, [[<media key>]]]]` | Per-item state sent with the detail view; role not tied down |
-| `yQelMe` | `[null, null, null, [[5]]]` | A list of recent items with taken time; probably "memories" |
+| `yQelMe` | `[<page token or null>, null, null, [[<kind>, null, <n>]]]` | **Collections list.** Sent from People, Places and Documents (one `<kind>` each) and from the viewer. Returns `[<next token>, [[<n>, [<cluster>, ...]]]]`; each cluster starts with `[<cluster key>, [<cover url>, <label>]]`. A person cluster key is what `EzkLib`'s person query takes |
+| `sCpehe` | `[[[<string>]], [null, [null, null, [null, <n>]]]]` | Sent with a search page; returns one cluster record. Probably the header of a person or place result |
 | `O3G8Nd`, `eNG3nf` | -- | Probably the signed-in account and its storage settings |
 | `fYs1bd`, `KI4Ef`, `coHGbf`, `feDIUb`, `zKAP2e`, `frGlJf`, `x5vKt` | -- | Page start-up, settings and telemetry; not needed by a client |
+
+### Upload
+
+Recorded in part 1 with 8 files, and again by the editor's "Save copy".
+
+1. **Duplicate check -- `swbisb`.** Request `[[<hash>, <hash>, ...], null, <n>, <n>]`,
+   one string per file (a content hash, by its length and timing). It returned
+   `[]` for files the library does not hold.
+2. **Start.** `POST /_/upload/uploadmedia/interactive?authuser=<n>` with
+   `x-goog-upload-protocol: resumable`, `x-goog-upload-command: start`,
+   `x-goog-upload-header-content-length: <bytes>` and
+   `x-goog-upload-file-name: <name>`. The response headers carry
+   `x-goog-upload-url` (where the bytes go), `x-goog-upload-control-url`,
+   `x-goog-upload-chunk-granularity` and `x-guploader-uploadid`.
+3. **Bytes.** `POST <x-goog-upload-url>` with
+   `x-goog-upload-command: upload, finalize` and `x-goog-upload-offset: 0`,
+   the file as the body. The response body is an **upload token** (a long
+   base64 string).
+4. **Commit -- `mdpdU`.** Request
+   `[[[<upload token>, <file name>, <size>, <time ms>, <n>], ...]]`, one entry
+   per file. Response `[[[<media key>, [<dedup id>, [<url>, <w>, <h>, ...], ...], <n>], ...]]`:
+   the new item's media key. Until this call the bytes are not in the library.
+
+The start request's 14-byte body is the one part of these recordings the
+reference gate rejects ([#401](https://github.com/IntelliTect-dev/Multiplex/issues/401)),
+so the references used here leave those entries out. The headers above come
+from the scrubbed recording's request and response headers, which the gate
+passed.
+
+### Albums
+
+| RPC id | Request | Response | What it does |
+|---|---|---|---|
+| `E1Cajb` | `[[<media key>, ...], null, <title>]` | `[<album key>, [<s>, <s>], [[[<s>, <s>, <n>], ...]]]` | **Create an album** holding the items |
+| `E1Cajb` | `[[<media key>, ...], <album key>]` | `[<album key>, [<s>], [[[<s>, <s>, <n>]]]]` | **Add items** to an existing album |
+| `SVP9Xd` | `[<album key>, <title>]` | `[]` | **Rename** an album |
+| `qVm9z` | `[[<album key>], [[[[[<s>]], <n>], [<n>, [<text>]]]]]` | the album's enrichments | **Add a text block** to an album |
+| `qVm9z` | `[[<album key>], [[[[null, [<s>]], <n>], [<n>, null, [null, [[<n>, null, null, <name>, <address>, [<lat>, <lng>], [<place id>]]]]]]]]` | the album's enrichments | **Add a location** to an album |
+| `ycV3Nd` | `[[<album item key>]]` | `[]` | **Remove an item** from an album (the item stays in the library). The key is the item's key within the album |
+| `Lvy0y` | `[<n>, [<album key>], ...]` | `[]` | Sent when an album edit is saved; probably the album's arrangement. Role not proven |
+| `SXol3b` | `[[[<key>, <n>], ...]]` | `[[<key>, <n>, <key>], ...]` | Sent by the "Add photos" picker; maps picker items to library items. Role not proven |
+| `Z5xsfc` | `[<page token>, null, null, null, <n>, null, null, <n>, [<filter>], <n>]` | `[[<album record>, ...], <next token>]` | **List albums**, with the All / My albums / Shared with me filter |
+
+**Delete an album:** see [Trash and delete](#trash-and-delete).
+
+### Item edits (info panel)
+
+All recorded in part 2 on synthetic items. Each returns `[]` unless shown.
+
+| RPC id | Request | What it does |
+|---|---|---|
+| `AQNOFd` | `[null, <media key>, <text>]` | **Set the description** (caption) |
+| `Ftfh0` | `[[[null, <media key>]], [<1 or 2>]]` | **Favorite** (1) or **unfavorite** (2). Returns the updated item records |
+| `Fu2CPc` | `[<n>]` | Returns the time-zone list `[[[<offset>, <id>, <display name>], ...]]`; loaded when the date editor opens |
+| `DaSgWe` | `[[[<media key>, <time ms>, <offset ms>]]]` | **Set date, time and time zone** |
+| `EtUHOe` | `[[[null, <media key>]], [<n>, [<lat>, <lng>], [[<lat>, <lng>], [<lat>, <lng>]], [null, null, <n>], <place id>]]` | **Set a location**: the point, a viewport box and a place id |
+| `EtUHOe` | `[[[null, <media key>]], [<n>]]` | **Remove a location** the user added |
+| `w7TP3c` | `[[[null, [<n>], [null, <media key>]]], null, <n>]` | **Archive** or **unarchive**; the last number differs |
+| `KMcZaf` | `[[[[<media key>], [[<category id>]]]]]` | **Add to a Documents category** (for example Notes) |
+| `KMcZaf` | `[null, [[[<media key>], [[<category id>]]]]]` | **Remove from** that category |
+
+A location written by the camera (EXIF GPS) cannot be changed or removed on
+the web: the app says "Can't edit locations added by your camera". Only a
+location added in Google Photos can be.
+
+### Editor
+
+| RPC id | Request | What it does |
+|---|---|---|
+| `qbU1tc` | `[[[[null, <media key>], [<degrees>]]]]` | **Rotate** without opening the editor. Returns the item records with the new width and height |
+| `blI3Xc` | `[<media key>]` | Opens the editor: returns the current edit list, crop box and original key |
+| `N4TYye` | `[<media key>]` | Reads an item's edit state |
+| `jBfjcb` | `[<media key>, [[[<edit ops>]], <n>, null, null, [[null, <n>, <n>], null, [<w>, <h>]], ..., <s>], <s>, null, null, <n>]` | **Save in place.** Returns `[<n>, <n>]`. **Revert** to the original is the same RPC with an empty edit list |
+
+**Save copy** renders the edit in the browser and uploads it as a new file:
+the [upload](#upload) sequence, then `mdpdU`. The copy is a new item whose
+file name gains `-EDIT`.
+
+### Downloads
+
+| Step | RPC id | Request | Response |
+|---|---|---|---|
+| One item | -- | -- | The original bytes from the `=s0-d-I` url (see [Item detail](#item-detail----vrseub)) |
+| One item (from the viewer's Download, a video here) | `pLFTfd` | `[[<media key>]]` | `[<string>]`; probably the download link or job |
+| Whole album as a zip ("Download all") | `P3pCwd` | `[[<album key>]]` | `[<job id>]` |
+| A selection as a zip | `yCLA7` | `[[[<media key>], ...]]` | `[<job id>]` |
+| Poll the zip job | `dnv2s` | `[[<job id>]]` | `[[[[<job id>, <state>], <n>]]]` while it builds; when ready `[[[[<job id>, <state>, [[<name>, <url>, <size>, <n>]], <n>], <n>, <n>]]]` |
+
+The app polls `dnv2s` about every 1.5 seconds until the url appears, then
+fetches the zip from a `*-photos-data-export.googleusercontent.com/download/...`
+host. That hand-off also passes through `takeout.google.com` and an
+`accounts.google.com` redirect; those entries were removed from the reference
+because the scrubber left an account id in them
+([#402](https://github.com/IntelliTect-dev/Multiplex/issues/402)).
+`EWgK9e` (12 keys in, the 12 item records out) was sent with the selection
+before the zip started.
+
+### Creations
+
+| RPC id | Request | Response | What it does |
+|---|---|---|---|
+| `SGvy5b` | `[2, [[<media key>], ...]]` | `[[<new key>], <s>, <s>, <n>, <n>]` | **Create a collage** (2 to 9 items) |
+| `SGvy5b` | `[1, [[<media key>], ...]]` | same | **Create an animation** (2 to 50 items) |
+| `nBMW4e` | `[[[<media key>], ...], [null, [103, null, 1]]]` | `[[<movie key>]]` | **Create a highlight video** from chosen items ("Create your own video") |
+| `feDIUb`, `ap8Ai` | -- | suggestions | Sent as `/movies/create` opens; `ap8Ai` returns the suggested people and themes |
+| `hkkyDd` | `[[<media key>, ...]]` | the clips as item records | Loads the movie editor (`/movie/<key>/edit`) with the movie's source items |
+| `wiVIF` | `[<movie key>]` | `[[<s>, {...}]]` | **Save** the movie |
+
+Each creation is a new library item; it is deleted like any other item.
+
+### Trash and delete
+
+| RPC id | Request | What it does |
+|---|---|---|
+| `XwAOJf` | `[null, 1, [<dedup id>, ...], <n>, null x 5, 2]` | **Move to Trash** |
+| `XwAOJf` | `[null, 3, [<dedup id>, ...], 2]` | **Restore** from Trash |
+| `XwAOJf` | `[null, 2, [<dedup id>, ...], 2]` | **Delete forever** the listed items (from Trash) |
+| `nV6Qv` | `[null, null, [[<album key>, null, 0]]]` | **Delete an album**. The items stay in the library |
+
+`XwAOJf` takes the items' 27-character **dedup ids** (`EzkLib` item `[3]`),
+not their media keys. `[1]` picks the action. The response is `[[<id>, ...]]`, a list of ids (it held more
+ids than were sent for the 12-item selection, so it probably includes related
+items such as edited copies). The app warns first that trashed items leave
+every shared place too. **Empty trash** was not pressed: it would
+delete the owner's real trashed items, so it is not recorded.
+
+### Sharing, partner and account views (read only)
+
+Recorded in part 4 by opening each page. Nothing was shared, and no setting
+was changed.
+
+| RPC id | Page | Request | What it returns |
+|---|---|---|---|
+| `snAcKc` | `/share/<id>` | `[<share id>, null, null, <share key>]` | The shared album's items |
+| `UJlKrf` | `/share/<id>` | `[<s>, <s>]` | `[]`; sent as the shared album opens |
+| `CkpYK` | `/share/<id>` | `[[[<s>], null, <n>, <s>, <n>, <n>]]` | `[null, <token>]`; activity paging |
+| `wQ6iqd` | `/share/<id>` | `[[<album key>], null, <s>, [<n>]]` | The **activity feed**: comments and likes, each with its author record |
+| `wGF44d` | `/share/<id>` | `[[<album key>], <s>, <n>, [<n>]]` | `[]`; probably marks the activity as seen |
+| `e9T5je` | `/partner/<id>` | `[null, null, [null, [[[<n>, <n>]]], [<s>], [null, <s>], <n>]]` | The items the partner shares |
+| `Ng9LUb` | `/partner/<id>` | `[[<s>], [<s>]]` | `[]`; probably marks the page as seen |
+| `BjLm1d` | `/updates` | `[]` | `[]`; probably marks updates as seen |
+| `XDs6zc` | `/quotamanagement` | `[[<n> x 4], [...]]` | **Storage use**: four `[<n>, <n>, <n>, <n>, <label>]` rows and the account's plan block |
+| `eHK21` | `/printstore` | `[[null, null, null, [<n> x 10], ...]]` | The print store's products, each with image urls |
+
+`/settings`, `/archive` and `/trash` sent only the start-up calls listed under
+[Other RPCs](#other-rpcs); their content comes with the page.
 
 ### Image URLs
 
@@ -171,20 +357,73 @@ A photo is addressed by an opaque `<token>` (`AP1Gc...`), and options follow
 The download returned the original bytes: an original-quality upload came back
 byte-identical (see [metadata-roundtrip.md](metadata-roundtrip.md)).
 
+## Coverage checklist
+
+Every feature the photos.google.com web app offered on 2026-12-11.
+**Recorded** means the calls are documented above. **Read** means the page
+was opened and its calls documented, but nothing was changed. **Not on web**
+means the web app does not offer it. **Skipped** gives the reason.
+
+| Area | Feature | Status |
+|---|---|---|
+| Library | List the grid, date index | Recorded (`rJ0tlb`; items come with the page HTML) |
+| Library | Item detail, info panel, metadata read | Recorded (`VrseUb`, `fDcn4b`) |
+| Library | Download one item, original bytes | Recorded |
+| Library | Download a selection or an album as a zip | Recorded (`yCLA7`, `P3pCwd`, `dnv2s`) |
+| Upload | Upload photos and a video | Recorded (`swbisb`, upload, `mdpdU`) |
+| Search | Free text, date, place | Recorded (`EzkLib`) |
+| Search | Suggestions while typing | Recorded (`ZSBAec`) |
+| Search | Recently added, Videos, Screenshots, Favorites | Recorded (`EzkLib`, `/search/_tra_`) |
+| Collections | People, Places, Documents lists | Read (`yQelMe`) |
+| Collections | One person's photos | Read (`EzkLib` person query) |
+| Edit info | Description | Recorded (`AQNOFd`) |
+| Edit info | Favorite / unfavorite | Recorded (`Ftfh0`) |
+| Edit info | Date, time, time zone | Recorded (`DaSgWe`, `Fu2CPc`) |
+| Edit info | Add, change, remove a location the user added | Recorded (`EtUHOe`) |
+| Edit info | Change or remove a camera (EXIF) location | Not on web ("Can't edit locations added by your camera") |
+| Edit info | Archive / unarchive | Recorded (`w7TP3c`) |
+| Tags | Add to / remove from a Documents category | Recorded (`KMcZaf`) |
+| Tags | Face tag: name a face, remove a name | Skipped for now: needs a real face (the synthetic face was not detected). The owner approved one selfie for this; recorded in a follow-up |
+| Tags | Person page menu (rename, remove label, hide face, change feature photo) | Skipped: each changes the owner's real People data. Opened read only |
+| Editor | Rotate | Recorded (`qbU1tc`) |
+| Editor | Crop, save copy, save in place, revert | Recorded (`blI3Xc`, `jBfjcb`, upload + `mdpdU`) |
+| Editor | Video trim or edit | Not on web for the test video (no editor offered) |
+| Albums | Create, rename, add items, remove an item | Recorded (`E1Cajb`, `SVP9Xd`, `ycV3Nd`) |
+| Albums | Text block, location enrichment | Recorded (`qVm9z`) |
+| Albums | List with the All / Mine / Shared filter | Recorded (`Z5xsfc`) |
+| Albums | Delete an album | Recorded (`nV6Qv`) |
+| Albums | Share an album, invite, make a link | Skipped: it shares with other people; read only by instruction |
+| Creations | Collage, animation, highlight video | Recorded (`SGvy5b`, `nBMW4e`, `wiVIF`) |
+| Trash | Move to Trash, restore, delete forever | Recorded (`XwAOJf`) |
+| Trash | Empty trash | Skipped: it would delete the owner's real trashed items |
+| Sharing | Updates page | Read (`BjLm1d`) |
+| Sharing | A shared album, its items and activity | Read (`snAcKc`, `wQ6iqd`, `CkpYK`) |
+| Sharing | Comment or like in a shared album | Skipped: visible to other people |
+| Sharing | Partner page | Read (`e9T5je`) |
+| Sharing | Partner settings | Skipped: changes what another person sees |
+| Locked Folder | List, move in or out | Skipped: the page asks for a fresh passkey sign-in first, which the recording did not do |
+| Account | Settings page | Read (start-up calls only) |
+| Account | Change a setting | Skipped: changes the owner's account |
+| Account | Storage use | Read (`XDs6zc`) |
+| Print store | Product list | Read (`eHK21`) |
+| Print store | Order prints | Skipped: a purchase |
+
 ## Gaps
 
-- **Upload, album, edit and edit/copy linkage.** The scrubbed upload recording
-  still fails the reference gate on 3 entries: short form-encoded request
-  bodies (14 characters each) with no recognisable structure. The gate reports
-  no secret. The 49 binary bodies that also failed before #382 now pass. Until
-  the recording passes, its shapes stay undocumented here.
-- **Delete** was not recorded in either session.
+- **Gate exceptions.** Two kinds of entry are left out of the references:
+  the upload-start requests ([#401](https://github.com/IntelliTect-dev/Multiplex/issues/401))
+  and the Takeout / account-chooser redirects of a zip download
+  ([#402](https://github.com/IntelliTect-dev/Multiplex/issues/402)). Their
+  headers are described above; no value from them is used.
+- **Face tags** are not recorded yet (see the checklist).
 - **Library listing.** No RPC listed the library grid's items; they probably
   come from the page HTML. That path is not documented yet.
 - **Date ranges.** Only month searches were seen. A date-range argument, if
   the app has one, was not recorded.
 - **Location order** rests on samples from one area; one sample elsewhere
   would confirm it.
-- **The catalogue** for the browse run is still all "Observed"; no row is
+- **Roles marked "probably" or "not proven"** (`Lvy0y`, `SXol3b`, `sCpehe`,
+  `pLFTfd`, the "mark as seen" calls) are inferred from when they were sent.
+- **The catalogue** for these runs is still all "Observed"; no row is
   confirmed yet.
 - **`/_/PhotosUi/idv/`** is unexplained.
