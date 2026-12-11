@@ -166,7 +166,7 @@ function Wait-TripItJobCallback {
         [Parameter(Mandatory)] [string] $State,
         [Parameter(Mandatory)] [string] $Address,
         [TimeSpan] $Timeout = [TimeSpan]::FromMinutes(10),
-        [TimeSpan] $ProgressEvery = [TimeSpan]::FromMinutes(1)
+        [ValidateScript({ $_ -gt [TimeSpan]::Zero })] [TimeSpan] $ProgressEvery = [TimeSpan]::FromMinutes(1)
     )
     Add-Type -AssemblyName System.Web
     $deadline = [DateTime]::UtcNow + $Timeout
@@ -175,7 +175,7 @@ function Wait-TripItJobCallback {
     while ($true) {
         if (-not $pending) { $pending = $Listener.GetContextAsync() }
         $left = $deadline - [DateTime]::UtcNow
-        if ($left -le [TimeSpan]::Zero) {
+        if ($left -le [TimeSpan]::Zero -and -not $pending.IsCompleted) {
             $seen = if ($others) {
                 "$others request(s) came back to $Address, but not for this sign-in -- perhaps from an older link."
             }
@@ -191,11 +191,12 @@ Then run this again; it prints a new link.
 "@
         }
         $slice = if ($left -lt $ProgressEvery) { $left } else { $ProgressEvery }
+        if ($slice -lt [TimeSpan]::Zero) { $slice = [TimeSpan]::Zero }
         if (-not $pending.Wait($slice)) {
             $remaining = $deadline - [DateTime]::UtcNow
             if ($remaining -gt [TimeSpan]::Zero) {
                 $what = if ($others) { "$others request(s) came back, but not for this sign-in." } else { "Nothing has come back to $Address yet." }
-                Write-Information -InformationAction Continue ("Still waiting ({0:m\:ss} left). {1}" -f $remaining, $what)
+                Write-Information -InformationAction Continue ("Still waiting ({0:m\:ss} left). {1}" -f [TimeSpan]::FromSeconds([Math]::Round($remaining.TotalSeconds)), $what)
             }
             continue
         }
@@ -203,7 +204,7 @@ Then run this again; it prints a new link.
         $context = $pending.Result
         $pending = $null
         $query = [System.Web.HttpUtility]::ParseQueryString($context.Request.Url.Query)
-        $ours = $context.Request.Url.AbsolutePath -eq '/callback' -and $query['state'] -eq $State
+        $ours = $context.Request.Url.AbsolutePath -eq '/callback' -and $query['state'] -ceq $State
         $code = $null
         $failure = $null
         if (-not $ours) {
@@ -223,9 +224,13 @@ Then run this again; it prints a new link.
             $page = $failure
         }
         $bytes = [Text.Encoding]::UTF8.GetBytes($page)
-        $context.Response.ContentType = 'text/plain; charset=utf-8'
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
-        $context.Response.Close()
+        # A browser that drops the connection must not lose a code already received, or end the wait.
+        try {
+            $context.Response.ContentType = 'text/plain; charset=utf-8'
+            $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+            $context.Response.Close()
+        }
+        catch [System.Net.HttpListenerException], [System.IO.IOException], [System.ObjectDisposedException] { $context.Response.Abort() }
         if ($failure) { throw $failure }
         if ($code) {
             Write-Information -InformationAction Continue 'The browser came back. Finishing the sign-in...'

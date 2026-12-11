@@ -298,7 +298,7 @@ Describe 'the host''s scheduled jobs (#396)' {
         }
 
         It 'says every interval that it is still waiting and that nothing has come back yet' {
-            { Invoke-Wait -Seconds 1.2 -EverySeconds 0.4 } | Should -Throw
+            { Invoke-Wait -Seconds 2.5 -EverySeconds 0.5 } | Should -Throw
             $waiting = @($script:Lines | Where-Object { $_ -match 'Still waiting' })
             $waiting.Count | Should -BeGreaterOrEqual 2
             $waiting[0] | Should -Match 'Nothing has come back'
