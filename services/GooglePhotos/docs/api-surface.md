@@ -199,7 +199,7 @@ Sent when the info panel opens. **Request** `[<media key>]`.
 
 ### Upload
 
-Recorded in part 1 with 8 files, and again by the editor's "Save copy".
+Recorded in part 1 (8 files uploaded; the reference keeps two samples), and again by the editor's "Save copy".
 
 1. **Duplicate check -- `swbisb`.** Request `[[<hash>, <hash>, ...], null, 3, 0]`,
    one string per file (a content hash, by its length and timing). It returned
@@ -234,9 +234,9 @@ so the references used here leave those entries out.
 | `qVm9z` | `[[<album key>], [[[[null, [<s>]], <n>], [<n>, null, [null, [[<n>, null, null, <name>, <address>, [<lat>, <lng>], [<place id>]]]]]]]]` | the album's enrichments | **Add a location** to an album |
 | `ycV3Nd` | `[[<album item key>]]` | `[]` | **Remove an item** from an album (the item stays in the library). The key is the item's key within the album |
 | `Lvy0y` | `[<n>, [<album key>], ...]` | `[]` | Sent when an album edit is saved; probably the album's arrangement. Role not proven |
-| `SXol3b` | `[[[<key>, <n>], ...]]` | `[[[<key>, null, <long string>], ...]]` | Sent by the "Add photos" picker; maps picker items to library items. Role not proven |
+| `SXol3b` | `[[[<key>, <n>], ...]]` | `[[[<key>, <n>, <long string>], ...]]` | Sent by the "Add photos" picker; maps picker items to library items. Role not proven |
 | `Z5xsfc` | `[<page token or null>, null, null, null, <1 or null>, null, <3 or null>, <count>, [2], 5]` | `[[<album record>, ...], <next token>]` | **List albums.** `[8]` was `[2]` in every call, so how the All / My albums / Shared with me filter is sent is not known |
-| `snAcKc` | `[<album key>, null, null, null, 1]` | `[null, [[<item record>, ...]]]` | **Read an album's items** (also used for a shared album, see below) |
+| `snAcKc` | `[<album key>, null, null, null, 1]` | `[null, [<item record>, ...], ...]` | **Read an album's items** (also used for a shared album, see below) |
 
 **Delete an album:** see [Trash and delete](#trash-and-delete).
 
@@ -393,7 +393,7 @@ means the web app does not offer it. **Skipped** gives the reason.
 | Tags | Face tag: name a face, remove a name | Skipped for now: needs a real face (the synthetic face was not detected). The owner approved one selfie for this; recorded in a follow-up |
 | Tags | Person page menu (rename, remove label, hide face, change feature photo) | Skipped: each changes the owner's real People data. Opened read only |
 | Editor | Rotate | Recorded (`qbU1tc`) |
-| Editor | Adjust, filter and other editor tools | Not recorded separately; they save through the same `jBfjcb` edit list as crop, whose ops are not decoded |
+| Editor | Adjust, filter and other editor tools | Not recorded separately; they probably save through the same `jBfjcb` edit list as crop, whose ops are not decoded |
 | Editor | Crop, save copy, save in place, revert | Recorded (`blI3Xc`, `jBfjcb`, upload + `mdpdU`) |
 | Editor | Video trim or edit | Not on web for the test video (no editor offered) |
 | Albums | Create, rename, add items, remove an item | Recorded (`E1Cajb`, `SVP9Xd`, `ycV3Nd`) |
