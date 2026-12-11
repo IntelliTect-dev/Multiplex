@@ -20,7 +20,6 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'MultiplexJobs.psm1') -Force
-Add-Type -AssemblyName System.Web
 
 $port = 8765
 $redirect = "http://127.0.0.1:$port/callback"
@@ -42,34 +41,10 @@ Open this link in the browser on the PC this SSH session came from, and sign in 
 
 $($signIn.AuthorizeUrl)
 
-Waiting up to 10 minutes for the sign-in to finish...
+Waiting up to 10 minutes for the browser to come back to http://127.0.0.1:$port (through this SSH tunnel).
+It says every minute that it is still waiting. Press Ctrl+C to stop.
 "@
-    $deadline = [DateTime]::UtcNow.AddMinutes(10)
-    $code = $null
-    $failure = $null
-    while (-not $code) {
-        $pending = $listener.GetContextAsync()
-        $left = $deadline - [DateTime]::UtcNow
-        if ($left -le [TimeSpan]::Zero -or -not $pending.Wait($left)) { throw 'The sign-in did not come back within 10 minutes; nothing was saved. Run this again.' }
-        $context = $pending.Result
-        $query = [System.Web.HttpUtility]::ParseQueryString($context.Request.Url.Query)
-        $page = 'Not the sign-in this job is waiting for.'
-        if ($context.Request.Url.AbsolutePath -eq '/callback' -and $query['state'] -eq $signIn.State) {
-            if ($query['error']) {
-                $page = "The sign-in was refused: $($query['error'])."
-                $failure = "The sign-in was refused: $($query['error']) $($query['error_description'])"
-            }
-            else {
-                $code = $query['code']
-                $page = 'Signed in. You can close this tab and go back to the SSH window.'
-            }
-        }
-        $bytes = [Text.Encoding]::UTF8.GetBytes($page)
-        $context.Response.ContentType = 'text/plain; charset=utf-8'
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
-        $context.Response.Close()
-        if ($failure) { throw $failure }
-    }
+    $code = Wait-TripItJobCallback -Listener $listener -State $signIn.State -Address "http://127.0.0.1:$port"
 }
 finally {
     $listener.Stop()
