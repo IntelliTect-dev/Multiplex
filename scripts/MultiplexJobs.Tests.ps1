@@ -259,6 +259,69 @@ Describe 'the host''s scheduled jobs (#396)' {
         }
     }
 
+    Describe 'Wait-TripItJobCallback (#404)' {
+        BeforeEach {
+            $probe = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $probe.Start(); $script:Port = $probe.LocalEndpoint.Port; $probe.Stop()
+            $script:Listener = [System.Net.HttpListener]::new()
+            $script:Listener.Prefixes.Add("http://127.0.0.1:$script:Port/")
+            $script:Listener.Start()
+            $script:Http = [System.Net.Http.HttpClient]::new()
+            $script:Lines = [System.Collections.Generic.List[string]]::new()
+        }
+        AfterEach { $script:Listener.Close(); $script:Http.Dispose() }
+        BeforeAll {
+            # The lines it writes for the person, kept even when it throws.
+            function Invoke-Wait([double] $Seconds = 5, [double] $EverySeconds = 60) {
+                try {
+                    Wait-TripItJobCallback -Listener $script:Listener -State 'state-1' -Address "http://127.0.0.1:$script:Port" `
+                        -Timeout ([TimeSpan]::FromSeconds($Seconds)) -ProgressEvery ([TimeSpan]::FromSeconds($EverySeconds)) -InformationVariable info
+                }
+                finally { $info | ForEach-Object { $script:Lines.Add("$_") } }
+            }
+            function Send-Browser([string] $PathAndQuery) { $script:Http.GetStringAsync("http://127.0.0.1:$script:Port$PathAndQuery") }
+        }
+
+        It 'returns the code the browser brings back, says so, and tells the browser it worked' {
+            $page = Send-Browser '/callback?state=state-1&code=code-1'
+            $code = Invoke-Wait
+            $code | Should -Be 'code-1'
+            $page.Result | Should -Match 'Signed in'
+            $script:Lines -join "`n" | Should -Match 'The browser came back'
+        }
+
+        It 'stops with the error and its description, in the browser and in the SSH window' {
+            $page = Send-Browser '/callback?state=state-1&error=access_denied&error_description=You%20cancelled.'
+            { Invoke-Wait } | Should -Throw '*access_denied*You cancelled.*'
+            $page.Result | Should -Match 'access_denied' -Because 'the browser page names the error'
+            $page.Result | Should -Match 'You cancelled\.'
+        }
+
+        It 'says every interval that it is still waiting and that nothing has come back yet' {
+            { Invoke-Wait -Seconds 1.2 -EverySeconds 0.4 } | Should -Throw
+            $waiting = @($script:Lines | Where-Object { $_ -match 'Still waiting' })
+            $waiting.Count | Should -BeGreaterOrEqual 2
+            $waiting[0] | Should -Match 'Nothing has come back'
+        }
+
+        It 'on a timeout with nothing back, says the browser never reached this address and what to check' {
+            $failure = { Invoke-Wait -Seconds 0.5 } | Should -Throw -PassThru
+            $message = $failure.Exception.Message
+            $message | Should -Match "Nothing came back to http://127\.0\.0\.1:$script:Port"
+            $message | Should -Match 'ssh -L'
+            $message | Should -Match 'Microsoft'
+            $message | Should -Match 'nothing was saved'
+        }
+
+        It 'on a timeout after an unrelated request, says something came back but not this sign-in' {
+            $page = Send-Browser '/callback?state=old-state&code=old'
+            $failure = { Invoke-Wait -Seconds 1 } | Should -Throw -PassThru
+            $page.Result | Should -Match 'Not the sign-in'
+            $failure.Exception.Message | Should -Match 'not for this sign-in'
+            $failure.Exception.Message | Should -Not -Match 'Nothing came back'
+        }
+    }
+
     Describe 'review follow-ups' {
         It 'leaves a date that does not parse as it is' {
             Format-TripItPlanLabel 'DL 1 MSN → GEG 2026-02-30 (X1)' | Should -BeExactly 'DL 1 MSN → GEG 2026-02-30'

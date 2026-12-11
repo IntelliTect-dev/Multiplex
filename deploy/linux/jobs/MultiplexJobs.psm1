@@ -152,6 +152,90 @@ function New-TripItJobSignIn {
 
 <#
 .SYNOPSIS
+Waits for the browser to come back to the listener with the sign-in's code, and returns the code.
+
+.DESCRIPTION
+Says every ProgressEvery that it is still waiting, and whether anything reached the listener yet. Answers every
+request with a short page. Throws when the browser comes back with an error (with its description), or when the
+time runs out -- saying whether anything came back, and what to check (#404).
+#>
+function Wait-TripItJobCallback {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [System.Net.HttpListener] $Listener,
+        [Parameter(Mandatory)] [string] $State,
+        [Parameter(Mandatory)] [string] $Address,
+        [TimeSpan] $Timeout = [TimeSpan]::FromMinutes(10),
+        [TimeSpan] $ProgressEvery = [TimeSpan]::FromMinutes(1)
+    )
+    Add-Type -AssemblyName System.Web
+    $deadline = [DateTime]::UtcNow + $Timeout
+    $others = 0
+    $pending = $null
+    while ($true) {
+        if (-not $pending) { $pending = $Listener.GetContextAsync() }
+        $left = $deadline - [DateTime]::UtcNow
+        if ($left -le [TimeSpan]::Zero) {
+            $seen = if ($others) {
+                "$others request(s) came back to $Address, but not for this sign-in -- perhaps from an older link."
+            }
+            else {
+                "Nothing came back to $Address, so the browser never finished the sign-in."
+            }
+            throw @"
+$seen Nothing was saved. Check that:
+- you opened the link in a browser on the PC that ran 'ssh -L 8765:127.0.0.1:8765 ...', while that SSH window was open;
+- you finished the Microsoft sign-in to Multiplex, then the TripIt page that follows it;
+- the browser showed no error page on the way.
+Then run this again; it prints a new link.
+"@
+        }
+        $slice = if ($left -lt $ProgressEvery) { $left } else { $ProgressEvery }
+        if (-not $pending.Wait($slice)) {
+            $remaining = $deadline - [DateTime]::UtcNow
+            if ($remaining -gt [TimeSpan]::Zero) {
+                $what = if ($others) { "$others request(s) came back, but not for this sign-in." } else { "Nothing has come back to $Address yet." }
+                Write-Information -InformationAction Continue ("Still waiting ({0:m\:ss} left). {1}" -f $remaining, $what)
+            }
+            continue
+        }
+
+        $context = $pending.Result
+        $pending = $null
+        $query = [System.Web.HttpUtility]::ParseQueryString($context.Request.Url.Query)
+        $ours = $context.Request.Url.AbsolutePath -eq '/callback' -and $query['state'] -eq $State
+        $code = $null
+        $failure = $null
+        if (-not $ours) {
+            $others++
+            $page = 'Not the sign-in this job is waiting for. Use the newest link the SSH window printed.'
+        }
+        elseif ($query['error']) {
+            $failure = "The sign-in was refused: $($query['error'])$(if ($query['error_description']) { " -- $($query['error_description'])" }). Nothing was saved. Run this again."
+            $page = $failure
+        }
+        elseif ($query['code']) {
+            $code = $query['code']
+            $page = 'Signed in. You can close this tab and go back to the SSH window.'
+        }
+        else {
+            $failure = 'The browser came back with neither a code nor an error. Nothing was saved. Run this again.'
+            $page = $failure
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($page)
+        $context.Response.ContentType = 'text/plain; charset=utf-8'
+        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+        $context.Response.Close()
+        if ($failure) { throw $failure }
+        if ($code) {
+            Write-Information -InformationAction Continue 'The browser came back. Finishing the sign-in...'
+            return $code
+        }
+    }
+}
+
+<#
+.SYNOPSIS
 Finishes the one-time sign-in: trades the code for tokens and keeps the refresh token, readable by this account only.
 #>
 function Complete-TripItJobSignIn {
@@ -379,5 +463,5 @@ function Invoke-TripItMisfiledRun {
 }
 
 Export-ModuleMember -Function Get-MultiplexJobRoot, Read-MultiplexEnvFile, Write-OwnerOnlyFile, Get-PushoverSetting, Send-Notification,
-    Get-TripItJobCredentialPath, Get-TripItJobConnectCommand, New-TripItJobSignIn, Complete-TripItJobSignIn, Get-TripItJobAccessToken, Invoke-MultiplexMcpTool,
+    Get-TripItJobCredentialPath, Get-TripItJobConnectCommand, New-TripItJobSignIn, Wait-TripItJobCallback, Complete-TripItJobSignIn, Get-TripItJobAccessToken, Invoke-MultiplexMcpTool,
     Format-TripItPlanLabel, Get-TripItMisfiledNotice, Get-TripItErrorNotice, Read-TripItJobState, Invoke-TripItMisfiledJob
