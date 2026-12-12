@@ -15,6 +15,9 @@ public enum PushoverFailureKind
     /// <summary>The account's e-mail address is not verified, so Pushover will not create applications.</summary>
     EmailNotVerified,
 
+    /// <summary>Pushover refused or rate-limited the request (403, 429, 503), or the host's request caps stopped it.</summary>
+    Blocked,
+
     /// <summary>Pushover answered with something this client does not understand (its pages may have changed).</summary>
     Unexpected,
 }

@@ -3,7 +3,10 @@ namespace Multiplex.Sites.Pushover;
 /// <summary>A device on the Pushover account, as its dashboard lists it.</summary>
 public sealed record PushoverDevice(string Name, string Status, string Client, string LastSeen);
 
-/// <summary>An application on the Pushover account. Its token is on <see cref="PageUrl"/>, never in this record.</summary>
+/// <summary>
+/// An application on the Pushover account. <see cref="PageUrl"/> shows its token, and its id is the token's first
+/// characters: treat the address like part of the token, and never show it in a chat.
+/// </summary>
 public sealed record PushoverApplicationSummary(string Name, Uri PageUrl);
 
 /// <summary>What the account's dashboard shows: its devices and applications.</summary>

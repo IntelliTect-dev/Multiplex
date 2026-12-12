@@ -75,8 +75,10 @@ public sealed class PushoverServiceTests
 
         var json = await PushoverTools.CreateApplication(_client, http, services, "Codi", accept_terms: true);
 
-        Assert.Contains("https://pushover.test/apps/abc123-codi", json);
+        Assert.Contains("\"created\":true", json);
         Assert.DoesNotContain(FakePushover.NewToken, json);
+        // Nor the application's page address, whose id is the token's first characters.
+        Assert.DoesNotContain("/apps/", json);
     }
 
     [Fact]
@@ -99,7 +101,8 @@ public sealed class PushoverServiceTests
         var json = await PushoverTools.GetAccount(_client, http, services);
 
         Assert.Contains("Pixel11", json);
-        Assert.Contains("https://pushover.test/apps/q7z2k9-multiplex", json);
+        Assert.Contains("\"Multiplex\"", json);
+        Assert.DoesNotContain("q7z2k9", json);
         Assert.DoesNotContain(FakePushover.UserKey, json);
     }
 

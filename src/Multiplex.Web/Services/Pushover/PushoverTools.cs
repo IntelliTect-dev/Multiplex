@@ -17,6 +17,9 @@ namespace Multiplex.Web.Services.Pushover;
 [McpEndpoint(PushoverServiceRegistration.Slug)]
 public static class PushoverTools
 {
+    /// <summary>Where the person reads an application's token: never a page address of its own, which starts with the token.</summary>
+    private const string Dashboard = "https://pushover.net/";
+
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     [McpServerTool(Name = "pushover_get_account", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -29,7 +32,9 @@ public static class PushoverTools
             {
                 email = account.Email,
                 devices = account.Devices,
-                applications = account.Applications.Select(a => new { a.Name, page = a.PageUrl.AbsoluteUri }),
+                // Names only: an application's page address starts with its token.
+                applications = account.Applications.Select(a => a.Name),
+                tokens_shown_at = Dashboard,
             };
         }, ct);
 
@@ -55,7 +60,7 @@ public static class PushoverTools
         RunAsync(http, services, async session =>
         {
             var app = await client.CreateApplicationAsync(session, name, description, url, accept_terms, ct).ConfigureAwait(false);
-            return new { app.Name, page = app.PageUrl.AbsoluteUri, token = "Shown on the page above; not returned here." };
+            return new { app.Name, created = true, token_shown_at = Dashboard, note = "Open the application on the dashboard to read its token; it is not returned here." };
         }, ct);
 
     private static async Task<string> RunAsync(IHttpContextAccessor http, IServiceProvider services,
@@ -82,6 +87,10 @@ public static class PushoverTools
             throw new McpException("The Pushover session has ended. Reconnect the Pushover connector and sign in again.");
         }
         catch (PushoverException e)
+        {
+            throw new McpException(e.Message);
+        }
+        catch (SiteBusyException e)
         {
             throw new McpException(e.Message);
         }

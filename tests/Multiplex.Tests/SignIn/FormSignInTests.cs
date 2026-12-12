@@ -142,6 +142,30 @@ public sealed class FormSignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refresh_whose_check_throws_is_an_error_never_a_sign_out()
+    {
+        var accountId = await SavedSessionAsync();
+        _form.CheckFailure = new HttpRequestException("unreachable");
+
+        await Assert.ThrowsAsync<SiteRefreshException>(() => _host.Get<ISiteSessionRefresher>().RefreshAsync(Owner, StubFormSignIn.SiteSlug, accountId, CancellationToken.None));
+        Assert.Empty(_host.Revoker.Revoked);
+        Assert.NotNull(await _host.Get<ISiteSessionStore>().GetAsync(Owner, StubFormSignIn.SiteSlug, accountId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Form_post_on_another_persons_connection_is_refused_and_sends_nothing()
+    {
+        _host.Completer.Add("p-friend", StubFormSignIn.SiteSlug, owner: TestPeople.OwnerOf(TestPeople.Friend));
+        var (client, page) = await ConnectPageAsync();
+
+        var (response, _) = await client.PostAsync("/connect/stubform/form?p=p-friend", page,
+            ("email", StubFormSignIn.Email), ("password", StubFormSignIn.Password));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(_form.Received);
+    }
+
+    [Fact]
     public async Task Refresh_of_an_ended_session_signs_the_account_out()
     {
         var accountId = await SavedSessionAsync();
@@ -205,6 +229,9 @@ public sealed class StubFormSignIn : ISiteFormSignIn
 
     public bool NeedsCode { get; set; }
     public bool? SessionValid { get; set; } = true;
+
+    /// <summary>When set, the session check throws this (the site could not be reached).</summary>
+    public Exception? CheckFailure { get; set; }
     public ConcurrentQueue<IReadOnlyDictionary<string, string>> Received { get; } = new();
 
     public string Slug => SiteSlug;
@@ -224,5 +251,6 @@ public sealed class StubFormSignIn : ISiteFormSignIn
             new SiteAccount(SiteSlug, AccountId, [Email], Email), Snapshot));
     }
 
-    public Task<bool?> IsSessionValidAsync(string snapshotJson, CancellationToken ct) => Task.FromResult(SessionValid);
+    public Task<bool?> IsSessionValidAsync(string snapshotJson, CancellationToken ct) =>
+        CheckFailure is { } failure ? Task.FromException<bool?>(failure) : Task.FromResult(SessionValid);
 }
