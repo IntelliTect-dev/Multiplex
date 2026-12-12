@@ -159,11 +159,11 @@
       <command:verb>New</command:verb>
       <command:noun>PushoverApplication</command:noun>
       <maml:description>
-        <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns its API token.</maml:para>
+        <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns it with its API token.</maml:para>
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns its API token. acceptTerms must be true: it states that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. The token lets anyone send in the application's name: store it like a password.</maml:para>
+      <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns it with its API token. Pass -AcceptTerms to state that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application; without it, nothing is created. The token lets anyone send in the application's name: store it like a password.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -282,7 +282,7 @@
     <command:syntax>
       <command:syntaxItem>
         <maml:name>Register-PushoverDevice</maml:name>
-        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
           <maml:name>Name</maml:name>
           <maml:description>
             <maml:para>The device name: 1 to 25 letters, digits, '-' or '_', for example Globetrotter. Pushover refuses a name the account already uses.</maml:para>
@@ -295,7 +295,7 @@
       </command:syntaxItem>
     </command:syntax>
     <command:parameters>
-      <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
         <maml:name>Name</maml:name>
         <maml:description>
           <maml:para>The device name: 1 to 25 letters, digits, '-' or '_', for example Globetrotter. Pushover refuses a name the account already uses.</maml:para>
