@@ -25,6 +25,10 @@
   <Folder Name="/services/Grammarly/">
     <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
   </Folder>
+  <Folder Name="/services/Pushover/">
+    <Project Path="services/Pushover/src/Pushover/Pushover.csproj" />
+    <Project Path="services/Pushover/tests/Pushover.Tests/Pushover.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/LinkedIn/">
     <Project Path="services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
   </Folder>

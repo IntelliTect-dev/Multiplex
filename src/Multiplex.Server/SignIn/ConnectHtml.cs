@@ -58,6 +58,57 @@ public static class ConnectHtml
     }
 
     /// <summary>
+    /// For a site that signs in with a plain form (<see cref="ISiteFormSignIn"/>, #406): "Continue as" a saved account, or
+    /// the site's own fields, posted to this server, which signs in to the site over HTTPS with no browser. Only an
+    /// e-mail is ever written back into the page (<paramref name="values"/>); a password or code never is.
+    /// </summary>
+    public static string FormSignIn(string nonce, ISiteFormSignIn site, PendingAuthorization pending, string personEmail, FormToken token,
+        IReadOnlyList<SiteAccount> savedAccounts, IReadOnlyList<SiteFormField> fields, string? message = null,
+        IReadOnlyDictionary<string, string>? values = null, string? stageNotice = null)
+    {
+        var p = Uri.EscapeDataString(pending.Id);
+        var continueForm = savedAccounts.Count == 0 ? "" : $"""
+            <form method="post" action="/connect/{E(site.Slug)}/continue?p={p}" data-busy="Checking your {E(site.DisplayName)} session…">
+              {token.Html}
+              {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a, savedAccounts))}</button>"""))}
+            </form>
+            <p class="muted">Or sign in with another account:</p>
+            """;
+        var inputs = string.Concat(fields.Select(f =>
+        {
+            var (type, auto, mode) = f.Kind switch
+            {
+                SiteFormFieldKind.Email => ("email", "username", "email"),
+                SiteFormFieldKind.Password => ("password", "current-password", "text"),
+                _ => ("text", "one-time-code", "numeric"),
+            };
+            var value = f.Kind == SiteFormFieldKind.Email && values?.GetValueOrDefault(f.Name) is { } v ? $""" value="{E(v)}" """ : " ";
+            return $"""
+                <label>{E(f.Label)}
+                  <input type="{type}" name="{E(f.Name)}" autocomplete="{auto}" inputmode="{mode}" autocapitalize="none" spellcheck="false" maxlength="200" required{value}>
+                </label>
+                """;
+        }));
+        var hint = site.SignInHint is { } h ? $"""<p class="hint muted">{E(h)}</p>""" : "";
+        return Page(nonce, $"Connect to {site.DisplayName}", $"""
+            <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
+            <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
+            {ReturnsTo(pending)}
+            {StageWarning(stageNotice)}
+            {continueForm}
+            {(message is null ? "" : $"""<p class="notice" role="alert">{E(message)}</p>""")}
+            <form method="post" action="/connect/{E(site.Slug)}/form?p={p}" data-busy="Signing in to {E(site.DisplayName)}…" class="fields">
+              {token.Html}
+              {inputs}
+              <button type="submit">Sign in to {E(site.DisplayName)}</button>
+            </form>
+            <p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it, and keeps only {E(site.DisplayName)}'s session, encrypted, not your password.</p>
+            {hint}
+            {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
+            """, BusyScript);
+    }
+
+    /// <summary>
     /// What a saved account is called on its button: its name, else its first email, else its id; a name two
     /// accounts share gets its email too, so the buttons can be told apart.
     /// </summary>

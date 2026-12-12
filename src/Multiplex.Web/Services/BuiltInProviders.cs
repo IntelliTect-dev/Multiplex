@@ -5,6 +5,7 @@ using Multiplex.Web.Services.GoogleFlights;
 using Multiplex.Web.Services.GoogleMaps;
 using Multiplex.Web.Services.Grammarly;
 using Multiplex.Web.Services.LinkedIn;
+using Multiplex.Web.Services.Pushover;
 using Multiplex.Web.Services.TripIt;
 
 // The providers built into Multiplex (#186), in the order their services are registered: the first one's slug is
@@ -17,6 +18,7 @@ using Multiplex.Web.Services.TripIt;
 [assembly: MultiplexProvider(typeof(DeltaProvider))]
 [assembly: MultiplexProvider(typeof(GoogleMapsProvider))]
 [assembly: MultiplexProvider(typeof(GrammarlyProvider))]
+[assembly: MultiplexProvider(typeof(PushoverProvider))]
 
 namespace Multiplex.Web.Services;
 

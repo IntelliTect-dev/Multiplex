@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Pushover</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Pushover</AssemblyName>
+    <Description>Pushover account setup over pushover.net's own web forms (direct HTTPS, no browser): sign in, list devices and applications, register a desktop device, create an application.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Document what needs explaining; a self-describing member or parameter needs no tag. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.10.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pushover.Tests" />
+  </ItemGroup>
+
+</Project>
