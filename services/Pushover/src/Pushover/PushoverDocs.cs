@@ -26,4 +26,17 @@ public static class PushoverDocs
     public const string ApplicationDescription = "Optional description.";
 
     public const string ApplicationUrl = "Optional website address, such as https://example.com.";
+
+    public const string Connect =
+        "Signs in to Pushover with the account's e-mail and password (and its two-factor code, if it has one) over pushover.net's own sign-in page. Without -Credential it asks for them; in a session that cannot ask, pass -Credential. The session lives only in this PowerShell process; the password is not kept.";
+
+    public const string Credential = "The Pushover account's e-mail address (as the user name) and password.";
+
+    public const string TwoFactorCode = "The account's current two-factor code, when it has two-factor sign-in turned on.";
+
+    public const string GetDevices = "Lists the devices on the signed-in Pushover account: name, status, client and when it was last seen.";
+
+    public const string GetApplications = "Lists the applications on the signed-in Pushover account. Each one's page address shows its token and begins with it: keep it private.";
+
+    public const string AcceptTermsSwitch = "States that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. Without it, nothing is created.";
 }

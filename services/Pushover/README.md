@@ -14,15 +14,27 @@ Pushover's [message API](https://pushover.net/api).
 
 ## What it does
 
-| Operation | C# client | MCP tool (`/pushover/mcp`) |
-|---|---|---|
-| Sign in with e-mail, password and (if set) two-factor code | `SignInAsync` | the connect page's sign-in form |
-| Check that a saved session still works | `IsSessionValidAsync` | (the host's session refresher) |
-| List devices and applications | `GetAccountAsync` | `pushover_get_account` |
-| Register a desktop device | `RegisterDesktopDeviceAsync` | `pushover_register_device` |
-| Create an application | `CreateApplicationAsync` | `pushover_create_application` |
+| Operation | C# client | MCP tool (`/pushover/mcp`) | PowerShell |
+|---|---|---|---|
+| Sign in with e-mail, password and (if set) two-factor code | `SignInAsync` | the connect page's sign-in form | `Connect-Pushover [-Credential] [-TwoFactorCode]` |
+| Check that a saved session still works | `IsSessionValidAsync` | (the host's session refresher) | |
+| List devices | `GetAccountAsync` | `pushover_get_account` | `Get-PushoverDevice` |
+| List applications | `GetAccountAsync` | `pushover_get_account` (names only) | `Get-PushoverApplication` |
+| Register a desktop device | `RegisterDesktopDeviceAsync` | `pushover_register_device` | `Register-PushoverDevice -Name` (`-WhatIf`) |
+| Create an application | `CreateApplicationAsync` | `pushover_create_application` (no token) | `New-PushoverApplication -Name [-Description] [-Url] -AcceptTerms` (returns the token) |
 
-PowerShell commands will follow once their names and parameters are agreed.
+The PowerShell module is built from `src/Pushover.PowerShell`:
+
+```powershell
+dotnet build services/Pushover/src/Pushover.PowerShell
+Import-Module (Get-ChildItem services/Pushover/src/Pushover.PowerShell/bin -Recurse -Filter Pushover.psd1 | Select-Object -First 1).FullName
+Connect-Pushover
+New-PushoverApplication Codi -Description 'Notifications from Codi' -AcceptTerms
+```
+
+`Connect-Pushover` asks for the password when it can. In a session that cannot
+ask (input redirected, `-NonInteractive`, CI), it fails at once and says to pass
+`-Credential`. The session lives only in that PowerShell process.
 
 ## Secrets
 

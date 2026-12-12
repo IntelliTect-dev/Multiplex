@@ -1,0 +1,326 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Connect-Pushover</command:name>
+      <command:verb>Connect</command:verb>
+      <command:noun>Pushover</command:noun>
+      <maml:description>
+        <maml:para>Signs in to Pushover with the account's e-mail and password (and its two-factor code, if it has one) over pushover.net's own sign-in page.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Signs in to Pushover with the account's e-mail and password (and its two-factor code, if it has one) over pushover.net's own sign-in page. Without -Credential it asks for them; in a session that cannot ask, pass -Credential. The session lives only in this PowerShell process; the password is not kept.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Connect-Pushover</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Credential</maml:name>
+          <maml:description>
+            <maml:para>The Pushover account's e-mail address (as the user name) and password.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">PSCredential</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Management.Automation.PSCredential</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>TwoFactorCode</maml:name>
+          <maml:description>
+            <maml:para>The account's current two-factor code, when it has two-factor sign-in turned on.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Credential</maml:name>
+        <maml:description>
+          <maml:para>The Pushover account's e-mail address (as the user name) and password.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">PSCredential</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Management.Automation.PSCredential</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>TwoFactorCode</maml:name>
+        <maml:description>
+          <maml:para>The account's current two-factor code, when it has two-factor sign-in turned on.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Pushover.PowerShell.PushoverSignedIn</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Connect-Pushover</dev:code>
+        <dev:remarks>
+          <maml:para>Asks for the account's e-mail and password, then signs in.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Connect-Pushover -Credential $credential -TwoFactorCode 123456</dev:code>
+        <dev:remarks>
+          <maml:para>Signs in without a prompt, with the account's two-factor code.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-PushoverApplication</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>PushoverApplication</command:noun>
+      <maml:description>
+        <maml:para>Lists the applications on the signed-in Pushover account.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the applications on the signed-in Pushover account. Each one's page address shows its token and begins with it: keep it private.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-PushoverApplication</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Pushover.PushoverApplicationSummary</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-PushoverApplication</dev:code>
+        <dev:remarks>
+          <maml:para>The account's applications.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-PushoverDevice</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>PushoverDevice</command:noun>
+      <maml:description>
+        <maml:para>Lists the devices on the signed-in Pushover account: name, status, client and when it was last seen.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the devices on the signed-in Pushover account: name, status, client and when it was last seen.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-PushoverDevice</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Pushover.PushoverDevice</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-PushoverDevice</dev:code>
+        <dev:remarks>
+          <maml:para>The account's devices.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>New-PushoverApplication</command:name>
+      <command:verb>New</command:verb>
+      <command:noun>PushoverApplication</command:noun>
+      <maml:description>
+        <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns its API token.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns its API token. acceptTerms must be true: it states that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. The token lets anyone send in the application's name: store it like a password.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>New-PushoverApplication</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Name</maml:name>
+          <maml:description>
+            <maml:para>The application's name, 1 to 50 characters; notifications without a title show it.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Description</maml:name>
+          <maml:description>
+            <maml:para>Optional description.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Url</maml:name>
+          <maml:description>
+            <maml:para>Optional website address, such as https://example.com.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>AcceptTerms</maml:name>
+          <maml:description>
+            <maml:para>States that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. Without it, nothing is created.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Name</maml:name>
+        <maml:description>
+          <maml:para>The application's name, 1 to 50 characters; notifications without a title show it.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Description</maml:name>
+        <maml:description>
+          <maml:para>Optional description.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Url</maml:name>
+        <maml:description>
+          <maml:para>Optional website address, such as https://example.com.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>AcceptTerms</maml:name>
+        <maml:description>
+          <maml:para>States that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. Without it, nothing is created.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Pushover.PushoverApplication</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>New-PushoverApplication Codi -Description 'Notifications from Codi' -AcceptTerms</dev:code>
+        <dev:remarks>
+          <maml:para>Creates the application, accepting Pushover's terms for it, and returns its token.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Register-PushoverDevice</command:name>
+      <command:verb>Register</command:verb>
+      <command:noun>PushoverDevice</command:noun>
+      <maml:description>
+        <maml:para>Registers a desktop (web browser) device on the signed-in Pushover account, as pushover.net/clients/desktop does, and returns its one-time sign-in link.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Registers a desktop (web browser) device on the signed-in Pushover account, as pushover.net/clients/desktop does, and returns its one-time sign-in link. Open the link in the browser that should become the device; anyone who opens it first gets that device, so do not share it. Desktop devices are free for 30 days, then need a one-time Pushover license.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Register-PushoverDevice</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+          <maml:name>Name</maml:name>
+          <maml:description>
+            <maml:para>The device name: 1 to 25 letters, digits, '-' or '_', for example Globetrotter. Pushover refuses a name the account already uses.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+        <maml:name>Name</maml:name>
+        <maml:description>
+          <maml:para>The device name: 1 to 25 letters, digits, '-' or '_', for example Globetrotter. Pushover refuses a name the account already uses.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Pushover.PushoverDeviceRegistration</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Register-PushoverDevice Globetrotter</dev:code>
+        <dev:remarks>
+          <maml:para>Registers a desktop device and returns its one-time sign-in link.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>
