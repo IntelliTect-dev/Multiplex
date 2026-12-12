@@ -1,0 +1,204 @@
+@page "/tools/{slug?}"
+@model Multiplex.Web.Pages.Tools.IndexModel
+@using Multiplex.Server.Auth
+@using Multiplex.Server.Identity
+@using Multiplex.Web.Tools
+@{
+    ViewData["Title"] = Model.Selected is { } t ? $"{t.Name} - Tools" : Model.Service is { } s ? $"{s.DisplayName} - Tools" : "Tools";
+    var person = MultiplexIdentity.PersonOf(User);
+    string ToolLink(string slug, string name) => $"/tools/{Uri.EscapeDataString(slug)}?tool={Uri.EscapeDataString(name)}";
+    string PostTo(string handler) => $"{ToolLink(Model.Service!.Slug, Model.Selected!.Name)}&handler={handler}";
+}
+
+<div class="tools">
+    <nav class="tools-nav" aria-label="Services and tools">
+        <p><a href="/">Home</a></p>
+        <h2>Services</h2>
+        <ul class="tools-services">
+            @foreach (var service in Model.Services)
+            {
+                var current = Model.Service?.Slug == service.Slug;
+                <li data-service="@service.Slug">
+                    <a href="/tools/@Uri.EscapeDataString(service.Slug)" aria-current="@(current ? "page" : null)">@service.DisplayName</a>
+                    @if (service.Stage == ServiceStage.Beta)
+                    {
+                        <span class="badge">Beta</span>
+                    }
+                </li>
+            }
+        </ul>
+        @if (Model.Service is { } chosen)
+        {
+            <h2>@chosen.DisplayName tools</h2>
+            @if (Model.Tools.Count == 0)
+            {
+                <p class="muted">This service has no tools.</p>
+            }
+            <ul class="tools-list">
+                @foreach (var tool in Model.Tools)
+                {
+                    <li data-tool="@tool.Name">
+                        <a href="@ToolLink(chosen.Slug, tool.Name)" aria-current="@(Model.Selected?.Name == tool.Name ? "page" : null)">@tool.Name</a>
+                    </li>
+                }
+            </ul>
+        }
+    </nav>
+
+    <section class="tools-main">
+        <h1>Tools</h1>
+        @if (person is not null)
+        {
+            <p class="muted">Signed in as <strong>@person.Email</strong>. Tools run as you.</p>
+        }
+
+        @if (Model.Service is null)
+        {
+            <p>Choose a service to see its tools. Each tool runs here as it would from Claude or ChatGPT, with your own sign-in to its site.</p>
+        }
+        else
+        {
+            var service = Model.Service;
+            @if (service.StageNotice is { } notice)
+            {
+                <p class="warning">@notice</p>
+            }
+            @if (Model.NeedsSiteSignIn)
+            {
+                <p class="signin-needed" role="alert" data-signin-needed="@service.Slug">
+                    Sign in to @service.DisplayName first: add the @service.DisplayName connector to Claude or ChatGPT from the
+                    <a href="/">home page</a>, and connecting it signs you in. Then come back here.
+                </p>
+            }
+            else if (Model.Account is { } account)
+            {
+                <p class="muted" data-account="@account.AccountId">Runs as your @service.DisplayName account
+                    <strong>@(string.IsNullOrEmpty(account.DisplayName) ? string.Join(", ", account.Emails) : account.DisplayName)</strong>.</p>
+            }
+
+            @if (Model.Selected is { } tool)
+            {
+                <article class="tool" data-tool="@tool.Name">
+                    <h2>@tool.Name</h2>
+                    @if (!string.IsNullOrEmpty(tool.Description))
+                    {
+                        <p class="tool-description">@tool.Description</p>
+                    }
+
+                    @if (Model.Errors.Count > 0)
+                    {
+                        <ul class="errors" role="alert">
+                            @foreach (var error in Model.Errors)
+                            {
+                                <li>@error</li>
+                            }
+                        </ul>
+                    }
+
+                    <form method="post" action="@PostTo("Run")" asp-antiforgery="true" class="tool-form">
+                        @foreach (var field in Model.Fields)
+                        {
+                            var id = $"field-{field.Name}";
+                            var values = Model.ValuesOf(field);
+                            var value = values.FirstOrDefault();
+                            <div class="field" data-field="@field.Name" data-kind="@field.Kind">
+                                @switch (field.Kind)
+                                {
+                                    case ToolFieldKind.Check:
+                                        <label><input type="checkbox" id="@id" name="@field.FormName" value="true" checked="@(value == "true")" /> @field.Name</label>
+                                        break;
+                                    case ToolFieldKind.Choices:
+                                        <fieldset>
+                                            <legend>@field.Name@(field.Required ? " (required)" : "")</legend>
+                                            @foreach (var option in field.Options)
+                                            {
+                                                <label><input type="checkbox" name="@field.FormName" value="@option" checked="@(values.Contains(option))" /> @option</label>
+                                            }
+                                        </fieldset>
+                                        break;
+                                    default:
+                                        <label for="@id">@field.Name@(field.Required ? " (required)" : "")</label>
+                                        @switch (field.Kind)
+                                        {
+                                            case ToolFieldKind.Choice:
+                                                <select id="@id" name="@field.FormName" required="@field.Required">
+                                                    <option value="">@(field.Required ? "Choose one" : "(not set)")</option>
+                                                    @foreach (var option in field.Options)
+                                                    {
+                                                        <option value="@option" selected="@(value == option)">@option</option>
+                                                    }
+                                                </select>
+                                                break;
+                                            case ToolFieldKind.YesNo:
+                                                <select id="@id" name="@field.FormName">
+                                                    <option value="">(not set)</option>
+                                                    <option value="true" selected="@(value == "true")">true</option>
+                                                    <option value="false" selected="@(value == "false")">false</option>
+                                                </select>
+                                                break;
+                                            case ToolFieldKind.Integer:
+                                                <input type="number" step="1" id="@id" name="@field.FormName" value="@value" required="@field.Required" />
+                                                break;
+                                            case ToolFieldKind.Number:
+                                                <input type="number" step="any" id="@id" name="@field.FormName" value="@value" required="@field.Required" />
+                                                break;
+                                            case ToolFieldKind.Lines:
+                                                <textarea id="@id" name="@field.FormName" rows="3" required="@field.Required">@value</textarea>
+                                                <small class="muted">One per line.</small>
+                                                break;
+                                            case ToolFieldKind.Json:
+                                                <textarea id="@id" name="@field.FormName" rows="4" class="json" required="@field.Required">@value</textarea>
+                                                <small class="muted">JSON.</small>
+                                                break;
+                                            default:
+                                                <input type="text" id="@id" name="@field.FormName" value="@value" required="@field.Required" />
+                                                break;
+                                        }
+                                        break;
+                                }
+                                @if (field.Description.Length > 0)
+                                {
+                                    <small class="field-description">@field.Description</small>
+                                }
+                            </div>
+                        }
+                        <button type="submit">Run</button>
+                    </form>
+
+                    @if (Model.Result is { } result)
+                    {
+                        <section class="result @(result.IsError ? "result-error" : "")" aria-live="polite" data-result="@(result.IsError ? "error" : "ok")">
+                            <h3>@(result.IsError ? "The tool reported an error" : Model.Confirmed ? "Done" : "Result")</h3>
+                            @foreach (var text in result.Texts)
+                            {
+                                <pre class="result-text">@text</pre>
+                            }
+                            @if (result.Structured is { } structured)
+                            {
+                                <h4>Structured content</h4>
+                                <pre class="result-structured">@structured</pre>
+                            }
+                            @if (result.OtherContent > 0)
+                            {
+                                <p class="muted">@result.OtherContent more content block(s), such as images, are not shown here.</p>
+                            }
+                            @if (result.ConfirmToken is { } token)
+                            {
+                                <form method="post" action="@PostTo("Confirm")" asp-antiforgery="true" class="confirm">
+                                    <p><strong>Nothing has changed yet.</strong> Check the preview above. Confirm runs @tool.Name again with the same values.</p>
+                                    <input type="hidden" name="arguments" value="@Model.RunArguments" />
+                                    <input type="hidden" name="@ToolForm.ConfirmTokenArgument" value="@token" />
+                                    <button type="submit">Confirm</button>
+                                </form>
+                            }
+                        </section>
+                    }
+                </article>
+            }
+            else if (Model.Tools.Count > 0)
+            {
+                <p>Choose a tool.</p>
+            }
+        }
+    </section>
+</div>
