@@ -149,6 +149,14 @@ public static class MultiplexAuthExtensions
                 {
                     context.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
                 }
+                var request = context.HttpContext.Request;
+                if (request.Path.StartsWithSegments("/oauth/authorize", StringComparison.OrdinalIgnoreCase, out var rest)
+                    && (!rest.HasValue || rest == "/"))
+                {
+                    // Refused before the access gate, which would otherwise write this request's line (#407).
+                    var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(AuthorizeRequestLog));
+                    AuthorizeRequestLog.Write(logger, request.Query, null, "refused with 429: too many requests from this address");
+                }
                 return ValueTask.CompletedTask;
             };
 
