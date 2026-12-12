@@ -64,6 +64,7 @@ public sealed class SiteSessionRefresher(
         CancellationToken ct)
     {
         var site = definition.Slug;
+        if (definition is ISiteFormSignIn form) return await RefreshFormLockedAsync(owner, form, accountId, ct);
         var profile = manager.Paths.AccountProfile(owner, site, accountId);
         if (!Directory.Exists(profile))
             throw new SiteRefreshException($"No browser profile is kept for this {definition.DisplayName} account.");
@@ -118,6 +119,37 @@ public sealed class SiteSessionRefresher(
             await manager.CloseAsync(browser);
             // Only once Chrome has exited can its profile go; it is of no use to a signed-out account.
             if (signedOut) await DeleteProfileAsync(site, accountId, profile);
+        }
+    }
+
+    /// <summary>
+    /// A form sign-in keeps no browser profile: the stored session is asked whether it still works. Signed out removes it
+    /// and revokes its grants, as for a browser sign-in; a site that cannot tell changes nothing.
+    /// </summary>
+    private async Task<string?> RefreshFormLockedAsync(string owner, ISiteFormSignIn form, string accountId, CancellationToken ct)
+    {
+        var site = form.Slug;
+        var snapshot = await store.GetAsync(owner, site, accountId, ct);
+        if (snapshot is null)
+            throw new SiteRefreshException($"No {form.DisplayName} session is kept for this account.");
+        bool? valid;
+        try
+        {
+            valid = await form.IsSessionValidAsync(snapshot, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new SiteRefreshException($"{form.DisplayName} could not be asked whether the session still works.", ex);
+        }
+        switch (valid)
+        {
+            case true:
+                return snapshot;
+            case false:
+                await SignedOutAsync(owner, site, accountId, ct);
+                return null;
+            default:
+                throw new SiteRefreshException($"{form.DisplayName} did not say whether the session still works.");
         }
     }
 

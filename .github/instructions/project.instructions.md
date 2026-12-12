@@ -70,7 +70,7 @@ with the catalog of services, is `spec/product.md`.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
   Amazon, Google Maps and Grammarly are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
-  `tests/Multiplex.Tests/Services/<Name>/`. Google Flights and Delta have their
+  `tests/Multiplex.Tests/Services/<Name>/`. Google Flights, Delta and Pushover have their
   libraries here and their host pieces still in the web app.
 - `tests/Multiplex.Tests/` -- xUnit: `WebApplicationFactory<Program>`
   integration tests, HTML-fixture parsing tests, and opt-in browser and live
@@ -312,6 +312,11 @@ A missing item is an Important finding for a new or changed tool.
   uses the signed-in checker (`wss://capi.grammarly.com/freews`) with only the
   person's `grauth` and `csrf-token` cookies from the live sign-in; it never
   falls back to a guest check.
+- pushover.net's own account pages (`/login`, `/`, `/clients/desktop`, `/apps/build`; Rails forms with an
+  `authenticity_token`, direct HTTPS, no browser) with the person's stored Pushover cookies, for `/pushover/mcp`
+  (#406). Signing in is a form on the connect page (`ISiteFormSignIn`), not the mirrored browser; the password is
+  never stored. Creating an application needs the owner's acceptance of Pushover's terms each time, and the tool
+  never returns its token (`services/Pushover/README.md`).
 - chatgpt.com's own connector endpoints (`/backend-api/aip/connectors/*`, `/backend-api/ps/plugins/list`), with
   the person's pasted ChatGPT access token, for the home page's **Add to ChatGPT** (#316;
   `services/Agents/ChatGpt/README.md`). It adds, lists and deletes connectors only; it never sends a chat, and it

@@ -20,6 +20,7 @@ public static class ConnectEndpoints
         group.MapGet("", ShowAsync);
         group.MapPost("/start", StartAsync);
         group.MapPost("/continue", ContinueAsync);
+        group.MapPost("/form", FormAsync);
         group.MapPost("/allow", AllowAsync);
         group.MapGet("/live", LiveAsync);
         group.MapGet("/done", DoneAsync);
@@ -38,7 +39,9 @@ public static class ConnectEndpoints
         var saved = site is null ? [] : await SavedAccountsAsync(context.RequestServices, person.Owner, site, context.RequestAborted);
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
-            : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice));
+            : site is ISiteFormSignIn form
+                ? ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, form.Fields, stageNotice: notice)
+                : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/start?p=
@@ -52,7 +55,92 @@ public static class ConnectEndpoints
             await WriteHtmlAsync(context, 404, nonce => ConnectHtml.Message(nonce, "Not found", "This service has no sign-in to start."));
             return;
         }
+        if (site is ISiteFormSignIn)
+        {
+            // No browser to start: the form is on the connect page itself.
+            SeeOther(context, $"/connect/{site.Slug}?p={Uri.EscapeDataString(pending.Id)}");
+            return;
+        }
         await StartLiveAsync(context, site, pending.Id, person.Owner);
+    }
+
+    // ---------------------------------------------------------------- POST /connect/{slug}/form?p=
+
+    /// <summary>
+    /// A form sign-in (#406): the fields the person typed go to the site's own sign-in over HTTPS, with no browser.
+    /// Signed in, the session is kept for the person and account and the connection is bound to it. The site asks for
+    /// more (a code) or refuses: the form again, with what it said. No value typed is ever logged.
+    /// </summary>
+    private static async Task FormAsync(HttpContext context, string slug, string? p)
+    {
+        if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
+        if (!await ValidAntiforgeryAsync(context)) return;
+        if (site is not ISiteFormSignIn form)
+        {
+            await WriteHtmlAsync(context, 404, nonce => ConnectHtml.Message(nonce, "Not found", "This service has no sign-in form."));
+            return;
+        }
+
+        var services = context.RequestServices;
+        var ct = context.RequestAborted;
+        var posted = await context.Request.ReadFormAsync(ct);
+        var antiforgeryField = services.GetRequiredService<IAntiforgery>().GetTokens(context).FormFieldName;
+        var values = posted.Where(f => f.Key != antiforgeryField)
+            .ToDictionary(f => f.Key, f => f.Value.ToString(), StringComparer.Ordinal);
+        var notice = services.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+
+        SiteFormSignInResult result;
+        try
+        {
+            result = await form.SignInAsync(values, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // The type only: a message could carry what was typed.
+            Logger(context).LogWarning("The {Site} sign-in form failed ({Error}).", site.Slug, ex.GetType().Name);
+            result = new SiteFormSignInResult.Failed($"{form.DisplayName} could not be reached just now. Try again in a minute.");
+        }
+
+        switch (result)
+        {
+            case SiteFormSignInResult.SignedIn signedIn:
+                if (!string.Equals(signedIn.Account.Site, site.Slug, StringComparison.OrdinalIgnoreCase))
+                {
+                    Logger(context).LogWarning("The {Site} sign-in form returned an account for another site.", site.Slug);
+                    await WriteHtmlAsync(context, 500, nonce => ConnectHtml.Message(nonce, "Sign-in failed", "The sign-in did not work. Go back and try again."));
+                    return;
+                }
+                await services.GetRequiredService<SiteSessionStore>().SetAsync(person.Owner, site.Slug, signedIn.Account.AccountId, signedIn.SnapshotJson, ct);
+                await services.GetRequiredService<SiteAccountIndex>().UpsertAsync(person.Owner, signedIn.Account, ct);
+                Uri redirect;
+                try
+                {
+                    redirect = await services.GetRequiredService<IAuthorizationCompleter>().CompleteAsync(pending.Id, person.Owner, signedIn.Account, ct);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                {
+                    Logger(context).LogWarning("Could not complete the connection to {Site}: {Error}", slug, ex.GetType().Name);
+                    await LinkExpiredAsync(context);
+                    return;
+                }
+                Logger(context).LogInformation("Connect for {Site} completed after a form sign-in.", site.Slug);
+                SeeOther(context, redirect.AbsoluteUri);
+                return;
+            case SiteFormSignInResult.NeedsMore more:
+                await ShowFormAsync(context, form, pending, person, more.Fields, more.Message, values, notice);
+                return;
+            case SiteFormSignInResult.Failed failed:
+                await ShowFormAsync(context, form, pending, person, form.Fields, failed.Message, values, notice);
+                return;
+        }
+    }
+
+    private static async Task ShowFormAsync(HttpContext context, ISiteFormSignIn form, PendingAuthorization pending, Identity.MultiplexPerson person,
+        IReadOnlyList<SiteFormField> fields, string message, IReadOnlyDictionary<string, string> values, string? notice)
+    {
+        var saved = await SavedAccountsAsync(context.RequestServices, person.Owner, form, context.RequestAborted);
+        await WriteHtmlAsync(context, 200, nonce =>
+            ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, fields, message, values, notice));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/continue?p=
@@ -95,13 +183,25 @@ public static class ConnectEndpoints
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Nothing was touched: the saved session may still be good, it just could not be confirmed now.
-            logger.LogWarning("Could not confirm the saved {Site} session ({Error}); falling back to a live sign-in.", site.Slug, ex.GetType().Name);
+            logger.LogWarning("Could not confirm the saved {Site} session ({Error}); falling back to a sign-in.", site.Slug, ex.GetType().Name);
+            if (site is ISiteFormSignIn unconfirmedForm)
+            {
+                await ShowFormAsync(context, unconfirmedForm, pending, person, unconfirmedForm.Fields,
+                    $"Could not confirm your saved {site.DisplayName} session just now. Please sign in.", new Dictionary<string, string>(), null);
+                return;
+            }
             await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.NotConfirmed);
             return;
         }
 
         if (snapshot is null)
         {
+            if (site is ISiteFormSignIn signedOutForm)
+            {
+                await ShowFormAsync(context, signedOutForm, pending, person, signedOutForm.Fields,
+                    $"Your saved {site.DisplayName} session has ended. Please sign in again.", new Dictionary<string, string>(), null);
+                return;
+            }
             await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.SignedOut);
             return;
         }
@@ -279,8 +379,9 @@ public static class ConnectEndpoints
         var store = services.GetRequiredService<SiteSessionStore>();
         var paths = services.GetRequiredService<SignInPaths>();
         var accounts = await services.GetRequiredService<SiteAccountIndex>().ListAsync(owner, site.Slug, ct);
+        // A form sign-in keeps no browser profile: its stored session is all it needs.
         return [.. accounts.Where(a => store.Exists(owner, site.Slug, a.AccountId)
-                                      && Directory.Exists(paths.AccountProfile(owner, site.Slug, a.AccountId)))];
+                                      && (site is ISiteFormSignIn || Directory.Exists(paths.AccountProfile(owner, site.Slug, a.AccountId))))];
     }
 
     /// <summary>
