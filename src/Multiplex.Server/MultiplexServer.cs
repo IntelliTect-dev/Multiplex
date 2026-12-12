@@ -65,6 +65,9 @@ public static class MultiplexServerExtensions
         services.AddSingleton(served);
         // Each service names the website it wraps, and shows that site's icon, in its serverInfo (#135).
         services.AddSingleton<ServiceIdentity>();
+        // The tools page runs a service's tools for the person signed in on the web (#410).
+        services.AddHttpContextAccessor();
+        services.AddSingleton<WebToolRunner>();
         return new MultiplexServerBuilder(services, configuration, auth, signIn, mcp, served);
     }
 

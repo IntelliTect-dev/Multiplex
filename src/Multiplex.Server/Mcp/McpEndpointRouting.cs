@@ -66,14 +66,24 @@ public static class McpEndpointRouting
             options.ServerInstructions = instructions;
         }
 
+        options.ToolCollection = ToolsFor(options.ToolCollection, slug);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The tools of the service at <c>/{slug}/mcp</c>: those whose class carries <c>[McpEndpoint("&lt;slug&gt;")]</c>.
+    /// Every caller that shows or runs a service's tools (an MCP session, the tools page) takes them from here, so they
+    /// all see the same list.
+    /// </summary>
+    public static McpServerPrimitiveCollection<McpServerTool> ToolsFor(IEnumerable<McpServerTool>? tools, string slug)
+    {
         var scoped = new McpServerPrimitiveCollection<McpServerTool>();
-        foreach (var tool in options.ToolCollection ?? [])
+        foreach (var tool in tools ?? [])
         {
             var toolSlug = tool.Metadata.OfType<MethodInfo>().FirstOrDefault()?.DeclaringType
                 ?.GetCustomAttribute<McpEndpointAttribute>()?.Slug;
             if (toolSlug == slug) scoped.Add(tool);
         }
-        options.ToolCollection = scoped;
-        return Task.CompletedTask;
+        return scoped;
     }
 }

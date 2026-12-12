@@ -55,3 +55,104 @@ body {
   margin: 0.4rem 0 0;
   padding: 0.1rem 0 0.1rem 0.6rem;
 }
+
+/* The tools page (#410): services and tools on the left, the chosen tool's form and result beside them. */
+body:has(.tools) {
+  max-width: 72rem;
+}
+
+.tools {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) 1fr;
+  gap: 2rem;
+}
+
+@media (max-width: 40rem) {
+  .tools {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tools-nav ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.tools-nav li {
+  margin: 0.2rem 0;
+  overflow-wrap: anywhere;
+}
+
+.tools-nav h2 {
+  font-size: 1rem;
+  margin: 1rem 0 0.4rem;
+}
+
+.tools-nav a[aria-current="page"] {
+  font-weight: 700;
+}
+
+.tool-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.9rem;
+}
+
+.tool-form input[type="text"],
+.tool-form input[type="number"],
+.tool-form select,
+.tool-form textarea {
+  font: inherit;
+  padding: 0.3rem 0.4rem;
+}
+
+.tool-form textarea.json,
+.result pre {
+  font-family: ui-monospace, monospace;
+}
+
+.tool-form fieldset {
+  border: 1px solid #ccc;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+}
+
+.field-description {
+  color: #555;
+}
+
+.tools button {
+  border: 1px solid #888;
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.9rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.result {
+  border-top: 1px solid #ccc;
+  margin-top: 1.2rem;
+}
+
+.result pre {
+  background: #f6f6f6;
+  overflow-x: auto;
+  padding: 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.result-error h3,
+.errors {
+  color: #b91c1c;
+}
+
+.signin-needed,
+.tools .warning,
+.confirm {
+  border-left: 3px solid #b45309;
+  padding: 0.1rem 0 0.1rem 0.6rem;
+}

@@ -21,7 +21,8 @@ namespace Multiplex.Server.Identity;
 /// <item>The host exemption: a request from this machine, judged only by
 /// <see cref="RequestOrigin.IsFromOutsideThisPc"/>, needs no sign-in for a web page, nor a token for a
 /// service that uses no person's site account. Connecting a service (<c>/oauth/authorize</c>,
-/// <c>/connect/*</c>) always needs a signed-in person, because every grant belongs to one; and a service
+/// <c>/connect/*</c>) always needs a signed-in person, because every grant belongs to one, and so does the tools page
+/// (<c>/tools</c>, #410), because a tool runs there as that person; and a service
 /// that uses a person's site account always needs a token, because the token says whose account.</item>
 /// </list>
 /// </summary>
@@ -181,9 +182,16 @@ public sealed partial class AccessGate(
                || context.Features.Get<IExceptionHandlerFeature>() is not null;
     }
 
-    /// <summary>Connecting a service creates a grant, which always belongs to a signed-in person.</summary>
+    /// <summary>
+    /// Connecting a service creates a grant, which always belongs to a signed-in person. The tools page (#410) runs a
+    /// tool as a signed-in person, so it needs one too.
+    /// </summary>
     private static bool NeedsPerson(PathString path) =>
-        IsExactly(path, "/oauth/authorize") || path.StartsWithSegments("/connect", StringComparison.OrdinalIgnoreCase);
+        IsExactly(path, "/oauth/authorize") || path.StartsWithSegments("/connect", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments(ToolsPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The tools page (#410), which runs a service's tools as the signed-in person.</summary>
+    public const string ToolsPath = "/tools";
 
     private static bool IsExactly(PathString path, string expected) =>
         path.StartsWithSegments(expected, StringComparison.OrdinalIgnoreCase, out var rest) && (!rest.HasValue || rest == "/");
