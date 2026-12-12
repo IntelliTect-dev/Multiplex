@@ -328,6 +328,7 @@ public sealed class ToolsPageTests(ToolsTestApp app) : IClassFixture<ToolsTestAp
             [new("arguments", arguments), new("confirm_token", token)]);
 
         Assert.Contains("Deleted trip-7 for owner-acct.", done);
+        Assert.Matches("name=\"arg.target\" value=\"trip-7\"", done);
         Assert.Contains("data-result=\"ok\"", done);
         Assert.DoesNotContain("class=\"confirm\"", done);
     }

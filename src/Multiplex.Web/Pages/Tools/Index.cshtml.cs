@@ -53,12 +53,29 @@ public class IndexModel(WebToolRunner runner) : PageModel
     public bool Confirmed { get; private set; }
 
     /// <summary>The value a field shows: what was posted, else the schema's default.</summary>
-    public IReadOnlyList<string> ValuesOf(ToolField field) =>
-        Request.HasFormContentType && Request.Form.ContainsKey(field.FormName)
-            ? [.. Request.Form[field.FormName].Select(v => v ?? "")]
-            : field.Default is { } d
-                ? field.Kind == ToolFieldKind.Choices && TryArray(d) is { } items ? items : [d]
-                : [];
+    public IReadOnlyList<string> ValuesOf(ToolField field)
+    {
+        // After a Confirm: the values that ran.
+        if (_confirmedValues is not null)
+        {
+            if (!_confirmedValues.TryGetValue(field.Name, out var ran)) return [];
+            return ran.ValueKind != JsonValueKind.Array ? [Shown(ran)]
+                : field.Kind == ToolFieldKind.Lines ? [string.Join('\n', ran.EnumerateArray().Select(Shown))]
+                : field.Kind == ToolFieldKind.Choices ? [.. ran.EnumerateArray().Select(Shown)]
+                : [Shown(ran)];
+        }
+        // After a Run: what was posted. A box left unticked posts nothing, and stays unticked.
+        var posted = Request.HasFormContentType && HttpMethods.IsPost(Request.Method);
+        if (posted && (Request.Form.ContainsKey(field.FormName) || field.Kind is ToolFieldKind.Check or ToolFieldKind.Choices))
+            return [.. Request.Form[field.FormName].Select(v => v ?? "")];
+        return field.Default is { } d
+            ? field.Kind == ToolFieldKind.Choices && TryArray(d) is { } items ? items : [d]
+            : [];
+    }
+
+    private Dictionary<string, JsonElement>? _confirmedValues;
+
+    private static string Shown(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
 
     public async Task<IActionResult> OnGetAsync(CancellationToken ct)
     {
@@ -97,6 +114,8 @@ public class IndexModel(WebToolRunner runner) : PageModel
             Errors = ["The confirmation was incomplete. Run the tool again to get a fresh preview."];
             return Page();
         }
+        values.Remove(ToolForm.ConfirmTokenArgument);
+        _confirmedValues = new Dictionary<string, JsonElement>(values);
         values[ToolForm.ConfirmTokenArgument] = JsonSerializer.SerializeToElement(confirmToken);
         Confirmed = true;
         return await RunAsync(values, ct);
@@ -104,7 +123,18 @@ public class IndexModel(WebToolRunner runner) : PageModel
 
     private async Task<IActionResult> RunAsync(Dictionary<string, JsonElement> arguments, CancellationToken ct)
     {
-        switch (await runner.RunAsync(User, Service!.Slug, Selected!.Name, arguments, ct))
+        WebToolRun run;
+        try
+        {
+            run = await runner.RunAsync(User, Service!.Slug, Selected!.Name, arguments, ct);
+        }
+        catch (ModelContextProtocol.McpException e)
+        {
+            // A failure of the call itself, not an error the tool reported: say it, as the form's errors are said.
+            Errors = [$"The tool could not be run: {e.Message}"];
+            return Page();
+        }
+        switch (run)
         {
             case WebToolRun.Ran ran:
                 Account = ran.Account;
