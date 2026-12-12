@@ -25,6 +25,9 @@ public sealed class FakePushover : HttpMessageHandler
     /// <summary>When set, the dashboard shows this key in place of the account's own.</summary>
     public string? ShownUserKey { get; set; }
 
+    /// <summary>When set, the dashboard offers a sign-in link and no sign-out (a changed page), but still shows the key.</summary>
+    public bool DashboardWithoutLogout { get; set; }
+
     /// <summary>When set, every request is answered with this status (a block or a rate limit).</summary>
     public HttpStatusCode? Block { get; set; }
     public List<string> TakenDeviceNames { get; } = [];
@@ -122,7 +125,7 @@ public sealed class FakePushover : HttpMessageHandler
         """;
 
     private string Dashboard(string flash = "") => $"""
-        {SignedInNav}<div class="alert">{flash}</div>
+        {(DashboardWithoutLogout ? "<a href=\"/login\">Switch account</a>" : SignedInNav)}<div class="alert">{flash}</div>
         <h3>Your User Key</h3><input type="text" value="{ShownUserKey ?? UserKey}" readonly><input type="text" value="alias12345@pomail.net" readonly>
         <table><tr><th></th><th>Name</th><th>Status</th><th>Client</th><th>Last Seen</th></tr>
         {string.Concat(Devices.Select(d => $"<tr><td></td><td><a href=\"/devices/edit/{d}\">{d}</a></td><td>Trial Period <a href=\"/licensing\">(Upgrade Now)</a></td><td>Pushover for Android 5.0.12</td><td>6 days ago</td></tr>"))}

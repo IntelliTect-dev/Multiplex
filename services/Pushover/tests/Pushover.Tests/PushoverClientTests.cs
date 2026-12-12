@@ -171,6 +171,15 @@ public sealed class PushoverClientTests
     }
 
     [Fact]
+    public async Task DashboardStillShowingTheKey_IsNotSignedOut_EvenWithoutALogoutLink()
+    {
+        var session = await SignedInAsync();
+        _site.DashboardWithoutLogout = true;
+
+        Assert.True(await Client().IsSessionValidAsync(session, _ct));
+    }
+
+    [Fact]
     public async Task EndedSession_ShownAsAPublicPage_IsSignedOutEverywhere()
     {
         var session = await SignedInAsync();
