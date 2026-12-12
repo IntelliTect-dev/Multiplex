@@ -54,6 +54,18 @@ public sealed partial class OAuthClients(
                 IsMetadataDocument: false));
     }
 
+    /// <summary>
+    /// The name of a client the server already knows (registered, or a metadata document already fetched), or null.
+    /// Never fetches, so a request from someone not yet signed in cannot make the server fetch a document.
+    /// </summary>
+    public async Task<string?> KnownNameAsync(string clientId, CancellationToken ct)
+    {
+        if (clientId.StartsWith("https://", StringComparison.Ordinal)) return documents.CachedName(clientId);
+        var now = time.GetUtcNow();
+        var registered = await store.ReadAsync(s => s.FindClient(clientId, now), ct);
+        return registered is null ? null : OAuthClient.DisplayNameOr(registered.ClientName, "An unnamed client");
+    }
+
     /// <summary>Records that a registered client was used; written at most hourly per client.</summary>
     internal static void Touch(AuthState state, string clientId, DateTimeOffset now)
     {

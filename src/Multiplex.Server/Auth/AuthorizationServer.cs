@@ -38,17 +38,20 @@ public sealed partial class AuthorizationServer(
         // Until the client and redirect URI are trusted, errors are shown here, never redirected (RFC 6749 4.1.2.1).
         if (query["client_id"] is not [{ Length: > 0 } clientId])
         {
+            AuthorizeRequestLog.Write(logger, query, null, "refused: no client_id, or more than one");
             return new AuthorizeOutcome.ErrorPage("The request has no client_id, or more than one.");
         }
         var lookup = await clients.ResolveAsync(clientId, ct);
         if (lookup.Client is not { } client)
         {
             LogRejected(logger, clientId, lookup.Error!);
+            AuthorizeRequestLog.Write(logger, query, null, $"refused: {lookup.Error}");
             return new AuthorizeOutcome.ErrorPage(lookup.Error!);
         }
         if (query["redirect_uri"] is not [{ Length: > 0 } redirectUri] || !client.AllowsRedirect(redirectUri))
         {
             LogRejected(logger, clientId, "redirect_uri missing or not registered");
+            AuthorizeRequestLog.Write(logger, query, client.ClientName, "refused: redirect_uri missing or not registered");
             return new AuthorizeOutcome.ErrorPage("The redirect_uri is missing or is not registered for this client.");
         }
 
@@ -56,6 +59,7 @@ public sealed partial class AuthorizationServer(
         AuthorizeOutcome Fail(string error, string description)
         {
             LogRejected(logger, clientId, $"{error}: {description}");
+            AuthorizeRequestLog.Write(logger, query, client.ClientName, $"refused: {error}: {description}");
             return new AuthorizeOutcome.Redirect(ErrorRedirect(redirectUri, error, description, state));
         }
 
@@ -106,6 +110,7 @@ public sealed partial class AuthorizationServer(
         if (refusal is not null) return Fail("temporarily_unavailable", refusal);
 
         LogStarted(logger, client.ClientId, endpoint.Slug);
+        AuthorizeRequestLog.Write(logger, query, client.ClientName, "authorization started");
         return new AuthorizeOutcome.Redirect($"{pathBase}/connect/{endpoint.Slug}?p={Uri.EscapeDataString(pending.Id)}");
     }
 
