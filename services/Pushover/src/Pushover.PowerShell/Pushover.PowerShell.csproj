@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Pushover.PowerShell</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Pushover.PowerShell</AssemblyName>
+    <Description>PowerShell commands that set up a Pushover account, over the Multiplex Pushover client.</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pushover\Pushover.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Pushover.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generated from PushoverDocs by MamlHelp.Generate(): edit the descriptions there, not here. -->
+    <None Include="en-US\Multiplex.Sites.Pushover.PowerShell.dll-Help.xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('en-US\Multiplex.Sites.Pushover.PowerShell.dll-Help.xml')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pushover.Tests" />
+  </ItemGroup>
+
+</Project>
