@@ -168,7 +168,7 @@
                     @if (Model.Result is { } result)
                     {
                         <section class="result @(result.IsError ? "result-error" : "")" aria-live="polite" data-result="@(result.IsError ? "error" : "ok")">
-                            <h3>@(result.IsError ? "The tool reported an error" : Model.Confirmed ? "Done" : "Result")</h3>
+                            <h3>@(result.IsError ? "The tool reported an error" : Model.Confirmed && result.ConfirmToken is null ? "Done" : "Result")</h3>
                             @foreach (var text in result.Texts)
                             {
                                 <pre class="result-text">@text</pre>

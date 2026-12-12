@@ -151,6 +151,8 @@ public sealed class WebToolRunner(
         {
             ServerInfo = identity.ServerInfo(service.Slug),
             ToolCollection = tools,
+            // InOwnContextAsync already made one scope for this run, which the HTTP context carries too.
+            ScopeRequests = false,
         };
         // A tool that takes the request's user, rather than reading the HTTP context, gets the same person.
         options.Filters.Message.IncomingFilters.Add(next => (context, token) =>
@@ -181,6 +183,11 @@ public sealed class WebToolRunner(
             catch (OperationCanceledException)
             {
                 // The server stops when the call is done.
+            }
+            catch (Exception e)
+            {
+                // The call's own outcome (or exception) is what the page reports.
+                _log.LogWarning(e, "The in-process MCP server for {Site} stopped with an error.", service.Slug);
             }
         }
     }

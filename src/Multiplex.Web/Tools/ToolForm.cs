@@ -166,6 +166,12 @@ public static class ToolForm
         return ([.. options.Select(v => areText ? v.GetString()! : v.GetRawText())], areText);
     }
 
+    private static JsonElement ParseJson(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
     private static string Text(JsonElement value) => value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
 
     /// <summary>
@@ -195,7 +201,7 @@ public static class ToolForm
                     }
                     arguments[field.Name] = field.ItemsAreText
                         ? JsonSerializer.SerializeToElement(picked)
-                        : JsonDocument.Parse($"[{string.Join(',', picked)}]").RootElement.Clone();
+                        : ParseJson($"[{string.Join(',', picked)}]");
                     continue;
             }
 
@@ -234,7 +240,7 @@ public static class ToolForm
                     else
                         arguments[field.Name] = field.ItemsAreText
                             ? JsonSerializer.SerializeToElement(text)
-                            : JsonDocument.Parse(text).RootElement.Clone();
+                            : ParseJson(text);
                     break;
                 case ToolFieldKind.Lines:
                     arguments[field.Name] = JsonSerializer.SerializeToElement(
