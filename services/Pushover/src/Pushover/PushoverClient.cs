@@ -29,6 +29,17 @@ public sealed partial class PushoverClient : IDisposable
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
     private readonly Uri _base;
+    private Func<Func<CancellationToken, Task>, CancellationToken, Task>? _gate;
+
+    /// <summary>
+    /// Runs every request through <paramref name="gate"/> (the host's <c>SiteGate</c>): it waits its turn, keeps the
+    /// spacing and stops at the volume caps. Without one, requests go out at once.
+    /// </summary>
+    public PushoverClient WithGate(Func<Func<CancellationToken, Task>, CancellationToken, Task> gate)
+    {
+        _gate = gate;
+        return this;
+    }
 
     /// <summary>A client with its own connection to pushover.net.</summary>
     public PushoverClient() : this(new HttpClient(CreateHandler()) { Timeout = TimeSpan.FromSeconds(30) }, DefaultBaseAddress, ownsHttp: true)
@@ -87,6 +98,9 @@ public sealed partial class PushoverClient : IDisposable
             var codeFields = FieldsOf(codeForm.Form);
             codeFields[codeForm.CodeField] = twoFactorCode.Trim();
             answer = await PostFormAsync(codeForm.Form, codeFields, jar, ct).ConfigureAwait(false);
+            if (!IsRedirect(answer.Status) || IsLoginPage(answer.Location))
+                return new PushoverSignInResult.NeedsTwoFactorCode(
+                    (Flash(answer.Html) ?? "Pushover did not accept that two-factor code.") + " Enter a new code and sign in again.");
         }
 
         if (!IsRedirect(answer.Status) || IsLoginPage(answer.Location))
@@ -104,7 +118,9 @@ public sealed partial class PushoverClient : IDisposable
         var page = await SendAsync(HttpMethod.Get, "", Jar(session), null, ct).ConfigureAwait(false);
         if (IsRedirect(page.Status)) return IsLoginPage(page.Location) ? false : null;
         if (page.Status != HttpStatusCode.OK) return null;
-        return UserKeyOf(page.Html) is { } key ? PushoverSession.AccountIdOf(key) == session.AccountId : null;
+        if (IsSignedOutPage(page.Html)) return false;
+        // Another key, or none, is not a positive sign-out: the page may have changed. Only "signed out" revokes.
+        return UserKeyOf(page.Html) is { } key && PushoverSession.AccountIdOf(key) == session.AccountId ? true : null;
     }
 
     // ---------------------------------------------------------------- reading the account
@@ -218,7 +234,7 @@ public sealed partial class PushoverClient : IDisposable
         var tokens = Parse(appPage.Html).QuerySelectorAll("input")
             .Select(i => i.GetAttribute("value") ?? "").Where(v => ApiToken().IsMatch(v)).Distinct().ToList();
         if (tokens.Count != 1)
-            throw Unexpected($"Pushover created the application \"{name}\" but its page did not show one token. Read it at {appUrl}.");
+            throw Unexpected($"Pushover created the application \"{name}\" but its page did not show one token. Open it from the Pushover dashboard, https://pushover.net/, to read the token.");
         return new PushoverApplication(name, appUrl, tokens[0]);
     }
 
@@ -233,6 +249,8 @@ public sealed partial class PushoverClient : IDisposable
         var page = await SendAsync(HttpMethod.Get, path, jar, null, ct).ConfigureAwait(false);
         if (IsRedirect(page.Status) && IsLoginPage(page.Location)) throw SignedOut();
         if (page.Status != HttpStatusCode.OK) throw Unexpected($"Pushover answered {(int)page.Status} for /{path}.");
+        // Signed out, pushover.net shows / and /clients/desktop as public pages (200), not a redirect.
+        if (IsSignedOutPage(page.Html)) throw SignedOut();
         return page;
     }
 
@@ -247,10 +265,11 @@ public sealed partial class PushoverClient : IDisposable
         if (jar.Count > 0) request.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", jar.Select(c => $"{c.Key}={c.Value}")));
         if (method == HttpMethod.Post) request.Headers.Referrer = new Uri(_base, path);
 
-        HttpResponseMessage response;
+        HttpResponseMessage response = null!;
         try
         {
-            response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            if (_gate is null) response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            else await _gate(async token => response = await _http.SendAsync(request, token).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
         catch (HttpRequestException e)
         {
@@ -258,6 +277,10 @@ public sealed partial class PushoverClient : IDisposable
         }
         using (response)
         {
+            // A refusal or a rate limit: stop here, and never retry, so the server's address is not blocked.
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+                throw new PushoverException(PushoverFailureKind.Blocked,
+                    $"Pushover refused the request ({(int)response.StatusCode}). Nothing was retried; try again later.");
             if (response.Headers.TryGetValues("Set-Cookie", out var cookies))
             {
                 foreach (var cookie in cookies)
@@ -267,7 +290,7 @@ public sealed partial class PushoverClient : IDisposable
                     if (eq <= 0) continue;
                     var cookieName = pair[..eq].Trim();
                     var cookieValue = pair[(eq + 1)..].Trim();
-                    if (cookieValue.Length == 0 || cookie.Contains("max-age=0", StringComparison.OrdinalIgnoreCase)) jar.Remove(cookieName);
+                    if (cookieValue.Length == 0 || cookie.Contains("max-age=0", StringComparison.OrdinalIgnoreCase) || Expired(cookie)) jar.Remove(cookieName);
                     else jar[cookieName] = cookieValue;
                 }
             }
@@ -333,6 +356,20 @@ public sealed partial class PushoverClient : IDisposable
         return keys.Count == 1 ? keys[0] : null;
     }
 
+    /// <summary>
+    /// A page shown to someone signed out: it offers a sign-in and no sign-out. Every signed-in page in the recording links
+    /// to /logout; the sign-in page links to /login and holds its form.
+    /// </summary>
+    internal static bool IsSignedOutPage(string html)
+    {
+        var doc = Parse(html);
+        var hrefs = doc.QuerySelectorAll("a[href]").Select(a => PathOf(a.GetAttribute("href")!)).ToList();
+        var forms = doc.Forms.Select(f => PathOf(f.GetAttribute("action") ?? "")).ToList();
+        var signOut = hrefs.Any(h => h.StartsWith("/logout", StringComparison.Ordinal)) || forms.Any(f => f.StartsWith("/logout", StringComparison.Ordinal));
+        var signIn = hrefs.Any(h => h == "/login" || h.StartsWith("/login/", StringComparison.Ordinal)) || forms.Contains("/login/login");
+        return signIn && !signOut;
+    }
+
     /// <summary>The page's own message to the person (Rails' flash), if it shows one.</summary>
     private static string? Flash(string html)
     {
@@ -340,6 +377,14 @@ public sealed partial class PushoverClient : IDisposable
         var text = doc.QuerySelectorAll(".alert, .flash, .error, #error_explanation, .field_with_errors")
             .Select(e => Squash(e.TextContent)).Where(t => t.Length > 0).Select(t => t.TrimStart('×', ' ')).FirstOrDefault();
         return text is { Length: > 0 } ? (text.Length > 300 ? text[..300] : text) : null;
+    }
+
+    /// <summary>A Set-Cookie whose expires date has passed: a deletion.</summary>
+    private static bool Expired(string setCookie)
+    {
+        var m = Regex.Match(setCookie, @";\s*expires=([^;]+)", RegexOptions.IgnoreCase);
+        return m.Success && DateTimeOffset.TryParse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var at) && at <= DateTimeOffset.UtcNow;
     }
 
     private static bool IsRedirect(HttpStatusCode status) => (int)status is >= 300 and < 400;
@@ -364,7 +409,7 @@ public sealed partial class PushoverClient : IDisposable
 
     private static PushoverException Unexpected(string message) => new(PushoverFailureKind.Unexpected, message);
 
-    [GeneratedRegex("^[a-z0-9]{30}$")]
+    [GeneratedRegex("^[A-Za-z0-9]{30}$")]
     private static partial Regex ApiToken();
 
     [GeneratedRegex("^/apps/[a-z0-9]+-[A-Za-z0-9_-]+$")]

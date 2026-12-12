@@ -135,6 +135,9 @@ public static class ConnectEndpoints
         }
     }
 
+    private static string? StageNoticeOf(HttpContext context, PendingAuthorization pending) =>
+        context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+
     private static async Task ShowFormAsync(HttpContext context, ISiteFormSignIn form, PendingAuthorization pending, Identity.MultiplexPerson person,
         IReadOnlyList<SiteFormField> fields, string message, IReadOnlyDictionary<string, string> values, string? notice)
     {
@@ -187,7 +190,7 @@ public static class ConnectEndpoints
             if (site is ISiteFormSignIn unconfirmedForm)
             {
                 await ShowFormAsync(context, unconfirmedForm, pending, person, unconfirmedForm.Fields,
-                    $"Could not confirm your saved {site.DisplayName} session just now. Please sign in.", new Dictionary<string, string>(), null);
+                    $"Could not confirm your saved {site.DisplayName} session just now. Please sign in.", new Dictionary<string, string>(), StageNoticeOf(context, pending));
                 return;
             }
             await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.NotConfirmed);
@@ -199,7 +202,7 @@ public static class ConnectEndpoints
             if (site is ISiteFormSignIn signedOutForm)
             {
                 await ShowFormAsync(context, signedOutForm, pending, person, signedOutForm.Fields,
-                    $"Your saved {site.DisplayName} session has ended. Please sign in again.", new Dictionary<string, string>(), null);
+                    $"Your saved {site.DisplayName} session has ended. Please sign in again.", new Dictionary<string, string>(), StageNoticeOf(context, pending));
                 return;
             }
             await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.SignedOut);

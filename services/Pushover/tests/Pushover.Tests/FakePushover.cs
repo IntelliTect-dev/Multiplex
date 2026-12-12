@@ -12,14 +12,21 @@ public sealed class FakePushover : HttpMessageHandler
 {
     public const string Email = "person@example.com";
     public const string Password = "correct horse";
-    public const string UserKey = "uqwertyuiopasdfghjklzxcvbnm123";
-    public const string NewToken = "azxcvbnmlkjhgfdsapoiuytrewq456";
+    // Mixed case, as older accounts' keys and many tokens are.
+    public const string UserKey = "uQwErTyuiopasdfghjklzxcvbnm123";
+    public const string NewToken = "aZxcvbnmlkjhgfdsapoiuytrewq456";
     public const string TwoFactorCode = "123456";
     private const string Session = "signed-in-session";
 
     public bool TwoFactor { get; set; }
     public bool EmailVerified { get; set; } = true;
     public bool SessionEnded { get; set; }
+
+    /// <summary>When set, the dashboard shows this key in place of the account's own.</summary>
+    public string? ShownUserKey { get; set; }
+
+    /// <summary>When set, every request is answered with this status (a block or a rate limit).</summary>
+    public HttpStatusCode? Block { get; set; }
     public List<string> TakenDeviceNames { get; } = [];
     public List<(HttpMethod Method, string Path, string Body)> Requests { get; } = [];
     public List<string> Devices { get; } = ["Pixel11"];
@@ -35,6 +42,7 @@ public sealed class FakePushover : HttpMessageHandler
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
         var path = request.RequestUri!.AbsolutePath;
         Requests.Add((request.Method, path, body));
+        if (Block is { } blocked) return Page("<p>blocked</p>", status: blocked);
         var cookie = request.Headers.TryGetValues("Cookie", out var c) ? string.Join(";", c) : "";
         var signedIn = cookie.Contains("ps7=" + Session) && !SessionEnded;
 
@@ -53,6 +61,8 @@ public sealed class FakePushover : HttpMessageHandler
             return body.Contains("user%5Btwofa%5D=" + TwoFactorCode) ? SignedInRedirect() : Page(CodePage("<div class=\"alert\">Invalid code</div>"));
         }
 
+        // Signed out, the real site shows / and /clients/desktop as public pages; the rest redirect to sign in.
+        if (!signedIn && path is "/" or "/clients/desktop") return Page(PublicPage());
         if (!signedIn) return Redirect("https://pushover.test/login");
 
         if (request.Method == HttpMethod.Get && path == "/") return Page(Dashboard());
@@ -85,6 +95,10 @@ public sealed class FakePushover : HttpMessageHandler
 
     private string Hidden() => $"""<input name="utf8" type="hidden" value="&#x2713;" /><input type="hidden" name="authenticity_token" value="{NewFormToken()}" />""";
 
+    private const string SignedInNav = """<a href="/settings">Settings</a><a href="/logout">Logout</a>""";
+
+    private static string PublicPage() => """<a href="/signup">Signup</a><a href="/login">Login</a><h1>Simple Notifications</h1>""";
+
     private string LoginPage(string flash = "") => $"""
         {flash}<form class="form-horizontal" id="new_user" action="/login/login" accept-charset="UTF-8" method="post">{Hidden()}
         <input type="email" name="user[email]" id="user_email" /><input type="password" name="user[password]" id="user_password" />
@@ -96,20 +110,20 @@ public sealed class FakePushover : HttpMessageHandler
         """;
 
     private string DesktopPage(string flash = "") => $"""
-        {flash}<form class="form-horizontal" id="new_device" action="/devices/register_browser" accept-charset="UTF-8" method="post">{Hidden()}
+        {SignedInNav}{flash}<form class="form-horizontal" id="new_device" action="/devices/register_browser" accept-charset="UTF-8" method="post">{Hidden()}
         <input type="text" name="device[name]" id="device_name" /><input type="submit" name="commit" value="Register Web Browser" /></form>
         """;
 
     private string BuildPage(string flash = "") => $"""
-        {flash}<form class="form-horizontal" id="new_application" enctype="multipart/form-data" action="/apps/create" accept-charset="UTF-8" method="post">{Hidden()}
+        {SignedInNav}{flash}<form class="form-horizontal" id="new_application" enctype="multipart/form-data" action="/apps/create" accept-charset="UTF-8" method="post">{Hidden()}
         <input type="text" name="application[name]" /><input type="text" name="application[description]" /><input type="text" name="application[url]" />
         <input type="file" name="application[icon]" /><input type="hidden" name="application[terms_of_service]" value="0" />
         <input type="checkbox" name="application[terms_of_service]" value="1" /><input type="submit" name="commit" value="Create Application" /></form>
         """;
 
     private string Dashboard(string flash = "") => $"""
-        <div class="alert">{flash}</div>
-        <h3>Your User Key</h3><input type="text" value="{UserKey}" readonly><input type="text" value="alias12345@pomail.net" readonly>
+        {SignedInNav}<div class="alert">{flash}</div>
+        <h3>Your User Key</h3><input type="text" value="{ShownUserKey ?? UserKey}" readonly><input type="text" value="alias12345@pomail.net" readonly>
         <table><tr><th></th><th>Name</th><th>Status</th><th>Client</th><th>Last Seen</th></tr>
         {string.Concat(Devices.Select(d => $"<tr><td></td><td><a href=\"/devices/edit/{d}\">{d}</a></td><td>Trial Period <a href=\"/licensing\">(Upgrade Now)</a></td><td>Pushover for Android 5.0.12</td><td>6 days ago</td></tr>"))}
         </table>

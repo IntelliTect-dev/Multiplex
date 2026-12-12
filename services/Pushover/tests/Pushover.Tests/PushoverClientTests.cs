@@ -48,8 +48,9 @@ public sealed class PushoverClientTests
         var signedIn = await Client().SignInAsync(FakePushover.Email, FakePushover.Password, FakePushover.TwoFactorCode, _ct);
         Assert.IsType<PushoverSignInResult.SignedIn>(signedIn);
 
+        // A wrong code asks for the code again, in Pushover's words.
         var wrongCode = await Client().SignInAsync(FakePushover.Email, FakePushover.Password, "000000", _ct);
-        Assert.Contains("Invalid code", Assert.IsType<PushoverSignInResult.Failed>(wrongCode).Message);
+        Assert.Contains("Invalid code", Assert.IsType<PushoverSignInResult.NeedsTwoFactorCode>(wrongCode).Message);
     }
 
     [Fact]
@@ -158,6 +159,53 @@ public sealed class PushoverClientTests
         Assert.False(await Client().IsSessionValidAsync(session, _ct));
         var e = await Assert.ThrowsAsync<PushoverException>(() => Client().GetAccountAsync(session, _ct));
         Assert.Equal(PushoverFailureKind.SignedOut, e.Kind);
+    }
+
+    [Fact]
+    public async Task AnotherUserKeyOnTheDashboard_IsUnknownNotSignedOut()
+    {
+        var session = await SignedInAsync();
+        _site.ShownUserKey = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+
+        Assert.Null(await Client().IsSessionValidAsync(session, _ct));
+    }
+
+    [Fact]
+    public async Task EndedSession_ShownAsAPublicPage_IsSignedOutEverywhere()
+    {
+        var session = await SignedInAsync();
+        _site.SessionEnded = true;
+
+        var e = await Assert.ThrowsAsync<PushoverException>(() => Client().RegisterDesktopDeviceAsync(session, "Globetrotter", _ct));
+        Assert.Equal(PushoverFailureKind.SignedOut, e.Kind);
+        var e2 = await Assert.ThrowsAsync<PushoverException>(() => Client().GetAccountAsync(session, _ct));
+        Assert.Equal(PushoverFailureKind.SignedOut, e2.Kind);
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Forbidden)]
+    [InlineData(System.Net.HttpStatusCode.TooManyRequests)]
+    public async Task ARefusal_StopsAtOnceWithoutRetrying(System.Net.HttpStatusCode status)
+    {
+        _site.Block = status;
+
+        var e = await Assert.ThrowsAsync<PushoverException>(() => Client().SignInAsync(FakePushover.Email, FakePushover.Password, null, _ct));
+
+        Assert.Equal(PushoverFailureKind.Blocked, e.Kind);
+        Assert.Single(_site.Requests);
+    }
+
+    [Fact]
+    public async Task EveryRequest_GoesThroughTheGate()
+    {
+        var gated = 0;
+        using var client = new PushoverClient(_site.Client(), new Uri("https://pushover.test/"))
+            .WithGate(async (send, ct) => { gated++; await send(ct); });
+
+        await client.SignInAsync(FakePushover.Email, FakePushover.Password, null, _ct);
+
+        Assert.Equal(_site.Requests.Count, gated);
+        Assert.True(gated >= 3);
     }
 
     [Fact]

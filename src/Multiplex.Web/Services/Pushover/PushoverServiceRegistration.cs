@@ -23,6 +23,9 @@ public sealed class PushoverProvider : IMultiplexProvider
     public void Register(IServiceCollection services, IConfiguration configuration) => services.AddPushoverService();
 }
 
+/// <summary>The host's one gate for pushover.net.</summary>
+public sealed record PushoverGate(SiteGate Gate);
+
 public static class PushoverServiceRegistration
 {
     public const string Slug = "pushover";
@@ -31,7 +34,26 @@ public static class PushoverServiceRegistration
     public static IServiceCollection AddPushoverService(this IServiceCollection services)
     {
         services.AddHttpContextAccessor();
-        services.TryAddSingleton(_ => new PushoverClient());
+        services.TryAddSingleton(TimeProvider.System);
+        // One gate for the whole host: pushover.net sees one address, however many people use Multiplex. A tool call or a
+        // sign-in is two or three requests.
+        services.TryAddSingleton(sp => new PushoverGate(new SiteGate(
+            new SiteGateOptions
+            {
+                Site = "Pushover",
+                PageSpacing = TimeSpan.FromSeconds(1),
+                PageJitter = TimeSpan.FromSeconds(1),
+                QueueLimit = TimeSpan.FromSeconds(60),
+                HourlyCap = 60,
+                DailyCap = 300,
+            },
+            sp.GetRequiredService<TimeProvider>())));
+        services.TryAddSingleton(sp =>
+        {
+            var gate = sp.GetRequiredService<PushoverGate>().Gate;
+            return new PushoverClient().WithGate((send, ct) =>
+                gate.RunAsync<bool>(SiteRequestKind.Page, null, null, null, async token => { await send(token).ConfigureAwait(false); return true; }, ct));
+        });
         return services;
     }
 }

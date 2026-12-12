@@ -17,6 +17,7 @@ Pushover's [message API](https://pushover.net/api).
 | Operation | C# client | MCP tool (`/pushover/mcp`) |
 |---|---|---|
 | Sign in with e-mail, password and (if set) two-factor code | `SignInAsync` | the connect page's sign-in form |
+| Check that a saved session still works | `IsSessionValidAsync` | (the host's session refresher) |
 | List devices and applications | `GetAccountAsync` | `pushover_get_account` |
 | Register a desktop device | `RegisterDesktopDeviceAsync` | `pushover_register_device` |
 | Create an application | `CreateApplicationAsync` | `pushover_create_application` |
@@ -31,11 +32,24 @@ PowerShell commands will follow once their names and parameters are agreed.
 - The account id is a hash of the user key. The user key itself is never
   stored or returned.
 - `CreateApplicationAsync` returns the new token, for a caller that stores it
-  (a script). The MCP tool does **not** return it: a chat is no place for a
-  token. It returns the application's pushover.net page, which shows it.
+  (a script). The MCP tools do **not** return it: a chat is no place for a
+  token. They do not return an application's page address either, because
+  its id is the token's first characters. They point to the Pushover
+  dashboard, where the person opens the application to read its token.
 - `pushover_register_device` returns the device's one-time sign-in link,
   because the person must open it on that computer. Whoever opens it first
   gets the device.
+
+## Requests
+
+The host sends every request through one `SiteGate` for pushover.net: one
+request at a time, about a second apart, at most 60 an hour and 300 a day. A
+403, 429 or 503 answer stops the call, and nothing is retried.
+
+Signed out, pushover.net shows `/` and `/clients/desktop` as public pages
+(200), not a redirect. A page that links to `/login` and not to `/logout` is
+read as signed out. A session is removed only on that sign; any other doubt
+leaves it in place.
 
 ## Terms of Service
 
