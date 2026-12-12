@@ -118,7 +118,8 @@ public sealed partial class PushoverClient : IDisposable
         var page = await SendAsync(HttpMethod.Get, "", Jar(session), null, ct).ConfigureAwait(false);
         if (IsRedirect(page.Status)) return IsLoginPage(page.Location) ? false : null;
         if (page.Status != HttpStatusCode.OK) return null;
-        if (IsSignedOutPage(page.Html)) return false;
+        // Two signs together, since this one revokes: a sign-in offered, and no user key on the page.
+        if (IsSignedOutPage(page.Html) && UserKeyOf(page.Html) is null) return false;
         // Another key, or none, is not a positive sign-out: the page may have changed. Only "signed out" revokes.
         return UserKeyOf(page.Html) is { } key && PushoverSession.AccountIdOf(key) == session.AccountId ? true : null;
     }
