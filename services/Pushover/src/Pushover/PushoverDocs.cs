@@ -19,6 +19,9 @@ public static class PushoverDocs
     public const string CreateApplicationWithToken =
         "Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns its API token. acceptTerms must be true: it states that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application. The token lets anyone send in the application's name: store it like a password.";
 
+    public const string NewApplicationCommand =
+        "Creates a Pushover application on the signed-in account, as pushover.net/apps/build does, and returns it with its API token. Pass -AcceptTerms to state that the account's owner accepts Pushover's Terms of Service (https://pushover.net/terms) for this application; without it, nothing is created. The token lets anyone send in the application's name: store it like a password.";
+
     public const string ApplicationName = "The application's name, 1 to 50 characters; notifications without a title show it.";
 
     public const string AcceptTerms = "True only when the person has accepted Pushover's Terms of Service for this application.";

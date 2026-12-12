@@ -63,6 +63,38 @@ public sealed class PushoverCmdletTests : IDisposable
     }
 
     [Fact]
+    public void Connect_with_only_a_user_name_fails_at_once_and_never_prompts()
+    {
+        var (_, errors) = Run("try { Connect-Pushover 'someone@example.test' } catch { Write-Error -ErrorRecord $_ }");
+
+        Assert.NotEmpty(errors);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
+    public void A_failed_sign_in_forgets_the_earlier_session()
+    {
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+        Assert.NotNull(PushoverCmdlet.Session);
+
+        Run("Connect-Pushover -Credential ([pscredential]::new('other@example.test', (ConvertTo-SecureString 'wrong' -AsPlainText -Force)))");
+
+        Assert.Null(PushoverCmdlet.Session);
+    }
+
+    [Fact]
+    public void New_application_with_WhatIf_sends_nothing()
+    {
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+        var before = _site.Requests.Count;
+
+        Run("New-PushoverApplication Codi -AcceptTerms -WhatIf");
+
+        Assert.Equal(before, _site.Requests.Count);
+        Assert.Empty(_site.Apps);
+    }
+
+    [Fact]
     public void Connect_with_two_factor_says_to_pass_the_code_then_signs_in_with_it()
     {
         _site.TwoFactor = true;
@@ -130,7 +162,9 @@ public sealed class PushoverCmdletTests : IDisposable
         var (output, errors) = Run("New-PushoverApplication Codi");
 
         Assert.Empty(output);
-        Assert.Contains("Terms of Service", Assert.Single(errors).ErrorDetails.Message);
+        var message = Assert.Single(errors).ErrorDetails.Message;
+        Assert.Contains("Terms of Service", message);
+        Assert.Contains("-AcceptTerms", message);
         Assert.Equal(before, _site.Requests.Count);
     }
 

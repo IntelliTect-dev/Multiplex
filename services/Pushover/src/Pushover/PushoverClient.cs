@@ -276,6 +276,10 @@ public sealed partial class PushoverClient : IDisposable
         {
             throw new PushoverException(PushoverFailureKind.Unexpected, "Pushover could not be reached.", e);
         }
+        catch (TaskCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new PushoverException(PushoverFailureKind.Unexpected, "Pushover did not answer in time.", e);
+        }
         using (response)
         {
             // A refusal or a rate limit: stop here, and never retry, so the server's address is not blocked.

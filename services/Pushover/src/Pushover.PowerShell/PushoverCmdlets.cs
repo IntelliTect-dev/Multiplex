@@ -69,8 +69,9 @@ public abstract class PushoverCmdlet : PSCmdlet
 [Description(Docs.Connect)]
 public sealed class ConnectPushoverCommand : PushoverCmdlet
 {
+    // No [Credential] transformation: it would prompt during binding for a plain string, before this command can
+    // check that the session is able to ask, and block a non-interactive run.
     [Parameter(Position = 0, HelpMessage = Docs.Credential)]
-    [Credential]
     public PSCredential? Credential { get; set; }
 
     [Parameter(HelpMessage = Docs.TwoFactorCode)]
@@ -81,17 +82,20 @@ public sealed class ConnectPushoverCommand : PushoverCmdlet
         var credential = Credential;
         if (credential is null)
         {
-            if (!CanPrompt())
+            if (!CanPrompt()) ThrowCredentialNeeded(null);
+            try
             {
-                ThrowTerminatingError(new ErrorRecord(new InvalidOperationException("No credential and no way to ask for one."),
-                    "Pushover.CredentialNeeded", ErrorCategory.InvalidArgument, null)
-                {
-                    ErrorDetails = new ErrorDetails("This session cannot ask for a password. Pass the account with -Credential (Get-Credential, or a PSCredential from a secret store)."),
-                });
+                credential = Host.UI.PromptForCredential("Pushover", "The Pushover account's e-mail address and password.", "", "pushover.net");
             }
-            credential = Host.UI.PromptForCredential("Pushover", "The Pushover account's e-mail address and password.", "", "pushover.net");
+            catch (Exception e) when (e is PSInvalidOperationException or NotImplementedException or InvalidOperationException)
+            {
+                ThrowCredentialNeeded(e);
+            }
             if (credential is null) return;
         }
+
+        // A new sign-in replaces the old session, even when it fails: later commands never act as an account by surprise.
+        Session = null;
 
         var result = Run(ct => Client.SignInAsync(credential.UserName, credential.GetNetworkCredential().Password, TwoFactorCode, ct), credential.UserName);
         switch (result)
@@ -111,6 +115,13 @@ public sealed class ConnectPushoverCommand : PushoverCmdlet
                 break;
         }
     }
+
+    private void ThrowCredentialNeeded(Exception? inner) =>
+        ThrowTerminatingError(new ErrorRecord(new InvalidOperationException("No credential and no way to ask for one.", inner),
+            "Pushover.CredentialNeeded", ErrorCategory.InvalidArgument, null)
+        {
+            ErrorDetails = new ErrorDetails("This session cannot ask for a password. Pass the account with -Credential (Get-Credential, or a PSCredential from a secret store)."),
+        });
 
     /// <summary>
     /// Whether this session can ask for a password: not with input redirected, not under -NonInteractive, not in CI.
@@ -160,7 +171,7 @@ public sealed class GetPushoverApplicationCommand : PushoverCmdlet
 [Description(Docs.RegisterDevice)]
 public sealed class RegisterPushoverDeviceCommand : PushoverCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, HelpMessage = Docs.DeviceName)]
+    [Parameter(Mandatory = true, Position = 0, HelpMessage = Docs.DeviceName)]
     public string Name { get; set; } = "";
 
     protected override void ProcessRecord()
@@ -173,7 +184,7 @@ public sealed class RegisterPushoverDeviceCommand : PushoverCmdlet
 
 [Cmdlet(VerbsCommon.New, "PushoverApplication", SupportsShouldProcess = true)]
 [OutputType(typeof(PushoverApplication))]
-[Description(Docs.CreateApplicationWithToken)]
+[Description(Docs.NewApplicationCommand)]
 public sealed class NewPushoverApplicationCommand : PushoverCmdlet
 {
     [Parameter(Mandatory = true, Position = 0, HelpMessage = Docs.ApplicationName)]
@@ -191,8 +202,15 @@ public sealed class NewPushoverApplicationCommand : PushoverCmdlet
     protected override void ProcessRecord()
     {
         if (RequireSession() is not { } session) return;
-        if (AcceptTerms && !ShouldProcess($"Pushover account {session.Email}", $"Create application '{Name}' and accept Pushover's Terms of Service for it")) return;
-        // Without -AcceptTerms the client refuses before sending anything, and says why.
+        if (!AcceptTerms)
+        {
+            WriteError(new ErrorRecord(new InvalidOperationException("Terms not accepted."), "Pushover.InvalidArgument", ErrorCategory.InvalidArgument, Name)
+            {
+                ErrorDetails = new ErrorDetails("Creating a Pushover application accepts Pushover's Terms of Service (https://pushover.net/terms) for it. Nothing was created. Run it again with -AcceptTerms when the account's owner accepts them."),
+            });
+            return;
+        }
+        if (!ShouldProcess($"Pushover account {session.Email}", $"Create application '{Name}' and accept Pushover's Terms of Service for it")) return;
         if (Run(ct => Client.CreateApplicationAsync(session, Name, Description, Url, AcceptTerms.IsPresent, ct), Name) is { } app) WriteObject(app);
     }
 }
