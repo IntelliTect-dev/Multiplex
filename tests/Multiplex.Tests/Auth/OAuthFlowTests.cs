@@ -154,6 +154,7 @@ public class OAuthFlowTests(AuthTestApp app) : IClassFixture<AuthTestApp>
             app.Services.GetRequiredService<AuthenticatedEndpoints>(),
             app.Services.GetRequiredService<TokenService>(),
             app.Services.GetRequiredService<MicrosoftSignInSettings>(),
+            app.Services.GetRequiredService<Multiplex.Server.Auth.Clients.OAuthClients>(),
             NullLogger<AccessGate>.Instance);
         var context = new DefaultHttpContext();
         context.Request.Method = "POST";

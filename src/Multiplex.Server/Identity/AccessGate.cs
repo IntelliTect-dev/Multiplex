@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Diagnostics;
 using Multiplex.Server.Auth;
+using Multiplex.Server.Auth.Clients;
 using Multiplex.Server.SignIn;
 using Multiplex.Server.Sites;
 
@@ -29,6 +30,7 @@ public sealed partial class AccessGate(
     AuthenticatedEndpoints endpoints,
     TokenService tokens,
     MicrosoftSignInSettings microsoft,
+    OAuthClients clients,
     ILogger<AccessGate> logger)
 {
     private static readonly string[] OpenPaths =
@@ -99,6 +101,7 @@ public sealed partial class AccessGate(
         if (!microsoft.IsConfigured)
         {
             LogNotConfigured(logger);
+            await LogAuthorizeAsync(context, "refused: the Microsoft sign-in is not configured");
             await ConnectEndpoints.WriteHtmlAsync(context, StatusCodes.Status503ServiceUnavailable, nonce => ConnectHtml.Message(nonce,
                 "Sign-in is not set up",
                 "Signing in to this Multiplex server is not set up yet: its owner has not configured the Microsoft sign-in."));
@@ -114,6 +117,7 @@ public sealed partial class AccessGate(
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.CacheControl = "no-store";
+            await LogAuthorizeAsync(context, "refused with 401: not signed in, and not a page load");
             return;
         }
 
@@ -124,6 +128,18 @@ public sealed partial class AccessGate(
             ? "/"
             : $"{request.PathBase}{request.Path}{request.QueryString}";
         await context.ChallengeAsync(MultiplexIdentity.MicrosoftScheme, new AuthenticationProperties { RedirectUri = back });
+        await LogAuthorizeAsync(context, "not signed in, sent to the Microsoft sign-in");
+    }
+
+    /// <summary>The <see cref="AuthorizeRequestLog"/> line for a request to <c>/oauth/authorize</c> stopped here (#407).</summary>
+    private async Task LogAuthorizeAsync(HttpContext context, string outcome)
+    {
+        if (!IsExactly(context.Request.Path, "/oauth/authorize")) return;
+        var query = context.Request.Query;
+        var name = query["client_id"] is [{ Length: > 0 } clientId]
+            ? await clients.KnownNameAsync(clientId, context.RequestAborted)
+            : null;
+        AuthorizeRequestLog.Write(logger, query, name, outcome);
     }
 
     /// <summary>The transport-level 401 that makes Claude and ChatGPT start connecting.</summary>

@@ -45,6 +45,10 @@ public sealed partial class ClientMetadataDocuments(
         && !clientId.Contains('#')
         && !uri.OriginalString.Split('?')[0].Split('/').Skip(3).Any(s => s is "." or "..");
 
+    /// <summary>The client's name from a document already fetched, or null; never fetches.</summary>
+    public string? CachedName(string clientId) =>
+        _lastGood.TryGetValue(clientId, out var good) ? good.Result.Client?.ClientName : null;
+
     public async Task<ClientLookup> GetAsync(string clientId, CancellationToken ct)
     {
         var now = time.GetUtcNow();
