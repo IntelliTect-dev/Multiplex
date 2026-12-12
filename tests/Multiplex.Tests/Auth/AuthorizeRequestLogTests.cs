@@ -147,7 +147,7 @@ public sealed class AuthorizeRequestLogTests : IDisposable
         var response = await app.Browser().GetAsync(Url(OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce())));
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        var entry = Assert.Single(app.Logs.Entries.Where(e => e.Message.StartsWith("Sign-in start page requested", StringComparison.Ordinal)));
+        var entry = Assert.Single(app.Logs.Entries, e => e.Message.StartsWith("Sign-in start page requested", StringComparison.Ordinal));
         Assert.Contains(ClientName, entry.Message);
         Assert.Contains("not configured", entry.Message);
     }
