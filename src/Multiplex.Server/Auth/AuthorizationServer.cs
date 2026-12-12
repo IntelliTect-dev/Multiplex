@@ -35,6 +35,21 @@ public sealed partial class AuthorizationServer(
         IQueryCollection query, PathString pathBase, string clientAddress, string owner, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(owner);
+        try
+        {
+            return await AuthorizeRequestAsync(query, pathBase, clientAddress, owner, ct);
+        }
+        catch (Exception e)
+        {
+            // Every path above writes its line just before it returns, so a throw has written none yet (#407).
+            AuthorizeRequestLog.Write(logger, query, null, $"failed: {e.GetType().Name}");
+            throw;
+        }
+    }
+
+    private async Task<AuthorizeOutcome> AuthorizeRequestAsync(
+        IQueryCollection query, PathString pathBase, string clientAddress, string owner, CancellationToken ct)
+    {
         // Until the client and redirect URI are trusted, errors are shown here, never redirected (RFC 6749 4.1.2.1).
         if (query["client_id"] is not [{ Length: > 0 } clientId])
         {

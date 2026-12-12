@@ -127,7 +127,15 @@ public sealed partial class AccessGate(
         var back = path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith("/\\", StringComparison.Ordinal)
             ? "/"
             : $"{request.PathBase}{request.Path}{request.QueryString}";
-        await context.ChallengeAsync(MultiplexIdentity.MicrosoftScheme, new AuthenticationProperties { RedirectUri = back });
+        try
+        {
+            await context.ChallengeAsync(MultiplexIdentity.MicrosoftScheme, new AuthenticationProperties { RedirectUri = back });
+        }
+        catch
+        {
+            await LogAuthorizeAsync(context, "failed: the redirect to the Microsoft sign-in could not be made");
+            throw;
+        }
         await LogAuthorizeAsync(context, "not signed in, sent to the Microsoft sign-in");
     }
 
@@ -136,9 +144,16 @@ public sealed partial class AccessGate(
     {
         if (!IsExactly(context.Request.Path, "/oauth/authorize")) return;
         var query = context.Request.Query;
-        var name = query["client_id"] is [{ Length: > 0 } clientId]
-            ? await clients.KnownNameAsync(clientId, context.RequestAborted)
-            : null;
+        string? name = null;
+        try
+        {
+            if (query["client_id"] is [{ Length: > 0 } clientId]) name = await clients.KnownNameAsync(clientId, context.RequestAborted);
+        }
+        catch (Exception)
+        {
+            // The name only makes the line clearer: a store that cannot be read, or a caller gone, must not fail the
+            // request or lose the line.
+        }
         AuthorizeRequestLog.Write(logger, query, name, outcome);
     }
 

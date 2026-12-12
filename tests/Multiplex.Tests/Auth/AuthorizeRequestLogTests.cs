@@ -50,7 +50,7 @@ public sealed class AuthorizeRequestLogTests : IDisposable
         Assert.Contains(clientId, entry.Message);
         Assert.Contains(ClientName, entry.Message);
         Assert.Contains(AuthTestApp.TripItResource, entry.Message);
-        Assert.Contains("scope tripit", entry.Message);
+        Assert.Contains("scope \"tripit\"", entry.Message);
         Assert.Contains("sent to the Microsoft sign-in", entry.Message);
         AssertNoSecrets(entry, pkce, parameters);
     }
@@ -99,7 +99,7 @@ public sealed class AuthorizeRequestLogTests : IDisposable
         await driver.AuthorizeAsync(parameters);
 
         var entry = Assert.Single(AuthorizeEntries());
-        Assert.Contains("client no-such-client (unknown client)", entry.Message);
+        Assert.Contains("client \"no-such-client\" (unknown client)", entry.Message);
         Assert.Contains("refused: The client is not registered", entry.Message);
     }
 
@@ -116,6 +116,73 @@ public sealed class AuthorizeRequestLogTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         var entry = Assert.Single(AuthorizeEntries());
         Assert.Contains("refused with 401", entry.Message);
+    }
+
+    [Fact]
+    public async Task A_rate_limited_request_is_logged_as_refused()
+    {
+        using var app = new MicrosoftTestApp { ExtraSettings = { ["Multiplex:Auth:AuthorizePermitLimit"] = "1" } };
+        var driver = new OAuthDriver(app);
+        var clientId = await driver.RegisterAsync(name: ClientName);
+        var url = Url(OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce()));
+        var browser = app.Browser();
+
+        await browser.GetAsync(url);
+        var limited = await browser.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        var entries = app.Logs.Entries.Where(e => e.Message.StartsWith("Sign-in start page requested", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, entries.Length);
+        Assert.Contains(clientId, entries[1].Message);
+        Assert.Contains("refused with 429", entries[1].Message);
+    }
+
+    [Fact]
+    public async Task A_request_when_the_Microsoft_sign_in_is_not_set_up_is_logged_as_refused()
+    {
+        using var app = new MicrosoftTestApp { ExtraSettings = { [Multiplex.Server.Identity.MultiplexIdentity.ClientIdKey] = "" } };
+        var driver = new OAuthDriver(app);
+        var clientId = await driver.RegisterAsync(name: ClientName);
+
+        var response = await app.Browser().GetAsync(Url(OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce())));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        var entry = Assert.Single(app.Logs.Entries.Where(e => e.Message.StartsWith("Sign-in start page requested", StringComparison.Ordinal)));
+        Assert.Contains(ClientName, entry.Message);
+        Assert.Contains("not configured", entry.Message);
+    }
+
+    [Theory]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    [InlineData("\u202E")]
+    public async Task Unicode_line_breaks_and_direction_marks_are_replaced(string mark)
+    {
+        var driver = new OAuthDriver(_app);
+        var clientId = await driver.RegisterAsync(name: ClientName);
+        var parameters = OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce());
+        parameters["scope"] = $"tripit{mark}forged";
+
+        await _app.Browser().GetAsync(Url(parameters));
+
+        var entry = Assert.Single(AuthorizeEntries());
+        Assert.DoesNotContain(mark, entry.Message, StringComparison.Ordinal);
+        Assert.Contains("scope \"tripit?forged\"", entry.Message);
+    }
+
+    [Fact]
+    public async Task A_value_that_imitates_an_outcome_stays_inside_its_quotes()
+    {
+        var driver = new OAuthDriver(_app);
+        var clientId = await driver.RegisterAsync(name: ClientName);
+        var parameters = OAuthDriver.AuthorizeParameters(clientId, OAuthDriver.NewPkce());
+        parameters["scope"] = "x\": authorization started";
+
+        await _app.Browser().GetAsync(Url(parameters));
+
+        var entry = Assert.Single(AuthorizeEntries());
+        Assert.Contains("scope \"x\\\": authorization started\"", entry.Message);
+        Assert.EndsWith("sent to the Microsoft sign-in.", entry.Message);
     }
 
     [Fact]

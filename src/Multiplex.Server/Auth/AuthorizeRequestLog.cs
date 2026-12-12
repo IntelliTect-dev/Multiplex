@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Multiplex.Server.Auth;
@@ -13,26 +14,34 @@ public static partial class AuthorizeRequestLog
     internal const string UnknownClient = "unknown client";
     private const int MaxValueLength = 200;
 
-    /// <summary>Writes the line for one request; <paramref name="clientName"/> is null when the server does not know the client.</summary>
+    /// <summary>
+    /// Writes the line for one request; <paramref name="clientName"/> is null when the server does not know the client.
+    /// <paramref name="outcome"/> is the server's own text; any caller value in it must already be made safe.
+    /// </summary>
     public static void Write(ILogger logger, IQueryCollection query, string? clientName, string outcome) =>
         LogRequested(logger,
             Value(query, "client_id"),
-            clientName is null ? UnknownClient : Clean(clientName),
+            clientName is null ? UnknownClient : Quoted(clientName),
             Value(query, "resource"),
             Value(query, "scope"),
             Clean(outcome));
 
-    /// <summary>A query value as it may be logged: "(none)", "(repeated)", or the value made safe.</summary>
+    /// <summary>A query value as it may be logged: "(none)", "(repeated)", or the value made safe, in quotes.</summary>
     private static string Value(IQueryCollection query, string name) => query[name].Count switch
     {
         0 => "(none)",
-        1 => Clean(query[name].ToString()),
+        1 => Quoted(query[name].ToString()),
         _ => "(repeated)",
     };
 
+    /// <summary>A caller-controlled value made safe and put in quotes, so text in it cannot read as the outcome.</summary>
+    private static string Quoted(string value) =>
+        "\"" + Clean(value).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
     /// <summary>
-    /// A caller-controlled value made safe for a log line: control characters (a line break could forge a line) become
-    /// '?', and it is cut to <see cref="MaxValueLength"/> characters.
+    /// A value made safe for a log line: control characters, Unicode line and paragraph separators and format characters
+    /// (a line break could forge a line; a direction mark could make it read differently) become '?', and it is cut to
+    /// <see cref="MaxValueLength"/> characters.
     /// </summary>
     internal static string Clean(string value)
     {
@@ -44,10 +53,14 @@ public static partial class AuthorizeRequestLog
                 text.Append('…');
                 break;
             }
-            text.Append(char.IsControl(c) ? '?' : c);
+            text.Append(IsUnsafe(c) ? '?' : c);
         }
-        return text.Length == 0 ? "(empty)" : text.ToString();
+        return text.ToString();
     }
+
+    private static bool IsUnsafe(char c) =>
+        char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+            or UnicodeCategory.Format or UnicodeCategory.Surrogate;
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Sign-in start page requested: client {ClientId} ({ClientName}), resource {Resource}, scope {Scope}: {Outcome}.")]
