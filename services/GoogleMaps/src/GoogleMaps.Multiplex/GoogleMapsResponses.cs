@@ -25,10 +25,53 @@ public static partial class GoogleMapsResponses
         // An answer that found nothing still has its blocks; one without them is a different answer.
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < SearchLength || root.At(0) is not { ValueKind: JsonValueKind.Array })
             throw new SiteLayoutChangedException(Site, "the search answer's blocks");
-        // Several places: [64][i][1]. One place: Google answers as if it were opened, at [0][1][i][14].
+        return new GoogleMapsSearchAnswer(query, [.. SearchPlaces(root).Select(ReadPlace).OfType<GoogleMapsPlace>()]);
+    }
+
+    /// <summary>
+    /// A hotel search's answer: every place it lists, each with its hotel block (<c>[35]</c>) read: the stay's dates
+    /// (<c>[0]</c>, <c>[1]</c>), the hotel class (<c>[6]</c>), the lowest nightly price (<c>[9]</c>) and each vendor's
+    /// offer (<c>[44]</c>), cheapest first. A place with no price (no hotel block, or no offer for the dates) has a null
+    /// <see cref="GoogleMapsHotel.LowestNightlyPrice"/> and no offers: the caller decides what to do with it.
+    /// </summary>
+    public static IReadOnlyList<GoogleMapsHotel> ParseHotelSearch(string body)
+    {
+        var root = Unguard(body);
+        if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < SearchLength || root.At(0) is not { ValueKind: JsonValueKind.Array })
+            throw new SiteLayoutChangedException(Site, "the hotel search answer's blocks");
+        return [.. SearchPlaces(root).Select(p => ReadPlace(p) is { } place ? ReadHotel(place, p.At(35)) : null).OfType<GoogleMapsHotel>()];
+    }
+
+    /// <summary>The places a search lists. Several: <c>[64][i][1]</c>. One: Google answers as if it were opened, at <c>[0][1][i][14]</c>.</summary>
+    private static List<JsonElement> SearchPlaces(JsonElement root)
+    {
         var places = root.Items(64).Select(r => r.At(1)).ToList();
         if (places.Count == 0) places = [.. root.Items(0, 1).Select(r => r.At(14))];
-        return new GoogleMapsSearchAnswer(query, [.. places.OfType<JsonElement>().Select(ReadPlace).OfType<GoogleMapsPlace>()]);
+        return [.. places.OfType<JsonElement>()];
+    }
+
+    private static GoogleMapsHotel ReadHotel(GoogleMapsPlace place, JsonElement? h)
+    {
+        // An offer: [0] the vendor, [1] the nightly price with taxes and fees, [2] the nightly price Google shows, [5][0]
+        // Google's link to book it.
+        var offers = h.Items(44)
+            .Select(o => o.Str(0) is { Length: > 0 } vendor ? new GoogleMapsHotelOffer(vendor, o.Str(2), o.Str(1), o.Str(5, 0)) : null)
+            .OfType<GoogleMapsHotelOffer>()
+            .Where(o => o.NightlyPrice is not null || o.NightlyPriceWithTaxes is not null)
+            .OrderBy(o => Amount(o.NightlyPrice ?? o.NightlyPriceWithTaxes) ?? decimal.MaxValue)
+            .ToList();
+        var lowest = h.Str(9) ?? offers.Select(o => o.NightlyPrice).FirstOrDefault(p => p is not null);
+        return new GoogleMapsHotel(place, h.Str(6), h.Str(0), h.Str(1), lowest, offers);
+    }
+
+    /// <summary>The number in a price as Google writes it ("$1,234", "€95"), for ordering; null when it holds none.</summary>
+    internal static decimal? Amount(string? price)
+    {
+        if (price is null) return null;
+        var digits = new string([.. price.Where(c => char.IsAsciiDigit(c) || c == '.')]);
+        return decimal.TryParse(digits, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var amount)
+            ? amount
+            : null;
     }
 
     public static GoogleMapsPlace ParsePlace(string body)
@@ -103,7 +146,11 @@ public static partial class GoogleMapsResponses
             TimeZone: p.Str(30),
             MapsUrl: googlePlaceId is null
                 ? null
-                : $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString(name)}&query_place_id={Uri.EscapeDataString(googlePlaceId)}");
+                : $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString(name)}&query_place_id={Uri.EscapeDataString(googlePlaceId)}")
+        {
+            // [32][1][1] the longer description, [32][0][1] the one-line one.
+            Summary = p.Str(32, 1, 1) ?? p.Str(32, 0, 1),
+        };
     }
 
     private static GoogleMapsReview ReadReview(JsonElement r) => new(

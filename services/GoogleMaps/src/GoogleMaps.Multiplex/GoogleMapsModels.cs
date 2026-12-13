@@ -54,9 +54,80 @@ public sealed record GoogleMapsPlace(
     string? OpenNow,
     IReadOnlyList<GoogleMapsHours> Hours,
     string? TimeZone,
-    string? MapsUrl);
+    string? MapsUrl)
+{
+    /// <summary>Google's own short description of the place ("Wilderness area with many hiking trails"), when it has one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Summary { get; init; }
+}
 
 public sealed record GoogleMapsSearchAnswer(string Query, IReadOnlyList<GoogleMapsPlace> Results);
+
+/// <summary>
+/// A search filtered to places rated <see cref="MinRating"/> or higher (restaurants, things to do), best rated first
+/// for restaurants; <see cref="Note"/> says how many of the places Google listed passed.
+/// </summary>
+public sealed record GoogleMapsRatedSearchAnswer(string Query, double? MinRating, IReadOnlyList<GoogleMapsPlace> Results, string Note);
+
+/// <summary>
+/// A hotel stay to price: check-in and check-out dates (both or neither: with neither, Google picks the dates and the
+/// answer says which). Google prices it for two adults, its own default.
+/// </summary>
+public sealed record GoogleMapsStay(DateOnly? CheckIn = null, DateOnly? CheckOut = null);
+
+/// <summary>
+/// One vendor's offer for a hotel stay, as Google Maps lists it: the nightly price Google shows (before taxes and
+/// fees) and the nightly price with them, in the currency Google writes ("$120"), and Google's link to book it there.
+/// </summary>
+public sealed record GoogleMapsHotelOffer(string Vendor, string? NightlyPrice, string? NightlyPriceWithTaxes, string? BookingUrl);
+
+/// <summary>
+/// A hotel with a price for the stay: its place, Google's hotel class ("4 stars"), the lowest nightly price any vendor
+/// offers, and every vendor's offer, cheapest first.
+/// </summary>
+public sealed record GoogleMapsHotel(
+    GoogleMapsPlace Place,
+    string? HotelClass,
+    string? CheckIn,
+    string? CheckOut,
+    string? LowestNightlyPrice,
+    IReadOnlyList<GoogleMapsHotelOffer> Offers);
+
+/// <summary>A hotel in a hotel search's answer: the place's main fields, its class, lowest price and how many vendors offer it.</summary>
+public sealed record GoogleMapsHotelSummary(
+    string PlaceId,
+    string Name,
+    string? HotelClass,
+    double? Rating,
+    int? ReviewCount,
+    string? LowestNightlyPrice,
+    int OfferCount,
+    string? Address,
+    string? Neighborhood,
+    double? Latitude,
+    double? Longitude,
+    string? Phone,
+    string? Website,
+    string? MapsUrl);
+
+public sealed record GoogleMapsHotelSearchAnswer(
+    string Query,
+    string? CheckIn,
+    string? CheckOut,
+    IReadOnlyList<GoogleMapsHotelSummary> Hotels,
+    string Note);
+
+public sealed record GoogleMapsHotelPricesAnswer(
+    string PlaceId,
+    string Name,
+    string? HotelClass,
+    double? Rating,
+    int? ReviewCount,
+    string? CheckIn,
+    string? CheckOut,
+    string? LowestNightlyPrice,
+    IReadOnlyList<GoogleMapsHotelOffer> Offers,
+    string Note);
 
 public sealed record GoogleMapsReview(string? Id, string? Author, int? Stars, string? When, DateTimeOffset? PublishedAt, string? Text);
 

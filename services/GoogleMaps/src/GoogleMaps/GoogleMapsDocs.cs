@@ -142,6 +142,72 @@ public static class GoogleMapsDocs
         "Leave empty on the first call: nothing changes and you get a preview plus a confirm_token. Show the preview to " +
         "the person; only if they agree, call again with the same listId and that confirm_token (valid 5 minutes, once).";
 
+    // ---- Hotels, restaurants and things to do (both connectors) ----
+
+    private const string SearchHotelsBody =
+        " for a stay: up to limit hotels that have a price for those dates, each with its placeId, name, hotel class " +
+        "(\"4 stars\"), star rating and review count, lowest nightly price (before taxes and fees, as Google Maps shows it), " +
+        "how many vendors offer it, address, neighborhood, coordinates, phone, website and a Google Maps link. Hotels with " +
+        "no price for the dates (most likely full) are left out, and note says how many. Give checkIn and checkOut " +
+        "(yyyy-MM-dd); with neither, Google Maps picks the dates and the answer says which. Prices are for 2 adults, " +
+        "Google's default. Read-only.";
+
+    private const string HotelPricesBody =
+        " for a stay: every vendor's offer (Booking.com, Expedia, the hotel's own site and others) cheapest first, each " +
+        "with its nightly price before taxes and fees, the nightly price with them, and Google's link to book it; plus the " +
+        "hotel's class, star rating and review count. Prices are for 2 adults, Google's default. No price for the dates " +
+        "(most likely full) is an error that says so. " +
+        "Two requests. Read-only.";
+
+    private const string RestaurantsBody =
+        ": by default only places rated 4.5 stars or higher, best rated first, then most reviewed; each with the same " +
+        "fields as a place search. Put the area and the kind of food in the query (\"thai restaurants in Spokane WA\"). " +
+        "note says how many of the places Google Maps listed passed; lower minRating to see more. Read-only.";
+
+    private const string ThingsToDoBody =
+        ": the attractions, parks, museums, sights and activities Google Maps lists for a town, region or neighborhood, " +
+        "in its order, each with the same fields as a place search plus summary, Google's own short description. Give " +
+        "minRating to keep only places rated that high. Read-only.";
+
+    public const string SearchHotels = "Searches Google Maps for hotels in an area (signed out)" + SearchHotelsBody +
+        " Pass a placeId to googlemaps-noauth_get_hotel_prices for each vendor's price.";
+
+    public const string SignedInSearchHotels = "Searches Google Maps for hotels in an area (signed in to your Google account)" + SearchHotelsBody +
+        " Pass a placeId to googlemaps_get_hotel_prices for each vendor's price.";
+
+    public const string GetHotelPrices = "Lists one hotel's prices by vendor from Google Maps (signed out)" + HotelPricesBody;
+
+    public const string SignedInGetHotelPrices = "Lists one hotel's prices by vendor from Google Maps (signed in to your Google account)" + HotelPricesBody;
+
+    public const string SearchRestaurants = "Searches Google Maps for highly rated restaurants (signed out)" + RestaurantsBody;
+
+    public const string SignedInSearchRestaurants = "Searches Google Maps for highly rated restaurants (signed in to your Google account)" + RestaurantsBody;
+
+    public const string SearchThingsToDo = "Finds places to see and things to do in an area on Google Maps (signed out)" + ThingsToDoBody;
+
+    public const string SignedInSearchThingsToDo = "Finds places to see and things to do in an area on Google Maps (signed in to your Google account)" + ThingsToDoBody;
+
+    public const string HotelArea = "Where to stay: a town, neighborhood or address, e.g. \"Spokane, WA\" or \"near Pike Place Market, Seattle\".";
+    public const string HotelPlaceId = "The hotel's placeId (0x...:0x...) from googlemaps-noauth_search_hotels or googlemaps-noauth_search.";
+    public const string SignedInHotelPlaceId = "The hotel's placeId (0x...:0x...) from googlemaps_search_hotels or googlemaps_search.";
+    public const string CheckIn = "Check-in date, yyyy-MM-dd, e.g. 2027-02-05. Give it with checkOut; leave both out to let Google Maps pick.";
+    public const string CheckOut = "Check-out date, yyyy-MM-dd, after checkIn, at most 30 nights later.";
+    public const string RestaurantQuery = "What to eat and where, as typed into Google Maps, e.g. \"restaurants in Spokane WA\" or \"sushi near Pike Place Market\".";
+    public const string RestaurantMinRating = "Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every place.";
+    public const string ThingsToDoArea = "The town, region or neighborhood, e.g. \"Leavenworth, WA\" or \"Olympic Peninsula\".";
+    public const string ThingsToDoMinRating = "Lowest star rating to keep, 0 to 5. Leave it out to keep every place Google Maps lists.";
+
+    public const string ClientSearchHotels =
+        "Searches for hotels in an area with prices for a stay, signed out or with the person's Google session, leaving out hotels with no price.";
+
+    public const string ClientGetHotelPrices = "Lists one hotel's offers by vendor for a stay, cheapest first, signed out or with the person's Google session.";
+
+    public const string ClientSearchRestaurants =
+        "Searches for restaurants and keeps those rated at least the minimum, best rated first, signed out or with the person's Google session.";
+
+    public const string ClientSearchThingsToDo =
+        "Searches for things to do in an area, optionally only those rated at least the minimum, signed out or with the person's Google session.";
+
     // ---- The client methods behind the tools (both connectors: signed out, or with the person's session) ----
 
     public const string ClientSearch =

@@ -31,11 +31,13 @@ public sealed class GoogleMapsMcpTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     [Fact]
-    public async Task TheGoogleMapsAddress_ListsExactlyItsFourReadOnlyTools()
+    public async Task TheGoogleMapsAddress_ListsExactlyItsEightReadOnlyTools()
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_place", "googlemaps-noauth_get_reviews", "googlemaps-noauth_search"],
+        Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_hotel_prices", "googlemaps-noauth_get_place",
+            "googlemaps-noauth_get_reviews", "googlemaps-noauth_search", "googlemaps-noauth_search_hotels",
+            "googlemaps-noauth_search_restaurants", "googlemaps-noauth_search_things_to_do"],
             tools.Select(t => t.GetProperty("name").GetString()).Order());
         Assert.All(tools, t => Assert.True(t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()));
     }
@@ -293,6 +295,183 @@ public sealed class GoogleMapsMcpTests : IDisposable
         Assert.Single(answer.GetProperty("reviews").EnumerateArray());
         Assert.Contains("more reviews", answer.GetProperty("note").GetString());
     }
+
+    [Fact]
+    public async Task SearchHotels_LeavesOutHotelsWithNoPrice_AndSaysHowMany()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = "2027-02-05", checkOut = "2027-02-08" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(["Fake Grand Hotel", "Fake Riverside Inn"], answer.GetProperty("hotels").EnumerateArray().Select(h => h.GetProperty("name").GetString()));
+        Assert.Equal("2027-02-05", answer.GetProperty("checkIn").GetString());
+        Assert.Equal("2027-02-08", answer.GetProperty("checkOut").GetString());
+        Assert.Contains("2 of the 4 places", answer.GetProperty("note").GetString());
+        var grand = answer.GetProperty("hotels")[0];
+        Assert.Equal("$120", grand.GetProperty("lowestNightlyPrice").GetString());
+        Assert.Equal("4 stars", grand.GetProperty("hotelClass").GetString());
+        Assert.Equal(4.5, grand.GetProperty("rating").GetDouble());
+        Assert.Equal(4100, grand.GetProperty("reviewCount").GetInt32());
+        Assert.Equal(3, grand.GetProperty("offerCount").GetInt32());
+        var request = Assert.Single(_google.Requests);
+        Assert.Equal("hotels in Spokane, WA", System.Web.HttpUtility.ParseQueryString(request.Url.Query)["q"]);
+        Assert.Contains("!1i2027!2i2!3i5!2m3!1i2027!2i2!3i8", Uri.UnescapeDataString(request.Url.Query));
+        Assert.False(request.Headers.ContainsKey("Cookie"));
+    }
+
+    [Fact]
+    public async Task SearchHotels_ReturnsNoMoreThanTheLimit()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels", new { area = "Spokane, WA", limit = 1 });
+
+        Assert.False(isError, text);
+        Assert.Equal(1, JsonDocument.Parse(text).RootElement.GetProperty("hotels").GetArrayLength());
+        Assert.Contains("!7i20!", Uri.UnescapeDataString(Assert.Single(_google.Requests).Url.Query));
+    }
+
+    [Fact]
+    public async Task SearchHotels_WithACheckOutBeforeCheckIn_IsRefusedWithoutAskingGoogle()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = "2027-02-08", checkOut = "2027-02-05" });
+
+        Assert.True(isError);
+        Assert.Contains("must be after checkIn", text);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public async Task SearchHotels_WithADateThatIsNotADate_SaysHowToWriteIt()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = "Feb 5", checkOut = "2027-02-08" });
+
+        Assert.True(isError);
+        Assert.Contains("yyyy-MM-dd", text);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public async Task SearchHotels_WhenNoHotelHasAPrice_ShowsNone_AndSaysTheyAreMostLikelyFull()
+    {
+        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(StripPrices(GoogleMapsFixture.Read("hotels-search.json"))) : null;
+
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels", new { area = "Spokane, WA" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(0, answer.GetProperty("hotels").GetArrayLength());
+        Assert.Contains("most likely full", answer.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task GetHotelPrices_ReadsThePlace_ThenListsEveryVendor_CheapestFirst()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_hotel_prices",
+            new { placeId = "0x1111111111111111:0x1", checkIn = "2027-02-05", checkOut = "2027-02-08" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal("Fake Grand Hotel", answer.GetProperty("name").GetString());
+        Assert.Equal("2027-02-05", answer.GetProperty("checkIn").GetString());
+        var offers = answer.GetProperty("offers").EnumerateArray().ToList();
+        Assert.Equal(["Vendor A", "Fake Grand Hotel", "Vendor B"], offers.Select(o => o.GetProperty("vendor").GetString()));
+        Assert.Equal("$120", offers[0].GetProperty("nightlyPrice").GetString());
+        Assert.Equal("$139", offers[0].GetProperty("nightlyPriceWithTaxes").GetString());
+        Assert.StartsWith("https://www.google.com/travel/lodging/clk", offers[0].GetProperty("bookingUrl").GetString());
+        Assert.Equal(["/maps/preview/place", "/search"], _google.Requests.Select(r => r.Url.AbsolutePath));
+        var search = _google.Requests[1];
+        Assert.Equal("Fake Grand Hotel", System.Web.HttpUtility.ParseQueryString(search.Url.Query)["q"]);
+        Assert.Contains("!2d-117.4235!3d47.6566!", Uri.UnescapeDataString(search.Url.Query));
+    }
+
+    [Fact]
+    public async Task GetHotelPrices_WhenGoogleListsNoPriceForTheHotel_SaysItIsMostLikelyFull()
+    {
+        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(StripPrices(GoogleMapsFixture.Read("hotel-one.json"))) : null;
+
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_hotel_prices",
+            new { placeId = "0x1111111111111111:0x1", checkIn = "2027-02-05", checkOut = "2027-02-08" });
+
+        Assert.True(isError);
+        Assert.Contains("no prices for Fake Grand Hotel for 2027-02-05 to 2027-02-08", text);
+        Assert.Contains("most likely full", text);
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_KeepsOnlyHighlyRatedPlacesByDefault_BestRatedThenMostReviewedFirst()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(["Fake Taco Stand", "Fake Steak Room", "Fake Bistro"],
+            answer.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Equal(4.5, answer.GetProperty("minRating").GetDouble());
+        Assert.Contains("3 of the 5 places", answer.GetProperty("note").GetString());
+        Assert.Contains("!7i20!", Uri.UnescapeDataString(Assert.Single(_google.Requests).Url.Query));
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_WithALowerMinimum_KeepsMore()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", minRating = 0, limit = 10 });
+
+        Assert.False(isError, text);
+        // A place with no rating yet is not rated 0 or higher: it has no rating to compare.
+        Assert.Equal(4, JsonDocument.Parse(text).RootElement.GetProperty("results").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_WithAMinimumOverFive_IsRefusedWithoutAskingGoogle()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", minRating = 6 });
+
+        Assert.True(isError);
+        Assert.Contains("0 to 5", text);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public async Task SearchThingsToDo_AsksForThingsToDoInTheArea_AndGivesGooglesDescriptions()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_things_to_do", new { area = "Leavenworth, WA" });
+
+        Assert.False(isError, text);
+        var results = JsonDocument.Parse(text).RootElement.GetProperty("results").EnumerateArray().ToList();
+        Assert.Equal(["Fake Canyon Trail", "Fake Toy Museum", "Fake Old Fort"], results.Select(r => r.GetProperty("name").GetString()));
+        Assert.Equal("A long fake description of a wilderness area.", results[0].GetProperty("summary").GetString());
+        Assert.False(results[2].TryGetProperty("summary", out _));
+        Assert.Equal("things to do in Leavenworth, WA", System.Web.HttpUtility.ParseQueryString(Assert.Single(_google.Requests).Url.Query)["q"]);
+    }
+
+    [Fact]
+    public async Task SearchThingsToDo_WithAMinimumRating_KeepsOnlyThoseRatedThatHigh()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_things_to_do", new { area = "Leavenworth, WA", minRating = 4.5 });
+
+        Assert.False(isError, text);
+        Assert.Equal(["Fake Canyon Trail", "Fake Toy Museum"],
+            JsonDocument.Parse(text).RootElement.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+    }
+
+    private static HttpResponseMessage Ok(string body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    /// <summary>The same answer with every hotel's prices taken out: the lowest price and the offers.</summary>
+    private static string StripPrices(string fixture)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(fixture[4..])!.AsArray();
+        var places = root[64] is { } list ? list.AsArray().Select(r => r![1]!) : root[0]![1]!.AsArray().Select(r => r![14]!);
+        foreach (var place in places)
+            if (place[35] is System.Text.Json.Nodes.JsonArray hotel)
+            {
+                hotel[9] = null;
+                hotel[44] = new System.Text.Json.Nodes.JsonArray();
+            }
+        return ")]}'\n" + root.ToJsonString();
+    }
 }
 
 /// <summary>
@@ -324,7 +503,12 @@ internal sealed class FakeGoogleMaps : HttpMessageHandler
         var query = Uri.UnescapeDataString(request.RequestUri!.Query);
         var fixture = request.RequestUri.AbsolutePath switch
         {
+            // A dated hotel search carries the request block; an area's has "hotels in", one hotel's its name.
+            "/search" when query.Contains("!22m5") => query.Contains("q=hotels in") ? "hotels-search.json" : "hotel-one.json",
+            "/search" when query.Contains("q=things to do in") => "search-things-to-do.json",
+            "/search" when query.Contains("q=restaurants") => "search-restaurants.json",
             "/search" => query.Contains("Rockwood") ? "search-single.json" : "search-coffee.json",
+            "/maps/preview/place" when query.Contains("0x1111111111111111") => "place-hotel.json",
             "/maps/preview/place" => "place-rockwood.json",
             // Signed in (authuser is an email): a page with a continuation, then the last page.
             "/maps/_/MapsWizUi/data/batchexecute" when query.Contains("authuser=") && body.Contains("fake-review-continuation-1") => "signedin-reviews-last.txt",

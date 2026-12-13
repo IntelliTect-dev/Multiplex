@@ -71,6 +71,91 @@ public static partial class GoogleMapsRequests
         return new Uri($"{Origin}/search?tbm=map&{Common(authUser)}&q={Uri.EscapeDataString(query.Trim())}&pb={Uri.EscapeDataString(pb)}");
     }
 
+    /// <summary>
+    /// What a hotel search asks Google to fill in: the Maps page's own field list for a dated hotel search (from its
+    /// <c>/maps/search/hotels...</c> page of 2026-12-13, constant across page loads), with two parts filled in per call.
+    /// <c>{session}</c> is the page's request block (<c>!22m5</c>): Google applies the stay dates only when the request
+    /// carries it with an id, and any id works, so each call sends a new random one, tied to no page load.
+    /// <c>{stay}</c> is the <c>!50m</c> block holding the dates and guests filters (<see cref="StayBlock"/>).
+    /// </summary>
+    private const string HotelSearchFields =
+        "!10b1!12m56!1m5!18b1!30b1!31m1!1b1!34e1!2m4!5m1!6e2!20e3!39b1!6m27!32i1!49b1!63m0!66b1!85b1!114b1!149b1!206b1!"
+        + "209b1!212b1!215b1!216b1!222b1!223b1!235b1!246b1!253b1!262b1!266b1!270b1!273b1!281b1!294b1!300b1!301b1!317b1!32"
+        + "7m0!10b1!12b1!13b1!14b1!16b1!17m1!3e1!20m3!5e2!6b1!14b1!46m1!1b0!96b1!97m1!2b1!99b1!19m4!2m3!1i360!2i120!4i8!2"
+        + "0m57!2m2!1i203!2i100!3m2!2i4!5b1!6m6!1m2!1i86!2i86!1m2!1i408!2i240!7m33!1m3!1e1!2b0!3e3!1m3!1e2!2b1!3e2!1m3!1e"
+        + "2!2b0!3e3!1m3!1e8!2b0!3e3!1m3!1e10!2b0!3e3!1m3!1e10!2b1!3e2!1m3!1e10!2b0!3e4!1m3!1e9!2b1!3e2!2b1!9b0!15m8!1m7!"
+        + "1m2!1m1!1e2!2m2!1i195!2i195!3i20{session}!24m108!1m25!13m9!2b1!3b1!4b1!6i1!8b1!9b1!14b1!20b1!25b1!18m14!3b1!4b1!5b1!"
+        + "6b1!13b1!14b1!17b1!21b1!22b1!32b1!33m1!1b1!34b1!36e2!10m1!8e3!11m1!3e1!17b1!20m2!1e3!1e6!24b1!25b1!26b1!27b1!2"
+        + "9b1!30m1!2b1!36b1!37b1!39m3!2m2!2i1!3i1!43b1!52b1!54m1!1b1!55b1!56m1!1b1!61m2!1m1!1e1!65m5!3m4!1m3!1m2!1i224!2"
+        + "i298!72m22!1m8!2b1!5b1!7b1!12m4!1b1!2b1!4m1!1e1!4b1!8m10!1m6!4m1!1e1!4m1!1e3!4m1!1e4!3sother_user_google_revie"
+        + "w_posts__and__hotel_and_vr_partner_review_posts!6m1!1e1!9b1!89b1!90m2!1m1!1e2!98m4!1b1!2b1!3b1!6b0!103b1!113b1"
+        + "!114m3!1b1!2m1!1b1!117b1!122m1!1b1!126b1!127b1!128m1!1b1!26m4!2m3!1i80!2i92!4i8!30m28!1m6!1m2!1i0!2i0!2m2!1i53"
+        + "0!2i768!1m6!1m2!1i974!2i0!2m2!1i1024!2i768!1m6!1m2!1i0!2i0!2m2!1i1024!2i20!1m6!1m2!1i0!2i748!2m2!1i1024!2i768!"
+        + "34m19!2b1!3b1!4b1!6b1!8m6!1b1!3b1!4b1!5b1!6b1!7b1!9b1!12b1!14b1!20b1!23b1!25b1!26b1!31b1!37m1!1e81!42b1!46m1!1"
+        + "e6!49m10!3b1!6m2!1b1!2b1!7m2!1e3!2b1!8b1!9b1!10e2{stay}!61b1!67m3!7b1!10b1!14b1!69i806!77b1";
+
+    /// <summary>The longest stay a hotel search takes, in nights.</summary>
+    public const int MaxNights = 30;
+
+    /// <summary>
+    /// A hotel search: up to <paramref name="count"/> places for <paramref name="query"/> around <paramref name="near"/>,
+    /// each with its prices by vendor for <paramref name="stay"/>. <paramref name="requestId"/> fills the request block
+    /// Google needs before it applies the dates (<see cref="NewRequestId"/>).
+    /// </summary>
+    public static Uri HotelSearch(string query, int count, GoogleMapsPoint? near, GoogleMapsStay stay, string requestId, string? authUser = null)
+    {
+        var plain = Search(query, count, near, authUser);
+        RequireStay(stay);
+        if (!RequestId().IsMatch(requestId)) throw new ArgumentException("Not a request id from NewRequestId.", nameof(requestId));
+        var center = near ?? UnitedStates;
+        var span = near is null ? 5_000_000 : 50_000;
+        var fields = HotelSearchFields
+            .Replace("{session}", $"!22m5!1s{requestId}!7e81!14m1!3s{requestId}!15i9937", StringComparison.Ordinal)
+            .Replace("{stay}", StayBlock(stay), StringComparison.Ordinal);
+        var pb = $"!4m8!1m3!1d{Number(span)}!2d{Number(center.Longitude)}!3d{Number(center.Latitude)}!3m2!1i1024!2i768!4f13.1!7i{count}{fields}";
+        return new Uri($"{plain.GetLeftPart(UriPartial.Path)}?tbm=map&{Common(authUser)}&q={Uri.EscapeDataString(query.Trim())}&pb={Uri.EscapeDataString(pb)}");
+    }
+
+    /// <summary>
+    /// The <c>!50m</c> block of a hotel search, as the Maps page writes it: a list of filters (here the dates filter,
+    /// <c>!1u14</c>, with check-in and check-out as year, month and day), then <c>!2e2!3m1!3b1</c>. With no dates Google
+    /// picks its own (it answers which). Guests are left at Google's default of two adults: the page's guests filter
+    /// (<c>!1u18</c>) changed the prices but brought no vendor offers back (2026-12-13), so it is not sent.
+    /// </summary>
+    internal static string StayBlock(GoogleMapsStay stay)
+    {
+        var filters = stay is { CheckIn: { } checkIn, CheckOut: { } checkOut }
+            ? $"!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i{checkIn.Year}!2i{checkIn.Month}!3i{checkIn.Day}"
+              + $"!2m3!1i{checkOut.Year}!2i{checkOut.Month}!3i{checkOut.Day}!3e1"
+            : "";
+        var list = filters.Length == 0 ? "" : $"!1m{Tokens(filters)}{filters}";
+        var block = list + "!2e2!3m1!3b1";
+        return $"!50m{Tokens(block)}{block}";
+    }
+
+    /// <summary>A new id for a hotel search's request block: 16 random bytes, base64url, the shape of the page's own.</summary>
+    public static string NewRequestId() =>
+        Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{16,40}$")]
+    private static partial Regex RequestId();
+
+    /// <summary>Checks a stay before anything is sent: both dates or neither, and one to <see cref="MaxNights"/> nights.</summary>
+    public static void RequireStay(GoogleMapsStay stay)
+    {
+        if (stay.CheckIn is null != stay.CheckOut is null)
+            throw new McpException("Give checkIn and checkOut together (yyyy-MM-dd), or neither to let Google Maps pick the dates.");
+        if (stay is { CheckIn: { } checkIn, CheckOut: { } checkOut })
+        {
+            var nights = checkOut.DayNumber - checkIn.DayNumber;
+            if (nights < 1) throw new McpException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
+            if (nights > MaxNights) throw new McpException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
+        }
+    }
+
+    /// <summary>How many <c>!</c> entries a <c>pb</c> fragment holds: the count a containing <c>m</c> entry names.</summary>
+    private static int Tokens(string pb) => pb.Count(c => c == '!');
+
     /// <summary>One place's details, by its feature id (<c>0x...:0x...</c>).</summary>
     public static Uri Place(string placeId, string? authUser = null) =>
         new($"{Origin}/maps/preview/place?{Common(authUser)}&pb={Uri.EscapeDataString("!1m1!1s" + RequirePlaceId(placeId))}");

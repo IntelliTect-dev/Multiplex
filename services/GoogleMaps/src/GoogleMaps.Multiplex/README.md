@@ -3,10 +3,11 @@
 Two connectors from one provider, sharing one client, one request builder, one parser, one `SiteGate` and one
 `CircuitBreaker` ([#283](https://github.com/IntelliTect-dev/Multiplex/issues/283)):
 
-- **Google Maps** -- `/googlemaps/mcp`, the default: place search, place details, reviews and directions signed in to
+- **Google Maps** -- `/googlemaps/mcp`, the default: place search, place details, reviews, directions, hotels with
+  prices by vendor, highly rated restaurants and things to do, signed in to
   the person's own Google account, every page of a place's reviews, and the person's saved lists. **Beta: unproven
   until the owner signs in once and the live test passes.** See [Google Maps, signed in](#google-maps-signed-in).
-- **Google Maps - No Sign-In** -- `/googlemaps-noauth/mcp`: the same four map tools signed out, over plain HTTPS with no
+- **Google Maps - No Sign-In** -- `/googlemaps-noauth/mcp`: the same eight map tools signed out, over plain HTTPS with no
   browser and no cookies. **Beta.**
 
 **The address swap was decided on 2026-12-07** ([#371](https://github.com/IntelliTect-dev/Multiplex/issues/371), the owner's
@@ -29,7 +30,7 @@ cookies on 2026-12-05.
 
 ## Tools
 
-The signed-out connector's four map tools; the signed-in connector has the same four, named `googlemaps_*`
+The signed-out connector's eight map tools; the signed-in connector has the same eight, named `googlemaps_*`
 ([below](#google-maps-signed-in)).
 
 | Tool | What it returns |
@@ -37,6 +38,10 @@ The signed-out connector's four map tools; the signed-in connector has the same 
 | `googlemaps-noauth_search` | Up to 20 places for a query (around a latitude/longitude if given, otherwise across the US): placeId, name, address, categories, rating and review count, phone, website, neighborhood, coordinates, open now, hours by day, time zone and a Google Maps link |
 | `googlemaps-noauth_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
 | `googlemaps-noauth_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
+| `googlemaps-noauth_search_hotels` | Hotels in an area (`area`, such as "Spokane, WA") with a price for a stay (`checkIn`, `checkOut` as `yyyy-MM-dd`; both left out lets Google pick, and the answer says which): placeId, name, hotel class ("4 stars"), rating and review count, lowest nightly price, how many vendors offer it, address, neighborhood, coordinates, phone, website, Maps link. Hotels with no price for the dates (most likely full) are left out, and the `note` says how many ([#414](https://github.com/IntelliTect-dev/Multiplex/issues/414)) |
+| `googlemaps-noauth_get_hotel_prices` | One hotel's offers by vendor for a stay, cheapest first: vendor, nightly price before taxes and fees, nightly price with them, Google's booking link; plus the hotel's class, rating and review count. No price is an error that says the hotel is most likely full |
+| `googlemaps-noauth_search_restaurants` | A place search kept to places rated `minRating` or higher (default 4.5, "highly rated"), best rated first, then most reviewed; the `note` says how many of the places Google listed passed |
+| `googlemaps-noauth_search_things_to_do` | "things to do in `area`": attractions, parks, museums and sights in Google's order, with `summary`, Google's own short description; `minRating` optional |
 | `googlemaps-noauth_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
 
 Every tool is read-only.
@@ -55,6 +60,8 @@ way in both, apart from saying whether it is signed in and naming its own connec
 - **Autocomplete.** `/s?tbm=map&suggest=p` answers signed out, but only with query suggestions, never places, so it is
   left out: `googlemaps-noauth_search` covers looking a place up.
 - **Price band.** Not in the signed-out answers seen so far.
+- **Guests.** Hotel prices are for two adults, Google's default. The Maps page's guests filter (`!1u18`) changed the
+  prices but brought no vendor offers back (tried 2026-12-13), so the service does not offer a guest count.
 - **Alternative routes with several stops.** Google gives one route when there are more than two stops.
 
 ## Requests
@@ -68,12 +75,20 @@ shape below without them.
 | Search | `GET /search?tbm=map&q=<query>&pb=!4m12!1m3!1d<span m>!2d<lng>!3d<lat>!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list (constant, `GoogleMapsRequests.SearchFields`) |
 | Place | `GET /maps/preview/place?pb=!1m1!1s<feature id>` |
 | Reviews | `POST /maps/_/MapsWizUi/data/batchexecute?rpcids=qv9Egd&source-path=%2Fmaps&hl=en&rt=c`, `f.req` only, header `x-same-domain: 1`; sort is the inner request's last element (`[1]` relevant, `[2]` newest, `[3]` highest, `[4]` lowest) |
+| Hotel search | `GET /search?tbm=map&q=<query>&pb=!4m8!1m3!1d<span m>!2d<lng>!3d<lat>!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list for a dated hotel search (`GoogleMapsRequests.HotelSearchFields`, from its `/maps/search/hotels...` page of 2026-12-13), with two parts filled in: the request block `!22m5!1s<id>!7e81!14m1!3s<id>!15i9937` and the stay block `!50m19!1m15!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i<y>!2i<m>!3i<d>!2m3!1i<y>!2i<m>!3i<d>!3e1!2e2!3m1!3b1` (check-in, then check-out; `!50m3!2e2!3m1!3b1` with no dates) |
 | Directions | `GET /maps/preview/directions?pb=` one `!1m1!1s<stop>` per stop, then `!6m<n>` holding `!2m<k>!1b1!2b1` (avoid highways, tolls), `!19m3!1e<0 depart / 1 arrive>!2e2!3j<seconds>` and `!20m2!1e<mode>!2e3` |
 
 - **`!2e3` is required** in the directions mode block: without it Google answered "no route" (status 4) for a route it
   otherwise found.
 - **Times are local clock times.** `!3j` is the clock time where the trip starts (or ends) written as if it were UTC:
   09:00 is sent as 09:00Z's epoch seconds. Checked: a transit request for 17:00 that way departed at 5:02 PM local.
+- **The hotel search's request block.** Google applies the stay dates only when the request carries the page's
+  `!22m5` block with an id; without it, it answers its own default dates. Any id works (checked 2026-12-13 with a made-up
+  one), so each hotel search sends 16 new random bytes (base64url), tied to no page load and sent nowhere else. The
+  plain search above sends no such block.
+- **One hotel's prices for chosen dates.** `/maps/preview/place` answers prices only for dates Google picks. So
+  `get_hotel_prices` reads the place (its name and coordinates), then makes a dated hotel search for that name around
+  it, and reads the hotel whose feature id matches: two requests.
 - **Text inside `pb`** escapes `*` as `*2A` and `!` as `*21`, as the Maps page does.
 - **Travel mode** `0` driving, `1` bicycling, `2` walking, `3` transit.
 
@@ -88,6 +103,13 @@ as plain spaces.
   phone, `[7][0]` website, `[14]` neighborhood, `[9][2]`/`[9][3]` latitude/longitude, `[203][1][4][0]` open now,
   `[203][0][d]` hours (`[0]` day; `[3]` the day's openings, each `[3][i][0]` a text such as "8 AM–11 AM", joined
   with ", "; a closed day has one, "Closed"), `[30]` time zone, `[78]` Google place id (for the link).
+- **Hotel** (place `[35]`, in search answers, also in the single-place layout): `[0]`/`[1]` check-in and check-out
+  (`yyyy-MM-dd`), `[6]` hotel class ("4 stars"), `[9]` lowest nightly price as Google shows it ("$120"), `[44][i]` one
+  vendor's offer: `[0]` vendor, `[1]` nightly price with taxes and fees, `[2]` nightly price before them (the one Google
+  shows, and the one `[9]` is the lowest of), `[5][0]` Google's booking link (`/travel/lodging/clk?...`). A place with no
+  `[35]`, no `[9]` and no offers has no price for the dates. Checked against a three-night stay: a vendor's `[1]` times
+  the nights matches the total its link carries.
+- **Summary** (place `[32]`): `[1][1]` Google's longer description, else `[0][1]` its one-line one.
 - **Reviews**: a `wrb.fr` frame whose third element is the payload; payload `[1]` the continuation for another page
   (null signed out; when it is a non-empty string the `note` says more reviews exist), `[2][i][0]` a review: `[0]` id, `[1][4][5][0]`
   author, `[1][2]` time in microseconds, `[1][6]` relative time, `[2][0][0]` stars, `[2][15][0][0]` text.
@@ -122,8 +144,9 @@ Both connectors go through the same gate and the same pause: a block either one 
 
 ### Tools
 
-The four tools above, named `googlemaps_search`, `googlemaps_get_place`, `googlemaps_get_reviews` and
-`googlemaps_get_directions`, answering as above but signed in. Reviews
+The eight tools above, named `googlemaps_search`, `googlemaps_get_place`, `googlemaps_get_reviews`,
+`googlemaps_get_directions`, `googlemaps_search_hotels`, `googlemaps_get_hotel_prices`, `googlemaps_search_restaurants` and
+`googlemaps_search_things_to_do`, answering as above but signed in. Reviews
 come 10 a page: `nextPageToken` in the answer is passed back as `pageToken` for the next page, and the `note` says
 honestly when Google gave no more. Then the saved lists:
 
@@ -138,7 +161,7 @@ honestly when Google gave no more. Then the saved lists:
 | `googlemaps_remove_place` | Takes a place off a list (destructive) |
 | `googlemaps_delete_list` | Deletes a list (destructive), in two steps: the first call answers what would be deleted (name, place count) and a `confirmToken`; only the second call, with that token and the same list, deletes it |
 
-The four map tools and `list_lists`/`refresh_lists`/`get_list` are read-only; the other five change the account and are **never
+The eight map tools and `list_lists`/`refresh_lists`/`get_list` are read-only; the other five change the account and are **never
 retried**, and their errors say what came back, so the agent checks the list before trying once more:
 
 - no answer, or a server error (5xx, its status named): the change may or may not have been made;
@@ -319,7 +342,12 @@ On 2026-12-07 the owner decided to make the signed-in connector the default
 - `tests/Multiplex.Tests/Services/GoogleMaps/`: request shapes (`GoogleMapsRequestsTests`), answer parsing against the
   fixtures (`GoogleMapsResponsesTests`), and every tool over `/googlemaps-noauth/mcp` on the real host with a fake Google
   behind it, including the pause after a block (`GoogleMapsMcpTests`).
-- `GoogleMapsLiveTests` (`[GoogleMapsLiveFact]`): every tool against the real Google Maps, four paced requests. Opt in
+- Hotels, restaurants and things to do (#414): the hotel request's stay and request blocks and stay checks
+  (`GoogleMapsRequestsTests`), the hotel block and descriptions (`GoogleMapsResponsesTests`, from the hand-built
+  `hotels-search.json`, `hotel-one.json`, `place-hotel.json`, `search-restaurants.json` and `search-things-to-do.json`:
+  made up entirely in the recorded shapes, names starting "Fake", vendors "Vendor A/B", links `pc=fake-offer-N`), and
+  every new tool over MCP with the fake Google (`GoogleMapsMcpTests`, and signed in in `GoogleMapsSignedInMcpTests`).
+- `GoogleMapsLiveTests` (`[GoogleMapsLiveFact]`): every tool against the real Google Maps, nine paced requests. Opt in
   with `MULTIPLEX_LIVE_TESTS=1`:
 
   ```powershell

@@ -237,6 +237,66 @@ public class GoogleMapsResponsesTests
 
         Assert.Contains("no route", ex.Message);
     }
+
+    [Fact]
+    public void HotelSearch_ReadsEachHotelsClassDatesAndOffers_CheapestFirst()
+    {
+        var hotels = GoogleMapsResponses.ParseHotelSearch(GoogleMapsFixture.Read("hotels-search.json"));
+
+        Assert.Equal(["Fake Grand Hotel", "Fake Riverside Inn", "Fake Full House Hotel", "Fake Motor Lodge"], hotels.Select(h => h.Place.Name));
+        var grand = hotels[0];
+        Assert.Equal("4 stars", grand.HotelClass);
+        Assert.Equal("2027-02-05", grand.CheckIn);
+        Assert.Equal("2027-02-08", grand.CheckOut);
+        Assert.Equal("$120", grand.LowestNightlyPrice);
+        Assert.Equal(4.5, grand.Place.Rating);
+        Assert.Equal(["Vendor A", "Fake Grand Hotel", "Vendor B"], grand.Offers.Select(o => o.Vendor));
+        Assert.Equal(new GoogleMapsHotelOffer("Vendor A", "$120", "$139", "https://www.google.com/travel/lodging/clk?pc=fake-offer-2"), grand.Offers[0]);
+    }
+
+    [Fact]
+    public void HotelSearch_APlaceWithNoPrice_HasNoneAndNoOffers()
+    {
+        var hotels = GoogleMapsResponses.ParseHotelSearch(GoogleMapsFixture.Read("hotels-search.json"));
+
+        Assert.All(hotels.Skip(2), h => Assert.Null(h.LowestNightlyPrice));
+        Assert.All(hotels.Skip(2), h => Assert.Empty(h.Offers));
+    }
+
+    [Fact]
+    public void HotelSearch_ThatGoogleAnswersWithOneHotel_ReadsItsOffers()
+    {
+        var hotel = Assert.Single(GoogleMapsResponses.ParseHotelSearch(GoogleMapsFixture.Read("hotel-one.json")));
+
+        Assert.Equal("0x1111111111111111:0x1", hotel.Place.PlaceId);
+        Assert.Equal(3, hotel.Offers.Count);
+    }
+
+    [Fact]
+    public void HotelSearch_WithoutItsBlocks_IsALayoutChange()
+    {
+        Assert.Throws<SiteLayoutChangedException>(() => GoogleMapsResponses.ParseHotelSearch(")]}'\n[[]]"));
+    }
+
+    [Theory]
+    [InlineData("$1,234", 1234.0)]
+    [InlineData("$95", 95.0)]
+    [InlineData("€87.50", 87.5)]
+    [InlineData("free", null)]
+    public void APrice_IsReadAsANumberForOrdering(string price, double? amount)
+    {
+        Assert.Equal(amount is null ? null : (decimal)amount, GoogleMapsResponses.Amount(price));
+    }
+
+    [Fact]
+    public void Search_ReadsGooglesShortDescription_WhenThePlaceHasOne()
+    {
+        var places = GoogleMapsResponses.ParseSearch("q", GoogleMapsFixture.Read("search-things-to-do.json")).Results;
+
+        Assert.Equal("A long fake description of a wilderness area.", places[0].Summary);
+        Assert.Equal("Thousands of toys", places[1].Summary);
+        Assert.Null(places[2].Summary);
+    }
 }
 
 internal static class GoogleMapsFixture

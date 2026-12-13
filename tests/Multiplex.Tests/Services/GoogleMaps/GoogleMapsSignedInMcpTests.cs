@@ -49,8 +49,8 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         var tools = await _mcp.ListToolsAsync();
 
         Assert.Equal(
-            ["add_place", "create_list", "delete_list", "get_directions", "get_list", "get_place", "get_reviews", "list_lists",
-             "refresh_lists", "remove_place", "rename_list", "search"],
+            ["add_place", "create_list", "delete_list", "get_directions", "get_hotel_prices", "get_list", "get_place", "get_reviews",
+             "list_lists", "refresh_lists", "remove_place", "rename_list", "search", "search_hotels", "search_restaurants", "search_things_to_do"],
             tools.Select(t => t.GetProperty("name").GetString()!).Select(n => n[Tool.Length..]).Order());
         Assert.All(tools, t => Assert.StartsWith(Tool, t.GetProperty("name").GetString()));
     }
@@ -95,6 +95,10 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [InlineData("search")]
     [InlineData("get_place")]
     [InlineData("get_directions")]
+    [InlineData("search_hotels")]
+    [InlineData("get_hotel_prices")]
+    [InlineData("search_restaurants")]
+    [InlineData("search_things_to_do")]
     public async Task ASharedTool_IsDescribedAsTheSignedOutOneIs(string tool)
     {
         var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
@@ -184,15 +188,28 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task SearchHotels_SignedIn_SendsTheSessionAndTheAccount()
+    {
+        var (isError, text) = await _mcp.CallAsync(Tool + "search_hotels", new { area = "Spokane, WA", checkIn = "2027-02-05", checkOut = "2027-02-08" });
+
+        Assert.False(isError, text);
+        Assert.Equal(2, JsonDocument.Parse(text).RootElement.GetProperty("hotels").GetArrayLength());
+        var request = Assert.Single(Requests);
+        Assert.Equal(Cookie, request.Headers["Cookie"]);
+        Assert.Equal(Email, Query(request, "authuser"));
+        Assert.Contains("!1u14", Pb(request));
+    }
+
+    [Fact]
     public async Task BothConnectors_CoexistInOneHost_EachServingItsOwnTools_AndOnlyTheSignedInOneSendsTheCookie()
     {
         var signedOut = new McpTestClient(_app.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
 
         var plainTools = (await signedOut.ListToolsAsync()).Select(t => t.GetProperty("name").GetString()!).ToList();
         var signedInTools = (await _mcp.ListToolsAsync()).Select(t => t.GetProperty("name").GetString()!).ToList();
-        Assert.Equal(["googlemaps-noauth_get_directions", "googlemaps-noauth_get_place", "googlemaps-noauth_get_reviews", "googlemaps-noauth_search"], plainTools.Order());
+        Assert.Equal(8, plainTools.Count);
         Assert.Empty(plainTools.Intersect(signedInTools));
-        Assert.Equal(12, signedInTools.Count);
+        Assert.Equal(16, signedInTools.Count);
 
         var (plainError, plainText) = await signedOut.CallAsync("googlemaps-noauth_search", new { query = "coffee", limit = 2 });
         var (signedInError, signedInText) = await _mcp.CallAsync(Tool + "search", new { query = "coffee", limit = 2 });

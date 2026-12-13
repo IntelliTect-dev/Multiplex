@@ -60,4 +60,60 @@ public sealed class GoogleMapsLiveTests(ITestOutputHelper output)
         Assert.Equal(2, route.GetProperty("legs").GetArrayLength());
         Assert.StartsWith("https://www.google.com/maps/dir/", directions.GetProperty("shareUrl").GetString());
     }
+
+    /// <summary>
+    /// Hotels with prices for a stay about seven weeks out, one hotel's vendor prices, top-rated restaurants and things to do:
+    /// five paced requests. Assertions are on structure (a price, vendors, ratings at or above the minimum), never on values.
+    /// </summary>
+    [GoogleMapsLiveFact]
+    public async Task HotelsRestaurantsAndThingsToDo_WorkAgainstTheRealGoogleMaps_WithoutSigningIn()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        var mcp = new McpTestClient(factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
+        var checkIn = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(50));
+        var checkOut = checkIn.AddDays(2);
+
+        var (hotelsError, hotelsText) = await mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = checkIn.ToString("yyyy-MM-dd"), checkOut = checkOut.ToString("yyyy-MM-dd"), limit = 5 });
+        Assert.False(hotelsError, hotelsText);
+        var hotels = JsonDocument.Parse(hotelsText).RootElement;
+        output.WriteLine($"hotels: {hotels.GetProperty("checkIn")} to {hotels.GetProperty("checkOut")}; {hotels.GetProperty("note")}");
+        Assert.Equal(checkIn.ToString("yyyy-MM-dd"), hotels.GetProperty("checkIn").GetString());
+        Assert.Equal(checkOut.ToString("yyyy-MM-dd"), hotels.GetProperty("checkOut").GetString());
+        Assert.InRange(hotels.GetProperty("hotels").GetArrayLength(), 1, 5);
+        foreach (var h in hotels.GetProperty("hotels").EnumerateArray())
+        {
+            output.WriteLine($"  {h.GetProperty("name")}: {h.GetProperty("lowestNightlyPrice")}, {h.GetProperty("hotelClass")}, {h.GetProperty("rating")} from {h.GetProperty("reviewCount")}, {h.GetProperty("offerCount")} vendors");
+            Assert.False(string.IsNullOrEmpty(h.GetProperty("lowestNightlyPrice").GetString()));
+        }
+
+        var placeId = hotels.GetProperty("hotels")[0].GetProperty("placeId").GetString();
+        var (pricesError, pricesText) = await mcp.CallAsync("googlemaps-noauth_get_hotel_prices",
+            new { placeId, checkIn = checkIn.ToString("yyyy-MM-dd"), checkOut = checkOut.ToString("yyyy-MM-dd") });
+        Assert.False(pricesError, pricesText);
+        var prices = JsonDocument.Parse(pricesText).RootElement;
+        output.WriteLine($"prices: {prices.GetProperty("name")} {prices.GetProperty("checkIn")} to {prices.GetProperty("checkOut")}, {prices.GetProperty("offers").GetArrayLength()} vendors");
+        foreach (var o in prices.GetProperty("offers").EnumerateArray().Take(5))
+            output.WriteLine($"  {o.GetProperty("vendor")}: {o.GetProperty("nightlyPrice")} ({o.GetProperty("nightlyPriceWithTaxes")} with taxes)");
+        Assert.Equal(placeId, prices.GetProperty("placeId").GetString());
+        Assert.Equal(checkIn.ToString("yyyy-MM-dd"), prices.GetProperty("checkIn").GetString());
+        Assert.NotEmpty(prices.GetProperty("offers").EnumerateArray());
+
+        var (foodError, foodText) = await mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", limit = 5 });
+        Assert.False(foodError, foodText);
+        var food = JsonDocument.Parse(foodText).RootElement;
+        output.WriteLine($"restaurants: {food.GetProperty("note")}");
+        foreach (var r in food.GetProperty("results").EnumerateArray())
+        {
+            output.WriteLine($"  {r.GetProperty("name")}: {r.GetProperty("rating")} from {r.GetProperty("reviewCount")}");
+            Assert.True(r.GetProperty("rating").GetDouble() >= 4.5);
+        }
+
+        var (todoError, todoText) = await mcp.CallAsync("googlemaps-noauth_search_things_to_do", new { area = "Leavenworth, WA", limit = 5 });
+        Assert.False(todoError, todoText);
+        var todo = JsonDocument.Parse(todoText).RootElement.GetProperty("results");
+        foreach (var t in todo.EnumerateArray())
+            output.WriteLine($"  {t.GetProperty("name")}: {t.GetProperty("rating")}; {(t.TryGetProperty("summary", out var s) ? s.GetString() : "")}");
+        Assert.InRange(todo.GetArrayLength(), 1, 5);
+    }
 }

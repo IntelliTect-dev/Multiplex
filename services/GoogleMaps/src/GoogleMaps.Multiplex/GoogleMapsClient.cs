@@ -57,6 +57,105 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return answer.Results.Count > limit ? answer with { Results = [.. answer.Results.Take(limit)] } : answer;
     }
 
+    /// <summary>How many places a filtered search (hotels, restaurants, things to do) asks Google for, before filtering.</summary>
+    private const int FilteredSearchCount = GoogleMapsRequests.MaxResults;
+
+    [Description(Docs.ClientSearchHotels)]
+    public async Task<GoogleMapsHotelSearchAnswer> SearchHotelsAsync(string area, GoogleMapsStay stay, int limit, GoogleMapsPoint? near,
+        CancellationToken ct, GoogleMapsSession? session = null)
+    {
+        if (string.IsNullOrWhiteSpace(area)) throw new ModelContextProtocol.McpException("area is empty: name a town, neighborhood or address, e.g. \"Spokane, WA\".");
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        var query = $"hotels in {area.Trim()}";
+        var hotels = GoogleMapsResponses.ParseHotelSearch(await GetAsync(
+            GoogleMapsRequests.HotelSearch(query, FilteredSearchCount, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
+            .ConfigureAwait(false));
+        var priced = hotels.Where(h => h.LowestNightlyPrice is not null).ToList();
+        var dates = priced.FirstOrDefault() ?? hotels.FirstOrDefault();
+        var hidden = hotels.Count - priced.Count;
+        var shown = priced.Take(limit).Select(Summary).ToList();
+        var note = (hotels.Count, shown.Count) switch
+        {
+            (0, _) => "Google Maps listed no hotels for this area.",
+            (_, 0) => $"Google Maps listed {hotels.Count} places but none had a price for these dates, so none is shown: they are most likely full. Try other dates.",
+            _ => $"Nightly prices before taxes and fees, as Google Maps shows them, for {Stay(dates?.CheckIn, dates?.CheckOut)}." +
+                 (hidden > 0 ? $" {hidden} of the {hotels.Count} places Google Maps listed had no price for these dates (most likely full) and are left out." : "") +
+                 " Pass a placeId to get_hotel_prices for each vendor's price.",
+        };
+        return new GoogleMapsHotelSearchAnswer(query, dates?.CheckIn, dates?.CheckOut, shown, note);
+    }
+
+    [Description(Docs.ClientGetHotelPrices)]
+    public async Task<GoogleMapsHotelPricesAnswer> GetHotelPricesAsync(string placeId, GoogleMapsStay stay, CancellationToken ct,
+        GoogleMapsSession? session = null)
+    {
+        var id = GoogleMapsRequests.RequirePlaceId(placeId);
+        GoogleMapsRequests.RequireStay(stay);
+        // The place's own details give no prices for chosen dates; a dated hotel search for its name near it does.
+        var place = await GetPlaceAsync(id, ct, session).ConfigureAwait(false);
+        var near = place is { Latitude: { } lat, Longitude: { } lng } ? new GoogleMapsPoint(lat, lng) : null;
+        var hotels = GoogleMapsResponses.ParseHotelSearch(await GetAsync(
+            GoogleMapsRequests.HotelSearch(place.Name, 5, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
+            .ConfigureAwait(false));
+        var hotel = hotels.FirstOrDefault(h => string.Equals(h.Place.PlaceId, id, StringComparison.OrdinalIgnoreCase));
+        if (hotel is null || hotel.Offers.Count == 0 && hotel.LowestNightlyPrice is null)
+            throw new SiteNotFoundException(
+                $"Google Maps lists no prices for {place.Name} for {Stay(stay.CheckIn?.ToString("yyyy-MM-dd"), stay.CheckOut?.ToString("yyyy-MM-dd"))}: " +
+                "it is most likely full for those dates, or it is not a hotel. Try other dates, or search_hotels for others nearby.");
+        return new GoogleMapsHotelPricesAnswer(hotel.Place.PlaceId, hotel.Place.Name, hotel.HotelClass, hotel.Place.Rating, hotel.Place.ReviewCount,
+            hotel.CheckIn, hotel.CheckOut, hotel.LowestNightlyPrice, hotel.Offers,
+            $"Each vendor's nightly price for {Stay(hotel.CheckIn, hotel.CheckOut)}, cheapest first, as Google Maps lists " +
+            "them: nightlyPrice before taxes and fees, nightlyPriceWithTaxes with them. bookingUrl is Google's link to that vendor's offer. " +
+            "Prices change often; the vendor's own page has the final price.");
+    }
+
+    [Description(Docs.ClientSearchRestaurants)]
+    public async Task<GoogleMapsRatedSearchAnswer> SearchRestaurantsAsync(string query, double minRating, int limit, GoogleMapsPoint? near,
+        CancellationToken ct, GoogleMapsSession? session = null)
+    {
+        RequireRating(minRating);
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        var all = (await SearchAsync(query, FilteredSearchCount, near, ct, session).ConfigureAwait(false)).Results;
+        var rated = all.Where(p => p.Rating >= minRating)
+            .OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewCount ?? 0).ToList();
+        return new GoogleMapsRatedSearchAnswer(query.Trim(), minRating, [.. rated.Take(limit)], RatedNote(all.Count, rated.Count, minRating) +
+            " Best rated first, then most reviewed.");
+    }
+
+    [Description(Docs.ClientSearchThingsToDo)]
+    public async Task<GoogleMapsRatedSearchAnswer> SearchThingsToDoAsync(string area, double? minRating, int limit, GoogleMapsPoint? near,
+        CancellationToken ct, GoogleMapsSession? session = null)
+    {
+        if (string.IsNullOrWhiteSpace(area)) throw new ModelContextProtocol.McpException("area is empty: name a town, region or neighborhood, e.g. \"Leavenworth, WA\".");
+        if (minRating is { } min) RequireRating(min);
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        var query = $"things to do in {area.Trim()}";
+        var all = (await SearchAsync(query, FilteredSearchCount, near, ct, session).ConfigureAwait(false)).Results;
+        var kept = minRating is { } m ? [.. all.Where(p => p.Rating >= m)] : all;
+        return new GoogleMapsRatedSearchAnswer(query, minRating, [.. kept.Take(limit)],
+            (minRating is { } r ? RatedNote(all.Count, kept.Count, r) : $"The places to see and things to do Google Maps lists for {area.Trim()}, in its order.")
+            + " summary is Google's own short description, when it has one.");
+    }
+
+    private static void RequireRating(double minRating)
+    {
+        if (double.IsNaN(minRating) || minRating is < 0 or > 5)
+            throw new ModelContextProtocol.McpException($"minRating must be 0 to 5; it was {minRating.ToString(System.Globalization.CultureInfo.InvariantCulture)}.");
+    }
+
+    private static string RatedNote(int listed, int kept, double minRating) => listed == 0
+        ? "Google Maps found nothing for this search."
+        : $"{kept} of the {listed} places Google Maps listed are rated {minRating.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} or higher; the rest are left out." +
+          (kept == 0 ? " Ask again with a lower minRating to see them." : "");
+
+    /// <summary>A stay in words. Google prices every stay for two adults, its own default (a search for another number of guests gave no vendor offers, 2026-12-13).</summary>
+    private static string Stay(string? checkIn, string? checkOut) =>
+        (checkIn, checkOut) is ({ } i, { } o) ? $"{i} to {o}, 2 adults" : "the dates Google Maps picked, 2 adults";
+
+    private static GoogleMapsHotelSummary Summary(GoogleMapsHotel h) => new(h.Place.PlaceId, h.Place.Name, h.HotelClass, h.Place.Rating,
+        h.Place.ReviewCount, h.LowestNightlyPrice, h.Offers.Count, h.Place.Address, h.Place.Neighborhood, h.Place.Latitude, h.Place.Longitude,
+        h.Place.Phone, h.Place.Website, h.Place.MapsUrl);
+
     [Description(Docs.ClientGetPlace)]
     public async Task<GoogleMapsPlace> GetPlaceAsync(string placeId, CancellationToken ct, GoogleMapsSession? session = null) =>
         GoogleMapsResponses.ParsePlace(await GetAsync(GoogleMapsRequests.Place(placeId, session?.Email), session, ct).ConfigureAwait(false));
