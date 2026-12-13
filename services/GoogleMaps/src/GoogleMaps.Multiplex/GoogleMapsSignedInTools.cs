@@ -74,6 +74,70 @@ public static class GoogleMapsSignedInTools
         return GoogleMapsTools.Run(() => account.RunAsync(s => maps.GetDirectionsAsync(request, ct, s), ct));
     }
 
+    [McpServerTool(Name = Prefix + "search_hotels", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SignedInSearchHotels)]
+    public static Task<CallToolResult> SearchHotels(
+        GoogleMapsClient maps,
+        GoogleMapsSignedInContext account,
+        [Description(Docs.HotelArea)] string area,
+        [Description(Docs.CheckIn)] string? checkIn = null,
+        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var stay = GoogleMapsTools.Stay(checkIn, checkOut);
+        var near = GoogleMapsTools.Near(latitude, longitude);
+        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.SearchHotelsAsync(area ?? "", stay, limit, near, ct, s), ct));
+    }
+
+    [McpServerTool(Name = Prefix + "get_hotel_prices", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SignedInGetHotelPrices)]
+    public static Task<CallToolResult> GetHotelPrices(
+        GoogleMapsClient maps,
+        GoogleMapsSignedInContext account,
+        [Description(Docs.SignedInHotelPlaceId)] string placeId,
+        [Description(Docs.CheckIn)] string? checkIn = null,
+        [Description(Docs.CheckOut)] string? checkOut = null,
+        CancellationToken ct = default)
+    {
+        var stay = GoogleMapsTools.Stay(checkIn, checkOut);
+        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.GetHotelPricesAsync(placeId, stay, ct, s), ct));
+    }
+
+    [McpServerTool(Name = Prefix + "search_restaurants", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SignedInSearchRestaurants)]
+    public static Task<CallToolResult> SearchRestaurants(
+        GoogleMapsClient maps,
+        GoogleMapsSignedInContext account,
+        [Description(Docs.RestaurantQuery)] string query,
+        [Description(Docs.RestaurantMinRating)] double minRating = GoogleMapsTools.DefaultRestaurantRating,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var near = GoogleMapsTools.Near(latitude, longitude);
+        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.SearchRestaurantsAsync(query ?? "", minRating, limit, near, ct, s), ct));
+    }
+
+    [McpServerTool(Name = Prefix + "search_things_to_do", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SignedInSearchThingsToDo)]
+    public static Task<CallToolResult> SearchThingsToDo(
+        GoogleMapsClient maps,
+        GoogleMapsSignedInContext account,
+        [Description(Docs.ThingsToDoArea)] string area,
+        [Description(Docs.ThingsToDoMinRating)] double? minRating = null,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var near = GoogleMapsTools.Near(latitude, longitude);
+        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.SearchThingsToDoAsync(area ?? "", minRating, limit, near, ct, s), ct));
+    }
+
     [McpServerTool(Name = Prefix + "list_lists", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
      Description(Docs.ListLists)]
     public static Task<CallToolResult> ListLists(GoogleMapsSignedInContext account, CancellationToken ct = default) =>

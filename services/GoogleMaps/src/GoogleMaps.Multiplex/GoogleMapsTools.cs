@@ -60,6 +60,90 @@ public static class GoogleMapsTools
         Run(() => maps.GetDirectionsAsync(new GoogleMapsDirectionsRequest(stops ?? [], travelMode,
             LocalTime(departAt, nameof(departAt)), LocalTime(arriveBy, nameof(arriveBy)), avoidHighways, avoidTolls), ct));
 
+    [McpServerTool(Name = Prefix + "search_hotels", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SearchHotels)]
+    public static Task<CallToolResult> SearchHotels(
+        GoogleMapsClient maps,
+        [Description(Docs.HotelArea)] string area,
+        [Description(Docs.CheckIn)] string? checkIn = null,
+        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var stay = Stay(checkIn, checkOut);
+        var near = Near(latitude, longitude);
+        return Run(() => maps.SearchHotelsAsync(area ?? "", stay, limit, near, ct));
+    }
+
+    [McpServerTool(Name = Prefix + "get_hotel_prices", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.GetHotelPrices)]
+    public static Task<CallToolResult> GetHotelPrices(
+        GoogleMapsClient maps,
+        [Description(Docs.HotelPlaceId)] string placeId,
+        [Description(Docs.CheckIn)] string? checkIn = null,
+        [Description(Docs.CheckOut)] string? checkOut = null,
+        CancellationToken ct = default)
+    {
+        var stay = Stay(checkIn, checkOut);
+        return Run(() => maps.GetHotelPricesAsync(placeId, stay, ct));
+    }
+
+    [McpServerTool(Name = Prefix + "search_restaurants", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SearchRestaurants)]
+    public static Task<CallToolResult> SearchRestaurants(
+        GoogleMapsClient maps,
+        [Description(Docs.RestaurantQuery)] string query,
+        [Description(Docs.RestaurantMinRating)] double minRating = DefaultRestaurantRating,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var near = Near(latitude, longitude);
+        return Run(() => maps.SearchRestaurantsAsync(query ?? "", minRating, limit, near, ct));
+    }
+
+    [McpServerTool(Name = Prefix + "search_things_to_do", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
+     Description(Docs.SearchThingsToDo)]
+    public static Task<CallToolResult> SearchThingsToDo(
+        GoogleMapsClient maps,
+        [Description(Docs.ThingsToDoArea)] string area,
+        [Description(Docs.ThingsToDoMinRating)] double? minRating = null,
+        [Description(Docs.Limit)] int limit = 10,
+        [Description(Docs.Latitude)] double? latitude = null,
+        [Description(Docs.Longitude)] double? longitude = null,
+        CancellationToken ct = default)
+    {
+        var near = Near(latitude, longitude);
+        return Run(() => maps.SearchThingsToDoAsync(area ?? "", minRating, limit, near, ct));
+    }
+
+    /// <summary>The lowest rating a restaurant search keeps unless asked otherwise: "highly rated" (owner, 2026-12-13).</summary>
+    public const double DefaultRestaurantRating = 4.5;
+
+    internal static GoogleMapsPoint? Near(double? latitude, double? longitude)
+    {
+        if (latitude is null != longitude is null) throw new McpException("Give latitude and longitude together, or neither.");
+        return latitude is { } lat && longitude is { } lng ? new GoogleMapsPoint(lat, lng) : null;
+    }
+
+    /// <summary>A stay from the tool's text dates, checked before anything is sent.</summary>
+    internal static GoogleMapsStay Stay(string? checkIn, string? checkOut)
+    {
+        var stay = new GoogleMapsStay(Date(checkIn, nameof(checkIn)), Date(checkOut, nameof(checkOut)));
+        GoogleMapsRequests.RequireStay(stay);
+        return stay;
+    }
+
+    private static DateOnly? Date(string? text, string name) =>
+        string.IsNullOrWhiteSpace(text)
+            ? null
+            : DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                ? date
+                : throw new McpException($"{name} '{text}' is not a date: give it as yyyy-MM-dd, such as 2027-02-05.");
+
     internal static DateTime? LocalTime(string? text, string name)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
