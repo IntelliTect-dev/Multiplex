@@ -323,7 +323,8 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task SearchHotels_ReturnsNoMoreThanTheLimit()
     {
-        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels", new { area = "Spokane, WA", limit = 1 });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = "2099-02-05", checkOut = "2099-02-08", limit = 1 });
 
         Assert.False(isError, text);
         Assert.Equal(1, JsonDocument.Parse(text).RootElement.GetProperty("hotels").GetArrayLength());
@@ -339,6 +340,34 @@ public sealed class GoogleMapsMcpTests : IDisposable
         Assert.True(isError);
         Assert.Contains("must be after checkIn", text);
         Assert.Empty(_google.Requests);
+    }
+
+    [Theory]
+    [InlineData("googlemaps-noauth_search_hotels", "{\"area\":\"Spokane, WA\"}")]
+    [InlineData("googlemaps-noauth_search_hotels", "{\"area\":\"Spokane, WA\",\"checkIn\":\"2099-02-05\"}")]
+    [InlineData("googlemaps-noauth_get_hotel_prices", "{\"placeId\":\"0x1111111111111111:0x1\"}")]
+    [InlineData("googlemaps-noauth_get_hotel_prices", "{\"placeId\":\"0x1111111111111111:0x1\",\"checkIn\":\"\",\"checkOut\":\"\"}")]
+    public async Task AHotelToolWithoutStayDates_IsRefusedWithoutAskingGoogle(string tool, string arguments)
+    {
+        var (isError, text) = await _mcp.CallAsync(tool, JsonDocument.Parse(arguments).RootElement);
+
+        Assert.True(isError, text);
+        Assert.Matches("check(In|Out) is required", text);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public async Task HotelTools_ListTheStayDatesAsRequired()
+    {
+        var tools = await _mcp.ListToolsAsync();
+
+        foreach (var name in new[] { "googlemaps-noauth_search_hotels", "googlemaps-noauth_get_hotel_prices" })
+        {
+            var required = tools.Single(t => t.GetProperty("name").GetString() == name).GetProperty("inputSchema").GetProperty("required")
+                .EnumerateArray().Select(r => r.GetString()).ToList();
+            Assert.Contains("checkIn", required);
+            Assert.Contains("checkOut", required);
+        }
     }
 
     [Fact]
@@ -357,7 +386,8 @@ public sealed class GoogleMapsMcpTests : IDisposable
     {
         _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(StripPrices(GoogleMapsFixture.Read("hotels-search.json"))) : null;
 
-        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels", new { area = "Spokane, WA" });
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
+            new { area = "Spokane, WA", checkIn = "2099-02-05", checkOut = "2099-02-08" });
 
         Assert.False(isError, text);
         var answer = JsonDocument.Parse(text).RootElement;
@@ -469,6 +499,50 @@ public sealed class GoogleMapsMcpTests : IDisposable
         Assert.False(isError, text);
         // A place with no rating yet is not rated 0 or higher: it has no rating to compare.
         Assert.Equal(4, JsonDocument.Parse(text).RootElement.GetProperty("results").GetArrayLength());
+    }
+
+    [Theory]
+    // Tuesday evening: both places with hours are open; the third has none on Google Maps.
+    [InlineData("2099-12-22T19:00", "Fake Taco Stand,Fake Steak Room", "2 are open at 2099-12-22T19:00 local time; 0 closed then and 1 with no opening hours")]
+    // Christmas: the steak room's own hours for that date say closed, though Fridays are open.
+    [InlineData("2099-12-25T19:00", "Fake Taco Stand", "1 closed then")]
+    // 1:30 AM Wednesday: Tuesday's 11 AM-2 AM opening runs past midnight.
+    [InlineData("2099-12-23T01:30", "Fake Taco Stand", "1 is open")]
+    // 1:30 AM Tuesday: the taco stand is closed Mondays, so Monday's night does not run on.
+    [InlineData("2099-12-22T01:30", "", "0 are open")]
+    // A Monday past the week Google lists: its weekday's hours.
+    [InlineData("2100-01-04T19:00", "Fake Steak Room", "1 is open")]
+    public async Task SearchRestaurants_OpenAtATime_KeepsOnlyPlacesOpenThen(string openAt, string expected, string note)
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(expected.Split(',', StringSplitOptions.RemoveEmptyEntries),
+            answer.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Contains(note, answer.GetProperty("note").GetString());
+        Assert.Equal(openAt, answer.GetProperty("openAt").GetString());
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_WithoutOpenAt_KeepsPlacesWhateverTheirHours()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(3, answer.GetProperty("results").GetArrayLength());
+        Assert.False(answer.TryGetProperty("openAt", out _));
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_WithAnOpenAtThatIsNotATime_SaysHowToWriteIt_WithoutAskingGoogle()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt = "dinner" });
+
+        Assert.True(isError);
+        Assert.Contains("2027-02-05T19:00", text);
+        Assert.Empty(_google.Requests);
     }
 
     [Fact]

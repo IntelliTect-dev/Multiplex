@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -80,8 +81,8 @@ public static class GoogleMapsSignedInTools
         GoogleMapsClient maps,
         GoogleMapsSignedInContext account,
         [Description(Docs.HotelArea)] string area,
-        [Description(Docs.CheckIn)] string? checkIn = null,
-        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Required, Description(Docs.CheckIn)] string? checkIn = null,
+        [Required, Description(Docs.CheckOut)] string? checkOut = null,
         [Description(Docs.Limit)] int limit = 10,
         [Description(Docs.Latitude)] double? latitude = null,
         [Description(Docs.Longitude)] double? longitude = null,
@@ -98,8 +99,8 @@ public static class GoogleMapsSignedInTools
         GoogleMapsClient maps,
         GoogleMapsSignedInContext account,
         [Description(Docs.SignedInHotelPlaceId)] string placeId,
-        [Description(Docs.CheckIn)] string? checkIn = null,
-        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Required, Description(Docs.CheckIn)] string? checkIn = null,
+        [Required, Description(Docs.CheckOut)] string? checkOut = null,
         CancellationToken ct = default)
     {
         var stay = GoogleMapsTools.Stay(checkIn, checkOut);
@@ -112,14 +113,16 @@ public static class GoogleMapsSignedInTools
         GoogleMapsClient maps,
         GoogleMapsSignedInContext account,
         [Description(Docs.RestaurantQuery)] string query,
+        [Description(Docs.OpenAt)] string? openAt = null,
         [Description(Docs.RestaurantMinRating)] double minRating = GoogleMapsTools.DefaultRestaurantRating,
         [Description(Docs.Limit)] int limit = 10,
         [Description(Docs.Latitude)] double? latitude = null,
         [Description(Docs.Longitude)] double? longitude = null,
         CancellationToken ct = default)
     {
+        var at = GoogleMapsTools.OpenAt(openAt);
         var near = GoogleMapsTools.Near(latitude, longitude);
-        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.SearchRestaurantsAsync(query ?? "", minRating, limit, near, ct, s), ct));
+        return GoogleMapsTools.Run(() => account.RunAsync(s => maps.SearchRestaurantsAsync(query ?? "", minRating, at, limit, near, ct, s), ct));
     }
 
     [McpServerTool(Name = Prefix + "search_things_to_do", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),

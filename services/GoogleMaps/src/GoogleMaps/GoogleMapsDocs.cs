@@ -148,8 +148,8 @@ public static class GoogleMapsDocs
         " for a stay: up to limit hotels that have a price for those dates, each with its placeId, name, hotel class " +
         "(\"4 stars\"), star rating and review count, lowest nightly price (before taxes and fees, as Google Maps shows it), " +
         "how many vendors offer it, address, neighborhood, coordinates, phone, website and a Google Maps link. Hotels with " +
-        "no price for the dates (most likely full) are left out, and note says how many. Give checkIn and checkOut " +
-        "(yyyy-MM-dd); with neither, Google Maps picks the dates and the answer says which. Prices are for 2 adults, " +
+        "no price for the dates (most likely full) are left out, and note says how many. checkIn and checkOut " +
+        "(yyyy-MM-dd) are required: Google Maps prices hotels, and so shows which have rooms, only for given dates. Prices are for 2 adults, " +
         "Google's default. Read-only.";
 
     private const string HotelPricesBody =
@@ -162,6 +162,8 @@ public static class GoogleMapsDocs
     private const string RestaurantsBody =
         ": by default only places rated 4.5 stars or higher, best rated first, then most reviewed; each with the same " +
         "fields as a place search. Put the area and the kind of food in the query (\"thai restaurants in Spokane WA\"). " +
+        "Give openAt (the local date and time, or \"now\") to keep only places open then, from their opening hours; " +
+        "places closed then, or with no hours on Google Maps, are left out. " +
         "note says how many of the places Google Maps listed passed; lower minRating to see more. Read-only.";
 
     private const string ThingsToDoBody =
@@ -190,8 +192,10 @@ public static class GoogleMapsDocs
     public const string HotelArea = "Where to stay: a town, neighborhood or address, e.g. \"Spokane, WA\" or \"near Pike Place Market, Seattle\".";
     public const string HotelPlaceId = "The hotel's placeId (0x...:0x...) from googlemaps-noauth_search_hotels or googlemaps-noauth_search.";
     public const string SignedInHotelPlaceId = "The hotel's placeId (0x...:0x...) from googlemaps_search_hotels or googlemaps_search.";
-    public const string CheckIn = "Check-in date, yyyy-MM-dd, e.g. 2027-02-05. Give it with checkOut; leave both out to let Google Maps pick.";
-    public const string CheckOut = "Check-out date, yyyy-MM-dd, after checkIn, at most 30 nights later.";
+    public const string CheckIn = "Check-in date, yyyy-MM-dd, e.g. 2027-02-05. Required, from today on.";
+    public const string CheckOut = "Check-out date, yyyy-MM-dd, after checkIn, at most 30 nights later. Required.";
+    public const string OpenAt =
+        "Keep only places open at this time: the clock time where the restaurant is, with no time zone, e.g. 2027-02-05T19:00, or \"now\". Leave it out to keep places whatever their hours.";
     public const string RestaurantQuery = "What to eat and where, as typed into Google Maps, e.g. \"restaurants in Spokane WA\" or \"sushi near Pike Place Market\".";
     public const string RestaurantMinRating = "Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every rated place (a place with no rating yet is always left out).";
     public const string ThingsToDoArea = "The town, region or neighborhood, e.g. \"Leavenworth, WA\" or \"Olympic Peninsula\".";
@@ -203,7 +207,7 @@ public static class GoogleMapsDocs
     public const string ClientGetHotelPrices = "Lists one hotel's offers by vendor for a stay, cheapest first, signed out or with the person's Google session.";
 
     public const string ClientSearchRestaurants =
-        "Searches for restaurants and keeps those rated at least the minimum, best rated first, signed out or with the person's Google session.";
+        "Searches for restaurants and keeps those rated at least the minimum, and open at the time asked for if any, best rated first, signed out or with the person's Google session.";
 
     public const string ClientSearchThingsToDo =
         "Searches for things to do in an area, optionally only those rated at least the minimum, signed out or with the person's Google session.";

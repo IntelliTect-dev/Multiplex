@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Multiplex.Web.Services.GoogleMaps;
@@ -156,7 +157,37 @@ public static partial class GoogleMapsResponses
         {
             // [32][1][1] the longer description, [32][0][1] the one-line one.
             Summary = p.Str(32, 1, 1) ?? p.Str(32, 0, 1),
+            OpeningDays = ReadOpeningDays(p),
         };
+    }
+
+    /// <summary>
+    /// [203][0][i] is one day: [1] the weekday (1 Monday to 7 Sunday), [2] its date (year, month, day), and [3] its openings,
+    /// each [0] the text ("4–9 PM", "Closed") and [1] the open and close as [hour, minute], a missing number being 0
+    /// ("12 AM" is []). Null when Google gives no hours, or a day it cannot be read from (unknown is not closed).
+    /// </summary>
+    internal static IReadOnlyList<GoogleMapsOpeningDay>? ReadOpeningDays(JsonElement p)
+    {
+        var days = new List<GoogleMapsOpeningDay>();
+        foreach (var d in p.Items(203, 0))
+        {
+            if (d.Int(1) is not { } weekday || weekday is < 1 or > 7) return null;
+            DateOnly? date = d.Int(2, 0) is { } y && d.Int(2, 1) is { } m && d.Int(2, 2) is { } day && DateOnly.TryParseExact(
+                $"{y:0000}-{m:00}-{day:00}", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ? parsed : null;
+            var openings = new List<GoogleMapsOpening>();
+            foreach (var o in d.Items(3))
+            {
+                var text = o.Str(0);
+                if (text == "Closed") continue;
+                if (text == "Open 24 hours") { openings.Add(new GoogleMapsOpening(0, 24 * 60)); continue; }
+                if (o.At(1, 0) is not { ValueKind: JsonValueKind.Array } open || o.At(1, 1) is not { ValueKind: JsonValueKind.Array } close) return null;
+                openings.Add(new GoogleMapsOpening(Minutes(open), Minutes(close)));
+            }
+            days.Add(new GoogleMapsOpeningDay(weekday, date, openings));
+        }
+        return days.Count == 0 ? null : days;
+
+        static int Minutes(JsonElement t) => (t.Int(0) ?? 0) * 60 + (t.Int(1) ?? 0);
     }
 
     private static GoogleMapsReview ReadReview(JsonElement r) => new(

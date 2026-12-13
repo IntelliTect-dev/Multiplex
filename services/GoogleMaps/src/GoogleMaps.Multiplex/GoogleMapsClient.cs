@@ -71,19 +71,18 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
             GoogleMapsRequests.HotelSearch(query, FilteredSearchCount, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
             .ConfigureAwait(false));
         var priced = hotels.Where(h => h.LowestNightlyPrice is not null).ToList();
-        var dates = priced.FirstOrDefault() ?? hotels.FirstOrDefault(h => h.CheckIn is not null);
-        RequireDatesAsked(stay, dates);
+        RequireDatesAsked(stay, priced.FirstOrDefault() ?? hotels.FirstOrDefault(h => h.CheckIn is not null));
         var hidden = hotels.Count - priced.Count;
         var shown = priced.Take(limit).Select(Summary).ToList();
         var note = (hotels.Count, shown.Count) switch
         {
             (0, _) => "Google Maps listed no hotels for this area.",
             (_, 0) => $"Google Maps listed {hotels.Count} places but none had a price for these dates, so none is shown: they are most likely full. Try other dates.",
-            _ => $"Nightly prices before taxes and fees, as Google Maps shows them, for {Stay(dates?.CheckIn, dates?.CheckOut)}." +
+            _ => $"Nightly prices before taxes and fees, as Google Maps shows them, for {Stay(stay)}." +
                  (hidden > 0 ? $" {hidden} of the {hotels.Count} places Google Maps listed had no price for these dates (most likely full) and are left out." : "") +
                  " Pass a placeId to get_hotel_prices for each vendor's price.",
         };
-        return new GoogleMapsHotelSearchAnswer(query, dates?.CheckIn, dates?.CheckOut, shown, note);
+        return new GoogleMapsHotelSearchAnswer(query, Day(stay.CheckIn), Day(stay.CheckOut), shown, note);
     }
 
     [Description(Docs.ClientGetHotelPrices)]
@@ -107,28 +106,45 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         RequireDatesAsked(stay, hotel);
         if (hotel.Offers.Count == 0 && hotel.LowestNightlyPrice is null)
             throw new SiteNotFoundException(
-                $"Google Maps lists no prices for {place.Name} for {Stay(stay.CheckIn?.ToString("yyyy-MM-dd"), stay.CheckOut?.ToString("yyyy-MM-dd"))}: " +
+                $"Google Maps lists no prices for {place.Name} for {Stay(stay)}: " +
                 "it is most likely full for those dates, or it is not a hotel. Try other dates, or search_hotels for others nearby.");
         return new GoogleMapsHotelPricesAnswer(hotel.Place.PlaceId, hotel.Place.Name, hotel.HotelClass, hotel.Place.Rating, hotel.Place.ReviewCount,
-            hotel.CheckIn, hotel.CheckOut, hotel.LowestNightlyPrice, hotel.Offers,
+            Day(stay.CheckIn), Day(stay.CheckOut), hotel.LowestNightlyPrice, hotel.Offers,
             hotel.Offers.Count == 0
-                ? $"Google Maps shows a lowest nightly price of {hotel.LowestNightlyPrice} for {Stay(hotel.CheckIn, hotel.CheckOut)} but listed no vendor offers."
-                : $"Each vendor's nightly price for {Stay(hotel.CheckIn, hotel.CheckOut)}, cheapest first, as Google Maps lists " +
+                ? $"Google Maps shows a lowest nightly price of {hotel.LowestNightlyPrice} for {Stay(stay)} but listed no vendor offers."
+                : $"Each vendor's nightly price for {Stay(stay)}, cheapest first, as Google Maps lists " +
                   "them: nightlyPrice before taxes and fees, nightlyPriceWithTaxes with them. bookingUrl is Google's link to that vendor's offer. " +
                   "Prices change often; the vendor's own page has the final price.");
     }
 
     [Description(Docs.ClientSearchRestaurants)]
-    public async Task<GoogleMapsRatedSearchAnswer> SearchRestaurantsAsync(string query, double minRating, int limit, GoogleMapsPoint? near,
-        CancellationToken ct, GoogleMapsSession? session = null)
+    public async Task<GoogleMapsRatedSearchAnswer> SearchRestaurantsAsync(string query, double minRating, GoogleMapsOpenAt? openAt, int limit,
+        GoogleMapsPoint? near, CancellationToken ct, GoogleMapsSession? session = null)
     {
         RequireRating(minRating);
         if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
         var all = (await SearchAsync(query, FilteredSearchCount, near, ct, session).ConfigureAwait(false)).Results;
         var rated = all.Where(p => p.Rating >= minRating)
             .OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewCount ?? 0).ToList();
-        return new GoogleMapsRatedSearchAnswer(query.Trim(), minRating, [.. rated.Take(limit)], RatedNote(all.Count, rated.Count, minRating) +
-            " Best rated first, then most reviewed.");
+        var note = RatedNote(all.Count, rated.Count, minRating);
+        var when = openAt is null ? null : openAt.LocalTime?.ToString("yyyy-MM-dd'T'HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "now";
+        if (openAt is not null && rated.Count > 0)
+        {
+            var now = time.GetUtcNow();
+            var open = rated.Select(p => (Place: p, Open: openAt.LocalTime is { } at
+                ? GoogleMapsOpeningHours.IsOpenAt(p, at)
+                : GoogleMapsOpeningHours.IsOpenNow(p, now))).ToList();
+            rated = [.. open.Where(o => o.Open == true).Select(o => o.Place)];
+            int closed = open.Count(o => o.Open == false), unknown = open.Count(o => o.Open is null);
+            var (said, then) = openAt.LocalTime is null ? ("now", "now") : ($"at {when} local time", "then");
+            note += $" Of those, {rated.Count} {(rated.Count == 1 ? "is" : "are")} open {said}; " +
+                    (closed + unknown == 0 ? "none is left out for its hours." :
+                        $"{closed} closed {then} and {unknown} with no opening hours on Google Maps are left out.");
+        }
+        return new GoogleMapsRatedSearchAnswer(query.Trim(), minRating, [.. rated.Take(limit)], note + " Best rated first, then most reviewed.")
+        {
+            OpenAt = when,
+        };
     }
 
     [Description(Docs.ClientSearchThingsToDo)]
@@ -152,9 +168,8 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     /// </summary>
     private static void RequireDatesAsked(GoogleMapsStay stay, GoogleMapsHotel? answered)
     {
-        if (stay is not { CheckIn: { } checkIn, CheckOut: { } checkOut } || answered?.CheckIn is null) return;
-        string asked = checkIn.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            askedOut = checkOut.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (answered?.CheckIn is null) return;
+        string asked = Day(stay.CheckIn), askedOut = Day(stay.CheckOut);
         if (answered.CheckIn != asked || answered.CheckOut != askedOut)
             throw new SiteException(
                 $"Google Maps priced other dates than the ones asked for: asked for {asked} to {askedOut}, Google priced {answered.CheckIn} to " +
@@ -174,8 +189,9 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
           (kept == 0 ? " Ask again with a lower minRating to see them." : "");
 
     /// <summary>A stay in words. Google prices every stay for two adults, its own default (a search for another number of guests gave no vendor offers, 2026-12-13).</summary>
-    private static string Stay(string? checkIn, string? checkOut) =>
-        (checkIn, checkOut) is ({ } i, { } o) ? $"{i} to {o}, 2 adults" : "the dates Google Maps picked, 2 adults";
+    private static string Stay(GoogleMapsStay stay) => $"{Day(stay.CheckIn)} to {Day(stay.CheckOut)}, 2 adults";
+
+    private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static GoogleMapsHotelSummary Summary(GoogleMapsHotel h) => new(h.Place.PlaceId, h.Place.Name, h.HotelClass, h.Place.Rating,
         h.Place.ReviewCount, h.LowestNightlyPrice, h.Offers.Count, h.Place.Address, h.Place.Neighborhood, h.Place.Latitude, h.Place.Longitude,

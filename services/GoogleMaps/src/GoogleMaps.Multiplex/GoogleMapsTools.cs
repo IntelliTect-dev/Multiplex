@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
@@ -65,8 +66,8 @@ public static class GoogleMapsTools
     public static Task<CallToolResult> SearchHotels(
         GoogleMapsClient maps,
         [Description(Docs.HotelArea)] string area,
-        [Description(Docs.CheckIn)] string? checkIn = null,
-        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Required, Description(Docs.CheckIn)] string? checkIn = null,
+        [Required, Description(Docs.CheckOut)] string? checkOut = null,
         [Description(Docs.Limit)] int limit = 10,
         [Description(Docs.Latitude)] double? latitude = null,
         [Description(Docs.Longitude)] double? longitude = null,
@@ -82,8 +83,8 @@ public static class GoogleMapsTools
     public static Task<CallToolResult> GetHotelPrices(
         GoogleMapsClient maps,
         [Description(Docs.HotelPlaceId)] string placeId,
-        [Description(Docs.CheckIn)] string? checkIn = null,
-        [Description(Docs.CheckOut)] string? checkOut = null,
+        [Required, Description(Docs.CheckIn)] string? checkIn = null,
+        [Required, Description(Docs.CheckOut)] string? checkOut = null,
         CancellationToken ct = default)
     {
         var stay = Stay(checkIn, checkOut);
@@ -95,14 +96,16 @@ public static class GoogleMapsTools
     public static Task<CallToolResult> SearchRestaurants(
         GoogleMapsClient maps,
         [Description(Docs.RestaurantQuery)] string query,
+        [Description(Docs.OpenAt)] string? openAt = null,
         [Description(Docs.RestaurantMinRating)] double minRating = DefaultRestaurantRating,
         [Description(Docs.Limit)] int limit = 10,
         [Description(Docs.Latitude)] double? latitude = null,
         [Description(Docs.Longitude)] double? longitude = null,
         CancellationToken ct = default)
     {
+        var at = OpenAt(openAt);
         var near = Near(latitude, longitude);
-        return Run(() => maps.SearchRestaurantsAsync(query ?? "", minRating, limit, near, ct));
+        return Run(() => maps.SearchRestaurantsAsync(query ?? "", minRating, at, limit, near, ct));
     }
 
     [McpServerTool(Name = Prefix + "search_things_to_do", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true),
@@ -137,12 +140,25 @@ public static class GoogleMapsTools
         return stay;
     }
 
-    private static DateOnly? Date(string? text, string name) =>
+    private static DateOnly Date(string? text, string name) =>
         string.IsNullOrWhiteSpace(text)
-            ? null
+            ? throw new McpException(
+                $"{name} is required (yyyy-MM-dd, such as 2027-02-05): Google Maps prices hotels, and so shows which have rooms, only for given dates.")
             : DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
                 ? date
                 : throw new McpException($"{name} '{text}' is not a date: give it as yyyy-MM-dd, such as 2027-02-05.");
+
+    /// <summary>A restaurant search's openAt: blank is no filter, "now" is now where the place is, else a local date and time.</summary>
+    internal static GoogleMapsOpenAt? OpenAt(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (string.Equals(text.Trim(), "now", StringComparison.OrdinalIgnoreCase)) return new GoogleMapsOpenAt(null);
+        string[] formats = ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm"];
+        return DateTime.TryParseExact(text.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
+            ? new GoogleMapsOpenAt(at)
+            : throw new McpException(
+                $"openAt '{text}' is not a local date and time: give the clock time where the restaurant is, with no time zone, such as 2027-02-05T19:00, or \"now\".");
+    }
 
     internal static DateTime? LocalTime(string? text, string name)
     {
