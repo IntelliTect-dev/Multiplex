@@ -12,7 +12,7 @@ public sealed class GoogleMapsProvider : IMultiplexProvider
 {
     public const string SignedInWarning =
         "Add this or Google Maps - No Sign-In, not both: this one signs in to your Google account and offers search, " +
-        "place details, reviews and directions plus your saved lists and fuller reviews; Google Maps - No Sign-In needs no " +
+        "place details, reviews, directions, hotels with prices by vendor, top-rated restaurants and things to do, plus your saved lists and fuller reviews; Google Maps - No Sign-In needs no " +
         "sign-in. If both are added, use this one for anything needing your Google account (saved lists, full reviews) and " +
         "either one for everything else. Unproven until the owner signs in once and its live test passes. Google may " +
         "refuse a browser sign-in it thinks is automated, the saved sign-in covers your whole Google account, and Google " +
@@ -20,7 +20,7 @@ public sealed class GoogleMapsProvider : IMultiplexProvider
 
     public const string SignedOutWarning =
         "Add this or the Google Maps connector, not both: this one needs no Google sign-in and offers search, place details, " +
-        "the first reviews and directions; the Google Maps connector signs in and adds your saved lists and fuller reviews. " +
+        "the first reviews, directions, hotels with prices by vendor, top-rated restaurants and things to do; the Google Maps connector signs in and adds your saved lists and fuller reviews. " +
         "If both are added, use the Google Maps connector for anything needing your Google account and either one for " +
         "everything else. It uses Google Maps' own web calls, which can change without notice, and Google may pause a " +
         "network it thinks is automated.";

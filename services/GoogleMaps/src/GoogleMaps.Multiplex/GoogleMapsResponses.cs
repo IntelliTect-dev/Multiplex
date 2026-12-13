@@ -55,7 +55,7 @@ public static partial class GoogleMapsResponses
         // An offer: [0] the vendor, [1] the nightly price with taxes and fees, [2] the nightly price Google shows, [5][0]
         // Google's link to book it.
         var offers = h.Items(44)
-            .Select(o => o.Str(0) is { Length: > 0 } vendor ? new GoogleMapsHotelOffer(vendor, o.Str(2), o.Str(1), o.Str(5, 0)) : null)
+            .Select(o => o.Str(0) is { Length: > 0 } vendor ? new GoogleMapsHotelOffer(vendor, o.Str(2), o.Str(1), BookingUrl(o.Str(5, 0))) : null)
             .OfType<GoogleMapsHotelOffer>()
             .Where(o => o.NightlyPrice is not null || o.NightlyPriceWithTaxes is not null)
             .OrderBy(o => Amount(o.NightlyPrice ?? o.NightlyPriceWithTaxes) ?? decimal.MaxValue)
@@ -63,6 +63,12 @@ public static partial class GoogleMapsResponses
         var lowest = h.Str(9) ?? offers.Select(o => o.NightlyPrice).FirstOrDefault(p => p is not null);
         return new GoogleMapsHotel(place, h.Str(6), h.Str(0), h.Str(1), lowest, offers);
     }
+
+    /// <summary>Google's booking link made absolute on www.google.com when it is relative; anything but https reads as missing.</summary>
+    private static string? BookingUrl(string? link) =>
+        link is not null && Uri.TryCreate(new Uri("https://www.google.com/"), link, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? url.AbsoluteUri
+            : null;
 
     /// <summary>The number in a price as Google writes it ("$1,234", "€95"), for ordering; null when it holds none.</summary>
     internal static decimal? Amount(string? price)

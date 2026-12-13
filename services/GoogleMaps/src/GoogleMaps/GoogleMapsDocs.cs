@@ -157,7 +157,7 @@ public static class GoogleMapsDocs
         "with its nightly price before taxes and fees, the nightly price with them, and Google's link to book it; plus the " +
         "hotel's class, star rating and review count. Prices are for 2 adults, Google's default. No price for the dates " +
         "(most likely full) is an error that says so. " +
-        "Two requests. Read-only.";
+        "Two requests. When Google prices other dates than the ones asked for, it is an error rather than wrong prices. Read-only.";
 
     private const string RestaurantsBody =
         ": by default only places rated 4.5 stars or higher, best rated first, then most reviewed; each with the same " +
@@ -193,7 +193,7 @@ public static class GoogleMapsDocs
     public const string CheckIn = "Check-in date, yyyy-MM-dd, e.g. 2027-02-05. Give it with checkOut; leave both out to let Google Maps pick.";
     public const string CheckOut = "Check-out date, yyyy-MM-dd, after checkIn, at most 30 nights later.";
     public const string RestaurantQuery = "What to eat and where, as typed into Google Maps, e.g. \"restaurants in Spokane WA\" or \"sushi near Pike Place Market\".";
-    public const string RestaurantMinRating = "Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every place.";
+    public const string RestaurantMinRating = "Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every rated place (a place with no rating yet is always left out).";
     public const string ThingsToDoArea = "The town, region or neighborhood, e.g. \"Leavenworth, WA\" or \"Olympic Peninsula\".";
     public const string ThingsToDoMinRating = "Lowest star rating to keep, 0 to 5. Leave it out to keep every place Google Maps lists.";
 
