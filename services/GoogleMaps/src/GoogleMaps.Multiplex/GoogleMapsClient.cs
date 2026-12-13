@@ -131,6 +131,8 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         if (openAt is not null && rated.Count > 0)
         {
             var now = time.GetUtcNow();
+            var pastListedWeek = openAt.LocalTime is { } asked && rated.Any(p => p.OpeningDays is not null
+                && !GoogleMapsOpeningHours.ListsDate(p, DateOnly.FromDateTime(asked)));
             var open = rated.Select(p => (Place: p, Open: openAt.LocalTime is { } at
                 ? GoogleMapsOpeningHours.IsOpenAt(p, at)
                 : GoogleMapsOpeningHours.IsOpenNow(p, now))).ToList();
@@ -139,7 +141,8 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
             var (said, then) = openAt.LocalTime is null ? ("now", "now") : ($"at {when} local time", "then");
             note += $" Of those, {rated.Count} {(rated.Count == 1 ? "is" : "are")} open {said}; " +
                     (closed + unknown == 0 ? "none is left out for its hours." :
-                        $"{closed} closed {then} and {unknown} with no opening hours on Google Maps are left out.");
+                        $"{closed} closed {then} and {unknown} whose hours Google Maps does not give are left out.") +
+                    (pastListedWeek ? " Google Maps lists hours for the coming week only, so later dates use the usual hours for that weekday; holiday hours may differ." : "");
         }
         return new GoogleMapsRatedSearchAnswer(query.Trim(), minRating, [.. rated.Take(limit)], note + " Best rated first, then most reviewed.")
         {

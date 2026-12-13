@@ -195,7 +195,7 @@ public static class GoogleMapsDocs
     public const string CheckIn = "Check-in date, yyyy-MM-dd, e.g. 2027-02-05. Required, from today on.";
     public const string CheckOut = "Check-out date, yyyy-MM-dd, after checkIn, at most 30 nights later. Required.";
     public const string OpenAt =
-        "Keep only places open at this time: the clock time where the restaurant is, with no time zone, e.g. 2027-02-05T19:00, or \"now\". Leave it out to keep places whatever their hours.";
+        "Keep only places open at this time: the clock time where the restaurant is, with no time zone, e.g. 2027-02-05T19:00, or \"now\". Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ. Leave it out to keep places whatever their hours.";
     public const string RestaurantQuery = "What to eat and where, as typed into Google Maps, e.g. \"restaurants in Spokane WA\" or \"sushi near Pike Place Market\".";
     public const string RestaurantMinRating = "Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every rated place (a place with no rating yet is always left out).";
     public const string ThingsToDoArea = "The town, region or neighborhood, e.g. \"Leavenworth, WA\" or \"Olympic Peninsula\".";

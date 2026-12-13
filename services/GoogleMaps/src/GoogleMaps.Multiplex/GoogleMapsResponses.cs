@@ -175,6 +175,8 @@ public static partial class GoogleMapsResponses
             DateOnly? date = d.Int(2, 0) is { } y && d.Int(2, 1) is { } m && d.Int(2, 2) is { } day && DateOnly.TryParseExact(
                 $"{y:0000}-{m:00}-{day:00}", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ? parsed : null;
             var openings = new List<GoogleMapsOpening>();
+            // A day with nothing listed is not known to be closed: only "Closed" says so.
+            if (!d.Items(3).Any()) return null;
             foreach (var o in d.Items(3))
             {
                 var text = o.Str(0);

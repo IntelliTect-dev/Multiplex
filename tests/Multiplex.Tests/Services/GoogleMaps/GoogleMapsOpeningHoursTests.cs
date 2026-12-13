@@ -20,10 +20,20 @@ public sealed class GoogleMapsOpeningHoursTests
 
     [Theory]
     [InlineData("Open · Closes 2 AM", true)]
+    [InlineData("Closes soon · 9 PM", true)]
     [InlineData("Closed · Opens 4 PM", false)]
+    [InlineData("Opens soon · 4 PM", false)]
     [InlineData(null, null)]
     public void OpenNow_WithoutATimeZone_TakesGooglesOwnWord(string? openNow, bool? open) =>
         Assert.Equal(open, GoogleMapsOpeningHours.IsOpenNow(Place(FourToNineDaily, timeZone: null, openNow: openNow), DateTimeOffset.UtcNow));
+
+    [Fact]
+    public void OpenNow_WithATimeZoneButNoHours_TakesGooglesOwnWord() =>
+        Assert.True(GoogleMapsOpeningHours.IsOpenNow(Place(null, openNow: "Open · Closes 9 PM"), DateTimeOffset.UtcNow));
+
+    [Fact]
+    public void ADayWithNothingListed_IsUnknown_NotClosed() =>
+        Assert.Null(GoogleMapsResponses.ReadOpeningDays(Hours("""[["Tuesday",2,[2099,12,22],[],0,1]]""")));
 
     [Fact]
     public void APlaceWithNoHours_IsNeitherOpenNorClosed() =>

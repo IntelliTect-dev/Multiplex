@@ -188,6 +188,34 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task SignedInHotelTools_RequireTheStayDates_AndRefuseWithoutAskingGoogle()
+    {
+        var tools = await _mcp.ListToolsAsync();
+        foreach (var name in new[] { Tool + "search_hotels", Tool + "get_hotel_prices" })
+        {
+            var required = tools.Single(t => t.GetProperty("name").GetString() == name).GetProperty("inputSchema").GetProperty("required")
+                .EnumerateArray().Select(r => r.GetString()).ToList();
+            Assert.Contains("checkIn", required);
+            Assert.Contains("checkOut", required);
+        }
+
+        var (isError, text) = await _mcp.CallAsync(Tool + "search_hotels", new { area = "Spokane, WA" });
+
+        Assert.True(isError, text);
+        Assert.Contains("checkIn is required", text);
+        Assert.Empty(Requests);
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_SignedIn_TakesOpenAt()
+    {
+        var (isError, text) = await _mcp.CallAsync(Tool + "search_restaurants", new { query = "restaurants in Spokane WA", openAt = "2099-12-22T19:00", minRating = 0 });
+
+        Assert.False(isError, text);
+        Assert.Equal("2099-12-22T19:00", JsonDocument.Parse(text).RootElement.GetProperty("openAt").GetString());
+    }
+
+    [Fact]
     public async Task SearchHotels_SignedIn_SendsTheSessionAndTheAccount()
     {
         var (isError, text) = await _mcp.CallAsync(Tool + "search_hotels", new { area = "Spokane, WA", checkIn = "2099-02-05", checkOut = "2099-02-08" });

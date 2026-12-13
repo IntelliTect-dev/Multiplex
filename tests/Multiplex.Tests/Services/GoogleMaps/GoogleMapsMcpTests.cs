@@ -18,15 +18,20 @@ public sealed class GoogleMapsMcpTests : IDisposable
 
     public GoogleMapsMcpTests()
     {
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        _factory = NewHost(_google);
+        _mcp = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
+    }
+
+    /// <summary>The real host with <paramref name="google"/> behind it, and the clock given (the system's when none).</summary>
+    private static WebApplicationFactory<Program> NewHost(FakeGoogleMaps google, TimeProvider? clock = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.AddHttpClient(GoogleMapsClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => _google);
+            services.AddHttpClient(GoogleMapsClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => google);
+            if (clock is not null) services.AddSingleton(clock);
             // The same gate, without the real waits between requests.
             services.AddSingleton(new GoogleMapsGate(new SiteGate(
                 new SiteGateOptions { Site = "Google Maps", PageSpacing = TimeSpan.Zero, PageJitter = TimeSpan.Zero }, TimeProvider.System)));
         }));
-        _mcp = new McpTestClient(_factory.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
-    }
 
     public void Dispose() => _factory.Dispose();
 
@@ -503,7 +508,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
 
     [Theory]
     // Tuesday evening: both places with hours are open; the third has none on Google Maps.
-    [InlineData("2099-12-22T19:00", "Fake Taco Stand,Fake Steak Room", "2 are open at 2099-12-22T19:00 local time; 0 closed then and 1 with no opening hours")]
+    [InlineData("2099-12-22T19:00", "Fake Taco Stand,Fake Steak Room", "2 are open at 2099-12-22T19:00 local time; 0 closed then and 1 whose hours Google Maps does not give")]
     // Christmas: the steak room's own hours for that date say closed, though Fridays are open.
     [InlineData("2099-12-25T19:00", "Fake Taco Stand", "1 closed then")]
     // 1:30 AM Wednesday: Tuesday's 11 AM-2 AM opening runs past midnight.
@@ -511,7 +516,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     // 1:30 AM Tuesday: the taco stand is closed Mondays, so Monday's night does not run on.
     [InlineData("2099-12-22T01:30", "", "0 are open")]
     // A Monday past the week Google lists: its weekday's hours.
-    [InlineData("2100-01-04T19:00", "Fake Steak Room", "1 is open")]
+    [InlineData("2100-01-04T19:00", "Fake Steak Room", "1 is open at 2100-01-04T19:00 local time; 1 closed then and 1 whose hours Google Maps does not give are left out. Google Maps lists hours for the coming week only, so later dates use the usual hours for that weekday")]
     public async Task SearchRestaurants_OpenAtATime_KeepsOnlyPlacesOpenThen(string openAt, string expected, string note)
     {
         var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt });
@@ -522,6 +527,35 @@ public sealed class GoogleMapsMcpTests : IDisposable
             answer.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
         Assert.Contains(note, answer.GetProperty("note").GetString());
         Assert.Equal(openAt, answer.GetProperty("openAt").GetString());
+    }
+
+    [Fact]
+    public async Task SearchRestaurants_InTheListedWeek_DoesNotWarnAboutUsualHours()
+    {
+        var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt = "2099-12-22T19:00" });
+
+        Assert.False(isError, text);
+        Assert.DoesNotContain("usual hours", JsonDocument.Parse(text).RootElement.GetProperty("note").GetString());
+    }
+
+    [Theory]
+    // 03:00 UTC on Wednesday Dec 23 is 7 PM Tuesday in Los Angeles, where the fake places are: both with hours are open.
+    [InlineData("2099-12-23T03:00:00Z", "Fake Taco Stand,Fake Steak Room", "2 are open now; 0 closed now and 1 whose hours")]
+    // 06:00 UTC on Dec 22 is 10 PM Monday there: the steak room has closed and the taco stand is closed Mondays.
+    [InlineData("2099-12-22T06:00:00Z", "", "0 are open now; 2 closed now")]
+    public async Task SearchRestaurants_OpenNow_IsTheClockTimeWhereThePlaceIs(string utcNow, string expected, string note)
+    {
+        using var host = NewHost(_google, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse(utcNow)));
+        var mcp = new McpTestClient(host.CreateClient(), token: null, path: "/googlemaps-noauth/mcp");
+
+        var (isError, text) = await mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt = "NOW" });
+
+        Assert.False(isError, text);
+        var answer = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(expected.Split(',', StringSplitOptions.RemoveEmptyEntries),
+            answer.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Contains(note, answer.GetProperty("note").GetString());
+        Assert.Equal("now", answer.GetProperty("openAt").GetString());
     }
 
     [Fact]
