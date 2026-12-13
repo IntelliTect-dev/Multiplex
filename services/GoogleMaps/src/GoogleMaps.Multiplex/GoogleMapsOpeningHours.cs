@@ -23,20 +23,26 @@ public static class GoogleMapsOpeningHours
     }
 
     /// <summary>
-    /// Whether <paramref name="place"/> is open now: the clock time in its own time zone, or Google's own "Open"/"Closed"
-    /// when the time zone is not known.
+    /// Whether <paramref name="place"/> is open now: the clock time in its own time zone, or Google's own text ("Open",
+    /// "Closes soon", "Closed", "Opens soon") when the time zone or the hours are not known.
     /// </summary>
     public static bool? IsOpenNow(GoogleMapsPlace place, DateTimeOffset utcNow)
     {
-        if (place.TimeZone is { Length: > 0 } zone && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var tz))
-            return IsOpenAt(place, TimeZoneInfo.ConvertTime(utcNow, tz).DateTime);
+        if (place.TimeZone is { Length: > 0 } zone && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var tz)
+            && IsOpenAt(place, TimeZoneInfo.ConvertTime(utcNow, tz).DateTime) is { } open)
+            return open;
         return place.OpenNow switch
         {
-            { } s when s.StartsWith("Open", StringComparison.Ordinal) => true,
+            { } s when s.StartsWith("Opens", StringComparison.Ordinal) => false,
+            { } s when s.StartsWith("Closes", StringComparison.Ordinal) => true,
             { } s when s.StartsWith("Closed", StringComparison.Ordinal) => false,
+            { } s when s.StartsWith("Open", StringComparison.Ordinal) => true,
             _ => null,
         };
     }
+
+    /// <summary>Whether Google lists hours for <paramref name="date"/> itself, rather than only for its weekday.</summary>
+    public static bool ListsDate(GoogleMapsPlace place, DateOnly date) => place.OpeningDays?.Any(d => d.Date == date) == true;
 
     private static GoogleMapsOpeningDay? Day(IReadOnlyList<GoogleMapsOpeningDay> days, DateOnly date) =>
         days.FirstOrDefault(d => d.Date == date) ?? days.FirstOrDefault(d => d.Weekday == Weekday(date));

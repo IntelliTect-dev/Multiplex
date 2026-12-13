@@ -39,7 +39,7 @@ The signed-out connector's eight map tools; the signed-in connector has the same
 | `googlemaps-noauth_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
 | `googlemaps-noauth_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
 | `googlemaps-noauth_search_hotels` | Hotels in an area (`area`, such as "Spokane, WA") with a price for a stay (`checkIn`, `checkOut` as `yyyy-MM-dd`, both required: with no dates Google picks its own, and which hotels have rooms then says nothing about the stay; [#416](https://github.com/IntelliTect-dev/Multiplex/issues/416)): placeId, name, hotel class ("4 stars"), rating and review count, lowest nightly price, how many vendors offer it, address, neighborhood, coordinates, phone, website, Maps link. Hotels with no price for the dates (most likely full) are left out, and the `note` says how many ([#414](https://github.com/IntelliTect-dev/Multiplex/issues/414)) |
-| `googlemaps-noauth_get_hotel_prices` | One hotel's offers by vendor for a stay, cheapest first: vendor, nightly price before taxes and fees, nightly price with them, Google's booking link; plus the hotel's class, rating and review count. No price is an error that says the hotel is most likely full |
+| `googlemaps-noauth_get_hotel_prices` | One hotel's offers by vendor for a stay (`checkIn`, `checkOut`, both required), cheapest first: vendor, nightly price before taxes and fees, nightly price with them, Google's booking link; plus the hotel's class, rating and review count. No price is an error that says the hotel is most likely full |
 | `googlemaps-noauth_search_restaurants` | A place search kept to places rated `minRating` or higher (default 4.5, "highly rated"), best rated first, then most reviewed; the `note` says how many of the places Google listed passed. `openAt` (a local date and time such as `2027-02-05T19:00`, or `now`) keeps only places open then, from their opening hours; places closed then or with no hours are left out and counted ([#416](https://github.com/IntelliTect-dev/Multiplex/issues/416)) |
 | `googlemaps-noauth_search_things_to_do` | "things to do in `area`": attractions, parks, museums and sights in Google's order, with `summary`, Google's own short description; `minRating` optional |
 | `googlemaps-noauth_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
@@ -113,9 +113,9 @@ as plain spaces.
   For `openAt`, each day also gives `[1]` the weekday (1 Monday to 7 Sunday), `[2]` its date (year, month, day: Google
   lists the coming week, so a holiday shows its own hours), and each opening `[3][i][1]` the open and close as
   `[hour, minute]`, a missing number being 0 ("12 AM" is `[]`); a close at or before the open runs past midnight.
-  A time in the listed week uses that date's hours; a later time uses the same weekday's. An opening with no numbers
+  A time in the listed week uses that date's hours; a later time uses the same weekday's, and the `note` says so. An opening with no numbers
   (other than "Closed" and "Open 24 hours") makes the hours unknown, not closed. `now` is the clock time in the place's
-  `[30]` time zone, or Google's own "Open"/"Closed" text when there is none.
+  `[30]` time zone, or Google's own text ("Open", "Closes soon", "Closed", "Opens soon") when the zone or the hours are not known.
 - **Hotel** (place `[35]`, in search answers, also in the single-place layout): `[0]`/`[1]` check-in and check-out
   (`yyyy-MM-dd`), `[6]` hotel class ("4 stars"), `[9]` lowest nightly price as Google shows it ("$120"), `[44][i]` one
   vendor's offer: `[0]` vendor, `[1]` nightly price with taxes and fees, `[2]` nightly price before them (the one Google
