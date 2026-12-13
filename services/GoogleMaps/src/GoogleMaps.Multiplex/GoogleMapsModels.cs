@@ -59,6 +59,10 @@ public sealed record GoogleMapsPlace(
     /// <summary>Google's own short description of the place ("Wilderness area with many hiking trails"), when it has one.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Summary { get; init; }
+
+    /// <summary>The opening hours as numbers, to tell whether the place is open at a given time; null when Google gives none.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<GoogleMapsOpeningDay>? OpeningDays { get; init; }
 }
 
 public sealed record GoogleMapsSearchAnswer(string Query, IReadOnlyList<GoogleMapsPlace> Results);
@@ -67,13 +71,33 @@ public sealed record GoogleMapsSearchAnswer(string Query, IReadOnlyList<GoogleMa
 /// A search filtered to places rated <see cref="MinRating"/> or higher (restaurants, things to do), best rated first
 /// for restaurants; <see cref="Note"/> says how many of the places Google listed passed.
 /// </summary>
-public sealed record GoogleMapsRatedSearchAnswer(string Query, double? MinRating, IReadOnlyList<GoogleMapsPlace> Results, string Note);
+public sealed record GoogleMapsRatedSearchAnswer(string Query, double? MinRating, IReadOnlyList<GoogleMapsPlace> Results, string Note)
+{
+    /// <summary>The time the results are open at, local to the place ("2027-02-05T19:00", or "now"), when one was asked for.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OpenAt { get; init; }
+}
 
 /// <summary>
-/// A hotel stay to price: check-in and check-out dates (both or neither: with neither, Google picks the dates and the
-/// answer says which). Google prices it for two adults, its own default.
+/// When a restaurant must be open: <see cref="LocalTime"/> is the clock time where the place is, with no time zone;
+/// null means now, where the place is.
 /// </summary>
-public sealed record GoogleMapsStay(DateOnly? CheckIn = null, DateOnly? CheckOut = null);
+public sealed record GoogleMapsOpenAt(DateTime? LocalTime);
+
+/// <summary>One opening, in minutes after midnight. A close at or before the open runs past midnight into the next day.</summary>
+public sealed record GoogleMapsOpening(int Open, int Close);
+
+/// <summary>
+/// One day of a place's opening hours: the weekday (1 Monday to 7 Sunday), the date Google gives it for (it lists the
+/// coming week, so a holiday shows its own hours), and its openings; none means closed all day.
+/// </summary>
+public sealed record GoogleMapsOpeningDay(int Weekday, DateOnly? Date, IReadOnlyList<GoogleMapsOpening> Openings);
+
+/// <summary>
+/// A hotel stay to price: check-in and check-out dates, always both (owner, 2026-12-13: with no dates Google picks its own,
+/// and which hotels have rooms then says nothing about the stay). Google prices it for two adults, its own default.
+/// </summary>
+public sealed record GoogleMapsStay(DateOnly CheckIn, DateOnly CheckOut);
 
 /// <summary>
 /// One vendor's offer for a hotel stay, as Google Maps lists it: the nightly price Google shows (before taxes and

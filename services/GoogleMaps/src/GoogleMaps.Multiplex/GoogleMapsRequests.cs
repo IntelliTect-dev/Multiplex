@@ -118,18 +118,16 @@ public static partial class GoogleMapsRequests
 
     /// <summary>
     /// The <c>!50m</c> block of a hotel search, as the Maps page writes it: a list of filters (here the dates filter,
-    /// <c>!1u14</c>, with check-in and check-out as year, month and day), then <c>!2e2!3m1!3b1</c>. With no dates Google
-    /// picks its own (it answers which). Guests are left at Google's default of two adults: the page's guests filter
+    /// <c>!1u14</c>, with check-in and check-out as year, month and day), then <c>!2e2!3m1!3b1</c>. Dates are always
+    /// sent: with none Google picks its own, and which hotels have rooms then says nothing about the person's stay. Guests are left at Google's default of two adults: the page's guests filter
     /// (<c>!1u18</c>) changed the prices but brought no vendor offers back (2026-12-13), so it is not sent.
     /// </summary>
     internal static string StayBlock(GoogleMapsStay stay)
     {
-        var filters = stay is { CheckIn: { } checkIn, CheckOut: { } checkOut }
-            ? $"!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i{checkIn.Year}!2i{checkIn.Month}!3i{checkIn.Day}"
-              + $"!2m3!1i{checkOut.Year}!2i{checkOut.Month}!3i{checkOut.Day}!3e1"
-            : "";
-        var list = filters.Length == 0 ? "" : $"!1m{Tokens(filters)}{filters}";
-        var block = list + "!2e2!3m1!3b1";
+        var (checkIn, checkOut) = (stay.CheckIn, stay.CheckOut);
+        var filters = $"!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i{checkIn.Year}!2i{checkIn.Month}!3i{checkIn.Day}"
+                      + $"!2m3!1i{checkOut.Year}!2i{checkOut.Month}!3i{checkOut.Day}!3e1";
+        var block = $"!1m{Tokens(filters)}{filters}!2e2!3m1!3b1";
         return $"!50m{Tokens(block)}{block}";
     }
 
@@ -140,20 +138,16 @@ public static partial class GoogleMapsRequests
     [GeneratedRegex("^[A-Za-z0-9_-]{16,40}$")]
     private static partial Regex RequestId();
 
-    /// <summary>Checks a stay before anything is sent: both dates or neither, check-in not in the past, and one to <see cref="MaxNights"/> nights.</summary>
+    /// <summary>Checks a stay before anything is sent: check-in not in the past, and one to <see cref="MaxNights"/> nights.</summary>
     public static void RequireStay(GoogleMapsStay stay)
     {
-        if (stay.CheckIn is null != stay.CheckOut is null)
-            throw new McpException("Give checkIn and checkOut together (yyyy-MM-dd), or neither to let Google Maps pick the dates.");
-        if (stay is { CheckIn: { } checkIn, CheckOut: { } checkOut })
-        {
-            var nights = checkOut.DayNumber - checkIn.DayNumber;
-            if (nights < 1) throw new McpException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
-            if (nights > MaxNights) throw new McpException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
-            // A day of slack: it is already tomorrow somewhere when it is today in UTC, and yesterday somewhere else.
-            if (checkIn < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1))
-                throw new McpException($"checkIn ({checkIn:yyyy-MM-dd}) is in the past: give a check-in date from today on.");
-        }
+        var (checkIn, checkOut) = (stay.CheckIn, stay.CheckOut);
+        var nights = checkOut.DayNumber - checkIn.DayNumber;
+        if (nights < 1) throw new McpException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
+        if (nights > MaxNights) throw new McpException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
+        // A day of slack: it is already tomorrow somewhere when it is today in UTC, and yesterday somewhere else.
+        if (checkIn < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1))
+            throw new McpException($"checkIn ({checkIn:yyyy-MM-dd}) is in the past: give a check-in date from today on.");
     }
 
     /// <summary>How many <c>!</c> entries a <c>pb</c> fragment holds: the count a containing <c>m</c> entry names.</summary>

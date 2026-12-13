@@ -99,7 +99,10 @@ public sealed class GoogleMapsLiveTests(ITestOutputHelper output)
         Assert.Equal(checkIn.ToString("yyyy-MM-dd"), prices.GetProperty("checkIn").GetString());
         Assert.NotEmpty(prices.GetProperty("offers").EnumerateArray());
 
-        var (foodError, foodText) = await mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", limit = 5 });
+        // Friday evening a week out: most places Google lists are open then, and every one kept must have hours.
+        var dinner = DateTime.Today.AddDays(7 + ((int)DayOfWeek.Friday - (int)DateTime.Today.DayOfWeek + 7) % 7).AddHours(19);
+        var (foodError, foodText) = await mcp.CallAsync("googlemaps-noauth_search_restaurants",
+            new { query = "restaurants in Spokane WA", openAt = dinner.ToString("yyyy-MM-ddTHH:mm"), limit = 5 });
         Assert.False(foodError, foodText);
         var food = JsonDocument.Parse(foodText).RootElement;
         output.WriteLine($"restaurants: {food.GetProperty("note")}");
@@ -108,7 +111,12 @@ public sealed class GoogleMapsLiveTests(ITestOutputHelper output)
         {
             output.WriteLine($"  {r.GetProperty("name")}: {r.GetProperty("rating")} from {r.GetProperty("reviewCount")}");
             Assert.True(r.GetProperty("rating").GetDouble() >= 4.5);
+            Assert.NotEmpty(r.GetProperty("hours").EnumerateArray());
         }
+
+        var (nowError, nowText) = await mcp.CallAsync("googlemaps-noauth_search_restaurants", new { query = "restaurants in Spokane WA", openAt = "now", limit = 5 });
+        Assert.False(nowError, nowText);
+        output.WriteLine($"open now: {JsonDocument.Parse(nowText).RootElement.GetProperty("note")}");
 
         var (todoError, todoText) = await mcp.CallAsync("googlemaps-noauth_search_things_to_do", new { area = "Leavenworth, WA", limit = 5 });
         Assert.False(todoError, todoText);

@@ -38,9 +38,9 @@ The signed-out connector's eight map tools; the signed-in connector has the same
 | `googlemaps-noauth_search` | Up to 20 places for a query (around a latitude/longitude if given, otherwise across the US): placeId, name, address, categories, rating and review count, phone, website, neighborhood, coordinates, open now, hours by day, time zone and a Google Maps link |
 | `googlemaps-noauth_get_place` | The same fields for one place, by its placeId (`0x...:0x...`) |
 | `googlemaps-noauth_get_reviews` | The first reviews of a place in one order (`relevant`, `newest`, `highest`, `lowest`): author, stars, relative and absolute date, text |
-| `googlemaps-noauth_search_hotels` | Hotels in an area (`area`, such as "Spokane, WA") with a price for a stay (`checkIn`, `checkOut` as `yyyy-MM-dd`; both left out lets Google pick, and the answer says which): placeId, name, hotel class ("4 stars"), rating and review count, lowest nightly price, how many vendors offer it, address, neighborhood, coordinates, phone, website, Maps link. Hotels with no price for the dates (most likely full) are left out, and the `note` says how many ([#414](https://github.com/IntelliTect-dev/Multiplex/issues/414)) |
+| `googlemaps-noauth_search_hotels` | Hotels in an area (`area`, such as "Spokane, WA") with a price for a stay (`checkIn`, `checkOut` as `yyyy-MM-dd`, both required: with no dates Google picks its own, and which hotels have rooms then says nothing about the stay; [#416](https://github.com/IntelliTect-dev/Multiplex/issues/416)): placeId, name, hotel class ("4 stars"), rating and review count, lowest nightly price, how many vendors offer it, address, neighborhood, coordinates, phone, website, Maps link. Hotels with no price for the dates (most likely full) are left out, and the `note` says how many ([#414](https://github.com/IntelliTect-dev/Multiplex/issues/414)) |
 | `googlemaps-noauth_get_hotel_prices` | One hotel's offers by vendor for a stay, cheapest first: vendor, nightly price before taxes and fees, nightly price with them, Google's booking link; plus the hotel's class, rating and review count. No price is an error that says the hotel is most likely full |
-| `googlemaps-noauth_search_restaurants` | A place search kept to places rated `minRating` or higher (default 4.5, "highly rated"), best rated first, then most reviewed; the `note` says how many of the places Google listed passed |
+| `googlemaps-noauth_search_restaurants` | A place search kept to places rated `minRating` or higher (default 4.5, "highly rated"), best rated first, then most reviewed; the `note` says how many of the places Google listed passed. `openAt` (a local date and time such as `2027-02-05T19:00`, or `now`) keeps only places open then, from their opening hours; places closed then or with no hours are left out and counted ([#416](https://github.com/IntelliTect-dev/Multiplex/issues/416)) |
 | `googlemaps-noauth_search_things_to_do` | "things to do in `area`": attractions, parks, museums and sights in Google's order, with `summary`, Google's own short description; `minRating` optional |
 | `googlemaps-noauth_get_directions` | Directions through 2 to 25 stops: travel mode (`driving`, `walking`, `bicycling`, `transit`), `departAt` or `arriveBy` (local time, no zone), `avoidHighways`, `avoidTolls`. Per route: distance and duration (numbers and Google's text), duration in traffic and its range when driving, departure and arrival for transit, one leg per stretch between stops; and `shareUrl`, Google's own `/maps/dir/` link for the route |
 
@@ -75,7 +75,7 @@ shape below without them.
 | Search | `GET /search?tbm=map&q=<query>&pb=!4m12!1m3!1d<span m>!2d<lng>!3d<lat>!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list (constant, `GoogleMapsRequests.SearchFields`) |
 | Place | `GET /maps/preview/place?pb=!1m1!1s<feature id>` |
 | Reviews | `POST /maps/_/MapsWizUi/data/batchexecute?rpcids=qv9Egd&source-path=%2Fmaps&hl=en&rt=c`, `f.req` only, header `x-same-domain: 1`; sort is the inner request's last element (`[1]` relevant, `[2]` newest, `[3]` highest, `[4]` lowest) |
-| Hotel search | `GET /search?tbm=map&q=<query>&pb=!4m8!1m3!1d<span m>!2d<lng>!3d<lat>!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list for a dated hotel search (`GoogleMapsRequests.HotelSearchFields`, from its `/maps/search/hotels...` page of 2026-12-13), with two parts filled in: the request block `!22m5!1s<id>!7e81!14m1!3s<id>!15i9937` and the stay block `!50m19!1m15!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i<y>!2i<m>!3i<d>!2m3!1i<y>!2i<m>!3i<d>!3e1!2e2!3m1!3b1` (check-in, then check-out; `!50m3!2e2!3m1!3b1` with no dates) |
+| Hotel search | `GET /search?tbm=map&q=<query>&pb=!4m8!1m3!1d<span m>!2d<lng>!3d<lat>!3m2!1i1024!2i768!4f13.1!7i<count>` + the Maps page's own field list for a dated hotel search (`GoogleMapsRequests.HotelSearchFields`, from its `/maps/search/hotels...` page of 2026-12-13), with two parts filled in: the request block `!22m5!1s<id>!7e81!14m1!3s<id>!15i9937` and the stay block `!50m19!1m15!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i<y>!2i<m>!3i<d>!2m3!1i<y>!2i<m>!3i<d>!3e1!2e2!3m1!3b1` (check-in, then check-out; always sent) |
 | Directions | `GET /maps/preview/directions?pb=` one `!1m1!1s<stop>` per stop, then `!6m<n>` holding `!2m<k>!1b1!2b1` (avoid highways, tolls), `!19m3!1e<0 depart / 1 arrive>!2e2!3j<seconds>` and `!20m2!1e<mode>!2e3` |
 
 - **`!2e3` is required** in the directions mode block: without it Google answered "no route" (status 4) for a route it
@@ -110,6 +110,12 @@ as plain spaces.
   phone, `[7][0]` website, `[14]` neighborhood, `[9][2]`/`[9][3]` latitude/longitude, `[203][1][4][0]` open now,
   `[203][0][d]` hours (`[0]` day; `[3]` the day's openings, each `[3][i][0]` a text such as "8 AM–11 AM", joined
   with ", "; a closed day has one, "Closed"), `[30]` time zone, `[78]` Google place id (for the link).
+  For `openAt`, each day also gives `[1]` the weekday (1 Monday to 7 Sunday), `[2]` its date (year, month, day: Google
+  lists the coming week, so a holiday shows its own hours), and each opening `[3][i][1]` the open and close as
+  `[hour, minute]`, a missing number being 0 ("12 AM" is `[]`); a close at or before the open runs past midnight.
+  A time in the listed week uses that date's hours; a later time uses the same weekday's. An opening with no numbers
+  (other than "Closed" and "Open 24 hours") makes the hours unknown, not closed. `now` is the clock time in the place's
+  `[30]` time zone, or Google's own "Open"/"Closed" text when there is none.
 - **Hotel** (place `[35]`, in search answers, also in the single-place layout): `[0]`/`[1]` check-in and check-out
   (`yyyy-MM-dd`), `[6]` hotel class ("4 stars"), `[9]` lowest nightly price as Google shows it ("$120"), `[44][i]` one
   vendor's offer: `[0]` vendor, `[1]` nightly price with taxes and fees, `[2]` nightly price before them (the one Google
@@ -458,6 +464,8 @@ people who wrote reviews or own the listings is fake:
   `https://example.invalid/photo/N`.
 - Page-load tokens are gone: `ved` values read `ved`, `ei` values `ei`, click signatures `usg`.
 - Place `[203]` Tuesday in `place-rockwood.json` is edited by hand to two openings, to test a split day.
+- Place `[203]` of "Fake Steak Room" and "Fake Taco Stand" in `search-restaurants.json` is written by hand for the week
+  of 2099-12-21 (the steak room closed on Christmas, the taco stand open past midnight and closed Mondays), to test `openAt`.
 
 `GoogleMapsFixtureScanTests` fails if any fixture holds a `maps/contrib/` or 21-digit account id other than the fakes,
 a review id (plain, or base64 inside a token), a photo id, any picture on Google's image host, a `ved` or `usg`

@@ -252,15 +252,6 @@ public class GoogleMapsRequestsTests
     }
 
     [Fact]
-    public void HotelSearch_WithoutDates_LeavesThemToGoogle()
-    {
-        var pb = Pb(GoogleMapsRequests.HotelSearch("hotels in Spokane, WA", 20, null, new GoogleMapsStay(), Id));
-
-        Assert.Contains("!10e2!50m3!2e2!3m1!3b1!61b1", pb);
-        Assert.DoesNotContain("!1u14", pb);
-    }
-
-    [Fact]
     public void ANewRequestId_IsRandom_AndFitsTheRequest()
     {
         var first = GoogleMapsRequests.NewRequestId();
@@ -271,10 +262,8 @@ public class GoogleMapsRequestsTests
         Assert.Contains(first, Pb(GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, Feb5To8, first)));
     }
 
-    public static TheoryData<string?, string?, string> BadStays => new()
+    public static TheoryData<string, string, string> BadStays => new()
     {
-        { "2099-02-05", null, "together" },
-        { null, "2099-02-08", "together" },
         { "2099-02-05", "2099-02-05", "after checkIn" },
         { "2099-02-08", "2099-02-05", "after checkIn" },
         { "2099-02-01", "2099-03-04", "at most 30 nights" },
@@ -283,9 +272,9 @@ public class GoogleMapsRequestsTests
 
     [Theory]
     [MemberData(nameof(BadStays))]
-    public void AStayThatCannotBeBooked_IsRefusedBeforeAnyRequest(string? checkIn, string? checkOut, string message)
+    public void AStayThatCannotBeBooked_IsRefusedBeforeAnyRequest(string checkIn, string checkOut, string message)
     {
-        var stay = new GoogleMapsStay(checkIn is null ? null : DateOnly.Parse(checkIn), checkOut is null ? null : DateOnly.Parse(checkOut));
+        var stay = new GoogleMapsStay(DateOnly.Parse(checkIn), DateOnly.Parse(checkOut));
 
         var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, stay, Id));
 
