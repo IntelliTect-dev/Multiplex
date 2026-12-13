@@ -103,6 +103,7 @@ public sealed class GoogleMapsLiveTests(ITestOutputHelper output)
         Assert.False(foodError, foodText);
         var food = JsonDocument.Parse(foodText).RootElement;
         output.WriteLine($"restaurants: {food.GetProperty("note")}");
+        Assert.NotEmpty(food.GetProperty("results").EnumerateArray());
         foreach (var r in food.GetProperty("results").EnumerateArray())
         {
             output.WriteLine($"  {r.GetProperty("name")}: {r.GetProperty("rating")} from {r.GetProperty("reviewCount")}");

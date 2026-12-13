@@ -71,7 +71,8 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
             GoogleMapsRequests.HotelSearch(query, FilteredSearchCount, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
             .ConfigureAwait(false));
         var priced = hotels.Where(h => h.LowestNightlyPrice is not null).ToList();
-        var dates = priced.FirstOrDefault() ?? hotels.FirstOrDefault();
+        var dates = priced.FirstOrDefault() ?? hotels.FirstOrDefault(h => h.CheckIn is not null);
+        RequireDatesAsked(stay, dates);
         var hidden = hotels.Count - priced.Count;
         var shown = priced.Take(limit).Select(Summary).ToList();
         var note = (hotels.Count, shown.Count) switch
@@ -94,19 +95,27 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         // The place's own details give no prices for chosen dates; a dated hotel search for its name near it does.
         var place = await GetPlaceAsync(id, ct, session).ConfigureAwait(false);
         var near = place is { Latitude: { } lat, Longitude: { } lng } ? new GoogleMapsPoint(lat, lng) : null;
+        // Its name and address, so a chain's other hotels of the same name crowd it out less; as many places as Google gives.
+        var query = place.Address is { Length: > 0 } address ? $"{place.Name}, {address}" : place.Name;
         var hotels = GoogleMapsResponses.ParseHotelSearch(await GetAsync(
-            GoogleMapsRequests.HotelSearch(place.Name, 5, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
+            GoogleMapsRequests.HotelSearch(query, FilteredSearchCount, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
             .ConfigureAwait(false));
-        var hotel = hotels.FirstOrDefault(h => string.Equals(h.Place.PlaceId, id, StringComparison.OrdinalIgnoreCase));
-        if (hotel is null || hotel.Offers.Count == 0 && hotel.LowestNightlyPrice is null)
+        var hotel = hotels.FirstOrDefault(h => string.Equals(h.Place.PlaceId, id, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new SiteNotFoundException(
+                        $"Google Maps did not list {place.Name} in a hotel search for its name and address, so its prices could not be read. " +
+                        "This says nothing about whether it has rooms: check it on Google Maps, or search_hotels near it.");
+        RequireDatesAsked(stay, hotel);
+        if (hotel.Offers.Count == 0 && hotel.LowestNightlyPrice is null)
             throw new SiteNotFoundException(
                 $"Google Maps lists no prices for {place.Name} for {Stay(stay.CheckIn?.ToString("yyyy-MM-dd"), stay.CheckOut?.ToString("yyyy-MM-dd"))}: " +
                 "it is most likely full for those dates, or it is not a hotel. Try other dates, or search_hotels for others nearby.");
         return new GoogleMapsHotelPricesAnswer(hotel.Place.PlaceId, hotel.Place.Name, hotel.HotelClass, hotel.Place.Rating, hotel.Place.ReviewCount,
             hotel.CheckIn, hotel.CheckOut, hotel.LowestNightlyPrice, hotel.Offers,
-            $"Each vendor's nightly price for {Stay(hotel.CheckIn, hotel.CheckOut)}, cheapest first, as Google Maps lists " +
-            "them: nightlyPrice before taxes and fees, nightlyPriceWithTaxes with them. bookingUrl is Google's link to that vendor's offer. " +
-            "Prices change often; the vendor's own page has the final price.");
+            hotel.Offers.Count == 0
+                ? $"Google Maps shows a lowest nightly price of {hotel.LowestNightlyPrice} for {Stay(hotel.CheckIn, hotel.CheckOut)} but listed no vendor offers."
+                : $"Each vendor's nightly price for {Stay(hotel.CheckIn, hotel.CheckOut)}, cheapest first, as Google Maps lists " +
+                  "them: nightlyPrice before taxes and fees, nightlyPriceWithTaxes with them. bookingUrl is Google's link to that vendor's offer. " +
+                  "Prices change often; the vendor's own page has the final price.");
     }
 
     [Description(Docs.ClientSearchRestaurants)]
@@ -135,6 +144,20 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         return new GoogleMapsRatedSearchAnswer(query, minRating, [.. kept.Take(limit)],
             (minRating is { } r ? RatedNote(all.Count, kept.Count, r) : $"The places to see and things to do Google Maps lists for {area.Trim()}, in its order.")
             + " summary is Google's own short description, when it has one.");
+    }
+
+    /// <summary>
+    /// Refuses prices for other dates than the ones asked for: Google answers its own default dates when it does not take
+    /// the ones sent (README.md, "The hotel search's request block"), and those prices must not pass for the stay asked about.
+    /// </summary>
+    private static void RequireDatesAsked(GoogleMapsStay stay, GoogleMapsHotel? answered)
+    {
+        if (stay is not { CheckIn: { } checkIn, CheckOut: { } checkOut } || answered?.CheckIn is null) return;
+        string asked = checkIn.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            askedOut = checkOut.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (answered.CheckIn != asked || answered.CheckOut != askedOut)
+            throw new SiteLayoutChangedException("Google Maps",
+                $"the stay dates: asked for {asked} to {askedOut}, Google priced {answered.CheckIn} to {answered.CheckOut}, so these prices are not given");
     }
 
     private static void RequireRating(double minRating)

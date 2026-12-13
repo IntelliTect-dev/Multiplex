@@ -246,8 +246,8 @@ public class GoogleMapsResponsesTests
         Assert.Equal(["Fake Grand Hotel", "Fake Riverside Inn", "Fake Full House Hotel", "Fake Motor Lodge"], hotels.Select(h => h.Place.Name));
         var grand = hotels[0];
         Assert.Equal("4 stars", grand.HotelClass);
-        Assert.Equal("2027-02-05", grand.CheckIn);
-        Assert.Equal("2027-02-08", grand.CheckOut);
+        Assert.Equal("2099-02-05", grand.CheckIn);
+        Assert.Equal("2099-02-08", grand.CheckOut);
         Assert.Equal("$120", grand.LowestNightlyPrice);
         Assert.Equal(4.5, grand.Place.Rating);
         Assert.Equal(["Vendor A", "Fake Grand Hotel", "Vendor B"], grand.Offers.Select(o => o.Vendor));
@@ -270,6 +270,20 @@ public class GoogleMapsResponsesTests
 
         Assert.Equal("0x1111111111111111:0x1", hotel.Place.PlaceId);
         Assert.Equal(3, hotel.Offers.Count);
+    }
+
+    [Theory]
+    [InlineData("/travel/lodging/clk?pc=fake-offer-1", "https://www.google.com/travel/lodging/clk?pc=fake-offer-1")]
+    [InlineData("http://www.example.invalid/x", null)]
+    [InlineData("javascript:alert(1)", null)]
+    public void HotelSearch_ABookingLink_IsMadeAbsoluteOnGoogle_AndOnlyHttpsIsKept(string link, string? expected)
+    {
+        var body = GoogleMapsFixture.Read("hotel-one.json").Replace("https://www.google.com/travel/lodging/clk?pc=fake-offer-2", link, StringComparison.Ordinal);
+
+        var cheapest = Assert.Single(GoogleMapsResponses.ParseHotelSearch(body)).Offers[0];
+
+        Assert.Equal("Vendor A", cheapest.Vendor);
+        Assert.Equal(expected, cheapest.BookingUrl);
     }
 
     [Fact]

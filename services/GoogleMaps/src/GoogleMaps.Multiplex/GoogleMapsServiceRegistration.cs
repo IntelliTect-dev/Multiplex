@@ -13,7 +13,7 @@ public static class GoogleMapsServiceRegistration
 
     public const string SignedInDisplayName = "Google Maps";
 
-    /// <summary>The signed-out connector: search, places, the first reviews and directions with no Google sign-in.</summary>
+    /// <summary>The signed-out connector: search, places, the first reviews, directions, hotels, restaurants and things to do with no Google sign-in.</summary>
     public const string SignedOutSlug = "googlemaps-noauth";
 
     public const string SignedOutDisplayName = "Google Maps - No Sign-In";

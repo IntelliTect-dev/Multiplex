@@ -190,7 +190,7 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
     [Fact]
     public async Task SearchHotels_SignedIn_SendsTheSessionAndTheAccount()
     {
-        var (isError, text) = await _mcp.CallAsync(Tool + "search_hotels", new { area = "Spokane, WA", checkIn = "2027-02-05", checkOut = "2027-02-08" });
+        var (isError, text) = await _mcp.CallAsync(Tool + "search_hotels", new { area = "Spokane, WA", checkIn = "2099-02-05", checkOut = "2099-02-08" });
 
         Assert.False(isError, text);
         Assert.Equal(2, JsonDocument.Parse(text).RootElement.GetProperty("hotels").GetArrayLength());

@@ -87,8 +87,15 @@ shape below without them.
   one), so each hotel search sends 16 new random bytes (base64url), tied to no page load and sent nowhere else. The
   plain search above sends no such block.
 - **One hotel's prices for chosen dates.** `/maps/preview/place` answers prices only for dates Google picks. So
-  `get_hotel_prices` reads the place (its name and coordinates), then makes a dated hotel search for that name around
-  it, and reads the hotel whose feature id matches: two requests.
+  `get_hotel_prices` reads the place (its name, address and coordinates), then makes a dated hotel search for 20 places
+  named by its name and address around it, and reads the hotel whose feature id matches: two requests. A hotel the
+  search does not list is an error that says so, never "most likely full".
+- **Prices only for the dates asked.** When Google answers other dates than the ones sent (its default dates, when it
+  does not take them), `search_hotels` and `get_hotel_prices` give an error naming both, not prices. A check-in before
+  yesterday (UTC) is refused before anything is sent.
+- **Booking links** are made absolute on `https://www.google.com` when Google sends a relative one; a link that is not
+  https reads as missing. Signed in, they are Google's click-tracking links made with the person's session, given only
+  to that person.
 - **Text inside `pb`** escapes `*` as `*2A` and `!` as `*21`, as the Maps page does.
 - **Travel mode** `0` driving, `1` bicycling, `2` walking, `3` transit.
 

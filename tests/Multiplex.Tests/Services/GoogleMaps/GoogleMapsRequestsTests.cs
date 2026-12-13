@@ -228,7 +228,7 @@ public class GoogleMapsRequestsTests
         Assert.Contains("rpcids=qv9Egd", GoogleMapsRequests.ReviewsUrl.Query);
     }
 
-    private static readonly GoogleMapsStay Feb5To8 = new(new DateOnly(2027, 2, 5), new DateOnly(2027, 2, 8));
+    private static readonly GoogleMapsStay Feb5To8 = new(new DateOnly(2099, 2, 5), new DateOnly(2099, 2, 8));
     private const string Id = "fakeRequestId0000000001";
 
     [Fact]
@@ -237,7 +237,7 @@ public class GoogleMapsRequestsTests
         var pb = Pb(GoogleMapsRequests.HotelSearch("hotels in Spokane, WA", 20, null, Feb5To8, Id));
 
         // The page's own block for these dates (2026-12-13), with the counts Google checks.
-        Assert.Contains("!50m19!1m15!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i2027!2i2!3i5!2m3!1i2027!2i2!3i8!3e1!2e2!3m1!3b1!61b1", pb);
+        Assert.Contains("!50m19!1m15!1m14!1u14!2m12!2m11!14m10!5m9!1m3!1i2099!2i2!3i5!2m3!1i2099!2i2!3i8!3e1!2e2!3m1!3b1!61b1", pb);
         Assert.StartsWith("!4m8!1m3!1d5000000!2d-98.5795!3d39.8283!3m2!1i1024!2i768!4f13.1!7i20!10b1", pb);
     }
 
@@ -273,11 +273,12 @@ public class GoogleMapsRequestsTests
 
     public static TheoryData<string?, string?, string> BadStays => new()
     {
-        { "2027-02-05", null, "together" },
-        { null, "2027-02-08", "together" },
-        { "2027-02-05", "2027-02-05", "after checkIn" },
-        { "2027-02-08", "2027-02-05", "after checkIn" },
-        { "2027-02-01", "2027-03-04", "at most 30 nights" },
+        { "2099-02-05", null, "together" },
+        { null, "2099-02-08", "together" },
+        { "2099-02-05", "2099-02-05", "after checkIn" },
+        { "2099-02-08", "2099-02-05", "after checkIn" },
+        { "2099-02-01", "2099-03-04", "at most 30 nights" },
+        { "2020-01-01", "2020-01-03", "in the past" },
     };
 
     [Theory]
@@ -294,8 +295,8 @@ public class GoogleMapsRequestsTests
     [Fact]
     public void AThirtyNightStay_IsTaken()
     {
-        var pb = Pb(GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, new GoogleMapsStay(new DateOnly(2027, 2, 1), new DateOnly(2027, 3, 3)), Id));
+        var pb = Pb(GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, new GoogleMapsStay(new DateOnly(2099, 2, 1), new DateOnly(2099, 3, 3)), Id));
 
-        Assert.Contains("!1i2027!2i3!3i3!3e1", pb);
+        Assert.Contains("!1i2099!2i3!3i3!3e1", pb);
     }
 }

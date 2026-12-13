@@ -140,7 +140,7 @@ public static partial class GoogleMapsRequests
     [GeneratedRegex("^[A-Za-z0-9_-]{16,40}$")]
     private static partial Regex RequestId();
 
-    /// <summary>Checks a stay before anything is sent: both dates or neither, and one to <see cref="MaxNights"/> nights.</summary>
+    /// <summary>Checks a stay before anything is sent: both dates or neither, check-in not in the past, and one to <see cref="MaxNights"/> nights.</summary>
     public static void RequireStay(GoogleMapsStay stay)
     {
         if (stay.CheckIn is null != stay.CheckOut is null)
@@ -150,6 +150,9 @@ public static partial class GoogleMapsRequests
             var nights = checkOut.DayNumber - checkIn.DayNumber;
             if (nights < 1) throw new McpException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
             if (nights > MaxNights) throw new McpException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
+            // A day of slack: it is already tomorrow somewhere when it is today in UTC, and yesterday somewhere else.
+            if (checkIn < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1))
+                throw new McpException($"checkIn ({checkIn:yyyy-MM-dd}) is in the past: give a check-in date from today on.");
         }
     }
 
