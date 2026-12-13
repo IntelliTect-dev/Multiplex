@@ -156,8 +156,10 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         string asked = checkIn.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             askedOut = checkOut.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         if (answered.CheckIn != asked || answered.CheckOut != askedOut)
-            throw new SiteLayoutChangedException("Google Maps",
-                $"the stay dates: asked for {asked} to {askedOut}, Google priced {answered.CheckIn} to {answered.CheckOut}, so these prices are not given");
+            throw new SiteException(
+                $"Google Maps priced other dates than the ones asked for: asked for {asked} to {askedOut}, Google priced {answered.CheckIn} to " +
+                $"{answered.CheckOut}. These prices are not given, because they are not for your stay. Try again; if this repeats, the " +
+                "Google Maps service needs updating.");
     }
 
     private static void RequireRating(double minRating)
