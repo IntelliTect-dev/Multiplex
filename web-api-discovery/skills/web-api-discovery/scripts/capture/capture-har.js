@@ -1824,6 +1824,30 @@ function launchNativeChrome(options) {
 }
 
 /**
+ * The options for the Playwright-mode launch (launchPersistentContext).
+ *
+ * THE SANDBOX (#418). Playwright adds `--no-sandbox` to every Chromium launch
+ * unless it is given `chromiumSandbox: true`, and Chrome then shows "You are
+ * using an unsupported command-line flag: --no-sandbox" on every capture. On
+ * Windows and macOS the sandbox works, so it is asked for there. On Linux a
+ * root user or a container often cannot start Chrome with it, so Playwright's
+ * default stays.
+ */
+function persistentLaunchOptions({ harPath, port, isolated, storageState, platform }) {
+    const options = {
+        headless: false,
+        timeout: LAUNCH_TIMEOUT_MS,
+        recordHar: { path: harPath, mode: 'full', content: 'embed' },
+        args: [`--remote-debugging-port=${port}`]
+    };
+    if (platform === 'win32' || platform === 'darwin') options.chromiumSandbox = true;
+    // Bundled Chromium can silently close against a Chrome-created profile,
+    // so the default path pins the system Chrome channel.
+    if (!isolated) options.channel = 'chrome';
+    if (storageState) options.storageState = storageState;
+    return options;
+}
+
 /**
  * WHICH CHROME PROFILE A NATIVE LAUNCH IS EXPECTED TO OPEN (#264), read before
  * the launch. A PREDICTION, not an observation of what Chrome then did.
@@ -6197,16 +6221,9 @@ async function start(args) {
         // are built here rather than above the split: recordHar is a
         // launch-time option on a context Playwright creates, and a browser
         // Playwright did not launch has no way to accept one.
-        const options = {
-            headless: false,
-            timeout: LAUNCH_TIMEOUT_MS,
-            recordHar: { path: paths.harPath, mode: 'full', content: 'embed' },
-            args: [`--remote-debugging-port=${port}`]
-        };
-        // Bundled Chromium can silently close against a Chrome-created profile,
-        // so the default path pins the system Chrome channel.
-        if (!isolated) options.channel = 'chrome';
-        if (storageState) options.storageState = storageState;
+        const options = persistentLaunchOptions({
+            harPath: paths.harPath, port, isolated, storageState, platform: process.platform
+        });
 
         try {
             context = await playwright.chromium.launchPersistentContext(profileDir, options);
@@ -7784,6 +7801,7 @@ module.exports = {
     chromeCandidates,
     findChromeExecutable,
     launchNativeChrome,
+    persistentLaunchOptions,
     chromeProfileInUse,
     waitForCdp,
     probeCdpEndpoint,
