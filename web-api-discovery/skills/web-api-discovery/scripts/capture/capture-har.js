@@ -1824,6 +1824,15 @@ function launchNativeChrome(options) {
 }
 
 /**
+ * The switches Playwright adds to Chrome by default that turn extensions off
+ * (#419). A launch on the persistent capture profile leaves them out.
+ */
+const PLAYWRIGHT_EXTENSION_SWITCHES = Object.freeze([
+    '--disable-extensions',
+    '--disable-component-extensions-with-background-pages'
+]);
+
+/**
  * The options for the Playwright-mode launch (launchPersistentContext).
  *
  * THE SANDBOX (#418). Playwright adds `--no-sandbox` to every Chromium launch
@@ -1844,6 +1853,10 @@ function persistentLaunchOptions({ harPath, port, isolated, storageState, platfo
     // Bundled Chromium can silently close against a Chrome-created profile,
     // so the default path pins the system Chrome channel.
     if (!isolated) options.channel = 'chrome';
+    // The capture profile carries the operator's password manager and Claude
+    // in Chrome (#419). Playwright turns extensions off by default, so the
+    // profile opened with both missing. An --isolated profile has none to keep.
+    if (!isolated) options.ignoreDefaultArgs = [...PLAYWRIGHT_EXTENSION_SWITCHES];
     if (storageState) options.storageState = storageState;
     return options;
 }
