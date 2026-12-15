@@ -135,7 +135,7 @@
     <rect class="tile" width="352" height="84" rx="14"/>
     <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
     <text class="q" x="56" y="30">Find nonstop flights to Lisbon</text>
-    <text class="q" x="56" y="50">in May, no basic economy.</text>
+    <text class="q" x="56" y="50">on May 12, no basic economy.</text>
     <text class="tag" x="336" y="72" text-anchor="end">→ Google Flights</text>
   </g>
   <g class="box" transform="translate(40,270)">
@@ -150,21 +150,21 @@
     <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
     <text class="q" x="56" y="30">Save the top-rated restaurants</text>
     <text class="q" x="56" y="50">near my hotel to a new list.</text>
-    <text class="tag" x="336" y="72" text-anchor="end">→ Google Maps</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Google Maps · Beta</text>
   </g>
   <g class="box" transform="translate(40,458)">
     <rect class="tile" width="352" height="84" rx="14"/>
     <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
     <text class="q" x="56" y="30">Check this email with Grammarly</text>
     <text class="q" x="56" y="50">and apply the fixes.</text>
-    <text class="tag" x="336" y="72" text-anchor="end">→ Grammarly</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Grammarly · Beta</text>
   </g>
   <g class="box" transform="translate(40,552)">
     <rect class="tile" width="352" height="84" rx="14"/>
     <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
     <text class="q" x="56" y="30">Ask Delta to pay me back for</text>
     <text class="q" x="56" y="50">last night’s hotel and dinner.</text>
-    <text class="tag" x="336" y="72" text-anchor="end">→ Delta</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Delta · Beta</text>
   </g>
 
   <!-- Right area: what every service shares. Two columns of six tiles. -->
@@ -173,9 +173,9 @@
   <g class="box" transform="translate(420,176)">
     <rect class="tile" width="312" height="72" rx="10"/>
     <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-plug" class="ink" x="22" y="24" width="24" height="24"/>
-    <text class="h" x="66" y="27">One-click connect</text>
-    <text class="b" x="66" y="46">Add to Claude or ChatGPT</text>
-    <text class="b" x="66" y="63">from the home page.</text>
+    <text class="h" x="66" y="27">Add from the home page</text>
+    <text class="b" x="66" y="46">Add to Claude and Add to</text>
+    <text class="b" x="66" y="63">ChatGPT buttons per service.</text>
   </g>
   <g class="box" transform="translate(420,254)">
     <rect class="tile" width="312" height="72" rx="10"/>
@@ -202,8 +202,8 @@
     <rect class="tile" width="312" height="72" rx="10"/>
     <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-shield" class="ink" x="22" y="24" width="24" height="24"/>
     <text class="h" x="66" y="27">Asks before it acts</text>
-    <text class="b" x="66" y="46">Deletes, messages and</text>
-    <text class="b" x="66" y="63">claims wait for your OK.</text>
+    <text class="b" x="66" y="46">Most risky changes ask you</text>
+    <text class="b" x="66" y="63">to confirm before they run.</text>
   </g>
   <g class="box" transform="translate(420,566)">
     <rect class="tile" width="312" height="72" rx="10"/>
@@ -224,8 +224,8 @@
     <rect class="tile" width="312" height="72" rx="10"/>
     <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-gauge" class="ink" x="22" y="24" width="24" height="24"/>
     <text class="h" x="66" y="27">Gentle on websites</text>
-    <text class="b" x="66" y="46">Calls to sites are paced,</text>
-    <text class="b" x="66" y="63">with hourly and daily caps.</text>
+    <text class="b" x="66" y="46">Most services pace their</text>
+    <text class="b" x="66" y="63">calls, some with hourly caps.</text>
   </g>
   <g class="box" transform="translate(748,332)">
     <rect class="tile" width="312" height="72" rx="10"/>
@@ -237,9 +237,9 @@
   <g class="box" transform="translate(748,410)">
     <rect class="tile" width="312" height="72" rx="10"/>
     <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-clock" class="ink" x="22" y="24" width="24" height="24"/>
-    <text class="h" x="66" y="27">Hourly TripIt cleanup</text>
-    <text class="b" x="66" y="46">Moves misfiled plans on a</text>
-    <text class="b" x="66" y="63">timer; Pushover tells you.</text>
+    <text class="h" x="66" y="27">Scheduled jobs</text>
+    <text class="b" x="66" y="46">Hourly TripIt cleanup, with</text>
+    <text class="b" x="66" y="63">a Pushover note to the owner.</text>
   </g>
   <g class="box" transform="translate(748,488)">
     <rect class="tile" width="312" height="72" rx="10"/>
@@ -290,7 +290,7 @@
       <text class="b" x="0" y="82" text-anchor="middle">in Claude, ChatGPT…</text>
     </g>
   </g>
-  <text class="muted" x="40" y="806">Hosting: one ASP.NET Core app, in Docker on a Linux server, open over HTTPS through Tailscale Funnel.</text>
+  <text class="muted" x="40" y="806">Hosting: one ASP.NET Core app, on a Windows PC or in Docker on a Linux server, open over HTTPS through Tailscale Funnel.</text>
 
   <!-- Footer -->
   <text class="muted" x="40" y="834">github.com/IntelliTect-dev/Multiplex</text>

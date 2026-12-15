@@ -235,7 +235,7 @@
     <circle class="pt" cx="24" cy="129" r="3"/><text class="li" x="36" y="134">One person at a time</text>
     <circle class="pt" cx="24" cy="150" r="3"/><text class="li" x="36" y="155">Every change confirmed first</text>
     <use href="#s-progress" class="st" x="16" y="178" width="12" height="12"/>
-    <text class="band" x="34" y="189"><tspan style="font-weight:700">In progress</tspan> · not working yet</text>
+    <text class="band" x="34" y="189"><tspan style="font-weight:700">In progress</tspan></text>
   </g>
   <g class="box alert beta" transform="translate(734,578)">
     <rect class="tile" width="326" height="200" rx="14"/>
@@ -245,10 +245,10 @@
     <text class="sub" x="74" y="58"><tspan class="cat">Alerts</tspan> · your account</text>
     <circle class="pt" cx="24" cy="87" r="3"/><text class="li" x="36" y="92">See your devices and apps</text>
     <circle class="pt" cx="24" cy="108" r="3"/><text class="li" x="36" y="113">Register a desktop device</text>
-    <circle class="pt" cx="24" cy="129" r="3"/><text class="li" x="36" y="134">Create an app for alerts</text>
+    <circle class="pt" cx="24" cy="129" r="3"/><text class="li" x="36" y="134">Create an application</text>
     <circle class="pt" cx="24" cy="150" r="3"/><text class="li" x="36" y="155">Never hands out app tokens</text>
     <use href="#s-beta" class="st" x="16" y="178" width="12" height="12"/>
-    <text class="band" x="34" y="189"><tspan style="font-weight:700">Beta</tspan></text>
+    <text class="band" x="34" y="189"><tspan style="font-weight:700">Beta</tspan> · sets up, never sends</text>
   </g>
 
   <!-- Footer -->

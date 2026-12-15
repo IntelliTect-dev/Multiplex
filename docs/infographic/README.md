@@ -54,7 +54,9 @@ After every change:
 1. Open the SVG in Chrome or Edge. Look at it.
 2. Open the developer tools console, paste all of `check-layout.js`, and read
    the table. Every font must show 0 problems. Any problem is also printed as
-   a warning that names the text.
+   a warning that names the text. The check does not compare text with
+   glyphs, or text outside a box with the top and bottom of the page: step 1
+   is how those are seen.
 3. Export the PNG from PowerShell:
 
    ```powershell
