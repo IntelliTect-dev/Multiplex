@@ -1,0 +1,298 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Multiplex infographic, page 1 of 2: what Multiplex is and what it gives you.
+  Hand-built SVG, the source for multiplex-1-overview.png. See README.md in this folder
+  for how to edit it, check it and export the PNG.
+  Rules: no scripts, no external fonts, images or links; system fonts only; no personal data.
+  Layout: a 1100 x 850 page (US Letter, landscape). Each block is a <g> moved into place with
+  translate(), so its own coordinates start at 0,0. Every box that holds text has class="box"
+  and its frame as its first <rect>: the overflow check in README.md reads them.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="850" viewBox="0 0 1100 850" role="img" aria-labelledby="title desc">
+  <title id="title">Multiplex: what it is and what it gives you</title>
+  <desc id="desc">Multiplex lets your AI assistant use websites that have no public API. Example requests, the features every service shares, and a short strip on how a website becomes a service.</desc>
+  <style>
+    text { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Roboto, Arial, sans-serif; fill: #1B2333; }
+    .label { font-size: 14px; font-weight: 700; letter-spacing: 1.5px; fill: #4338CA; }
+    .h { font-size: 16px; font-weight: 700; }
+    .b { font-size: 14px; fill: #4A5468; }
+    .q { font-size: 15px; }
+    .tag { font-size: 14px; font-weight: 700; fill: #4338CA; }
+    .step { font-size: 15px; font-weight: 700; }
+    .muted { font-size: 14px; fill: #5A6478; }
+    .tile { fill: #FFFFFF; stroke: #DDE2EC; stroke-width: 1; }
+    .dot { fill: #EEF0FD; }
+    .ink { color: #4338CA; }
+  </style>
+  <defs>
+    <linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1E1B4B"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+    <!-- Glyphs: 24 x 24, drawn in currentColor. No company logos. -->
+    <symbol id="g-hub" viewBox="0 0 24 24">
+      <g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+        <path d="M12 12L12 3.6M12 12L19.3 7.8M12 12L19.3 16.2M12 12L12 20.4M12 12L4.7 16.2M12 12L4.7 7.8"/>
+      </g>
+      <g fill="currentColor">
+        <circle cx="12" cy="12" r="3.2"/>
+        <circle cx="12" cy="3.2" r="1.9"/><circle cx="19.6" cy="7.6" r="1.9"/><circle cx="19.6" cy="16.4" r="1.9"/>
+        <circle cx="12" cy="20.8" r="1.9"/><circle cx="4.4" cy="16.4" r="1.9"/><circle cx="4.4" cy="7.6" r="1.9"/>
+      </g>
+    </symbol>
+    <symbol id="g-chat" viewBox="0 0 24 24">
+      <path d="M4 5h16v11H10l-5 4v-4H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M8 9.5h8M8 12.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-plug" viewBox="0 0 24 24">
+      <path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-link" viewBox="0 0 24 24">
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-phone" viewBox="0 0 24 24">
+      <rect x="7" y="2.5" width="10" height="19" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M10.8 18.3h2.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-key" viewBox="0 0 24 24">
+      <circle cx="8" cy="15" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M11 12l8.5-8.5M16 7l2.4 2.4M13.6 9.4l2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-shield" viewBox="0 0 24 24">
+      <path d="M12 3l7 3v5c0 4.6-3 8-7 10-4-2-7-5.4-7-10V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9 12l2.2 2.2L15.5 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-tag" viewBox="0 0 24 24">
+      <path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.4 1.4 0 0 1 0 2l-6.7 6.7a1.4 1.4 0 0 1-2 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="8" cy="8" r="1.6" fill="currentColor"/>
+    </symbol>
+    <symbol id="g-lock" viewBox="0 0 24 24">
+      <rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-gauge" viewBox="0 0 24 24">
+      <path d="M3.5 17.5a8.5 8.5 0 1 1 17 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M12 17.5l-3.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="12" cy="17.5" r="1.5" fill="currentColor"/>
+    </symbol>
+    <symbol id="g-form" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M3 8.5h18M7 12.5h10M7 16h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-puzzle" viewBox="0 0 24 24">
+      <path d="M5 7.5h3.5a2.2 2.2 0 1 1 4.4 0H16.5V11a2.2 2.2 0 1 1 0 4.4v3.6H12.9a2.2 2.2 0 1 0-4.4 0H5v-3.6a2.2 2.2 0 1 0 0-4.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-term" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M7 9l3 3-3 3M12.5 15.5h4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-record" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="12" cy="12" r="3.8" fill="currentColor"/>
+    </symbol>
+    <symbol id="g-doc" viewBox="0 0 24 24">
+      <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 15.5h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="g-code" viewBox="0 0 24 24">
+      <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="g-server" viewBox="0 0 24 24">
+      <rect x="4" y="4" width="16" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <rect x="4" y="13" width="16" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="8" cy="7.5" r="1.1" fill="currentColor"/><circle cx="8" cy="16.5" r="1.1" fill="currentColor"/>
+    </symbol>
+    <symbol id="g-bot" viewBox="0 0 24 24">
+      <rect x="4.5" y="8" width="15" height="11.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M12 8V5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="12" cy="4" r="1.3" fill="currentColor"/>
+      <circle cx="9.3" cy="13.5" r="1.4" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.4" fill="currentColor"/>
+    </symbol>
+    <symbol id="g-chev" viewBox="0 0 24 24">
+      <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+  </defs>
+
+  <!-- Page background: opaque, so the page reads the same in light and dark themes. -->
+  <rect width="1100" height="850" fill="#F6F7FB"/>
+
+  <!-- Header -->
+  <rect width="1100" height="128" fill="url(#hdr)"/>
+  <use href="#g-hub" x="40" y="26" width="76" height="76" style="color:#FFFFFF"/>
+  <text x="132" y="70" style="font-size:44px;font-weight:700;fill:#FFFFFF">Multiplex</text>
+  <text x="134" y="104" style="font-size:17px;fill:#E0E7FF">Lets your AI assistant use sites with no public API.</text>
+  <text x="1060" y="62" text-anchor="end" style="font-size:30px;font-weight:700;fill:#FFFFFF">11 services</text>
+  <text x="1060" y="88" text-anchor="end" style="font-size:14px;fill:#C7D2FE"><tspan style="fill:#86EFAC;font-weight:700">3 Working</tspan> · <tspan style="fill:#FCD34D;font-weight:700">6 Beta</tspan> · <tspan style="fill:#E2E8F0;font-weight:700">2 In progress</tspan></text>
+  <text x="1060" y="108" text-anchor="end" style="font-size:14px;fill:#C7D2FE">for Claude, ChatGPT and other AI agents</text>
+
+  <!-- Left column: example requests -->
+  <text class="label" x="40" y="162">JUST ASK YOUR ASSISTANT</text>
+
+  <g class="box" transform="translate(40,176)">
+    <rect class="tile" width="352" height="84" rx="14"/>
+    <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
+    <text class="q" x="56" y="30">Find nonstop flights to Lisbon</text>
+    <text class="q" x="56" y="50">in May, no basic economy.</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Google Flights</text>
+  </g>
+  <g class="box" transform="translate(40,270)">
+    <rect class="tile" width="352" height="84" rx="14"/>
+    <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
+    <text class="q" x="56" y="30">Move other travelers’ plans out</text>
+    <text class="q" x="56" y="50">of my TripIt trips.</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ TripIt</text>
+  </g>
+  <g class="box" transform="translate(40,364)">
+    <rect class="tile" width="352" height="84" rx="14"/>
+    <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
+    <text class="q" x="56" y="30">Save the top-rated restaurants</text>
+    <text class="q" x="56" y="50">near my hotel to a new list.</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Google Maps</text>
+  </g>
+  <g class="box" transform="translate(40,458)">
+    <rect class="tile" width="352" height="84" rx="14"/>
+    <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
+    <text class="q" x="56" y="30">Check this email with Grammarly</text>
+    <text class="q" x="56" y="50">and apply the fixes.</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Grammarly</text>
+  </g>
+  <g class="box" transform="translate(40,552)">
+    <rect class="tile" width="352" height="84" rx="14"/>
+    <circle class="dot" cx="28" cy="30" r="17"/><use href="#g-chat" class="ink" x="17" y="19" width="22" height="22"/>
+    <text class="q" x="56" y="30">Ask Delta to pay me back for</text>
+    <text class="q" x="56" y="50">last night’s hotel and dinner.</text>
+    <text class="tag" x="336" y="72" text-anchor="end">→ Delta</text>
+  </g>
+
+  <!-- Right area: what every service shares. Two columns of six tiles. -->
+  <text class="label" x="420" y="162">WHAT YOU GET</text>
+
+  <g class="box" transform="translate(420,176)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-plug" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">One-click connect</text>
+    <text class="b" x="66" y="46">Add to Claude or ChatGPT</text>
+    <text class="b" x="66" y="63">from the home page.</text>
+  </g>
+  <g class="box" transform="translate(420,254)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-link" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">See who’s connected</text>
+    <text class="b" x="66" y="46">Each service shows which</text>
+    <text class="b" x="66" y="63">of your agents use it.</text>
+  </g>
+  <g class="box" transform="translate(420,332)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-phone" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Phone-first</text>
+    <text class="b" x="66" y="46">Connect and sign in from</text>
+    <text class="b" x="66" y="63">Claude or ChatGPT anywhere.</text>
+  </g>
+  <g class="box" transform="translate(420,410)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-key" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Sign in while connecting</text>
+    <text class="b" x="66" y="46">Your site session is kept</text>
+    <text class="b" x="66" y="63">fresh, for your use only.</text>
+  </g>
+  <g class="box" transform="translate(420,488)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-shield" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Asks before it acts</text>
+    <text class="b" x="66" y="46">Deletes, messages and</text>
+    <text class="b" x="66" y="63">claims wait for your OK.</text>
+  </g>
+  <g class="box" transform="translate(420,566)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-tag" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Beta is labeled</text>
+    <text class="b" x="66" y="46">Unproven services warn</text>
+    <text class="b" x="66" y="63">you before you add them.</text>
+  </g>
+
+  <g class="box" transform="translate(748,176)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-lock" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Only invited people</text>
+    <text class="b" x="66" y="46">Microsoft sign-in, checked</text>
+    <text class="b" x="66" y="63">against an allowlist.</text>
+  </g>
+  <g class="box" transform="translate(748,254)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-gauge" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Gentle on websites</text>
+    <text class="b" x="66" y="46">Calls to sites are paced,</text>
+    <text class="b" x="66" y="63">with hourly and daily caps.</text>
+  </g>
+  <g class="box" transform="translate(748,332)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-form" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">A tools page</text>
+    <text class="b" x="66" y="46">Run any service’s tools</text>
+    <text class="b" x="66" y="63">from a form, as yourself.</text>
+  </g>
+  <g class="box" transform="translate(748,410)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-clock" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Hourly TripIt cleanup</text>
+    <text class="b" x="66" y="46">Moves misfiled plans on a</text>
+    <text class="b" x="66" y="63">timer; Pushover tells you.</text>
+  </g>
+  <g class="box" transform="translate(748,488)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-puzzle" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">Plug in more services</text>
+    <text class="b" x="66" y="46">Providers from other repos</text>
+    <text class="b" x="66" y="63">install with one command.</text>
+  </g>
+  <g class="box" transform="translate(748,566)">
+    <rect class="tile" width="312" height="72" rx="10"/>
+    <circle class="dot" cx="34" cy="36" r="20"/><use href="#g-term" class="ink" x="22" y="24" width="24" height="24"/>
+    <text class="h" x="66" y="27">PowerShell, too</text>
+    <text class="b" x="66" y="46">Several services also ship</text>
+    <text class="b" x="66" y="63">a PowerShell module.</text>
+  </g>
+
+  <!-- How it works, in brief: five steps from a website to an AI agent. -->
+  <text class="label" x="40" y="676">HOW A WEBSITE BECOMES A SERVICE</text>
+  <g class="box" transform="translate(40,688)">
+    <rect class="tile" width="1020" height="92" rx="14"/>
+    <g transform="translate(102,0)">
+      <circle class="dot" cx="0" cy="26" r="18"/><use href="#g-record" class="ink" x="-11" y="15" width="22" height="22"/>
+      <text class="step" x="0" y="64" text-anchor="middle">Record</text>
+      <text class="b" x="0" y="82" text-anchor="middle">the site’s web traffic</text>
+    </g>
+    <use href="#g-chev" x="192" y="34" width="24" height="24" style="color:#A5B4FC"/>
+    <g transform="translate(306,0)">
+      <circle class="dot" cx="0" cy="26" r="18"/><use href="#g-doc" class="ink" x="-11" y="15" width="22" height="22"/>
+      <text class="step" x="0" y="64" text-anchor="middle">Map</text>
+      <text class="b" x="0" y="82" text-anchor="middle">its API, scrubbed</text>
+    </g>
+    <use href="#g-chev" x="396" y="34" width="24" height="24" style="color:#A5B4FC"/>
+    <g transform="translate(510,0)">
+      <circle class="dot" cx="0" cy="26" r="18"/><use href="#g-code" class="ink" x="-11" y="15" width="22" height="22"/>
+      <text class="step" x="0" y="64" text-anchor="middle">Build</text>
+      <text class="b" x="0" y="82" text-anchor="middle">a client + MCP tools</text>
+    </g>
+    <use href="#g-chev" x="600" y="34" width="24" height="24" style="color:#A5B4FC"/>
+    <g transform="translate(714,0)">
+      <circle class="dot" cx="0" cy="26" r="18"/><use href="#g-server" class="ink" x="-11" y="15" width="22" height="22"/>
+      <text class="step" x="0" y="64" text-anchor="middle">Host</text>
+      <text class="b" x="0" y="82" text-anchor="middle">one URL per service</text>
+    </g>
+    <use href="#g-chev" x="804" y="34" width="24" height="24" style="color:#A5B4FC"/>
+    <g transform="translate(918,0)">
+      <circle class="dot" cx="0" cy="26" r="18"/><use href="#g-bot" class="ink" x="-11" y="15" width="22" height="22"/>
+      <text class="step" x="0" y="64" text-anchor="middle">Use</text>
+      <text class="b" x="0" y="82" text-anchor="middle">in Claude, ChatGPT…</text>
+    </g>
+  </g>
+  <text class="muted" x="40" y="806">Hosting: one ASP.NET Core app, in Docker on a Linux server, open over HTTPS through Tailscale Funnel.</text>
+
+  <!-- Footer -->
+  <text class="muted" x="40" y="834">github.com/IntelliTect-dev/Multiplex</text>
+  <text class="muted" x="1060" y="834" text-anchor="end">Page 1 of 2 · The service catalog is on page 2 · December 2026</text>
+</svg>

@@ -5,6 +5,17 @@ is an MCP server at its own `/{name}/mcp` address, and its tools call that
 website's own API. For what it's for, and the list of services, see the
 [product overview](spec/product.md).
 
+## At a glance
+
+![Multiplex, page 1 of 2: what it is and what it gives you](docs/infographic/multiplex-1-overview.svg)
+
+![Multiplex, page 2 of 2: the services, what each does and its status](docs/infographic/multiplex-2-services.svg)
+
+For slides or email, use the PNG copies:
+[page 1](docs/infographic/multiplex-1-overview.png) and
+[page 2](docs/infographic/multiplex-2-services.png). To change the pages, see
+[docs/infographic](docs/infographic/README.md).
+
 ## Overview
 
 Multiplex hosts [Model Context Protocol](https://modelcontextprotocol.io) tools
