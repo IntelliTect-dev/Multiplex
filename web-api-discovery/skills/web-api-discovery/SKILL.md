@@ -879,28 +879,30 @@ stays signed in between sessions -- never the operator's daily profile, which
 holds live sessions this must not disturb -- and records every request. Pass
 `-Isolated` for bundled Chromium with a throwaway profile (CI).
 
-**Agents record in the default capture profile** (#384). The default is
-`%LOCALAPPDATA%\har-capture\profile` (`$XDG_DATA_HOME/har-capture/profile`,
-or `~/.local/share/har-capture/profile`, elsewhere; `HAR_CAPTURE_PROFILE`
-overrides it when set). That is the default capture profile (the operator's
-everyday recording profile), which the operator sets up once: sign-ins, plus
-any extensions they install there (a password manager, Claude in Chrome --
-see *One-time setup*).
+**Which profile a recording opens** (#384, #387, #419). `-Profile` takes one
+of these; press Tab after `-Profile` to list them:
 
-There is one other profile an agent may use (#387): a named clean profile,
-`-Profile clean`, holding only the operator's password manager and Claude in
-Chrome, for throwaway/test accounts or when the user asks. It lives beside the
-default, at `%LOCALAPPDATA%\har-capture\profile-clean` (a name becomes
-`profile-<name>` under the same folder; `HAR_CAPTURE_PROFILE` does not move
-it). The first `-Profile clean` run creates it empty, and the operator
-installs the two extensions there. An agent never installs extensions there
-or signs in to them; a site sign-in follows *Signing in*, as in any profile.
-So:
+| `-Profile` | Opens | Use it for |
+|---|---|---|
+| *(omitted)*, `minimal` | the **minimal** profile: only the operator's password manager and Claude in Chrome. Folder `%LOCALAPPDATA%\har-capture\profile-clean` (`$XDG_DATA_HOME/har-capture/...` or `~/.local/share/har-capture/...` elsewhere); `HAR_CAPTURE_PROFILE` moves it when no `-Profile` is given. `clean` is its older name. | most recordings |
+| an email, e.g. `you@example.com` | the Chrome profile **signed in as that Google account**, with its synced extensions and sign-ins. Matched on the account, not the profile's display name, in any letter case. Capture folders are searched first and the most recently used match wins. If none has the account, that profile is copied **once** from the operator's everyday Chrome into `har-capture\profile-everyday-<profile folder>` and reused after; close Chrome for that first copy. | recording as a specific account |
+| `blank` | a profile with no extensions and no sign-ins | checking what a site does for a stranger |
+| any other name | `profile-<name>` under the capture folder, created empty | only when the user asks |
+| a path | a profile another tool owns | only when the user asks |
 
-- **Do not pass `-Profile`** except `-Profile clean` as above, and create no
-  other capture profile unless the user asks for one. A new profile has none
-  of those extensions and none of the sign-ins.
-- **If the profile is already held** (default or clean) by an open capture
+**Why a copy, never the everyday profile itself:** Chrome 136 and later ignore
+remote debugging on Chrome's own profile folder, in native mode too. A capture
+folder is a different folder, so Chrome allows it.
+
+Every non-isolated launch loads the profile's installed extensions (#419):
+Playwright turns extensions off by default, and the recorder tells it not to.
+The operator installs the extensions in the minimal profile once; the first
+run creates it empty. An agent never installs extensions or signs in to them;
+a site sign-in follows *Signing in*, as in any profile. So:
+
+- **Omit `-Profile`** unless the user names an account or asks for `blank`
+  or another profile. Create no other capture profile unless the user asks.
+- **If the profile is already held** by an open capture
   Chrome, tell the user and ask what to do. Do not work around it with the
   other profile, a new profile or `-Isolated`. Do not close that window: the
   user may be using it. When you ask, offer `-Attach` to that window's endpoint (`cdpEndpoint` in its
@@ -908,7 +910,7 @@ So:
 - `-Isolated` is still right for CI and for the recorder's own tests; it is
   not a way to record a real site.
 - **`-Browser Native` stays available** for sites that block automated
-  browsers. It uses the same profile, default or clean.
+  browsers. It uses the same profile choices.
 
 **WebSockets are recorded too** (#262). Each socket a page opens is one entry
 with `_resourceType: "websocket"`: its handshake as the request and response,
@@ -931,7 +933,7 @@ killed outright loses the frames of a socket still open.
 | `-Uri` | positional, mandatory. The site to open -- or, with `-Scrub` / `-Catalogue`, which existing capture to run on: the site's URL, the capture's directory, or its `host/stamp` label |
 | `-OutputPath` | default: **this run's own session directory** under `.har-captures/` -- gitignored and stamped. Passing a path appends the host folder, so `-OutputPath D:\refs` writes `D:\refs\app.example.com`; a destination inside a work tree that is not gitignored is warned about, not refused. Receives the **scrubbed** artifacts and the catalogue |
 | `-Describe` | **required.** What the recording is for, in your own words. Omitting it terminates the run -- it never prompts, so the front door and the recorder refuse identically whether a person or an agent invoked them. It helps the AI segment, but that is the smaller half: the store is shared and append-only, its directory names are capture START times, and several sessions record into it at once -- so the description is the only thing that says what a capture was for, and the only part that cannot be reconstructed afterwards. Who made it is recorded for you: see *Which run made a capture*. Never the source of action names |
-| `-Profile`, `-Isolated` | which signed-in identity to record as. Omit both for the default capture profile, which holds the operator's sign-ins and extensions; an agent passes `-Profile clean` for throwaway/test accounts or when the user asks, any other `-Profile` only when the user asks for it, and `-Isolated` only for CI or the recorder's own automated tests, where no sign-in is involved (see above) |
+| `-Profile`, `-Isolated` | which signed-in identity to record as. Omit both for the minimal profile (password manager and Claude in Chrome); `-Profile <email>` records as the Chrome profile signed in with that Google account; `-Profile blank` has no extensions; any other `-Profile` only when the user asks; `-Isolated` only for CI or the recorder's own automated tests, where no sign-in is involved (see above) |
 | `-Port` | default 9333; a busy port falls forward to the next free one. Refused with `-Attach`, whose endpoint already names one |
 | `-Browser` | `Playwright` (default) launches the browser here; `Native` starts an ordinary Chrome with no automation flags instead -- the browser a person would use anyway. See below |
 | `-Attach` | record in a Chrome that is already running, given its debugging endpoint. Stopping **detaches** |

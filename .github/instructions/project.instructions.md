@@ -191,17 +191,16 @@ Then:
 - **Call the site's API, not its pages.** Find the API with the
   `web-api-discovery` skill first; use the browser only for what the API can't
   do (such as signing in).
-- **Record HAR captures in the default capture profile** (#384, #387):
-  `%LOCALAPPDATA%\har-capture\profile`, which has Bitwarden and Claude in Chrome
-  installed. On DAKAR it opens the owner's michaelis.net Chrome profile (the
-  last-used profile in that folder; see #286).
-  `-Profile clean` (`%LOCALAPPDATA%\har-capture\profile-clean`) is the blank
-  profile with only Bitwarden and Claude in Chrome. It also holds the personal
-  Gmail test account for Gemini recordings, kept apart from the owner's
-  michaelis.net Google account; the Gemini recording launcher passes
-  `-Profile clean`. Do not pass any other `-Profile` or create a new profile
-  unless the owner asks. If the profile is already open in a capture Chrome,
-  tell the owner and ask.
+- **Which capture profile to record in** (#384, #387, #419). With no
+  `-Profile`, recordings use the minimal profile
+  (`%LOCALAPPDATA%\har-capture\profile-clean`): only Bitwarden and Claude in
+  Chrome. It also holds the personal Gmail test account for Gemini recordings;
+  the Gemini recording launcher passes `-Profile clean`, the same profile.
+  `-Profile mark@michaelis.net` records as the owner's michaelis.net Chrome
+  profile: on DAKAR that is "Profile 1" in `%LOCALAPPDATA%\har-capture\profile`,
+  with all his synced extensions and sign-ins. `-Profile blank` has no
+  extensions. Use an email or another `-Profile` only when the owner asks. If
+  the profile is already open in a capture Chrome, tell the owner and ask.
 - **No browser without the owner's approval.** No service uses a browser by default. Any
   browser use needs the owner's approval for that provider and that use case. The rule and
   the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
