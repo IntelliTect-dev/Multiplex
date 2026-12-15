@@ -17,7 +17,10 @@ BeforeAll {
     function script:New-ChromeUserData([string]$Dir, [hashtable]$Accounts) {
         New-Item -ItemType Directory -Force -Path $Dir | Out-Null
         $info = @{}
-        foreach ($key in $Accounts.Keys) { $info[$key] = @{ user_name = $Accounts[$key] } }
+        foreach ($key in $Accounts.Keys) {
+            $info[$key] = @{ user_name = $Accounts[$key] }
+            New-Item -ItemType Directory -Force -Path (Join-Path $Dir $key) | Out-Null
+        }
         @{ profile = @{ info_cache = $info } } | ConvertTo-Json -Depth 5 |
             Set-Content -LiteralPath (Join-Path $Dir 'Local State') -Encoding utf8NoBOM
     }

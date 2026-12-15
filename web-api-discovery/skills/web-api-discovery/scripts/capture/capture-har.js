@@ -1533,30 +1533,6 @@ function captureProfileRoot() {
 }
 
 /**
- * With no --profile: the MINIMAL profile, only the operator's password manager
- * and Claude in Chrome (#419). See capture-profiles.js for every choice.
- */
-function defaultProfileDir() {
-    return captureProfiles.resolveProfileChoice(undefined).userDataDir;
-}
-
-/**
- * --profile takes a NAME or a PATH, because the two real needs are different.
- *
- * A name keeps several signed-in identities side by side without the operator
- * having to know or type where profiles live.
- *
- * A path records as an identity some other tool already owns. Projects that
- * key browser profiles off their own concept -- a workspace, an account, a
- * tenant -- compute that directory themselves; this script cannot know the
- * rule, and should not pretend to. Handing it a path is the whole integration.
- */
-function resolveProfileDir(value) {
-    const choice = captureProfiles.resolveProfileChoice(value);
-    return choice.error ? null : choice.userDataDir;
-}
-
-/**
  * Find the nearest serialized session, the same upward walk that discovers the
  * operator profile. The capability that `--storage-state` provided survives;
  * the option does not, because a path the operator had to retype on every
@@ -5966,6 +5942,7 @@ async function start(args) {
                 : fs.mkdtempSync(path.join(os.tmpdir(), 'har-capture-')))
             : null;
     let profileDirectory = null;
+    let copyFrom = null;
     if (!attached && !isolated) {
         const choice = captureProfiles.resolveProfileChoice(args.profile);
         if (choice.error) {
@@ -5974,21 +5951,16 @@ async function start(args) {
         }
         profileDir = choice.userDataDir;
         profileDirectory = choice.profileDirectory;
-        // A COPY OF THE EVERYDAY PROFILE, made once (#419): Chrome refuses to be
-        // driven on its own user-data-dir, so the account's profile is copied
-        // into a capture folder and reused from then on. --validate-only writes
-        // nothing, so it only names the folder.
-        if (choice.copyFrom && !fs.existsSync(profileDir) && !args['validate-only']) {
-            log.info(`capture-har: copying Chrome profile "${choice.copyFrom.directory}" from your ` +
-                `everyday Chrome into ${profileDir} (once; later runs reuse it)`);
-            const copied = captureProfiles.copyChromeProfile({
-                from: choice.copyFrom.userDataDir, directory: choice.copyFrom.directory, to: profileDir
-            });
-            if (copied.error) {
-                process.stderr.write(`capture-har: ${copied.error}`);
-                return 1;
-            }
+        copyFrom = choice.copyFrom;
+        // A copy folder that exists without the profile it was made for is
+        // broken (made by hand, or emptied): opening it would record signed out.
+        if (copyFrom && fs.existsSync(profileDir) && !fs.existsSync(path.join(profileDir, profileDirectory))) {
+            process.stderr.write(`capture-har: --profile: ${profileDir} exists but has no ` +
+                `"${profileDirectory}" profile in it.\n  Delete that folder and run this again; ` +
+                'the profile is copied from your everyday Chrome.\n');
+            return 1;
         }
+        if (copyFrom && fs.existsSync(profileDir)) copyFrom = null;
     }
     const externalProfile = !!profileDir && !isolated && !profileDir.startsWith(captureProfileRoot());
     const storageState = isolated ? discoverStorageState(process.cwd()) : null;
@@ -6214,6 +6186,23 @@ async function start(args) {
             '  End it first (node capture-har.js stop), or record a throwaway\n' +
             '  identity alongside it with --isolated.\n');
         return 1;
+    }
+
+    // A COPY OF THE EVERYDAY PROFILE, made once (#419): Chrome refuses to be
+    // driven on its own user-data-dir, so the account's profile is copied into
+    // a capture folder and reused from then on. Made here, after every other
+    // refusal, so a run that would be refused copies nothing; --validate-only
+    // returned above and only named the folder.
+    if (copyFrom) {
+        log.info(`capture-har: copying Chrome profile "${copyFrom.directory}" from your ` +
+            `everyday Chrome into ${profileDir} (once; later runs reuse it)`);
+        const copied = captureProfiles.copyChromeProfile({
+            from: copyFrom.userDataDir, directory: copyFrom.directory, to: profileDir
+        });
+        if (copied.error) {
+            process.stderr.write(`capture-har: ${copied.error}`);
+            return 1;
+        }
     }
 
     fs.mkdirSync(paths.sessionDir, { recursive: true });
