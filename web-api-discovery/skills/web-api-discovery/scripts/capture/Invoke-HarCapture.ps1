@@ -224,10 +224,30 @@
     phase switch added, names that capture. It renames nothing.
 
 .PARAMETER Profile
-    Which signed-in identity to record as.
+    Which Chrome profile to record in. Press Tab after -Profile to list the
+    choices this machine has.
 
-    A NAME keeps a separate capture profile per identity, so several accounts
-    can stay signed in side by side without you knowing where profiles live.
+    (omitted), minimal
+        The minimal profile: only the operator's password manager and Claude
+        in Chrome. Folder %LOCALAPPDATA%\har-capture\profile-clean. The first
+        run creates it empty; the operator installs the two extensions there
+        once. HAR_CAPTURE_PROFILE moves it when -Profile is omitted. "clean"
+        is its older name and opens the same profile.
+
+    you@example.com (any Google account email)
+        The Chrome profile signed in as that account, with its synced
+        extensions and sign-ins. It matches the account, not the profile's
+        display name, in any letter case. Capture folders are searched first.
+        If none has the account, that profile is copied once from your
+        everyday Chrome into %LOCALAPPDATA%\har-capture\profile-everyday-<folder>
+        and reused after; close Chrome for that first copy. Your everyday
+        Chrome itself is never opened: Chrome 136 and later refuse remote
+        debugging on their own profile folder.
+
+    blank
+        A profile with no extensions and no sign-ins.
+
+    Any other NAME keeps a separate profile, %LOCALAPPDATA%\har-capture\profile-<name>.
 
     A PATH records as an identity another tool already owns -- useful when a
     project keys browser profiles off its own concept (a workspace, an account,
@@ -235,17 +255,16 @@
     profile until the recording ends, because a persistent profile is
     single-instance; the recorder says so when you pass one.
 
-    Omit it for the default capture profile, %LOCALAPPDATA%\har-capture\profile.
-    That is the profile the operator sets up once: sign-ins, plus any
-    extensions they install there (a password manager, Claude in Chrome).
+    Every choice except -Isolated loads the extensions installed in the
+    profile.
 
-    -Profile clean is the named clean profile,
-    %LOCALAPPDATA%\har-capture\profile-clean: only the operator's password
-    manager and Claude in Chrome, for throwaway/test accounts. The first run
-    creates it empty; the operator installs the two extensions there.
+    An agent omits -Profile unless the user names an account, asks for
+    blank, or asks for another profile.
 
-    An agent omits -Profile, or passes -Profile clean for throwaway/test
-    accounts, unless the user asks for another profile.
+    Examples:
+        Invoke-HarCapture -Uri https://example.com -Describe 'search'
+        Invoke-HarCapture -Uri https://example.com -Describe 'search' -Profile you@example.com
+        Invoke-HarCapture -Uri https://example.com -Describe 'search' -Profile blank
 
 .PARAMETER Isolated
     Use bundled Chromium with an ephemeral profile instead of system Chrome on
@@ -641,6 +660,18 @@ param(
     # is an optional narrowing of which existing capture is meant.
     [string]$Describe,
 
+    # Tab completion (#419): minimal, blank, clean, the named profiles, and the
+    # Google account of every signed-in Chrome profile. The list comes from
+    # capture-profiles.js, the same code that resolves the value, so the two
+    # cannot disagree. Completion is best effort: no node, no suggestions.
+    [ArgumentCompleter({
+        param($commandName, $parameterName, $wordToComplete)
+        $script = Join-Path $PSScriptRoot 'capture-profiles.js'
+        if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $script)) { return }
+        & node $script complete $wordToComplete 2>$null | ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+        }
+    })]
     [string]$Profile,
 
     [switch]$Isolated,
