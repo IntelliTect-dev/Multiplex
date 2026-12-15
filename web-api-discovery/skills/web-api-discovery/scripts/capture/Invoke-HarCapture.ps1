@@ -665,7 +665,9 @@ param(
     # capture-profiles.js, the same code that resolves the value, so the two
     # cannot disagree. Completion is best effort: no node, no suggestions.
     [ArgumentCompleter({
-        param($commandName, $parameterName, $wordToComplete)
+        # PowerShell passes command, parameter, word typed, ... by position;
+        # only the word typed is used.
+        $wordToComplete = [string]$args[2]
         $script = Join-Path $PSScriptRoot 'capture-profiles.js'
         if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $script)) { return }
         & node $script complete $wordToComplete.TrimStart([char]39, [char]34) 2>$null | ForEach-Object {
