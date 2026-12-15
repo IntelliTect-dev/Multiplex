@@ -668,7 +668,7 @@ param(
         param($commandName, $parameterName, $wordToComplete)
         $script = Join-Path $PSScriptRoot 'capture-profiles.js'
         if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $script)) { return }
-        & node $script complete $wordToComplete 2>$null | ForEach-Object {
+        & node $script complete $wordToComplete.TrimStart([char]39, [char]34) 2>$null | ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
         }
     })]

@@ -225,6 +225,61 @@ test('C11 an email no profile has is refused', () => {
     assert.match(r.stderr, /no Chrome profile is signed in as nobody@example\.com/);
 });
 
+test('C12 a copy lists only its own account', () => {
+    const w = world();
+    userDataDir(w.root, 'profile', { 'Profile 1': 'owner@example.com' }, { mtime: new Date('2026-01-01') });
+    userDataDir(path.dirname(w.everyday), path.basename(w.everyday), { Default: 'owner@example.com', 'Profile 1': 'b@example.com' });
+    const plan = profiles.resolveProfileChoice('b@example.com', w);
+    assert.ok(plan.copyFrom);
+    assert.ok(profiles.copyChromeProfile({ from: w.everyday, directory: 'Profile 1', to: plan.userDataDir }).copied);
+    assert.deepStrictEqual(profiles.chromeAccounts(plan.userDataDir), [{ directory: 'Profile 1', email: 'b@example.com' }]);
+    const owner = profiles.resolveProfileChoice('owner@example.com', w);
+    assert.strictEqual(owner.userDataDir, path.join(w.root, 'profile'), 'the real capture profile still wins');
+    assert.strictEqual(owner.profileDirectory, 'Profile 1');
+    // An account listed in Local State whose folder is gone is not a match.
+    fs.rmSync(path.join(w.root, 'profile', 'Profile 1'), { recursive: true });
+    const gone = profiles.resolveProfileChoice('owner@example.com', w);
+    assert.deepStrictEqual(gone.copyFrom, { userDataDir: w.everyday, directory: 'Default' });
+});
+
+test('C13 a leftover half-made copy is never used', () => {
+    const w = world();
+    userDataDir(path.dirname(w.everyday), path.basename(w.everyday), { Default: 'owner@example.com' });
+    userDataDir(w.root, 'profile-everyday-default.copying-999', { Default: 'owner@example.com' });
+    const plan = profiles.resolveProfileChoice('owner@example.com', w);
+    assert.strictEqual(plan.userDataDir, path.join(w.root, 'profile-everyday-default'));
+    assert.ok(plan.copyFrom, 'the copy is still planned');
+    assert.ok(!profiles.profileCompletions(w).some((n) => n.includes('copying')), 'not offered either');
+    assert.ok(profiles.copyChromeProfile({ from: w.everyday, directory: 'Default', to: plan.userDataDir }).copied);
+    assert.ok(!fs.existsSync(path.join(w.root, 'profile-everyday-default.copying-999')), 'the leftover is cleared');
+});
+
+test('C14 both launches pass --profile-directory only when chosen', () => {
+    const capture = require(captureJs);
+    const spawned = [];
+    const fake = (exe, args) => { spawned.push(args); return { unref() {} }; };
+    capture.launchNativeChrome({ executable: 'chrome', profileDir: 'u', port: 1, profileDirectory: 'Profile 1', spawn: fake });
+    capture.launchNativeChrome({ executable: 'chrome', profileDir: 'u', port: 1, spawn: fake });
+    assert.ok(spawned[0].includes('--profile-directory=Profile 1'), 'one argv element, space and all');
+    assert.ok(!spawned[1].some((a) => a.startsWith('--profile-directory')));
+    const opts = (extra) => capture.persistentLaunchOptions(Object.assign({ harPath: 'h', port: 1, platform: 'win32' }, extra));
+    assert.ok(opts({ isolated: false, profileDirectory: 'Profile 1' }).args.includes('--profile-directory=Profile 1'));
+    assert.ok(!opts({ isolated: false }).args.some((a) => a.startsWith('--profile-directory')));
+    assert.ok(!opts({ isolated: true, profileDirectory: 'Profile 1' }).args.some((a) => a.startsWith('--profile-directory')));
+});
+
+test('C15 caches are skipped at the top level only', () => {
+    const w = world();
+    const src = userDataDir(path.dirname(w.everyday), path.basename(w.everyday), { Default: 'owner@example.com' });
+    const ext = path.join(src, 'Default', 'Extensions', 'abc', '1.0', 'Cache');
+    fs.mkdirSync(ext, { recursive: true });
+    fs.writeFileSync(path.join(ext, 'needed.js'), 'x');
+    const to = path.join(w.root, 'profile-everyday-default');
+    assert.ok(profiles.copyChromeProfile({ from: src, directory: 'Default', to }).copied);
+    assert.ok(fs.existsSync(path.join(to, 'Default', 'Extensions', 'abc', '1.0', 'Cache', 'needed.js')), 'an extension file is kept');
+    assert.ok(!fs.existsSync(path.join(to, 'Default', 'Cache')), 'the profile cache is not');
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures) { console.log(`${failures} capture-profiles test(s) failed`); process.exit(1); }
 console.log('All capture-profiles tests passed');

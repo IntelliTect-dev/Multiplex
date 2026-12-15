@@ -35,11 +35,14 @@ const MINIMAL_FOLDER = 'profile-clean';
 const MINIMAL_NAMES = ['minimal', 'clean'];
 const BLANK_NAME = 'blank';
 const EVERYDAY_COPY_PREFIX = 'profile-everyday-';
+const COPYING_MARK = '.copying-';
 
 // Rebuilt by Chrome on demand; copying them only costs time and space.
+// Top-level folders of a profile only: an extension may ship a folder with one
+// of these names, and it needs it.
 const SKIPPED_FOLDERS = new Set([
     'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
-    'GrShaderCache', 'ShaderCache', 'Service Worker' + path.sep + 'CacheStorage', 'Crashpad'
+    'GrShaderCache', 'ShaderCache'
 ]);
 
 function captureProfileRoot(env = process.env) {
@@ -80,6 +83,8 @@ function chromeAccounts(userDataDir) {
     if (!cache || typeof cache !== 'object') return [];
     return Object.entries(cache)
         .filter(([, info]) => info && typeof info.user_name === 'string' && info.user_name.trim())
+        // Local State can list a profile whose folder is gone; that is no match.
+        .filter(([directory]) => fs.existsSync(path.join(userDataDir, directory)))
         .map(([directory, info]) => ({ directory, email: info.user_name.trim() }));
 }
 
@@ -91,7 +96,9 @@ function localStateTime(userDataDir) {
 function captureFolders(root) {
     let entries;
     try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { void e; return []; }
-    return entries.filter((e) => e.isDirectory()).map((e) => path.join(root, e.name));
+    // A `.copying-` folder is a copy still being made, or one a killed run
+    // left behind: never a profile.
+    return entries.filter((e) => e.isDirectory() && !e.name.includes(COPYING_MARK)).map((e) => path.join(root, e.name));
 }
 
 function settings(opts = {}) {
@@ -187,41 +194,79 @@ function profileCompletions(opts = {}) {
     return names;
 }
 
-function copyTree(src, dest, rel, copyFile) {
+function copyTree(src, dest, topLevel, copyFile) {
     fs.mkdirSync(dest, { recursive: true });
     for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-        const relPath = rel ? path.join(rel, entry.name) : entry.name;
-        if (SKIPPED_FOLDERS.has(entry.name) || SKIPPED_FOLDERS.has(relPath)) continue;
+        if (topLevel && entry.isDirectory() && SKIPPED_FOLDERS.has(entry.name)) continue;
         const from = path.join(src, entry.name);
         const to = path.join(dest, entry.name);
-        if (entry.isDirectory()) copyTree(from, to, relPath, copyFile);
+        if (entry.isDirectory()) copyTree(from, to, false, copyFile);
         else if (entry.isFile()) copyFile(from, to);
     }
 }
 
 /**
+ * Local State for the copy, listing ONLY the copied profile. The everyday
+ * Local State lists every everyday account; carried over whole, a later
+ * lookup of another account would match this copy and open a profile folder
+ * that was never copied. `os_crypt` (the cookie key) and the rest stay.
+ */
+function singleProfileLocalState(text, directory) {
+    const state = JSON.parse(text);
+    const profile = state.profile && typeof state.profile === 'object' ? state.profile : {};
+    const info = profile.info_cache && profile.info_cache[directory];
+    profile.info_cache = info ? { [directory]: info } : {};
+    profile.last_used = directory;
+    delete profile.last_active_profiles;
+    delete profile.profiles_order;
+    state.profile = profile;
+    return JSON.stringify(state);
+}
+
+function chromeIsRunningOn(userDataDir, platform) {
+    // Windows locks the profile's databases, and the copy fails on them.
+    // macOS and Linux do not, so Chrome's own lock link is checked instead.
+    if (platform === 'win32') return false;
+    try { fs.lstatSync(path.join(userDataDir, 'SingletonLock')); return true; } catch (e) { void e; return false; }
+}
+
+const CLOSE_CHROME = '  Close Chrome (every window), then run this again. The copy is made once.\n';
+
+/**
  * Copy one Chrome profile -- Local State and that profile's folder, without
  * caches -- into a new capture user-data-dir. All or nothing: the copy is made
- * beside the target and renamed into place, so a file Chrome holds open leaves
- * no half-copied profile behind. Returns { copied: true } or { error }.
+ * in a `.copying-` folder that lookups ignore, Local State is written last,
+ * and the folder is renamed into place. Returns { copied: true } or { error }.
  */
-function copyChromeProfile({ from, directory, to, copyFile = fs.copyFileSync }) {
-    const staging = `${to}.copying-${process.pid}`;
+function copyChromeProfile({ from, directory, to, copyFile = fs.copyFileSync, platform = process.platform }) {
+    const fail = (why, hint = '') => ({
+        error: `could not copy the Chrome profile "${directory}" from ${from}\n  into ${to}: ${why}\n${hint}`
+    });
+    if (chromeIsRunningOn(from, platform)) return fail('Chrome is running on it', CLOSE_CHROME);
+    // Leftovers of a copy a killed run never finished.
+    const parent = path.dirname(to);
+    const stem = path.basename(to) + COPYING_MARK;
     try {
-        fs.rmSync(staging, { recursive: true, force: true });
+        for (const name of fs.readdirSync(parent)) {
+            if (name.startsWith(stem)) fs.rmSync(path.join(parent, name), { recursive: true, force: true });
+        }
+    } catch (e) { void e; }
+    const staging = path.join(parent, stem + process.pid);
+    let step = 'copy';
+    try {
         fs.mkdirSync(staging, { recursive: true });
-        copyFile(path.join(from, 'Local State'), path.join(staging, 'Local State'));
-        copyTree(path.join(from, directory), path.join(staging, directory), '', copyFile);
+        copyTree(path.join(from, directory), path.join(staging, directory), true, copyFile);
+        const localState = singleProfileLocalState(fs.readFileSync(path.join(from, 'Local State'), 'utf8'), directory);
+        fs.writeFileSync(path.join(staging, 'Local State'), localState);
+        step = 'rename';
         fs.renameSync(staging, to);
         return { copied: true };
     } catch (e) {
         fs.rmSync(staging, { recursive: true, force: true });
-        const busy = ['EBUSY', 'EPERM', 'EACCES'].includes(e.code);
-        return {
-            error: `could not copy the Chrome profile "${directory}" from ${from}\n` +
-                `  into ${to}: ${e.message}\n` +
-                (busy ? '  Close Chrome (every window), then run this again. The copy is made once.\n' : '')
-        };
+        // Another run finished the same copy first: that copy is as good.
+        if (step === 'rename' && fs.existsSync(path.join(to, 'Local State'))) return { copied: true };
+        const busy = step === 'copy' && ['EBUSY', 'EPERM', 'EACCES'].includes(e.code);
+        return fail(e.message, busy ? CLOSE_CHROME : '');
     }
 }
 
