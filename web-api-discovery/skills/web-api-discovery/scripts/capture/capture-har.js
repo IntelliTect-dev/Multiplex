@@ -3206,6 +3206,11 @@ function decideCatalogueRunner(ctx = {}) {
         return { delegatedTo: 'agent', pending: true, promptPath };
     }
     if (ctx.isTty && ctx.claudeOnPath) {
+        // Installed but signed out (#426): the pass would fail at its first
+        // turn, so it is not started, and the operator is told why.
+        if (ctx.claudeSignedOut) {
+            return { delegatedTo: 'none', pending: true, promptPath, signedOut: ctx.claudeSignedOut };
+        }
         return { delegatedTo: 'claude-cli', pending: false, promptPath };
     }
     return { delegatedTo: 'none', pending: true, promptPath };
@@ -3230,6 +3235,51 @@ function claudeOnPath() {
     });
     return !probe.error && probe.status === 0;
 }
+
+/**
+ * Is the `claude` that is on PATH SIGNED IN? (#426)
+ *
+ * `claude --version` answers on an installed CLI whose login has expired. The
+ * owner's run passed that probe, opened Chrome, started the agent -- and the
+ * agent's first turn ended `Failed to authenticate: this login reached its time
+ * limit`. The AI catalogue pass failed the same way after a long by-hand
+ * recording. `claude auth status` prints JSON with `loggedIn` and
+ * `loginExpiresAt`; this reads it.
+ *
+ * Returns a reason string when the CLI is signed out or expired, and null when
+ * it is signed in OR THE ANSWER CANNOT BE READ: an older CLI with no `auth
+ * status`, or output that is not JSON, must not block a run that may work.
+ */
+function claudeSignInProblem(run, now = Date.now()) {
+    if (!run || run.error) return null;
+    let status;
+    try { status = JSON.parse(String(run.stdout || '').trim()); } catch { return null; }
+    if (!status || typeof status !== 'object') return null;
+    if (status.loggedIn === false) return 'the claude CLI is not signed in';
+    const expires = Date.parse(status.loginExpiresAt || '');
+    if (Number.isFinite(expires) && expires <= now) {
+        return `the claude CLI sign-in expired at ${status.loginExpiresAt}`;
+    }
+    return null;
+}
+
+/**
+ * Asks `claude auth status` (see claudeSignInProblem). A token in the
+ * environment is the unattended sign-in `claude setup-token` sets up; the
+ * probe is skipped for it rather than second-guessed.
+ */
+function claudeSignedOut(opts = {}) {
+    const env = opts.env || process.env;
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY) return null;
+    const run = (opts.spawn || spawnSync)(AGENT_CLAUDE, ['auth', 'status'], {
+        encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: AGENT_PROBE_TIMEOUT_MS
+    });
+    return claudeSignInProblem(run);
+}
+
+const CLAUDE_SIGN_IN_FIX = 'Run `claude auth login` to sign in again (or `claude setup-token` ' +
+    'and set CLAUDE_CODE_OAUTH_TOKEN for unattended runs)';
 
 // ---------------------------------------------------------------------------
 // An agent drives the browser while this process records (#98)
@@ -3636,6 +3686,13 @@ function resolveAgent(ctx = {}) {
                 '  Install it (https://claude.com/claude-code), or record the session yourself in ' +
                 'an\n  ordinary Chrome:\n' +
                 '    node capture-har.js start --uri <url> --describe <text> --browser native\n' +
+                '  Refused here, before a browser is started, so there is nothing to clean up.'
+        };
+    }
+    if (ctx.claudeSignedOut) {
+        return {
+            error: `capture-har: --ai drives the recording with the \`claude\` CLI, and ${ctx.claudeSignedOut}.\n` +
+                `  ${CLAUDE_SIGN_IN_FIX}, then run this again.\n` +
                 '  Refused here, before a browser is started, so there is nothing to clean up.'
         };
     }
@@ -5065,11 +5122,14 @@ function runCatalogue(session, digestPath, cataloguePath, state, opts = {}) {
     // post-process for nothing.
     const isTty = !!process.stdin.isTTY;
     const insideAgent = !!(process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT);
-    const decision = decideCatalogueRunner(opts.runnerContext || {
-        env: process.env,
-        isTty,
-        claudeOnPath: isTty && !insideAgent && claudeOnPath()
-    });
+    let runnerContext = opts.runnerContext;
+    if (!runnerContext) {
+        const onPath = isTty && !insideAgent && claudeOnPath();
+        // Asked only when the CLI would run: it is a second process launch.
+        runnerContext = { env: process.env, isTty, claudeOnPath: onPath,
+            claudeSignedOut: onPath ? claudeSignedOut() : null };
+    }
+    const decision = decideCatalogueRunner(runnerContext);
     const result = { delegatedTo: decision.delegatedTo, pending: decision.pending };
 
     if (decision.delegatedTo === 'claude-cli') {
@@ -5116,6 +5176,10 @@ function runCatalogue(session, digestPath, cataloguePath, state, opts = {}) {
                 'catalogue.json is still the untouched scaffold (see its output above)');
             result.pending = true;
         }
+    } else if (decision.signedOut) {
+        result.skippedReason =
+            `AI catalogue pass not run: ${decision.signedOut}. ${CLAUDE_SIGN_IN_FIX}, ` +
+            `then catalogue this capture again: Invoke-HarCatalogue '${session.outputPath}'`;
     } else if (decision.delegatedTo === 'none') {
         result.skippedReason =
             `no AI runner available -- catalogue with the prompt at ${decision.promptPath}`;
@@ -5547,7 +5611,11 @@ async function startGateVerdict(run) {
         ? { name, ok: false, reason: String(refusal).replace(/^capture-har: /, '') }
         : { name, ok: true, reason: null });
 
-    if (run.ai) record('agent', resolveAgent({ ai: true, claudeOnPath: claudeOnPath() }).error);
+    if (run.ai) {
+        const onPath = claudeOnPath();
+        record('agent', resolveAgent({ ai: true, claudeOnPath: onPath,
+            claudeSignedOut: onPath ? claudeSignedOut() : null }).error);
+    }
     const deps = await preflightDependencies({
         isTty: false, requireBrowser: run.requireBrowser, npmGlobalRoot: quietNpmGlobalRoot
     });
@@ -5773,7 +5841,9 @@ async function start(args) {
     // Not enforced under --validate-only either, and for the same reason asked
     // there by startGateVerdict rather than skipped.
     if (ai && !args['validate-only']) {
-        const agent = resolveAgent({ ai, claudeOnPath: claudeOnPath() });
+        const onPath = claudeOnPath();
+        const agent = resolveAgent({ ai, claudeOnPath: onPath,
+            claudeSignedOut: onPath ? claudeSignedOut() : null });
         if (agent.error) {
             process.stderr.write(agent.error + '\n');
             return 1;
@@ -7840,6 +7910,8 @@ module.exports = {
     terminalLineMeans,
     captureDriver,
     claudeOnPath,
+    claudeSignInProblem,
+    claudeSignedOut,
     driveWithAgent,
     settleRecorder,
     resolveAgent,
