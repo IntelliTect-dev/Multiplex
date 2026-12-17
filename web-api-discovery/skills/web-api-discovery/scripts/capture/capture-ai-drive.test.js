@@ -1124,6 +1124,14 @@ test('A7: a run that asks for an agent and has none is refused, naming what is m
     const missing = capture.resolveAgent({ ai: true, claudeOnPath: false });
     assert.ok(missing.error, '--ai with no agent to run is unanswerable, not a warning');
     assert.match(missing.error, /claude/i, 'the message has to name what is missing');
+    // INSTALLED BUT SIGNED OUT (#426): `--version` passes, the agent then fails
+    // its first turn with the browser already up. Refused here instead.
+    const signedOut = capture.resolveAgent({ ai: true, claudeOnPath: true,
+        claudeSignedOut: 'the claude CLI sign-in expired at 2026-12-16T00:00:00Z' });
+    assert.ok(signedOut.error, '--ai with a signed-out agent is refused');
+    assert.match(signedOut.error, /expired/);
+    assert.match(signedOut.error, /claude auth login/);
+    assert.match(signedOut.error, /before a browser/);
 
     // AND THE REFUSAL ARRIVES BEFORE A BROWSER DOES. An operator left with a
     // Chrome open, a profile warmed up and no driver has to clean up after a run

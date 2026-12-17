@@ -1592,6 +1592,65 @@ test('a human interactive run shells out to the claude CLI', () => {
     assert.strictEqual(decision.pending, false);
 });
 
+// ---------------------------------------------------------------------------
+// The claude CLI is installed but signed out (#426)
+// ---------------------------------------------------------------------------
+
+test('a signed-out or expired claude CLI is reported; a signed-in or unreadable one is not (#426)', () => {
+    const now = Date.parse('2026-12-17T06:00:00Z');
+    const status = (obj) => ({ status: 0, stdout: JSON.stringify(obj) });
+    assert.strictEqual(capture.claudeSignInProblem(
+        status({ loggedIn: true, loginExpiresAt: '2027-01-02T05:40:48.262Z' }), now), null);
+    assert.match(capture.claudeSignInProblem(status({ loggedIn: false }), now) || '',
+        /not signed in/);
+    // The owner's run: installed, `--version` fine, login past its time limit.
+    assert.match(capture.claudeSignInProblem(
+        status({ loggedIn: true, loginExpiresAt: '2026-12-16T00:00:00Z' }), now) || '',
+        /expired/);
+    // An older CLI with no `auth status`, or output that is not JSON, must not
+    // block a run that may well work.
+    assert.strictEqual(capture.claudeSignInProblem({ status: 1, stdout: 'unknown command' }, now), null);
+    assert.strictEqual(capture.claudeSignInProblem({ error: new Error('ENOENT') }, now), null);
+    assert.strictEqual(capture.claudeSignInProblem(status({ loggedIn: true }), now), null,
+        'no expiry (a token sign-in) is signed in');
+});
+
+test('a token in the environment skips the sign-in probe (#426)', () => {
+    let probed = false;
+    const spawn = () => { probed = true; return { status: 0, stdout: '{"loggedIn":false}' }; };
+    assert.strictEqual(capture.claudeSignedOut({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'x' }, spawn }), null);
+    assert.strictEqual(probed, false);
+    assert.match(capture.claudeSignedOut({ env: {}, spawn }) || '', /not signed in/);
+});
+
+test('a signed-out claude CLI skips the AI catalogue pass and says how to redo it (#426)', () => {
+    const decision = capture.decideCatalogueRunner({
+        env: {}, isTty: true, claudeOnPath: true,
+        claudeSignedOut: 'the claude CLI sign-in expired at 2026-12-16T00:00:00Z'
+    });
+    assert.strictEqual(decision.delegatedTo, 'none');
+    assert.strictEqual(decision.pending, true);
+
+    const out = path.join(tmpDir('catalogue-signed-out'), 'session');
+    fs.mkdirSync(out, { recursive: true });
+    const cataloguePath = path.join(out, 'catalogue.json');
+    fs.writeFileSync(cataloguePath, '[]', 'utf8');
+    let spawned = false;
+    const state = { errors: [], warnings: [] };
+    const result = capture.runCatalogue({ outputPath: out, harPath: path.join(out, 'raw.har') },
+        path.join(out, 'digest.json'), cataloguePath, state, {
+            runnerContext: { env: {}, isTty: true, claudeOnPath: true,
+                claudeSignedOut: 'the claude CLI sign-in expired at 2026-12-16T00:00:00Z' },
+            spawn: () => { spawned = true; return { status: 1 }; }
+        });
+    assert.strictEqual(spawned, false, 'a pass that cannot sign in is not started');
+    assert.strictEqual(result.pending, true);
+    assert.match(result.skippedReason, /expired/);
+    assert.match(result.skippedReason, /claude auth login/);
+    assert.ok(result.skippedReason.includes(`Invoke-HarCatalogue '${out}'`),
+        'the operator is given the command that catalogues this capture after signing in');
+});
+
 test('with no runner available the step is reported, never silently dropped', () => {
     const decision = capture.decideCatalogueRunner({
         env: {},
