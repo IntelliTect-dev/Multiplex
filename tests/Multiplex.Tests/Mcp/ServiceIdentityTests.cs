@@ -31,6 +31,7 @@ public sealed class ServiceIdentityTests(AuthTestApp app) : IClassFixture<AuthTe
     [InlineData("grammarly", "Grammarly (Beta)", "https://www.grammarly.com/")]
     [InlineData("grammarly-pro", "Grammarly Pro (Beta)", "https://app.grammarly.com/")]
     [InlineData("pushover", "Pushover (Beta)", "https://pushover.net/")]
+    [InlineData("trakt", "Trakt (Beta)", "https://trakt.tv/")]
     public async Task A_service_names_itself_and_the_website_it_wraps(string slug, string title, string website)
     {
         var serverInfo = await ServerInfoAsync(slug);
