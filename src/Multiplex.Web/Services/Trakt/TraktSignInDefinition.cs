@@ -29,7 +29,7 @@ public sealed class TraktDeviceSignIns(TimeProvider time)
 /// press asks Trakt for a code and shows it; the person enters it at trakt.tv/activate and approves; the next press
 /// finishes. The stored session is the access and refresh tokens Trakt issued to this server's API app.
 /// </summary>
-public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns pending, IHttpContextAccessor http) : ISiteFormSignIn
+public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns pending, IHttpContextAccessor http, TimeProvider time) : ISiteFormSignIn
 {
     public string Slug => TraktServiceRegistration.Slug;
 
@@ -78,10 +78,10 @@ public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns
         }
     }
 
-    private static SiteFormSignInResult Ask(TraktDeviceCode code, string? first) =>
+    private SiteFormSignInResult Ask(TraktDeviceCode code, string? first) =>
         new SiteFormSignInResult.NeedsMore([],
             (first is null ? "" : first + " ") +
-            $"Open {code.VerificationUrl} on any device, enter the code {code.UserCode}, and approve Multiplex. Then press Sign in to Trakt here. The code works for {Math.Max(1, (int)Math.Round((code.ExpiresAt - DateTimeOffset.UtcNow).TotalMinutes))} minutes.");
+            $"Open {code.VerificationUrl} on any device, enter the code {code.UserCode}, and approve Multiplex. Then press Sign in to Trakt here. The code works for {Math.Max(1, (int)Math.Round((code.ExpiresAt - time.GetUtcNow()).TotalMinutes))} minutes.");
 
     /// <summary>One device sign-in per person and connect page (its <c>p</c>), so two people never share a code.</summary>
     private string Key()
@@ -99,7 +99,7 @@ public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns
     public async Task<bool?> IsSessionValidAsync(string snapshotJson, CancellationToken ct)
     {
         if (TraktSession.FromJson(snapshotJson) is not { } session) return null;
-        if (session.ExpiresWithin(TimeSpan.Zero, DateTimeOffset.UtcNow)) return null;
+        if (session.ExpiresWithin(TimeSpan.Zero, time.GetUtcNow())) return null;
         try
         {
             await client.GetAccountAsync(session, ct).ConfigureAwait(false);

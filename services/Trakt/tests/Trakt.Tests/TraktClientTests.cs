@@ -71,6 +71,32 @@ public sealed class TraktClientTests
     }
 
     [Fact]
+    public async Task A_refused_renewal_for_a_bad_app_setting_is_not_reported_as_signed_out()
+    {
+        _site.RefreshError = "invalid_client";
+        _site.RefreshAccepted = false;
+        var e = await Assert.ThrowsAsync<TraktException>(() => _client.RefreshAsync(Fresh, CancellationToken.None));
+        Assert.Equal(TraktFailureKind.Unexpected, e.Kind);
+        Assert.Contains("client ID", e.Message);
+    }
+
+    [Fact]
+    public async Task A_paged_list_is_read_to_its_last_page()
+    {
+        var ratings = await _client.GetRatingsAsync(Fresh, TraktMediaType.Movies, CancellationToken.None);
+        Assert.Equal(2, ratings.Count);
+        Assert.Contains(_site.Requests, r => r.PathAndQuery.Contains("page=2&limit=250", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_dot_segment_is_refused_before_anything_is_sent()
+    {
+        var e = await Assert.ThrowsAsync<TraktException>(() => _client.GetListItemsAsync(Fresh, "..", TraktMediaType.Movies, CancellationToken.None));
+        Assert.Equal(TraktFailureKind.InvalidArgument, e.Kind);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
     public async Task A_refused_renewal_is_signed_out()
     {
         _site.RefreshAccepted = false;

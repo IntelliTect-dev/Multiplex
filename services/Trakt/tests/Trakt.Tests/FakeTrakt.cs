@@ -26,8 +26,16 @@ public sealed class FakeTrakt : HttpMessageHandler
     /// <summary>What <c>oauth/device/token</c> answers next: 400 (pending) until approved.</summary>
     public HttpStatusCode DeviceTokenStatus { get; set; } = HttpStatusCode.BadRequest;
 
-    /// <summary>Whether <c>oauth/token</c> accepts the refresh token.</summary>
+    /// <summary>Whether <c>oauth/token</c> accepts the refresh token. Like Trakt, a refresh token works once.</summary>
     public bool RefreshAccepted { get; set; } = true;
+
+    /// <summary>What <c>oauth/token</c> answers when it refuses: Trakt's OAuth error code.</summary>
+    public string RefreshError { get; set; } = "invalid_grant";
+
+    private int _refreshUsed;
+
+    /// <summary>Runs when <c>oauth/token</c> is called, e.g. to cancel the caller mid-renewal.</summary>
+    public Action? OnRefresh { get; set; }
 
     public HttpClient Client() => new(this) { BaseAddress = BaseAddress };
 
@@ -48,10 +56,11 @@ public sealed class FakeTrakt : HttpMessageHandler
             return DeviceTokenStatus == HttpStatusCode.OK
                 ? Ok(new { access_token = AccessToken, refresh_token = RefreshToken, expires_in = 604800, created_at = 1_800_000_000, token_type = "bearer", scope = "public" })
                 : Status(DeviceTokenStatus);
+        if (bare == "oauth/token") OnRefresh?.Invoke();
         if (bare == "oauth/token")
-            return RefreshAccepted && body.Contains(RefreshToken, StringComparison.Ordinal)
+            return RefreshAccepted && body.Contains(RefreshToken, StringComparison.Ordinal) && Interlocked.Exchange(ref _refreshUsed, 1) == 0
                 ? Ok(new { access_token = NewAccessToken, refresh_token = NewRefreshToken, expires_in = 604800, created_at = 1_900_000_000 })
-                : Status(HttpStatusCode.BadRequest, new { error = "invalid_grant" });
+                : Status(HttpStatusCode.BadRequest, new { error = RefreshError });
 
         // Everything else needs a token the fake still accepts; catalogue reads need only the API key.
         var userData = bare.StartsWith("sync/", StringComparison.Ordinal) || bare.StartsWith("users/", StringComparison.Ordinal)
@@ -71,11 +80,10 @@ public sealed class FakeTrakt : HttpMessageHandler
                 new { plays = 3, last_watched_at = "2026-11-01T00:00:00.000Z", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
                 new { plays = 1, last_watched_at = "2026-12-01T00:00:00.000Z", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") },
             }),
-            "sync/ratings/movies" => Ok(new object[]
-            {
-                new { rated_at = "2026-11-02T00:00:00.000Z", rating = 10, type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
-                new { rated_at = "2026-12-02T00:00:00.000Z", rating = 4, type = "movie", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") },
-            }),
+            // Two pages, as Trakt pages a long list: page 2 only when it is asked for.
+            "sync/ratings/movies" => request.RequestUri.Query.Contains("page=2", StringComparison.Ordinal)
+                ? Paged(new object[] { new { rated_at = "2026-12-02T00:00:00.000Z", rating = 4, type = "movie", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") } }, 2)
+                : Paged(new object[] { new { rated_at = "2026-11-02T00:00:00.000Z", rating = 10, type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") } }, 2),
             "sync/watchlist/movies/rank/asc" => Ok(new object[]
             {
                 new { rank = 1, listed_at = "2026-10-01T00:00:00.000Z", type = "movie", movie = Movie(3, "Some Comedy", 2020, 7.9, "comedy") },
@@ -87,7 +95,7 @@ public sealed class FakeTrakt : HttpMessageHandler
                 new { rank = 1, listed_at = "2026-10-04T00:00:00.000Z", type = "show", show = Show(10, "Some Show", 2019, 8.8, "drama") },
             }),
             "users/me/lists" => Ok(new[] { new { name = "Date night", description = "Light ones", privacy = "private", item_count = 1, ids = new { trakt = 55, slug = "date-night" } } }),
-            "users/me/lists/date-night/items/movies" => Ok(new object[] { new { rank = 1, listed_at = "2026-09-01T00:00:00.000Z", type = "movie", movie = Movie(5, "Notting Hill", 1999, 7.1, "romance", "comedy") } }),
+            "users/me/lists/date-night/items/movie" => Ok(new object[] { new { rank = 1, listed_at = "2026-09-01T00:00:00.000Z", type = "movie", movie = Movie(5, "Notting Hill", 1999, 7.1, "romance", "comedy") } }),
             "movies/popular" => Ok(new object[] { Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama"), Movie(6, "Die Hard", 1988, 8.0, "action") }),
             "recommendations/movies" => Ok(new object[] { Movie(7, "Thief", 1981, 7.3, "crime", "drama"), Movie(8, "Speed", 1994, 7.0, "action") }),
             "search/movie,show" => Ok(new object[] { new { type = "movie", score = 100.0, movie = Movie(1, "Heat", 1995, 8.3, "action") } }),
@@ -108,6 +116,13 @@ public sealed class FakeTrakt : HttpMessageHandler
         title, year, ids = new { trakt = id, slug = title.ToLowerInvariant().Replace(" ", "-"), imdb = $"tt{id:0000000}", tmdb = id * 10 },
         overview = "A show.", rating, votes = 500, runtime = 45, first_aired = $"{year}-05-01T00:00:00.000Z", genres,
     };
+
+    private static HttpResponseMessage Paged(object value, int pageCount)
+    {
+        var response = Ok(value);
+        response.Headers.Add("X-Pagination-Page-Count", pageCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return response;
+    }
 
     private static HttpResponseMessage Ok(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
