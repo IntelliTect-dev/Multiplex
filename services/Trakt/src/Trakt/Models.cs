@@ -59,7 +59,7 @@ public sealed record TraktTitle
     [JsonPropertyName("watchers")] public long? Watchers { get; init; }
 
     /// <summary>The key two lists share for one title: its type and Trakt id.</summary>
-    [JsonIgnore] public string Key => $"{Type}:{TraktId}";
+    [JsonIgnore] public string Key => TraktId is { } id ? $"{Type}:{id}" : $"{Type}:{Slug ?? Title}";
 }
 
 /// <summary>One of the person's own lists.</summary>

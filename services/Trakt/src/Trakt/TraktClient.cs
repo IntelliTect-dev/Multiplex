@@ -71,7 +71,7 @@ public sealed class TraktClient : IDisposable
     public async Task<TraktDeviceCode> RequestDeviceCodeAsync(CancellationToken ct)
     {
         RequireConfigured();
-        var (status, json) = await SendAsync(HttpMethod.Post, "oauth/device/code", null, new { client_id = _options.ClientId }, null, ct).ConfigureAwait(false);
+        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/device/code", null, new { client_id = _options.ClientId }, null, ct).ConfigureAwait(false);
         if (status != HttpStatusCode.OK) throw Fail(status, "start a sign-in");
         var root = json.RootElement;
         return new TraktDeviceCode(
@@ -86,7 +86,7 @@ public sealed class TraktClient : IDisposable
     public async Task<TraktDevicePoll> PollDeviceAsync(string deviceCode, CancellationToken ct)
     {
         RequireConfigured();
-        var (status, json) = await SendAsync(HttpMethod.Post, "oauth/device/token", null,
+        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/device/token", null,
             new { code = deviceCode, client_id = _options.ClientId, client_secret = _options.ClientSecret }, null, ct).ConfigureAwait(false);
         return status switch
         {
@@ -107,7 +107,7 @@ public sealed class TraktClient : IDisposable
     public async Task<TraktSession> RefreshAsync(TraktSession session, CancellationToken ct)
     {
         RequireConfigured();
-        var (status, json) = await SendAsync(HttpMethod.Post, "oauth/token", null, new
+        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, new
         {
             refresh_token = session.RefreshToken,
             client_id = _options.ClientId,
@@ -115,8 +115,13 @@ public sealed class TraktClient : IDisposable
             redirect_uri = _options.RedirectUri,
             grant_type = "refresh_token",
         }, null, ct).ConfigureAwait(false);
-        if (status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+        if (status == HttpStatusCode.Unauthorized
+            || (status == HttpStatusCode.BadRequest && Str(json.RootElement, "error") is null or "invalid_grant"))
             throw new TraktException(TraktFailureKind.SignedOut, "Trakt no longer accepts this sign-in. Sign in to Trakt again.");
+        if (status == HttpStatusCode.BadRequest)
+            // invalid_client, invalid_request: the server's Trakt app settings, not the person's sign-in.
+            throw new TraktException(TraktFailureKind.Unexpected,
+                $"Trakt refused to renew the sign-in ({Str(json.RootElement, "error")}): check this server's Trakt client ID, secret and redirect URI.");
         if (status != HttpStatusCode.OK) throw Fail(status, "renew the sign-in");
         var root = json.RootElement;
         return session with
@@ -169,8 +174,16 @@ public sealed class TraktClient : IDisposable
     // ---------------------------------------------------------------- the person's own lists
 
     /// <summary>Everything the person has watched, with play counts and when they last watched it.</summary>
-    public Task<IReadOnlyList<TraktTitle>> GetWatchedAsync(TraktSession session, TraktMediaType type, CancellationToken ct) =>
-        PerTypeAsync(type, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct);
+    /// <remarks>Shows ask for <c>noseasons</c>: the same fields, without every season and episode watched.</remarks>
+    public async Task<IReadOnlyList<TraktTitle>> GetWatchedAsync(TraktSession session, TraktMediaType type, CancellationToken ct)
+    {
+        var result = new List<TraktTitle>();
+        if (type != TraktMediaType.Shows)
+            result.AddRange(await PerTypeAsync(TraktMediaType.Movies, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct, paged: false).ConfigureAwait(false));
+        if (type != TraktMediaType.Movies)
+            result.AddRange(await PerTypeAsync(TraktMediaType.Shows, t => $"sync/watched/{t}", Q(("extended", "full,noseasons")), session, ct, paged: false).ConfigureAwait(false));
+        return result;
+    }
 
     /// <summary>Every rating the person has given (1 to 10), highest first.</summary>
     public async Task<IReadOnlyList<TraktTitle>> GetRatingsAsync(TraktSession session, TraktMediaType type, CancellationToken ct) =>
@@ -201,8 +214,9 @@ public sealed class TraktClient : IDisposable
     public Task<IReadOnlyList<TraktTitle>> GetListItemsAsync(TraktSession session, string list, TraktMediaType type, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(list)) throw new TraktException(TraktFailureKind.InvalidArgument, "Name the list by its id or slug (trakt_get_lists shows them).");
-        var id = Uri.EscapeDataString(list.Trim());
-        return PerTypeAsync(type, t => $"users/me/lists/{id}/items/{t}", Q(("extended", "full")), session, ct);
+        var id = Segment(list);
+        // This endpoint names the type in the singular (movie, show), unlike the sync lists.
+        return PerTypeAsync(type, t => $"users/me/lists/{id}/items/{(t == "shows" ? "show" : "movie")}", Q(("extended", "full")), session, ct);
     }
 
     // ---------------------------------------------------------------- the catalogue
@@ -261,7 +275,7 @@ public sealed class TraktClient : IDisposable
         if (type == TraktMediaType.All) throw new TraktException(TraktFailureKind.InvalidArgument, "Say whether it is a movie or a show.");
         if (string.IsNullOrWhiteSpace(id)) throw new TraktException(TraktFailureKind.InvalidArgument, "Give the title's Trakt slug, Trakt id or IMDb id.");
         var single = Single(type);
-        var path = $"{Path(single)}/{Uri.EscapeDataString(id.Trim())}";
+        var path = $"{Path(single)}/{Segment(id)}";
         var title = Parse((await GetAsync(path, Q(("extended", "full")), null, ct).ConfigureAwait(false)).RootElement, single, fullOverview: true);
         if (related <= 0) return (title, []);
         var rel = (await GetAsync($"{path}/related", Q(("extended", "full"), ("limit", Math.Clamp(related, 1, 30).ToString(CultureInfo.InvariantCulture))), null, ct).ConfigureAwait(false)).RootElement;
@@ -270,16 +284,42 @@ public sealed class TraktClient : IDisposable
 
     // ---------------------------------------------------------------- parsing
 
+    /// <summary>Pages read from one list at most: 20 pages of 250 is 5000 titles.</summary>
+    private const int MaxPages = 20;
+
+    private const int PageSize = 250;
+
+    /// <summary>
+    /// Every entry of a per-type list. Paged lists are read page by page until Trakt's <c>X-Pagination-Page-Count</c>
+    /// says the last one: Trakt applies a small default page when none is asked for, which would cut a list short
+    /// without an error.
+    /// </summary>
     private async Task<IReadOnlyList<TraktTitle>> PerTypeAsync(TraktMediaType type, Func<string, string> path,
-        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
+        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct, bool paged = true)
     {
         var result = new List<TraktTitle>();
         foreach (var single in Singles(type))
         {
-            var root = (await GetAsync(path(Path(single)), query, session.AccessToken, ct).ConfigureAwait(false)).RootElement;
-            result.AddRange(Items(root).Select(e => Parse(e, single)));
+            for (var page = 1; ; page++)
+            {
+                var q = paged
+                    ? [.. query, ("page", page.ToString(CultureInfo.InvariantCulture)), ("limit", PageSize.ToString(CultureInfo.InvariantCulture))]
+                    : query;
+                var (status, json, pageCount) = await SendAsync(HttpMethod.Get, path(Path(single)), q, null, session.AccessToken, ct).ConfigureAwait(false);
+                if (status != HttpStatusCode.OK) throw Fail(status, "read " + path(Path(single)).Split('/')[0]);
+                result.AddRange(Items(json.RootElement).Select(e => Parse(e, single)));
+                if (!paged || pageCount is not { } count || page >= count || page >= MaxPages) break;
+            }
         }
         return result;
+    }
+
+    /// <summary>One path segment from the caller: escaped, and never <c>.</c> or <c>..</c>, which a URI would collapse.</summary>
+    private static string Segment(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed is "." or "..") throw new TraktException(TraktFailureKind.InvalidArgument, $"'{trimmed}' is not an id or slug.");
+        return Uri.EscapeDataString(trimmed);
     }
 
     /// <summary>A title from a list entry (which wraps it under "movie" or "show") or from the bare title.</summary>
@@ -359,12 +399,12 @@ public sealed class TraktClient : IDisposable
 
     private async Task<JsonDocument> GetAsync(string path, IReadOnlyList<(string, string?)>? query, string? accessToken, CancellationToken ct)
     {
-        var (status, json) = await SendAsync(HttpMethod.Get, path, query, null, accessToken, ct).ConfigureAwait(false);
+        var (status, json, _) = await SendAsync(HttpMethod.Get, path, query, null, accessToken, ct).ConfigureAwait(false);
         if (status != HttpStatusCode.OK) throw Fail(status, "read " + path.Split('/')[0]);
         return json;
     }
 
-    private async Task<(HttpStatusCode Status, JsonDocument Json)> SendAsync(HttpMethod method, string path,
+    private async Task<(HttpStatusCode Status, JsonDocument Json, int? PageCount)> SendAsync(HttpMethod method, string path,
         IReadOnlyList<(string Name, string? Value)>? query, object? body, string? accessToken, CancellationToken ct)
     {
         RequireConfigured();
@@ -373,6 +413,7 @@ public sealed class TraktClient : IDisposable
         var uri = new Uri(_base, qs.Length == 0 ? path : $"{path}?{qs}");
         HttpStatusCode status = 0;
         string text = "";
+        int? pageCount = null;
         async Task Send(CancellationToken token)
         {
             using var request = new HttpRequestMessage(method, uri);
@@ -384,6 +425,9 @@ public sealed class TraktClient : IDisposable
             if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             using var response = await _http.SendAsync(request, token).ConfigureAwait(false);
             status = response.StatusCode;
+            if (response.Headers.TryGetValues("X-Pagination-Page-Count", out var counts)
+                && int.TryParse(counts.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
+                pageCount = n;
             text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
         }
 
@@ -403,12 +447,12 @@ public sealed class TraktClient : IDisposable
 
         try
         {
-            return (status, JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "null" : text));
+            return (status, JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "null" : text), pageCount);
         }
         catch (JsonException)
         {
             // An error page (Cloudflare, maintenance) rather than JSON: the status says what happened.
-            return (status == HttpStatusCode.OK ? (HttpStatusCode)502 : status, JsonDocument.Parse("null"));
+            return (status == HttpStatusCode.OK ? (HttpStatusCode)502 : status, JsonDocument.Parse("null"), null);
         }
     }
 

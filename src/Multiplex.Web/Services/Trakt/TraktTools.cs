@@ -207,6 +207,27 @@ public static class TraktTools
 
     private static int Clamp(int limit) => Math.Clamp(limit, 1, 100);
 
+    /// <summary>
+    /// Renews a session that expires within a day, and saves the new tokens before anything else. Neither step takes
+    /// the request's cancellation: once Trakt has issued new tokens the old refresh token is dead, so a cancelled save
+    /// would lose the sign-in. The HTTP timeout still bounds both. A failed renewal while the access token still works
+    /// is not a failure: the call goes on with it, and a later call renews.
+    /// </summary>
+    private static async Task<TraktSession> RenewAsync(TraktClient client, ISiteSessionStore store,
+        (string Owner, string Site, string AccountId) account, TraktSession session, DateTimeOffset now)
+    {
+        try
+        {
+            var (fresh, renewed) = await client.EnsureFreshAsync(session, CancellationToken.None).ConfigureAwait(false);
+            if (renewed) await store.SetAsync(account.Owner, account.Site, account.AccountId, fresh.ToJson(), CancellationToken.None).ConfigureAwait(false);
+            return fresh;
+        }
+        catch (Exception e) when ((e is TraktException or SiteBusyException) && !session.ExpiresWithin(TimeSpan.Zero, now))
+        {
+            return session;
+        }
+    }
+
     internal static TraktMediaType TypeOf(string? type, bool allowAll = true) =>
         (type ?? "").Trim().ToLowerInvariant() switch
         {
@@ -223,6 +244,7 @@ public static class TraktTools
     private static async Task<string> RunAsync(IHttpContextAccessor http, IServiceProvider services, TraktClient client,
         Func<TraktSession, Task<object>> action, CancellationToken ct)
     {
+        var time = services.GetService<TimeProvider>() ?? TimeProvider.System;
         if (SiteClaims.AccountOf(http.HttpContext?.User) is not { } account || account.Site != TraktServiceRegistration.Slug)
             throw new McpException("This request is not signed in to a Trakt account. Reconnect the Trakt connector.");
         var store = services.GetService<ISiteSessionStore>()
@@ -236,9 +258,7 @@ public static class TraktTools
             {
                 session = TraktSession.FromJson(await store.GetAsync(account.Owner, account.Site, account.AccountId, ct).ConfigureAwait(false))
                           ?? throw new McpException("There is no saved Trakt session. Reconnect the Trakt connector.");
-                var (fresh, renewed) = await client.EnsureFreshAsync(session, ct).ConfigureAwait(false);
-                if (renewed) await store.SetAsync(account.Owner, account.Site, account.AccountId, fresh.ToJson(), ct).ConfigureAwait(false);
-                session = fresh;
+                session = await RenewAsync(client, store, account, session, time.GetUtcNow()).ConfigureAwait(false);
             }
             finally
             {

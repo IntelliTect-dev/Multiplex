@@ -28,7 +28,7 @@ public sealed class TraktServiceTests
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new(SiteClaims.Owner, Owner)], "test")),
             Request = { QueryString = new QueryString($"?p={page}") },
-        }));
+        }), TimeProvider.System);
 
     [Fact]
     public async Task Sign_in_shows_a_code_then_finishes_once_approved_on_trakt()
@@ -64,7 +64,7 @@ public sealed class TraktServiceTests
     public async Task Without_an_api_app_the_connect_page_says_the_server_is_not_set_up()
     {
         var unconfigured = new TraktSignInDefinition(new TraktClient(_site.Client(), new TraktClientOptions(), FakeTrakt.BaseAddress),
-            new TraktDeviceSignIns(TimeProvider.System), Accessor(new DefaultHttpContext()));
+            new TraktDeviceSignIns(TimeProvider.System), Accessor(new DefaultHttpContext()), TimeProvider.System);
         var failed = Assert.IsType<SiteFormSignInResult.Failed>(await unconfigured.SignInAsync(new Dictionary<string, string>(), CancellationToken.None));
         Assert.Contains("not set up on this server", failed.Message);
     }
@@ -80,6 +80,43 @@ public sealed class TraktServiceTests
         var saved = TraktSession.FromJson(await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None))!;
         Assert.Equal(FakeTrakt.NewAccessToken, saved.AccessToken);
         Assert.Equal(FakeTrakt.NewRefreshToken, saved.RefreshToken);
+    }
+
+    [Fact]
+    public async Task Parallel_calls_on_an_expired_session_renew_once_and_both_succeed()
+    {
+        var (http, services, store) = await SignedInAsync(DateTimeOffset.UtcNow.AddMinutes(-5));
+
+        await Task.WhenAll(TraktTools.GetWatched(_client, http, services), TraktTools.GetWatchlist(_client, http, services));
+
+        Assert.Single(_site.Requests, r => r.PathAndQuery == "/oauth/token");
+        Assert.Equal(FakeTrakt.NewRefreshToken, TraktSession.FromJson(await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None))!.RefreshToken);
+    }
+
+    [Fact]
+    public async Task A_cancelled_call_still_saves_the_renewed_tokens()
+    {
+        var (http, services, store) = await SignedInAsync(DateTimeOffset.UtcNow.AddMinutes(-5));
+        using var cancelled = new CancellationTokenSource();
+        // The caller gives up while Trakt is issuing the new tokens.
+        _site.OnRefresh = cancelled.Cancel;
+
+        try { await TraktTools.GetWatched(_client, http, services, ct: cancelled.Token); }
+        catch (OperationCanceledException) { } // The call itself may end either way.
+
+        // The renewal ran despite the cancellation, so the only working refresh token is the stored one.
+        Assert.Equal(FakeTrakt.NewRefreshToken, TraktSession.FromJson(await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None))!.RefreshToken);
+    }
+
+    [Fact]
+    public async Task A_failed_renewal_while_the_token_still_works_does_not_fail_the_call()
+    {
+        _site.RefreshAccepted = false;
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddHours(3));
+
+        var json = await TraktTools.GetWatched(_client, http, services);
+
+        Assert.Contains("\"Heat\"", json);
     }
 
     [Fact]

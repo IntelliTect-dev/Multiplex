@@ -282,8 +282,9 @@ function isAQuestion(spawned) {
         // `git config` reads only when it is asked to GET; anything else sets.
         return READ_ONLY_GIT.has(sub) || (sub === 'config' && spawned.args.includes('--get'));
     }
-    // "Is there an agent I can run" -- the same probe the real start makes.
-    if (base === 'claude') return spawned.args.join(' ') === '--version';
+    // "Is there an agent I can run, and is it signed in" -- the same probes the
+    // real start makes (#426). Both only read.
+    if (base === 'claude') return ['--version', 'auth status'].includes(spawned.args.join(' '));
     // "Where does npm keep its global modules" -- only on the way out of a
     // missing module. Through the command interpreter on Windows.
     return /(^|[\\/ "])npm root -g"?$/.test(line);
@@ -572,7 +573,7 @@ test('C12: the check writes nothing, starts nothing but its own questions, and c
         { what: '--isolated', state: {}, args: ['--isolated'] },
         { what: '--browser native on a named profile', state: {}, args: ['--browser', 'native', '--profile', 'work'] },
         { what: '--attach', state: {}, args: ['--attach', '9222'] },
-        { what: '--ai', state: { agent: true }, args: ['--ai'], asks: [/claude(\.exe)? --version$/] },
+        { what: '--ai', state: { agent: true }, args: ['--ai'], asks: [/claude(\.exe)? --version$/, /claude(\.exe)? auth status$/] },
         { what: 'an explicit --output-path', state: {}, args: ['--output-path', 'reference'] },
         // INSIDE A REPOSITORY the recorder asks git a good deal more -- where
         // the main working tree is, which branch, whether a destination is
