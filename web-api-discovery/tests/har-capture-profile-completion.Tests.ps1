@@ -29,19 +29,28 @@ BeforeAll {
 Describe 'Invoke-HarCapture -Profile completion' {
     BeforeEach {
         $script:SavedLocalAppData = $env:LOCALAPPDATA
+        $script:SavedXdgConfig = $env:XDG_CONFIG_HOME
         $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $env:XDG_CONFIG_HOME = Join-Path $env:LOCALAPPDATA 'config'
+        # The everyday Chrome folder is where Chrome keeps it on this platform.
+        # (macOS reads the home folder, so its everyday account is not planted.)
+        $everyday = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'Google' 'Chrome' 'User Data' }
+                    elseif ($IsLinux) { Join-Path $env:XDG_CONFIG_HOME 'google-chrome' }
         New-ChromeUserData (Join-Path $env:LOCALAPPDATA 'har-capture' 'profile') @{ 'Profile 1' = 'owner@example.com' }
         New-ChromeUserData (Join-Path $env:LOCALAPPDATA 'har-capture' 'profile-flights') @{ Default = '' }
-        New-ChromeUserData (Join-Path $env:LOCALAPPDATA 'Google' 'Chrome' 'User Data') @{ Default = 'third@example.net' }
+        if ($everyday) { New-ChromeUserData $everyday @{ Default = 'third@example.net' } }
     }
-    AfterEach { $env:LOCALAPPDATA = $script:SavedLocalAppData }
+    AfterEach {
+        $env:LOCALAPPDATA = $script:SavedLocalAppData
+        $env:XDG_CONFIG_HOME = $script:SavedXdgConfig
+    }
 
     It 'offers the fixed choices first, then named profiles and signed-in accounts' {
         $offered = @(Get-ProfileCompletion '')
         $offered[0..2] | Should -Be @('minimal', 'blank', 'clean')
         $offered | Should -Contain 'flights'
         $offered | Should -Contain 'owner@example.com'
-        $offered | Should -Contain 'third@example.net'
+        if ($IsWindows -or $IsLinux) { $offered | Should -Contain 'third@example.net' }
     }
 
     It 'narrows to what was typed' {
