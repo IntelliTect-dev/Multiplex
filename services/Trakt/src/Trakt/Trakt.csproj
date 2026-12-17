@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Trakt</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Trakt</AssemblyName>
+    <Description>Trakt (trakt.tv) over its public API v2 at api.trakt.tv: device sign-in, watched history, ratings, favorites, watchlist and lists, genres, discovery, recommendations and search.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Document what needs explaining; a self-describing member or parameter needs no tag. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Trakt.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -30,6 +30,10 @@
     <Project Path="services/Pushover/src/Pushover/Pushover.csproj" />
     <Project Path="services/Pushover/tests/Pushover.Tests/Pushover.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/Trakt/">
+    <Project Path="services/Trakt/src/Trakt/Trakt.csproj" />
+    <Project Path="services/Trakt/tests/Trakt.Tests/Trakt.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/LinkedIn/">
     <Project Path="services/LinkedIn/src/LinkedIn.Multiplex/LinkedIn.Multiplex.csproj" />
   </Folder>

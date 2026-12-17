@@ -1,0 +1,117 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace Multiplex.Sites.Trakt.Tests;
+
+/// <summary>
+/// A stand-in api.trakt.tv: the answers the Trakt API v2 gives, in the shapes its documentation and the 2026-12-17
+/// capture show. It records every request so a test can check the headers and paths that were sent.
+/// </summary>
+public sealed class FakeTrakt : HttpMessageHandler
+{
+    public const string ClientId = "test-client-id";
+    public const string ClientSecret = "test-client-secret";
+    public const string AccessToken = "access-1";
+    public const string RefreshToken = "refresh-1";
+    public const string NewAccessToken = "access-2";
+    public const string NewRefreshToken = "refresh-2";
+    public const string DeviceCode = "device-secret";
+    public const string UserCode = "ABCD1234";
+
+    public static readonly Uri BaseAddress = new("https://trakt.test/");
+
+    public List<(HttpMethod Method, string PathAndQuery, string? Authorization, string? ApiKey, string Body)> Requests { get; } = [];
+
+    /// <summary>What <c>oauth/device/token</c> answers next: 400 (pending) until approved.</summary>
+    public HttpStatusCode DeviceTokenStatus { get; set; } = HttpStatusCode.BadRequest;
+
+    /// <summary>Whether <c>oauth/token</c> accepts the refresh token.</summary>
+    public bool RefreshAccepted { get; set; } = true;
+
+    public HttpClient Client() => new(this) { BaseAddress = BaseAddress };
+
+    public static TraktClientOptions Options() => new() { ClientId = ClientId, ClientSecret = ClientSecret };
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+        var auth = request.Headers.Authorization?.Parameter;
+        request.Headers.TryGetValues("trakt-api-key", out var keys);
+        var path = request.RequestUri!.PathAndQuery;
+        Requests.Add((request.Method, path, auth, keys?.FirstOrDefault(), body));
+        var bare = request.RequestUri.AbsolutePath.TrimStart('/');
+
+        if (bare == "oauth/device/code")
+            return Ok(new { device_code = DeviceCode, user_code = UserCode, verification_url = "https://trakt.tv/activate", expires_in = 600, interval = 5 });
+        if (bare == "oauth/device/token")
+            return DeviceTokenStatus == HttpStatusCode.OK
+                ? Ok(new { access_token = AccessToken, refresh_token = RefreshToken, expires_in = 604800, created_at = 1_800_000_000, token_type = "bearer", scope = "public" })
+                : Status(DeviceTokenStatus);
+        if (bare == "oauth/token")
+            return RefreshAccepted && body.Contains(RefreshToken, StringComparison.Ordinal)
+                ? Ok(new { access_token = NewAccessToken, refresh_token = NewRefreshToken, expires_in = 604800, created_at = 1_900_000_000 })
+                : Status(HttpStatusCode.BadRequest, new { error = "invalid_grant" });
+
+        // Everything else needs a token the fake still accepts; catalogue reads need only the API key.
+        var userData = bare.StartsWith("sync/", StringComparison.Ordinal) || bare.StartsWith("users/", StringComparison.Ordinal)
+                       || bare.StartsWith("recommendations/", StringComparison.Ordinal);
+        if (userData && auth is not (AccessToken or NewAccessToken)) return Status(HttpStatusCode.Unauthorized);
+
+        return bare switch
+        {
+            "users/settings" => Ok(new
+            {
+                user = new { username = "mark", name = "Mark", vip = false, ids = new { slug = "mark", uuid = "uuid-mark" } },
+                limits = new { watchlist = new { item_count = 100 }, list = new { count = 2 } },
+            }),
+            "genres/movies" => Ok(new[] { new { name = "Action", slug = "action" }, new { name = "Comedy", slug = "comedy" }, new { name = "Drama", slug = "drama" } }),
+            "sync/watched/movies" => Ok(new object[]
+            {
+                new { plays = 3, last_watched_at = "2026-11-01T00:00:00.000Z", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
+                new { plays = 1, last_watched_at = "2026-12-01T00:00:00.000Z", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") },
+            }),
+            "sync/ratings/movies" => Ok(new object[]
+            {
+                new { rated_at = "2026-11-02T00:00:00.000Z", rating = 10, type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
+                new { rated_at = "2026-12-02T00:00:00.000Z", rating = 4, type = "movie", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") },
+            }),
+            "sync/watchlist/movies/rank/asc" => Ok(new object[]
+            {
+                new { rank = 1, listed_at = "2026-10-01T00:00:00.000Z", type = "movie", movie = Movie(3, "Some Comedy", 2020, 7.9, "comedy") },
+                new { rank = 2, listed_at = "2026-10-02T00:00:00.000Z", type = "movie", movie = Movie(4, "Ronin", 1998, 7.2, "action", "crime") },
+                new { rank = 3, listed_at = "2026-10-03T00:00:00.000Z", type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
+            }),
+            "sync/watchlist/shows/rank/asc" => Ok(new object[]
+            {
+                new { rank = 1, listed_at = "2026-10-04T00:00:00.000Z", type = "show", show = Show(10, "Some Show", 2019, 8.8, "drama") },
+            }),
+            "users/me/lists" => Ok(new[] { new { name = "Date night", description = "Light ones", privacy = "private", item_count = 1, ids = new { trakt = 55, slug = "date-night" } } }),
+            "users/me/lists/date-night/items/movies" => Ok(new object[] { new { rank = 1, listed_at = "2026-09-01T00:00:00.000Z", type = "movie", movie = Movie(5, "Notting Hill", 1999, 7.1, "romance", "comedy") } }),
+            "movies/popular" => Ok(new object[] { Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama"), Movie(6, "Die Hard", 1988, 8.0, "action") }),
+            "recommendations/movies" => Ok(new object[] { Movie(7, "Thief", 1981, 7.3, "crime", "drama"), Movie(8, "Speed", 1994, 7.0, "action") }),
+            "search/movie,show" => Ok(new object[] { new { type = "movie", score = 100.0, movie = Movie(1, "Heat", 1995, 8.3, "action") } }),
+            "movies/heat-1995" => Ok(Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama")),
+            "movies/heat-1995/related" => Ok(new object[] { Movie(4, "Ronin", 1998, 7.2, "action", "crime") }),
+            _ => Status(HttpStatusCode.NotFound),
+        };
+    }
+
+    public static object Movie(long id, string title, int year, double rating, params string[] genres) => new
+    {
+        title, year, ids = new { trakt = id, slug = $"{title.ToLowerInvariant().Replace(" ", "-").Replace("!", "")}-{year}", imdb = $"tt{id:0000000}", tmdb = id * 10 },
+        overview = new string('x', 400), rating, votes = 1000 + id, runtime = 120, certification = "R", released = $"{year}-01-01", genres,
+    };
+
+    public static object Show(long id, string title, int year, double rating, params string[] genres) => new
+    {
+        title, year, ids = new { trakt = id, slug = title.ToLowerInvariant().Replace(" ", "-"), imdb = $"tt{id:0000000}", tmdb = id * 10 },
+        overview = "A show.", rating, votes = 500, runtime = 45, first_aired = $"{year}-05-01T00:00:00.000Z", genres,
+    };
+
+    private static HttpResponseMessage Ok(object value) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage Status(HttpStatusCode status, object? value = null) =>
+        new(status) { Content = new StringContent(value is null ? "" : JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+}
