@@ -1,3 +1,4 @@
+using Multiplex.Sites.Google.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -21,7 +22,7 @@ public static partial class GoogleMapsResponses
         var kei = KeiPattern().Match(html) is { Success: true } k
             ? k.Groups[1].Value
             : throw new SiteLayoutChangedException(Site, "the /maps page's kEI");
-        var at = AtPattern().Match(html) is { Success: true } a ? a.Groups[1].Value : null;
+        var at = PageTokens.Read(html).At;
 
         // The literal is JavaScript: its strings may hold \xHH escapes (such as \x3d for '='), which JSON writes as \u00HH.
         var options = AppOptions(html) is { } literal

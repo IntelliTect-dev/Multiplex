@@ -1,3 +1,4 @@
+using Multiplex.Sites.Google.Web;
 using System.Globalization;
 using System.Text.Json;
 
@@ -12,7 +13,7 @@ namespace Multiplex.Web.Services.GoogleMaps;
 public static partial class GoogleMapsResponses
 {
     private const string Site = "Google Maps";
-    private const string Guard = ")]}'";
+    private const string Guard = BatchExecute.Guard;
 
     /// <summary>The fewest entries a search answer has: the list of places sits at [64].</summary>
     private const int SearchLength = 65;
@@ -94,23 +95,18 @@ public static partial class GoogleMapsResponses
     public static GoogleMapsReviewsPage ParseReviews(string body)
     {
         if (!body.StartsWith(Guard, StringComparison.Ordinal)) throw new SiteLayoutChangedException(Site, "the reviews answer's )]}' guard");
-        foreach (var line in body.Split('\n'))
+        foreach (var frame in BatchExecute.Frames(body, Site))
         {
-            if (!line.StartsWith("[[", StringComparison.Ordinal)) continue;
-            using var frames = Parse(line, "the reviews answer's frame");
-            foreach (var frame in frames.RootElement.EnumerateArray())
-            {
-                if (frame.Str(0) != "wrb.fr" || frame.Str(1) != "qv9Egd" || frame.Str(2) is not { } payload) continue;
-                using var answer = Parse(payload, "the reviews payload");
-                // [1] is the continuation for the next page (a non-empty string when there is one), [2] the reviews.
-                if (answer.RootElement is not { ValueKind: JsonValueKind.Array } page || page.GetArrayLength() < 3)
-                    throw new SiteLayoutChangedException(Site, "the reviews payload");
-                var continuation = page.Str(1) is { Length: > 0 } c ? c : null;
-                return new GoogleMapsReviewsPage(
-                    [.. page.Items(2).Select(r => r.At(0)).OfType<JsonElement>().Select(ReadReview)],
-                    MoreExist: continuation is not null)
-                { Continuation = continuation };
-            }
+            if (frame.RpcId != "qv9Egd" || frame.Payload is not { } payload) continue;
+            using var answer = Parse(payload, "the reviews payload");
+            // [1] is the continuation for the next page (a non-empty string when there is one), [2] the reviews.
+            if (answer.RootElement is not { ValueKind: JsonValueKind.Array } page || page.GetArrayLength() < 3)
+                throw new SiteLayoutChangedException(Site, "the reviews payload");
+            var continuation = page.Str(1) is { Length: > 0 } c ? c : null;
+            return new GoogleMapsReviewsPage(
+                [.. page.Items(2).Select(r => r.At(0)).OfType<JsonElement>().Select(ReadReview)],
+                MoreExist: continuation is not null)
+            { Continuation = continuation };
         }
         throw new SiteLayoutChangedException(Site, "the reviews (qv9Egd) frame");
     }
@@ -242,43 +238,4 @@ public static partial class GoogleMapsResponses
             throw new SiteLayoutChangedException(Site, what);
         }
     }
-}
-
-/// <summary>Safe reads from Google's positional arrays: a missing index, a null or the wrong kind reads as null.</summary>
-internal static class Positional
-{
-    public static JsonElement? At(this JsonElement element, params ReadOnlySpan<int> path)
-    {
-        var current = element;
-        foreach (var index in path)
-        {
-            if (current.ValueKind != JsonValueKind.Array || index < 0 || index >= current.GetArrayLength()) return null;
-            current = current[index];
-        }
-        return current.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : current;
-    }
-
-    public static JsonElement? At(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.At(path) : null;
-
-    /// <summary>A string, with the narrow and thin spaces Google writes in times ("5:02&#x202F;PM") made plain spaces.</summary>
-    public static string? Str(this JsonElement element, params ReadOnlySpan<int> path) =>
-        element.At(path) is { ValueKind: JsonValueKind.String } s
-            ? s.GetString()!.Replace(' ', ' ').Replace(' ', ' ').Replace(' ', ' ')
-            : null;
-
-    public static string? Str(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.Str(path) : null;
-
-    public static int? Int(this JsonElement element, params ReadOnlySpan<int> path) =>
-        element.At(path) is { ValueKind: JsonValueKind.Number } n && n.TryGetInt32(out var v) ? v : null;
-
-    public static int? Int(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.Int(path) : null;
-
-    public static double? Double(this JsonElement element, params ReadOnlySpan<int> path) =>
-        element.At(path) is { ValueKind: JsonValueKind.Number } n ? n.GetDouble() : null;
-
-    public static IEnumerable<JsonElement> Items(this JsonElement element, params ReadOnlySpan<int> path) =>
-        element.At(path) is { ValueKind: JsonValueKind.Array } array ? array.EnumerateArray() : [];
-
-    public static IEnumerable<JsonElement> Items(this JsonElement? element, params ReadOnlySpan<int> path) =>
-        element is { } e ? e.Items(path) : [];
 }
