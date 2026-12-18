@@ -44,11 +44,14 @@ public static class GooglePhotosRequests
         return new Uri(Origin, "_/PhotosUi/data/batchexecute?" + string.Join('&', query));
     }
 
+    /// <summary>The first and last years a month search accepts.</summary>
+    public const int FirstYear = 1800, LastYear = 9999;
+
     /// <summary>A month search: the items taken in <paramref name="year"/> and <paramref name="month"/>.</summary>
     public static string MonthSearch(int year, int month, string? pageToken = null, int pageSize = MaxPageSize)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(year, 1800);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(year, 9999);
+        ArgumentOutOfRangeException.ThrowIfLessThan(year, FirstYear);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(year, LastYear);
         ArgumentOutOfRangeException.ThrowIfLessThan(month, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(month, 12);
         var query = new JsonArray(null, new JsonArray(new JsonArray(new JsonArray(null, null, null, new JsonArray(new JsonArray(year, month, 0))))));

@@ -31,7 +31,8 @@ public static class GooglePhotosResponses
         foreach (var r in root.Items(1))
         {
             if (r.Long(0) is not { } start || r.Long(1) is not { } end || r.Int(2) is not { } count) continue;
-            ranges.Add(new GooglePhotosDateRange(DateTimeOffset.FromUnixTimeMilliseconds(start), DateTimeOffset.FromUnixTimeMilliseconds(end), count));
+            if (Instant(start) is not { } s || Instant(end) is not { } e) continue;
+            ranges.Add(new GooglePhotosDateRange(s, e, count));
         }
         return new GooglePhotosDateIndex(ranges, root.Raw(2) is { Length: > 0 } token ? token : null);
     }
@@ -70,7 +71,7 @@ public static class GooglePhotosResponses
     internal static GooglePhotosItem? ReadItem(JsonElement e) =>
         e.Raw(0) is { Length: > 0 } key
             ? new GooglePhotosItem(key, e.Raw(1, 0), e.Int(1, 1), e.Int(1, 2), Time(e.Long(2), e.Long(4)), e.Raw(3),
-                e.Long(5) is { } changed ? DateTimeOffset.FromUnixTimeMilliseconds(changed) : null)
+                Instant(e.Long(5)))
             : null;
 
     /// <summary>
@@ -80,10 +81,16 @@ public static class GooglePhotosResponses
     internal static DateTimeOffset? Time(long? ms, long? offsetMs)
     {
         if (ms is not { } t) return null;
-        var utc = DateTimeOffset.FromUnixTimeMilliseconds(t);
+        if (Instant(t) is not { } utc) return null;
         if (offsetMs is not { } o || o % 60_000 != 0 || Math.Abs(o) > 14 * 3_600_000) return utc;
         return utc.ToOffset(TimeSpan.FromMilliseconds(o));
     }
+
+    /// <summary>A Unix time in milliseconds, or null when it is missing or outside the range a date can hold.</summary>
+    private static DateTimeOffset? Instant(long? ms) =>
+        ms is { } t && t >= DateTimeOffset.MinValue.ToUnixTimeMilliseconds() && t <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(t)
+            : null;
 
     /// <summary>A location stored as degrees x 10^7: <c>[latitude, longitude]</c>. Out-of-range values read as null.</summary>
     internal static GooglePhotosLocation? ReadLocation(JsonElement? e)

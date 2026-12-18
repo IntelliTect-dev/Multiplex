@@ -51,45 +51,70 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
         GooglePhotosResponses.ParseInfo(await CallAsync(GooglePhotosRequests.InfoRpc, GooglePhotosRequests.Info(mediaKey), ct).ConfigureAwait(false));
 
     /// <summary>
-    /// Every item taken from <paramref name="from"/> up to but not including <paramref name="to"/>, oldest month first.
+    /// Every item taken from <paramref name="from"/> up to but not including <paramref name="to"/>, oldest month first, each once.
     /// Google has no range search, so this runs one month search per month (all pages) and keeps the items in range.
     /// </summary>
-    public async IAsyncEnumerable<GooglePhotosItem> SearchRangeAsync(DateTimeOffset from, DateTimeOffset to, [EnumeratorCancellation] CancellationToken ct = default)
+    public IAsyncEnumerable<GooglePhotosItem> SearchRangeAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct = default)
     {
         if (to <= from) throw new ArgumentException("to must be after from.", nameof(to));
+        return SearchRange(from, to, ct);
+    }
+
+    private async IAsyncEnumerable<GooglePhotosItem> SearchRange(DateTimeOffset from, DateTimeOffset to, [EnumeratorCancellation] CancellationToken ct)
+    {
         // Months by the local calendar of each end, widened one month each way: an item's month is its own local time's.
-        var month = new DateTime(from.Year, from.Month, 1).AddMonths(-1);
-        var last = new DateTime(to.Year, to.Month, 1).AddMonths(1);
-        for (; month <= last; month = month.AddMonths(1))
+        var month = Clamp(new DateTime(from.Year, from.Month, 1), -1);
+        var last = Clamp(new DateTime(to.Year, to.Month, 1), 1);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
         {
             string? token = null;
             do
             {
                 var page = await SearchMonthAsync(month.Year, month.Month, token, ct).ConfigureAwait(false);
                 foreach (var item in page.Items)
-                    if (item.TakenAt is { } t && t >= from && t < to) yield return item;
-                token = page.NextPageToken;
+                    if (item.TakenAt is { } t && t >= from && t < to && seen.Add(item.MediaKey)) yield return item;
+                // A page that hands back the token it was asked with would loop forever.
+                token = page.NextPageToken == token ? null : page.NextPageToken;
             }
             while (token is not null);
+            if (month >= last) break;
+            month = month.AddMonths(1);
         }
     }
 
-    /// <summary>Sends one RPC and returns the raw answer. Reads the page tokens again, once, when Google refuses the request.</summary>
+    private static readonly DateTime FirstMonth = new(GooglePhotosRequests.FirstYear, 1, 1);
+    private static readonly DateTime LastMonth = new(GooglePhotosRequests.LastYear, 12, 1);
+
+    /// <summary>A month moved by <paramref name="months"/>, kept within the years a month search accepts.</summary>
+    private static DateTime Clamp(DateTime month, int months)
+    {
+        var moved = months < 0 ? (month > FirstMonth ? month.AddMonths(months) : month) : (month < LastMonth ? month.AddMonths(months) : month);
+        return moved < FirstMonth ? FirstMonth : moved > LastMonth ? LastMonth : moved;
+    }
+
+    /// <summary>
+    /// Sends one RPC and returns the raw answer. When Google refuses the request (HTTP 400, 401 or 403, or an <c>er</c> frame
+    /// with 400 or 401, as for an expired <c>at</c>), the page tokens are read again, once, and the call is retried.
+    /// </summary>
     private async Task<string> CallAsync(string rpcId, string arguments, CancellationToken ct)
     {
         var tokens = await TokensAsync(refresh: false, ct).ConfigureAwait(false);
-        var body = await PostAsync(rpcId, arguments, tokens, ct).ConfigureAwait(false);
-        if (!Refused(body, rpcId)) return body;
+        var answer = await PostAsync(rpcId, arguments, tokens, ct).ConfigureAwait(false);
+        if (!Refused(answer, rpcId)) return Checked(answer);
         tokens = await TokensAsync(refresh: true, ct).ConfigureAwait(false);
-        return await PostAsync(rpcId, arguments, tokens, ct).ConfigureAwait(false);
+        return Checked(await PostAsync(rpcId, arguments, tokens, ct).ConfigureAwait(false));
     }
 
-    /// <summary>True when Google refused the whole request (an <c>er</c> frame, as for an expired <c>at</c>) and answered nothing for the RPC.</summary>
-    private static bool Refused(string body, string rpcId)
+    /// <summary>True when Google refused the whole request, by its status or by an <c>er</c> frame, and answered nothing for the RPC.</summary>
+    private static bool Refused(Answer answer, string rpcId)
     {
+        if (answer.SignInPage) return false;
+        if (answer.Status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return true;
+        if (answer.Status != HttpStatusCode.OK) return false;
         try
         {
-            BatchExecute.Payload(body, rpcId, GooglePhotosResponses.Site).Dispose();
+            BatchExecute.Payload(answer.Body, rpcId, GooglePhotosResponses.Site).Dispose();
             return false;
         }
         catch (SiteRpcException e) when (e.ErrorCode is 400 or 401)
@@ -102,13 +127,15 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
         }
     }
 
-    private async Task<string> PostAsync(string rpcId, string arguments, PageTokens tokens, CancellationToken ct)
+    private async Task<Answer> PostAsync(string rpcId, string arguments, PageTokens tokens, CancellationToken ct)
     {
         var url = GooglePhotosRequests.BatchUrl(rpcId, tokens.FSid, tokens.Bl, Interlocked.Increment(ref _requestId), authUser);
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(BatchExecute.Body(rpcId, arguments, tokens.At), Encoding.UTF8, "application/x-www-form-urlencoded"),
         };
+        // The web app also sends the "1" tag on detail calls, an x-goog-ext header and soc-* query keys; they are left out
+        // until the live check shows whether Google needs them (api-surface.md).
         request.Headers.TryAddWithoutValidation("x-same-domain", "1");
         request.Headers.Referrer = GooglePhotosRequests.Origin;
         return await SendAsync(request, ct).ConfigureAwait(false);
@@ -123,8 +150,11 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
             if (!refresh && _tokens is { } again) return again;
             var page = authUser is null ? GooglePhotosRequests.Origin : new Uri(GooglePhotosRequests.Origin, "?authuser=" + Uri.EscapeDataString(authUser));
             using var request = new HttpRequestMessage(HttpMethod.Get, page);
-            var html = await SendAsync(request, ct).ConfigureAwait(false);
-            var tokens = PageTokens.Read(html);
+            var answer = await SendAsync(request, ct).ConfigureAwait(false);
+            // The page itself refused: the session is gone.
+            if (answer.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new GooglePhotosSignedOutException("Google Photos refused the session: sign in to Google again.");
+            var tokens = PageTokens.Read(Checked(answer));
             if (tokens.At is null)
                 throw new GooglePhotosSignedOutException("Google Photos did not show a signed-in page: sign in to Google again.");
             return _tokens = tokens;
@@ -135,16 +165,34 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
         }
     }
 
-    private async Task<string> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    /// <summary>
+    /// The body of a successful answer, or the error it stands for. A 401, or a redirect to Google's sign-in page, means the
+    /// session is gone. A 403 or 429 while the page still shows a signed-in session means Google is refusing the traffic.
+    /// </summary>
+    private static string Checked(Answer answer)
+    {
+        if (answer.SignInPage)
+            throw new GooglePhotosSignedOutException("Google Photos sent this session to Google's sign-in page: sign in to Google again.");
+        return answer.Status switch
+        {
+            HttpStatusCode.OK => answer.Body,
+            HttpStatusCode.Unauthorized => throw new GooglePhotosSignedOutException("Google Photos refused the session: sign in to Google again."),
+            HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests =>
+                throw new SiteBlockedException($"Google Photos refused the request ({(int)answer.Status}), as it does when it treats traffic as automated. Wait before trying again."),
+            >= HttpStatusCode.InternalServerError => throw new SiteUnavailableException($"Google Photos answered {(int)answer.Status}. Try again later."),
+            _ when (int)answer.Status is >= 200 and < 300 => answer.Body,
+            _ => throw new SiteException($"Google Photos answered {(int)answer.Status}."),
+        };
+    }
+
+    private async Task<Answer> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            throw new GooglePhotosSignedOutException("Google Photos refused the session: sign in to Google again.");
         // A signed-out session is sent to the sign-in page.
-        if (response.RequestMessage?.RequestUri?.Host == "accounts.google.com")
-            throw new GooglePhotosSignedOutException("Google Photos sent this session to Google's sign-in page: sign in to Google again.");
-        if (!response.IsSuccessStatusCode)
-            throw new SiteException($"Google Photos answered {(int)response.StatusCode} ({response.ReasonPhrase}).");
-        return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var signIn = response.RequestMessage?.RequestUri?.Host == "accounts.google.com";
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return new Answer(response.StatusCode, body, signIn);
     }
+
+    private sealed record Answer(HttpStatusCode Status, string Body, bool SignInPage);
 }
