@@ -57,22 +57,34 @@ public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
     /// An HttpClient holding the test session's cookies for every Google host, keeping the cookies Google sets on its
     /// sign-in hand-off (a Google app on its own host may need one of its own), with few redirects followed.
     /// </summary>
-    private static HttpClient SignedIn(string cookieHeader)
+    private static HttpClient SignedIn(string cookieHeader, ITestOutputHelper output)
     {
-        var jar = new CookieContainer();
+        // The default jar keeps only 20 cookies a domain and drops the oldest without a word: a Google session has more.
+        var jar = new CookieContainer { PerDomainCapacity = 200, Capacity = 400 };
+        var kept = 0;
+        var leftOut = 0;
         foreach (var pair in cookieHeader.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             var eq = pair.IndexOf('=');
-            if (eq <= 0) continue;
+            if (eq <= 0)
+            {
+                leftOut++;
+                continue;
+            }
             try
             {
                 jar.Add(new Cookie(pair[..eq], pair[(eq + 1)..], "/", ".google.com") { Secure = true });
+                kept++;
             }
             catch (CookieException)
             {
-                // A value the cookie jar cannot hold is left out; the run then says whether the session still works.
+                // Never printed: the exception's message holds the cookie's value.
+                leftOut++;
             }
         }
+        output.WriteLine($"cookies: {kept} kept, {leftOut} left out");
+        Assert.True(jar.GetCookies(new Uri("https://photos.google.com/")).Count == kept,
+            "Not every session cookie kept would be sent to photos.google.com.");
         var http = new HttpClient(new HttpClientHandler { CookieContainer = jar, UseCookies = true, MaxAutomaticRedirections = 5 })
         {
             Timeout = TimeSpan.FromSeconds(60),
@@ -89,7 +101,7 @@ public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
         var session = GoogleMapsTestSession.Load(
             Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.SessionFileVariable)!,
             Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.AccountVariable)!);
-        using var http = SignedIn(session.Cookie);
+        using var http = SignedIn(session.Cookie, output);
         var photos = new GooglePhotosClient(http);
         var ct = CancellationToken.None;
 
