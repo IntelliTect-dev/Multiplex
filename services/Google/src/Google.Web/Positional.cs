@@ -20,11 +20,24 @@ public static class Positional
     /// <inheritdoc cref="At(JsonElement, ReadOnlySpan{int})"/>
     public static JsonElement? At(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.At(path) : null;
 
-    /// <summary>A string, with the narrow and thin spaces Google writes in times ("5:02&#x202F;PM") made plain spaces.</summary>
+    /// <summary>
+    /// A string for display, with the narrow, thin and no-break spaces Google writes in times ("5:02&#x202F;PM") made plain
+    /// spaces. For content to keep or send back, use <see cref="Raw(JsonElement, ReadOnlySpan{int})"/>.
+    /// </summary>
     public static string? Str(this JsonElement element, params ReadOnlySpan<int> path) =>
         element.At(path) is { ValueKind: JsonValueKind.String } s
             ? s.GetString()!.Replace('\u202F', ' ').Replace('\u2009', ' ').Replace('\u00A0', ' ')
             : null;
+
+    /// <summary>
+    /// A string exactly as Google sent it. Use it for user content (captions, file names, messages) and for values sent
+    /// back to Google (tokens, ids); <see cref="Str(JsonElement, ReadOnlySpan{int})"/> rewrites special spaces.
+    /// </summary>
+    public static string? Raw(this JsonElement element, params ReadOnlySpan<int> path) =>
+        element.At(path) is { ValueKind: JsonValueKind.String } s ? s.GetString() : null;
+
+    /// <inheritdoc cref="Raw(JsonElement, ReadOnlySpan{int})"/>
+    public static string? Raw(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.Raw(path) : null;
 
     /// <inheritdoc cref="Str(JsonElement, ReadOnlySpan{int})"/>
     public static string? Str(this JsonElement? element, params ReadOnlySpan<int> path) => element is { } e ? e.Str(path) : null;

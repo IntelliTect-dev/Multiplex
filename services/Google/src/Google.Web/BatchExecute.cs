@@ -46,41 +46,90 @@ public static class BatchExecute
     public static string Body(string rpcId, string arguments, string? at = null) => Body([new BatchRpc(rpcId, arguments)], at);
 
     /// <summary>
-    /// Every <c>wrb.fr</c> frame in <paramref name="body"/>, in order. Throws <see cref="SiteLayoutChangedException"/>
-    /// naming <paramref name="site"/> when the guard is missing or a frame line is not JSON.
+    /// Every <c>wrb.fr</c> frame in <paramref name="body"/>, in order, read as they are enumerated (a caller that stops at
+    /// the frame it wants never reads a damaged tail). Reads both answer shapes: with <c>rt=c</c> in the URL, length-prefixed
+    /// lines that are each a JSON array of frames; without it, one JSON array after the guard. Throws
+    /// <see cref="SiteLayoutChangedException"/> naming <paramref name="site"/> when the guard is missing (at once) or a frame
+    /// line is not JSON (when reached).
     /// </summary>
-    public static IReadOnlyList<BatchFrame> Frames(string body, string site)
+    public static IEnumerable<BatchFrame> Frames(string body, string site)
     {
-        ArgumentNullException.ThrowIfNull(body);
-        if (!body.StartsWith(Guard, StringComparison.Ordinal)) throw new SiteLayoutChangedException(site, "the batchexecute answer's )]}' guard");
-        var frames = new List<BatchFrame>();
-        // Each frame line is a JSON array of frames; the lines between them are byte counts, which are not needed here.
-        foreach (var line in body.Split('\n'))
-        {
-            if (!line.StartsWith("[[", StringComparison.Ordinal)) continue;
-            using var document = Parse(line, site, "a batchexecute frame");
-            foreach (var frame in document.RootElement.EnumerateArray())
-            {
-                if (frame.Str(0) != "wrb.fr" || frame.Str(1) is not { } rpcId) continue;
-                var index = frame.At(6) is { ValueKind: JsonValueKind.String } i ? i.GetString() : null;
-                // An error frame has no payload at [2]; its status block at [5] holds the code at [5][0].
-                frames.Add(new BatchFrame(rpcId, frame.Str(2), index, frame.Str(2) is null ? frame.Int(5, 0) : null));
-            }
-        }
-        return frames;
+        RequireGuard(body, site);
+        return Read(body, site).Where(f => f.Kind == "wrb.fr").Select(f => f.Frame);
     }
 
     /// <summary>
-    /// The payload answering <paramref name="rpcId"/>, parsed. Throws <see cref="SiteLayoutChangedException"/> when no
-    /// frame answers it or the payload is not JSON, and <see cref="SiteRpcException"/> when Google answered with an error.
+    /// The payload answering <paramref name="rpcId"/> (and <paramref name="index"/>, in a batch), parsed. Throws
+    /// <see cref="SiteRpcException"/> when Google refused that RPC, or the whole request (an <c>er</c> frame, such as for an
+    /// expired <c>at</c> token); <see cref="SiteLayoutChangedException"/> when nothing answers it or the payload is not JSON.
     /// The caller disposes the document.
     /// </summary>
     public static JsonDocument Payload(string body, string rpcId, string site, string? index = null)
     {
-        var frame = Frames(body, site).FirstOrDefault(f => f.RpcId == rpcId && (index is null || f.Index == index))
-                    ?? throw new SiteLayoutChangedException(site, $"the batchexecute ({rpcId}) frame");
-        if (frame.Payload is null) throw new SiteRpcException(site, rpcId, frame.ErrorCode);
-        return Parse(frame.Payload, site, $"the {rpcId} payload");
+        RequireGuard(body, site);
+        int? requestError = null;
+        var refused = false;
+        foreach (var (kind, frame) in Read(body, site))
+        {
+            if (kind == "er")
+            {
+                refused = true;
+                requestError ??= frame.ErrorCode;
+                continue;
+            }
+            if (frame.RpcId != rpcId || (index is not null && frame.Index != index)) continue;
+            if (frame.Payload is null) throw new SiteRpcException(site, rpcId, frame.ErrorCode);
+            return Parse(frame.Payload, site, $"the {rpcId} payload");
+        }
+        if (refused) throw new SiteRpcException(site, rpcId, requestError);
+        throw new SiteLayoutChangedException(site, $"the batchexecute ({rpcId}) frame");
+    }
+
+    private static void RequireGuard(string body, string site)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (!body.StartsWith(Guard, StringComparison.Ordinal)) throw new SiteLayoutChangedException(site, "the batchexecute answer's )]}' guard");
+    }
+
+    /// <summary>The <c>wrb.fr</c> and <c>er</c> items, in order; an <c>er</c> item's code is in <see cref="BatchFrame.ErrorCode"/>.</summary>
+    private static IEnumerable<(string Kind, BatchFrame Frame)> Read(string body, string site)
+    {
+        var text = body[Guard.Length..];
+        var lines = text.Split('\n').Where(l => l.StartsWith("[[", StringComparison.Ordinal)).ToList();
+        // Without rt=c the answer is one array spread over lines, so no single line is complete JSON.
+        var chunks = lines.Count > 0 && LooksComplete(lines[0]) ? lines : [text.Trim()];
+        foreach (var chunk in chunks)
+        {
+            using var document = Parse(chunk, site, "a batchexecute frame");
+            if (document.RootElement.ValueKind != JsonValueKind.Array) throw new SiteLayoutChangedException(site, "a batchexecute frame");
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                switch (item.Raw(0))
+                {
+                    case "wrb.fr" when item.Raw(1) is { } rpcId:
+                        var payload = item.Raw(2);
+                        // A refused RPC has no payload at [2]; its status block at [5] holds the code at [5][0].
+                        yield return ("wrb.fr", new BatchFrame(rpcId, payload, item.Raw(6), payload is null ? item.Int(5, 0) : null));
+                        break;
+                    case "er":
+                        yield return ("er", new BatchFrame("", null, null, item.Int(5)));
+                        break;
+                }
+            }
+        }
+    }
+
+    private static bool LooksComplete(string line)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(line);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The JSON after the <c>)]}'</c> guard, for answers that are not batchexecute frames. The caller disposes it.</summary>
@@ -104,9 +153,9 @@ public static class BatchExecute
     }
 }
 
-/// <summary>Google answered one RPC with an error frame instead of a payload.</summary>
+/// <summary>Google answered an RPC, or the whole request, with an error instead of a payload. Its message is for the person.</summary>
 public sealed class SiteRpcException(string site, string rpcId, int? errorCode)
-    : Exception($"{site} refused the {rpcId} call{(errorCode is { } c ? $" (error {c})" : "")}.")
+    : SiteException($"{site} refused the {rpcId} call{(errorCode is { } c ? $" (error {c})" : "")}. If this keeps happening, sign in again.")
 {
     /// <summary>The site that refused.</summary>
     public string Site { get; } = site;

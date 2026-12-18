@@ -49,7 +49,7 @@ public class GoogleWebTests
     [Fact]
     public void Frames_ReadsEveryWrbFrame_WithItsIndex_AndAnErrorFramesCode()
     {
-        var frames = BatchExecute.Frames(Answer, Site);
+        var frames = BatchExecute.Frames(Answer, Site).ToList();
 
         Assert.Equal(
             [new BatchFrame("VrseUb", "[[\"key\",42]]", "1", null), new BatchFrame("fDcn4b", null, "2", 3)],
@@ -85,7 +85,7 @@ public class GoogleWebTests
 
     [Fact]
     public void Frames_WithAFrameLineThatIsNotJson_IsALayoutChange() =>
-        Assert.Throws<SiteLayoutChangedException>(() => BatchExecute.Frames(")]}'\n[[\"wrb.fr\",", Site));
+        Assert.Throws<SiteLayoutChangedException>(() => BatchExecute.Frames(")]}'\n[[\"wrb.fr\",", Site).ToList());
 
     [Fact]
     public void Unguard_ParsesTheJsonAfterTheGuard()
@@ -120,5 +120,86 @@ public class GoogleWebTests
         Assert.Equal(2.5, root.Double(3, 0));
         Assert.Null(root.At(9));
         Assert.Single(root.Items(3));
+    }
+    [Fact]
+    public void Frames_StopsWhereTheCallerStops_SoADamagedTailIsNeverRead()
+    {
+        var body = ")]}'\n\n10\n[[\"wrb.fr\",\"qv9Egd\",\"[1]\",null,null,null,\"generic\"]]\n5\n[[\"di\",";
+
+        Assert.Equal("[1]", BatchExecute.Frames(body, Site).First(f => f.RpcId == "qv9Egd").Payload);
+    }
+
+    [Fact]
+    public void Frames_ReadTheAnswerShapeWithoutRtC_OneArraySpreadOverLines()
+    {
+        var body = ")]}'\n\n[[\"wrb.fr\",\"EzkLib\",\"[7]\",null,null,null,\"generic\"]\n,[\"di\",59]\n,[\"af.httprm\",58,\"x\",1]\n]";
+
+        Assert.Equal([new BatchFrame("EzkLib", "[7]", "generic", null)], BatchExecute.Frames(body, Site).ToList());
+    }
+
+    [Fact]
+    public void Payload_WhenGoogleRefusedTheWholeRequest_IsARefusal_NotALayoutChange()
+    {
+        // An expired at token: no wrb.fr frame, only an er frame with the HTTP-like code at [5].
+        var body = ")]}'\n\n30\n[[\"er\",null,null,null,null,400,null,null,null,3]]\n";
+
+        var e = Assert.Throws<SiteRpcException>(() => BatchExecute.Payload(body, "EzkLib", Site));
+
+        Assert.Equal(400, e.ErrorCode);
+    }
+
+    [Fact]
+    public void SiteRpcException_IsASiteException_SoToolsShowItsMessage() =>
+        Assert.IsAssignableFrom<SiteException>(new SiteRpcException(Site, "EzkLib", 3));
+
+    [Fact]
+    public void Payload_WithAnIndex_PicksThatCallInABatch()
+    {
+        var body = ")]}'\n[[\"wrb.fr\",\"VrseUb\",\"[\\\"a\\\"]\",null,null,null,\"1\"],[\"wrb.fr\",\"VrseUb\",\"[\\\"b\\\"]\",null,null,null,\"2\"]]\n";
+
+        using var second = BatchExecute.Payload(body, "VrseUb", Site, index: "2");
+
+        Assert.Equal("b", second.RootElement.Str(0));
+    }
+
+    [Fact]
+    public void Frames_KeepAPayloadExactlyAsSent()
+    {
+        var body = ")]}'\n[[\"wrb.fr\",\"AQNOFd\",\"[\\\"Lake\\u00A0Tahoe\\\"]\",null,null,null,\"generic\"]]\n";
+
+        using var payload = BatchExecute.Payload(body, "AQNOFd", Site);
+
+        Assert.Equal("Lake\u00A0Tahoe", payload.RootElement.Raw(0));
+    }
+
+    [Theory]
+    [InlineData("[1]")]
+    [InlineData(")]}'\n[1,")]
+    public void Unguard_WithoutTheGuardOrWithBadJson_IsALayoutChange(string body) =>
+        Assert.Throws<SiteLayoutChangedException>(() => BatchExecute.Unguard(body, Site));
+
+    [Fact]
+    public void Str_MakesGooglesSpecialSpacesPlain_AndRawKeepsThem()
+    {
+        using var doc = JsonDocument.Parse("[\"5:02\\u202FPM\\u2009to\\u00A0six\"]");
+
+        Assert.Equal("5:02 PM to six", doc.RootElement.Str(0));
+        Assert.Equal("5:02\u202FPM\u2009to\u00A0six", doc.RootElement.Raw(0));
+    }
+
+    [Fact]
+    public void Positional_NullableOverloads_ReadThroughOrGiveNull()
+    {
+        using var doc = JsonDocument.Parse("[[1.5,\"x\",7]]");
+        JsonElement? inner = doc.RootElement.At(0);
+        JsonElement? none = null;
+
+        Assert.Equal((1.5, "x", 7, 7L, 3), (inner.Double(0), inner.Str(1), inner.Int(2), inner.Long(2), inner.Items().Count()));
+        Assert.Null(none.Double(0));
+        Assert.Null(none.Str(0));
+        Assert.Null(none.Raw(0));
+        Assert.Null(none.Int(0));
+        Assert.Null(none.Long(0));
+        Assert.Empty(none.Items());
     }
 }

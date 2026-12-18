@@ -174,9 +174,6 @@ public static partial class GoogleMapsResponses
     [GeneratedRegex(@"\bkEI\s*=\s*['""]([A-Za-z0-9_-]{8,64})['""]")]
     private static partial Regex KeiPattern();
 
-    [GeneratedRegex(@"""SNlM0e""\s*:\s*""([^""\\]{8,200})""")]
-    private static partial Regex AtPattern();
-
     /// <summary>A JavaScript hex escape (backslash, x, two hex digits) whose backslash is not itself escaped.</summary>
     [GeneratedRegex(@"(?<!\\)((?:\\\\)*)\\x([0-9A-Fa-f]{2})")]
     private static partial Regex JsHexEscape();
