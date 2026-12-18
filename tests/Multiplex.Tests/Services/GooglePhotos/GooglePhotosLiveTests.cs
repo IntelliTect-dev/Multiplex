@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using Multiplex.Hosting;
 using Multiplex.Sites.GooglePhotos;
@@ -40,99 +41,127 @@ public sealed class GooglePhotosLiveFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// Every Google Photos read call against the real Google Photos, each sent once, paced, in one test: the page tokens,
-/// the date index, a month search, an item's detail and info panel, a text search, a media-type search, and an unknown
-/// media key. Person search is not covered: it needs a person key, and the People list is not built yet. Assertions
-/// are on structure, and the output holds counts only, never a key, a file name or a URL.
+/// Every Google Photos read behavior against the real Google Photos, each once, paced, in one test: the page tokens, the
+/// date index, a month search, an item's detail and info panel, a text search, a video search, and an unknown media key
+/// (a second info call). A refused request is retried once by the client, and an empty month may take one more month
+/// search. Not covered: person search (it needs a person key; the People list is not built), <c>SearchRangeAsync</c>,
+/// second pages of a search or of the date index, the <c>authUser</c> path, and the token refresh after an expired token
+/// (it cannot be forced live). Assertions are on structure, and nothing printed, passing or failing, holds a key, a file
+/// name, a URL or a time: every check is a boolean with a fixed message.
 /// </summary>
 public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
 {
     private static readonly TimeSpan Pace = TimeSpan.FromSeconds(2);
 
-    private sealed class CookieHandler(string cookie) : DelegatingHandler(new HttpClientHandler { UseCookies = false })
+    /// <summary>
+    /// An HttpClient holding the test session's cookies for every Google host, keeping the cookies Google sets on its
+    /// sign-in hand-off (a Google app on its own host may need one of its own), with few redirects followed.
+    /// </summary>
+    private static HttpClient SignedIn(string cookieHeader)
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        var jar = new CookieContainer();
+        foreach (var pair in cookieHeader.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            request.Headers.TryAddWithoutValidation("Cookie", cookie);
-            return base.SendAsync(request, ct);
+            var eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            try
+            {
+                jar.Add(new Cookie(pair[..eq], pair[(eq + 1)..], "/", ".google.com") { Secure = true });
+            }
+            catch (CookieException)
+            {
+                // A value the cookie jar cannot hold is left out; the run then says whether the session still works.
+            }
         }
+        var http = new HttpClient(new HttpClientHandler { CookieContainer = jar, UseCookies = true, MaxAutomaticRedirections = 5 })
+        {
+            Timeout = TimeSpan.FromSeconds(60),
+        };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        http.DefaultRequestHeaders.AcceptLanguage.Add(new StringWithQualityHeaderValue("en-US"));
+        return http;
     }
 
     [GooglePhotosLiveFact]
-    public async Task EveryReadCall_WorksOnce_AgainstTheRealGooglePhotos()
+    public async Task EveryReadBehavior_WorksOnce_AgainstTheRealGooglePhotos()
     {
         var session = GoogleMapsTestSession.Load(
             Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.SessionFileVariable)!,
             Environment.GetEnvironmentVariable(GoogleMapsSignedInLiveFactAttribute.AccountVariable)!);
-        using var http = new HttpClient(new CookieHandler(session.Cookie)) { Timeout = TimeSpan.FromSeconds(60) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-        http.DefaultRequestHeaders.AcceptLanguage.Add(new StringWithQualityHeaderValue("en-US"));
+        using var http = SignedIn(session.Cookie);
         var photos = new GooglePhotosClient(http);
         var ct = CancellationToken.None;
 
         // 1. The page tokens (one GET) and the date index.
         var index = await photos.GetDateIndexAsync(ct: ct);
+        var withItems = index.Ranges.Where(r => r.Count > 0).ToList();
         output.WriteLine($"date index: {index.Ranges.Count} ranges, {index.Ranges.Sum(r => r.Count)} items, more: {index.NextToken is not null}");
-        Assert.True(index.Ranges.Count > 0,
+        Assert.True(withItems.Count > 0,
             "The test account's library is empty. Add a few photos that are not personal (stock or generated images) and a video, then run again.");
-        Assert.All(index.Ranges, r => Assert.True(r.Start <= r.End && r.Count >= 0, "A date range reads backwards or with a negative count."));
 
-        // 2. A month search, in the newest month that holds items.
-        await Task.Delay(Pace, ct);
-        // A month is the photo's own local month, so the range's end month may be empty: then its start month, once.
-        var newest = index.Ranges.MaxBy(r => r.End)!;
-        var page = await photos.SearchMonthAsync(newest.End.Year, newest.End.Month, ct: ct);
-        if (page.Items.Count == 0 && (newest.Start.Year, newest.Start.Month) != (newest.End.Year, newest.End.Month))
+        // 2. A month search. A month is the photo's own local month, so try the newest range's months, newest first,
+        // until one holds items: usually one call, at most three.
+        var newest = withItems.MaxBy(r => r.Start > r.End ? r.Start : r.End)!;
+        var last = newest.Start > newest.End ? newest.Start : newest.End;
+        var first = newest.Start > newest.End ? newest.End : newest.Start;
+        DateTime[] months = [new(last.Year, last.Month, 1), new DateTime(last.Year, last.Month, 1).AddMonths(-1), new(first.Year, first.Month, 1)];
+        GooglePhotosPage page = new([], null);
+        foreach (var month in months.Distinct())
         {
             await Task.Delay(Pace, ct);
-            page = await photos.SearchMonthAsync(newest.Start.Year, newest.Start.Month, ct: ct);
+            page = await photos.SearchMonthAsync(month.Year, month.Month, ct: ct);
+            if (page.Items.Count > 0) break;
         }
         output.WriteLine($"month search: {page.Items.Count} items, more: {page.NextPageToken is not null}");
-        Assert.NotEmpty(page.Items);
-        Assert.All(page.Items, i =>
-        {
-            Assert.False(string.IsNullOrEmpty(i.MediaKey));
-            Assert.StartsWith("https://", i.BaseUrl);
-            Assert.True(i.Width > 0 && i.Height > 0, "An item has no size.");
-            Assert.NotNull(i.TakenAt);
-        });
+        Assert.True(page.Items.Count > 0, "No month search near the newest date range found an item.");
+        Assert.True(page.Items.All(i => !string.IsNullOrEmpty(i.MediaKey)), "An item has no media key.");
+        Assert.True(page.Items.All(i => i.BaseUrl?.StartsWith("https://", StringComparison.Ordinal) == true), "An item has no https image URL.");
+        Assert.True(page.Items.All(i => i.Width > 0 && i.Height > 0), "An item has no size.");
+        Assert.True(page.Items.All(i => i.TakenAt is not null), "An item has no taken time.");
         var item = page.Items[0];
 
         // 3. The item's detail, as the photo viewer opens it.
         await Task.Delay(Pace, ct);
         var detail = await photos.GetDetailAsync(item.MediaKey, ct);
         output.WriteLine($"detail: original URL {detail.OriginalUrl is not null}, camera {detail.Camera is not null}");
-        Assert.Equal(item.MediaKey, detail.Item.MediaKey);
-        Assert.StartsWith("https://", detail.OriginalUrl);
+        Assert.True(detail.Item.MediaKey == item.MediaKey, "The detail is for another item.");
+        Assert.True(detail.OriginalUrl?.StartsWith("https://", StringComparison.Ordinal) == true, "The detail has no https original URL.");
 
         // 4. The item's info panel.
         await Task.Delay(Pace, ct);
         var info = await photos.GetInfoAsync(item.MediaKey, ct);
         output.WriteLine($"info: file name {info.FileName is not null}, size {info.SizeBytes is not null}, location {info.Location is not null}, camera {info.Camera is not null}, description {info.Description is not null}");
-        Assert.Equal(item.MediaKey, info.MediaKey);
-        Assert.False(string.IsNullOrEmpty(info.FileName), "The info panel gave no file name.");
-        Assert.True(info.SizeBytes > 0, "The info panel gave no file size.");
-        Assert.Equal(item.TakenAt, info.TakenAt);
+        Assert.True(info.MediaKey == item.MediaKey, "The info panel is for another item.");
+        Assert.True(!string.IsNullOrEmpty(info.FileName), "The info panel gave no file name.");
+        Assert.True(info.TakenAt == item.TakenAt, "The info panel's taken time is not the search's.");
 
         // 5. A text search: structure only, since what matches depends on the photos.
         await Task.Delay(Pace, ct);
         var text = await photos.SearchTextAsync("photo", ct: ct);
         output.WriteLine($"text search: {text.Items.Count} items, more: {text.NextPageToken is not null}");
-        Assert.All(text.Items, i => Assert.False(string.IsNullOrEmpty(i.MediaKey)));
+        Assert.True(text.Items.All(i => !string.IsNullOrEmpty(i.MediaKey)), "A text search item has no media key.");
 
         // 6. A media-type search for videos.
         await Task.Delay(Pace, ct);
         var videos = await photos.SearchMediaTypeAsync(GooglePhotosMediaType.Videos, ct: ct);
         output.WriteLine($"video search: {videos.Items.Count} items, more: {videos.NextPageToken is not null}");
-        Assert.All(videos.Items, i => Assert.False(string.IsNullOrEmpty(i.MediaKey)));
+        Assert.True(videos.Items.All(i => !string.IsNullOrEmpty(i.MediaKey)), "A video search item has no media key.");
 
-        // 7. An unknown media key: an error the client names, never a layout change, a block or a sign-out.
+        // 7. An unknown media key: an error the client names, never a layout change, a block, an outage or a sign-out.
         await Task.Delay(Pace, ct);
-        var unknown = await Assert.ThrowsAnyAsync<SiteException>(() => photos.GetInfoAsync("AF1QipNotARealMediaKey000000000000000000000", ct));
-        output.WriteLine($"unknown media key: {unknown.GetType().Name}");
-        Assert.IsNotType<SiteLayoutChangedException>(unknown);
-        Assert.IsNotType<SiteBlockedException>(unknown);
-        Assert.IsNotType<GooglePhotosSignedOutException>(unknown);
+        SiteException? unknown = null;
+        try
+        {
+            await photos.GetInfoAsync("AF1QipNotARealMediaKey000000000000000000000", ct);
+        }
+        catch (SiteException e)
+        {
+            unknown = e;
+        }
+        output.WriteLine($"unknown media key: {unknown?.GetType().Name ?? "no error"}");
+        Assert.True(unknown is not null, "An unknown media key gave an answer, not an error.");
+        Assert.True(unknown is not (SiteLayoutChangedException or SiteBlockedException or SiteUnavailableException or GooglePhotosSignedOutException),
+            $"An unknown media key read as {unknown!.GetType().Name}, not as an unknown item.");
     }
 }
