@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Google Photos' .NET client library (#433): read calls on Google Photos' private web API, recorded in #375
+    (services/GooglePhotos/docs/api-surface.md). Built on the shared Google.Web base (#430). The Multiplex host and
+    MemoryVault reference it directly. Sign-in is the caller's: the HttpClient it is given carries the Google session.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.GooglePhotos</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GooglePhotos</AssemblyName>
+    <Description>A client for Google Photos' web API: search, date index, item detail and info panel.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../Google/src/Google.Web/Google.Web.csproj" />
+  </ItemGroup>
+
+</Project>
