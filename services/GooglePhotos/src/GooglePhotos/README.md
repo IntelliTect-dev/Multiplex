@@ -25,8 +25,8 @@ caching belong to the caller. It has no MCP tools yet.
 - `GooglePhotosLiveTests` (`[GooglePhotosLiveFact]`, #435): one test that tries each read behavior once, paced, against the
   real Google Photos with the standing Google test account's session, the one the signed-in Google Maps live tests use.
   **Never use your main Google account: Google may lock an account it thinks is automated.** Not covered yet: person
-  search (it needs a person key), `SearchRangeAsync`, second pages, the `authUser` path and the token refresh. Nothing it
-  prints, passing or failing, holds a key, a file name, a URL or a time. The test account's library must hold a few photos that are not personal (stock or
+  search (it needs a person key), `SearchRangeAsync`, second pages, the `authUser` path and the token refresh.
+  Nothing it prints, passing or failing, holds a key, a file name, a URL or a time. The test account's library must hold a few photos that are not personal (stock or
   generated images) and a video.
 
   ```powershell
