@@ -229,6 +229,10 @@ foreach ($capture in $inventory) {
         RunId          = $capture.runId
         RunBasis       = $capture.runBasis
         CaptureId      = $capture.captureId
+        # A FOLLOW-UP (#307) names the capture it came from -- that capture's
+        # CaptureId -- and the coverage-list item it pursued. $null otherwise.
+        ParentSession  = $capture.parentSession
+        FollowUp       = $capture.followUp
         Bytes          = $capture.rawBytes
         # Reported, never refused: `assembleFromLog` exists precisely so an
         # interrupted recording still yields a raw.
