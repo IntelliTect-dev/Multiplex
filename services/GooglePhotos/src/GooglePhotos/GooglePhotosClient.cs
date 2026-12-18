@@ -22,31 +22,31 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
     private PageTokens? _tokens;
     private long _requestId = Random.Shared.Next(1000, 9999) * 100;
 
-    /// <inheritdoc cref="GooglePhotosDocs.SearchMonth"/>
+    /// <summary>Searches Google Photos for the items taken in one month, a page at a time (up to 100 items a page). Read-only.</summary>
     public async Task<GooglePhotosPage> SearchMonthAsync(int year, int month, string? pageToken = null, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseSearch(await CallAsync(GooglePhotosRequests.SearchRpc, GooglePhotosRequests.MonthSearch(year, month, pageToken), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.SearchText"/>
+    /// <summary>Searches Google Photos as its search box does: semantic, so things, places and dates in the photos match, not only captions. Read-only.</summary>
     public async Task<GooglePhotosPage> SearchTextAsync(string text, string? pageToken = null, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseSearch(await CallAsync(GooglePhotosRequests.SearchRpc, GooglePhotosRequests.TextSearch(text, pageToken), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.SearchPerson"/>
+    /// <summary>Lists one person's photos, by the person key from the People list. Read-only.</summary>
     public async Task<GooglePhotosPage> SearchPersonAsync(string personKey, string? pageToken = null, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseSearch(await CallAsync(GooglePhotosRequests.SearchRpc, GooglePhotosRequests.PersonSearch(personKey, pageToken), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.SearchMediaType"/>
+    /// <summary>Lists one kind of item, such as all videos. Read-only.</summary>
     public async Task<GooglePhotosPage> SearchMediaTypeAsync(GooglePhotosMediaType type, string? pageToken = null, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseSearch(await CallAsync(GooglePhotosRequests.SearchRpc, GooglePhotosRequests.MediaTypeSearch(type, pageToken), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.DateIndex"/>
+    /// <summary>Reads the library's date index: ranges of time with an item count each, to see which months hold items. Read-only.</summary>
     public async Task<GooglePhotosDateIndex> GetDateIndexAsync(string? token = null, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseDateIndex(await CallAsync(GooglePhotosRequests.DateIndexRpc, GooglePhotosRequests.DateIndex(token), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.Detail"/>
+    /// <summary>Reads an item as the photo viewer opens it, with the original file's download URL and the camera. Read-only. An unknown media key is an error.</summary>
     public async Task<GooglePhotosDetail> GetDetailAsync(string mediaKey, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseDetail(await CallAsync(GooglePhotosRequests.DetailRpc, GooglePhotosRequests.Detail(mediaKey), ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="GooglePhotosDocs.Info"/>
+    /// <summary>Reads an item's info panel: Google's own file name, taken time and zone, size, dimensions, location, camera and description, which may differ from the file's. Read-only. An unknown media key is an error.</summary>
     public async Task<GooglePhotosInfo> GetInfoAsync(string mediaKey, CancellationToken ct = default) =>
         GooglePhotosResponses.ParseInfo(await CallAsync(GooglePhotosRequests.InfoRpc, GooglePhotosRequests.Info(mediaKey), ct).ConfigureAwait(false));
 
