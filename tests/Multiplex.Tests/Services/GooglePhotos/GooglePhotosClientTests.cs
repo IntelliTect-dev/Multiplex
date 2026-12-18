@@ -222,4 +222,45 @@ public class GooglePhotosClientTests
         Assert.Equal(["june"], items);
         Assert.Equal(3 * 2, calls); // three months, each stops on the second page that repeats the token
     }
+
+    [Fact]
+    public async Task SearchRange_StopsWhenPageTokensGoRoundInACircle()
+    {
+        var calls = 0;
+        var (client, _) = Client((r, body) =>
+        {
+            if (r.Method == HttpMethod.Get) return Ok(Page());
+            calls++;
+            var args = Args(body);
+            var token = args[2].ValueKind == System.Text.Json.JsonValueKind.String ? args[2].GetString() : null;
+            return Ok(Search(token == "A" ? "B" : "A"));
+        });
+
+        await foreach (var _ in client.SearchRangeAsync(new DateTimeOffset(2024, 6, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2024, 6, 30, 0, 0, 0, TimeSpan.Zero)))
+        {
+        }
+
+        Assert.Equal(3 * 3, calls); // each month: first page, A, B, then A again stops it
+    }
+
+    [Fact]
+    public async Task SearchRange_AtTheYearLimits_SearchesOnlyAcceptedMonths()
+    {
+        var months = new List<string>();
+        var (client, _) = Client((r, body) =>
+        {
+            if (r.Method == HttpMethod.Get) return Ok(Page());
+            months.Add(Args(body)[7][1][0][0][3][0].GetRawText());
+            return Ok(Search(null));
+        });
+
+        await foreach (var _ in client.SearchRangeAsync(new DateTimeOffset(1800, 1, 5, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(1800, 1, 20, 0, 0, 0, TimeSpan.Zero)))
+        {
+        }
+        await foreach (var _ in client.SearchRangeAsync(new DateTimeOffset(9999, 12, 5, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(9999, 12, 20, 0, 0, 0, TimeSpan.Zero)))
+        {
+        }
+
+        Assert.Equal(["[1800,1,0]", "[1800,2,0]", "[9999,11,0]", "[9999,12,0]"], months);
+    }
 }

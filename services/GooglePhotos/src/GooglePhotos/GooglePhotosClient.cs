@@ -69,13 +69,14 @@ public sealed class GooglePhotosClient(HttpClient http, string? authUser = null)
         while (true)
         {
             string? token = null;
+            var tokens = new HashSet<string>(StringComparer.Ordinal);
             do
             {
                 var page = await SearchMonthAsync(month.Year, month.Month, token, ct).ConfigureAwait(false);
                 foreach (var item in page.Items)
                     if (item.TakenAt is { } t && t >= from && t < to && seen.Add(item.MediaKey)) yield return item;
-                // A page that hands back the token it was asked with would loop forever.
-                token = page.NextPageToken == token ? null : page.NextPageToken;
+                // A page that hands back a token already followed would loop forever.
+                token = page.NextPageToken is { } next && tokens.Add(next) ? next : null;
             }
             while (token is not null);
             if (month >= last) break;
