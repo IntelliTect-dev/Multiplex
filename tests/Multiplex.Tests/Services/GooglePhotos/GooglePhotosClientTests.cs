@@ -138,4 +138,88 @@ public class GooglePhotosClientTests
         Assert.Equal(["july-early", "july-late"], items);
         Assert.Equal(["[2024,5,0]", "[2024,6,0]", "[2024,7,0]", "[2024,7,0]p2", "[2024,8,0]"], months);
     }
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task WhenGoogleRefusesTheRpcByStatus_TheTokensAreReadAgainOnce_AndTheCallRetried(HttpStatusCode refusal)
+    {
+        var pages = 0;
+        var (client, google) = Client((r, body) =>
+        {
+            if (r.Method == HttpMethod.Get) return Ok(Page(at: $"AT-token:{++pages}000000000000"));
+            return body.Contains("AT-token%3A1", StringComparison.Ordinal)
+                ? new HttpResponseMessage(refusal) { Content = new StringContent(")]}'\n\n30\n[[\"er\",null,null,null,null,400]]\n") }
+                : Ok(Info(Key1));
+        });
+
+        var info = await client.GetInfoAsync(Key1);
+
+        Assert.Equal(Key1, info.MediaKey);
+        Assert.Equal(2, pages);
+        Assert.Equal(4, google.Sent.Count);
+    }
+
+    [Fact]
+    public async Task WhenTheRetryIsRefusedToo_TheCallFails_WithoutAThirdTry()
+    {
+        var (client, google) = Client((r, _) => r.Method == HttpMethod.Get ? Ok(Page()) : new HttpResponseMessage(HttpStatusCode.BadRequest));
+
+        await Assert.ThrowsAsync<Multiplex.Hosting.SiteException>(() => client.GetInfoAsync(Key1));
+        Assert.Equal(4, google.Sent.Count);
+    }
+
+    [Fact]
+    public async Task AForbiddenRpc_WhileThePageStillShowsASignedInSession_IsABlock_NotASignOut()
+    {
+        var (client, _) = Client((r, _) => r.Method == HttpMethod.Get ? Ok(Page()) : new HttpResponseMessage(HttpStatusCode.Forbidden));
+
+        await Assert.ThrowsAsync<Multiplex.Hosting.SiteBlockedException>(() => client.GetInfoAsync(Key1));
+    }
+
+    [Fact]
+    public async Task TooManyRequests_IsABlock()
+    {
+        var (client, google) = Client((r, _) => r.Method == HttpMethod.Get ? Ok(Page()) : new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+
+        await Assert.ThrowsAsync<Multiplex.Hosting.SiteBlockedException>(() => client.GetInfoAsync(Key1));
+        Assert.Equal(2, google.Sent.Count);
+    }
+
+    [Fact]
+    public async Task AServerError_IsUnavailable()
+    {
+        var (client, _) = Client((r, _) => r.Method == HttpMethod.Get ? Ok(Page()) : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        await Assert.ThrowsAsync<Multiplex.Hosting.SiteUnavailableException>(() => client.GetInfoAsync(Key1));
+    }
+
+    [Fact]
+    public void SearchRange_WithToNotAfterFrom_ThrowsAtTheCall()
+    {
+        var (client, _) = Client((_, _) => Ok(Page()));
+        var at = new DateTimeOffset(2024, 6, 1, 0, 0, 0, TimeSpan.Zero);
+
+        Assert.Throws<ArgumentException>(() => client.SearchRangeAsync(at, at));
+    }
+
+    [Fact]
+    public async Task SearchRange_GivesAnItemFoundInTwoMonthsOnce_AndStopsOnARepeatedPageToken()
+    {
+        var june = new DateTimeOffset(2024, 6, 10, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var calls = 0;
+        var (client, _) = Client((r, _) =>
+        {
+            if (r.Method == HttpMethod.Get) return Ok(Page());
+            calls++;
+            return Ok(Search("same-token", Item("june", june, 0)));
+        });
+
+        var items = new List<string>();
+        await foreach (var item in client.SearchRangeAsync(new DateTimeOffset(2024, 6, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2024, 6, 30, 0, 0, 0, TimeSpan.Zero)))
+            items.Add(item.MediaKey);
+
+        Assert.Equal(["june"], items);
+        Assert.Equal(3 * 2, calls); // three months, each stops on the second page that repeats the token
+    }
 }

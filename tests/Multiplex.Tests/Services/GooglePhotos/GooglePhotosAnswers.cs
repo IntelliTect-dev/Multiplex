@@ -35,7 +35,7 @@ internal static class GooglePhotosAnswers
 
     public static string Info(string key) => Frame("fDcn4b", new JsonArray(new JsonArray(
         key, "Sunset at the lake", "PXL_20240601_101532.jpg", TakenMs, PacificMs, 3_456_789, 4032, 3024, null,
-        new JsonArray(new JsonArray(476_577_000, -1_174_200_000), null, null, 1), null, "dedupid0000000000000000001",
+        new JsonArray(new JsonArray(100_000_000, 200_000_000), null, null, 1), null, "dedupid0000000000000000001",
         null, null, null, null, null, null, null, null, null, null, null, Camera())));
 
     public static string Page(string at = "AT-token:1700000000000") =>

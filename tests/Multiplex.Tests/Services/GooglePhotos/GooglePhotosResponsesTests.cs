@@ -77,7 +77,7 @@ public class GooglePhotosResponsesTests
         Assert.Equal(new DateTimeOffset(2024, 6, 1, 10, 15, 32, TimeSpan.FromHours(-7)), info.TakenAt);
         Assert.Equal(3_456_789, info.SizeBytes);
         Assert.Equal((4032, 3024), (info.Width, info.Height));
-        Assert.Equal(new GooglePhotosLocation(47.6577, -117.42), info.Location);
+        Assert.Equal(new GooglePhotosLocation(10.0, 20.0), info.Location);
         Assert.Equal("Pixel 8", info.Camera?.Model);
         Assert.Equal("dedupid0000000000000000001", info.DedupKey);
     }
@@ -120,4 +120,8 @@ public class GooglePhotosResponsesTests
     [Fact]
     public void ARefusedCall_IsARefusal() =>
         Assert.Throws<SiteRpcException>(() => GooglePhotosResponses.ParseSearch(")]}'\n\n30\n[[\"er\",null,null,null,null,401]]\n"));
+
+    [Fact]
+    public void ATakenTimeOutOfRange_ReadsAsNull_NotAnError() =>
+        Assert.Null(GooglePhotosResponses.ParseSearch(Search(null, Item(Key1, long.MaxValue, 0))).Items[0].TakenAt);
 }
