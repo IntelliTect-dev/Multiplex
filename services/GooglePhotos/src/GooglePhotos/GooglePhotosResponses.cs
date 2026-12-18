@@ -83,7 +83,9 @@ public static class GooglePhotosResponses
         if (ms is not { } t) return null;
         if (Instant(t) is not { } utc) return null;
         if (offsetMs is not { } o || o % 60_000 != 0 || Math.Abs(o) > 14 * 3_600_000) return utc;
-        return utc.ToOffset(TimeSpan.FromMilliseconds(o));
+        var offset = TimeSpan.FromMilliseconds(o);
+        // A local time past the limits a date can hold is given in UTC.
+        return utc.UtcDateTime.Ticks + offset.Ticks is >= 0 and <= 3_155_378_975_999_999_999 ? utc.ToOffset(offset) : utc;
     }
 
     /// <summary>A Unix time in milliseconds, or null when it is missing or outside the range a date can hold.</summary>

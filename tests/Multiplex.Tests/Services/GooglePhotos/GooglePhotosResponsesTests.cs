@@ -124,4 +124,14 @@ public class GooglePhotosResponsesTests
     [Fact]
     public void ATakenTimeOutOfRange_ReadsAsNull_NotAnError() =>
         Assert.Null(GooglePhotosResponses.ParseSearch(Search(null, Item(Key1, long.MaxValue, 0))).Items[0].TakenAt);
+
+    [Fact]
+    public void ATakenTimeAtTheLimit_WithAnOffsetPastIt_IsGivenInUtc()
+    {
+        var max = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
+        var time = GooglePhotosResponses.ParseSearch(Search(null, Item(Key1, max, 3_600_000))).Items[0].TakenAt!.Value;
+
+        Assert.Equal(TimeSpan.Zero, time.Offset);
+    }
 }
