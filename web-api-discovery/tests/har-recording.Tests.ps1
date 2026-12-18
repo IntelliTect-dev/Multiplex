@@ -484,9 +484,9 @@ Describe 'capture-har.js --profile' {
         ($r.StdOut | ConvertFrom-Json).profileDir | Should -Be ([IO.Path]::GetFullPath($external))
     }
 
-    It 'defaults to the shared capture profile when none is named' {
+    It 'defaults to the minimal capture profile when none is named (#419)' {
         $r = Invoke-CaptureHar start --uri 'https://example.com' --describe 'pester fixture' --validate-only
-        ($r.StdOut | ConvertFrom-Json).profileDir | Should -Match 'har-capture[\\/]profile$'
+        ($r.StdOut | ConvertFrom-Json).profileDir | Should -Match 'har-capture[\\/]profile-clean$'
     }
 }
 

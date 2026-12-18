@@ -283,10 +283,14 @@
  *   node capture-har.js catalogue [<scrubbed.har | session dir | output dir>]
  *                                 [--session <dir>] [--output-path <dir>]
  *
- *   --profile        a NAME keeps a separate signed-in identity under the
- *                    capture root; a PATH records as an identity another tool
- *                    owns (that tool cannot use it meanwhile -- a persistent
- *                    profile is single-instance).
+ *   --profile        omitted or `minimal` (old name `clean`): the minimal
+ *                    profile, password manager + Claude in Chrome only. An
+ *                    EMAIL: the Chrome profile signed in as that Google
+ *                    account (#419; see capture-profiles.js). `blank`: no
+ *                    extensions. Another NAME keeps a separate identity under
+ *                    the capture root; a PATH records as an identity another
+ *                    tool owns (that tool cannot use it meanwhile -- a
+ *                    persistent profile is single-instance).
  *   --isolated       bundled Chromium + an ephemeral profile, for CI and
  *                    throwaway captures. The default is system Chrome on a
  *                    dedicated capture profile, which stays signed in between
@@ -440,6 +444,7 @@ const captureSize = require(path.join(__dirname, '..', 'lib', 'capture-size.js')
 // this exact enumeration -- with its classification of legacy and foreign
 // captures intact -- instead of growing a second notion of what a capture is.
 const captureStore = require(path.join(__dirname, 'capture-store.js'));
+const captureProfiles = require(path.join(__dirname, 'capture-profiles.js'));
 // Which run made a capture, and the id of the capture itself (#26).
 const captureRun = require(path.join(__dirname, 'capture-run.js'));
 // One place recognises a file as a capture, and refuses it when it is not
@@ -1524,35 +1529,7 @@ function referenceRelativePath(session, opts = {}) {
  * this tool must not disturb.
  */
 function captureProfileRoot() {
-    const base = process.env.LOCALAPPDATA
-        || process.env.XDG_DATA_HOME
-        || path.join(os.homedir(), '.local', 'share');
-    return path.join(base, 'har-capture');
-}
-
-function defaultProfileDir() {
-    if (process.env.HAR_CAPTURE_PROFILE) return process.env.HAR_CAPTURE_PROFILE;
-    return path.join(captureProfileRoot(), 'profile');
-}
-
-/**
- * --profile takes a NAME or a PATH, because the two real needs are different.
- *
- * A name keeps several signed-in identities side by side without the operator
- * having to know or type where profiles live.
- *
- * A path records as an identity some other tool already owns. Projects that
- * key browser profiles off their own concept -- a workspace, an account, a
- * tenant -- compute that directory themselves; this script cannot know the
- * rule, and should not pretend to. Handing it a path is the whole integration.
- */
-function resolveProfileDir(value) {
-    if (!value) return defaultProfileDir();
-    if (path.isAbsolute(value) || value.includes('/') || value.includes('\\')) {
-        return path.resolve(value);
-    }
-    const safe = value.trim().toLowerCase().replace(/[^a-z0-9]/g, '-');
-    return path.join(captureProfileRoot(), `profile-${safe}`);
+    return captureProfiles.captureProfileRoot(process.env);
 }
 
 /**
@@ -1803,9 +1780,13 @@ function findChromeExecutable(opts = {}) {
  * operator's signed-in tabs.
  */
 function launchNativeChrome(options) {
-    const { executable, profileDir, port } = options;
+    const { executable, profileDir, port, profileDirectory } = options;
     const args = [
         `--user-data-dir=${profileDir}`,
+        // Only for a profile chosen by its Google account (#419): a
+        // user-data-dir may hold several, and Chrome would otherwise open the
+        // one used last.
+        ...(profileDirectory ? [`--profile-directory=${profileDirectory}`] : []),
         `--remote-debugging-port=${port}`,
         '--no-first-run',
         '--no-default-browser-check',
@@ -1824,6 +1805,15 @@ function launchNativeChrome(options) {
 }
 
 /**
+ * The switches Playwright adds to Chrome by default that turn extensions off
+ * (#419). A launch on the persistent capture profile leaves them out.
+ */
+const PLAYWRIGHT_EXTENSION_SWITCHES = Object.freeze([
+    '--disable-extensions',
+    '--disable-component-extensions-with-background-pages'
+]);
+
+/**
  * The options for the Playwright-mode launch (launchPersistentContext).
  *
  * THE SANDBOX (#418). Playwright adds `--no-sandbox` to every Chromium launch
@@ -1833,17 +1823,22 @@ function launchNativeChrome(options) {
  * root user or a container often cannot start Chrome with it, so Playwright's
  * default stays.
  */
-function persistentLaunchOptions({ harPath, port, isolated, storageState, platform }) {
+function persistentLaunchOptions({ harPath, port, isolated, storageState, platform, profileDirectory }) {
     const options = {
         headless: false,
         timeout: LAUNCH_TIMEOUT_MS,
         recordHar: { path: harPath, mode: 'full', content: 'embed' },
         args: [`--remote-debugging-port=${port}`]
     };
+    if (profileDirectory && !isolated) options.args.push(`--profile-directory=${profileDirectory}`);
     if (platform === 'win32' || platform === 'darwin') options.chromiumSandbox = true;
     // Bundled Chromium can silently close against a Chrome-created profile,
     // so the default path pins the system Chrome channel.
     if (!isolated) options.channel = 'chrome';
+    // The capture profile carries the operator's password manager and Claude
+    // in Chrome (#419). Playwright turns extensions off by default, so the
+    // profile opened with both missing. An --isolated profile has none to keep.
+    if (!isolated) options.ignoreDefaultArgs = [...PLAYWRIGHT_EXTENSION_SWITCHES];
     if (storageState) options.storageState = storageState;
     return options;
 }
@@ -1870,7 +1865,7 @@ function persistentLaunchOptions({ harPath, port, isolated, storageState, platfo
  * or 'chrome-default' (it did not, so Chrome makes or opens `Default`).
  * Never throws: an unreadable or malformed Local State is the same as none.
  */
-function chromeProfileInUse(userDataDir) {
+function chromeProfileInUse(userDataDir, profileDirectory) {
     let state = null;
     try {
         state = JSON.parse(fs.readFileSync(path.join(userDataDir, 'Local State'), 'utf8'));
@@ -1879,6 +1874,11 @@ function chromeProfileInUse(userDataDir) {
     const profile = state && isMap(state.profile) ? state.profile : {};
     const profiles = isMap(profile.info_cache) ? Object.keys(profile.info_cache) : [];
     const lastUsed = typeof profile.last_used === 'string' && profile.last_used ? profile.last_used : null;
+    // NAMED (#419): a profile chosen by its Google account is passed to Chrome
+    // with --profile-directory, so there is nothing to predict or warn about.
+    if (profileDirectory) {
+        return { directory: profileDirectory, basis: 'named', profileCount: profiles.length, profiles, warning: null };
+    }
     const directory = lastUsed || 'Default';
     const warning = profiles.length > 1
         ? `the capture browser's user-data-dir holds more than one Chrome profile ` +
@@ -5934,13 +5934,34 @@ async function start(args) {
     // NAMED, NOT CREATED, under --validate-only (#25): that flag writes nothing,
     // so it reports the template a real start makes a folder from rather than
     // leaving a folder of its own behind on every check.
-    const profileDir = attached
+    let profileDir = attached
         ? null
         : isolated
             ? (args['validate-only']
                 ? path.join(os.tmpdir(), 'har-capture-XXXXXX')
                 : fs.mkdtempSync(path.join(os.tmpdir(), 'har-capture-')))
-            : resolveProfileDir(args.profile);
+            : null;
+    let profileDirectory = null;
+    let copyFrom = null;
+    if (!attached && !isolated) {
+        const choice = captureProfiles.resolveProfileChoice(args.profile);
+        if (choice.error) {
+            process.stderr.write(`capture-har: --profile: ${choice.error}\n`);
+            return 1;
+        }
+        profileDir = choice.userDataDir;
+        profileDirectory = choice.profileDirectory;
+        copyFrom = choice.copyFrom;
+        // A copy folder that exists without the profile it was made for is
+        // broken (made by hand, or emptied): opening it would record signed out.
+        if (copyFrom && fs.existsSync(profileDir) && !fs.existsSync(path.join(profileDir, profileDirectory))) {
+            process.stderr.write(`capture-har: --profile: ${profileDir} exists but has no ` +
+                `"${profileDirectory}" profile in it.\n  Delete that folder and run this again; ` +
+                'the profile is copied from your everyday Chrome.\n');
+            return 1;
+        }
+        if (copyFrom && fs.existsSync(profileDir)) copyFrom = null;
+    }
     const externalProfile = !!profileDir && !isolated && !profileDir.startsWith(captureProfileRoot());
     const storageState = isolated ? discoverStorageState(process.cwd()) : null;
 
@@ -5971,6 +5992,9 @@ async function start(args) {
         // safety net.
         placement,
         profileDir,
+        // The Chrome profile directory inside profileDir, when one was chosen by
+        // its Google account (#419). A directory name, never the account.
+        profileDirectory,
         externalProfile,
         storageState,
         mode: attached
@@ -6017,7 +6041,7 @@ async function start(args) {
     if (attached) {
         session.chromeProfile = null;
     } else if (nativeBrowser) {
-        session.chromeProfile = chromeProfileInUse(profileDir);
+        session.chromeProfile = chromeProfileInUse(profileDir, profileDirectory);
         if (session.chromeProfile.warning) log.warn('capture-har: ' + session.chromeProfile.warning);
     }
 
@@ -6164,6 +6188,23 @@ async function start(args) {
         return 1;
     }
 
+    // A COPY OF THE EVERYDAY PROFILE, made once (#419): Chrome refuses to be
+    // driven on its own user-data-dir, so the account's profile is copied into
+    // a capture folder and reused from then on. Made here, after every other
+    // refusal, so a run that would be refused copies nothing; --validate-only
+    // returned above and only named the folder.
+    if (copyFrom) {
+        log.info(`capture-har: copying Chrome profile "${copyFrom.directory}" from your ` +
+            `everyday Chrome into ${profileDir} (once; later runs reuse it)`);
+        const copied = captureProfiles.copyChromeProfile({
+            from: copyFrom.userDataDir, directory: copyFrom.directory, to: profileDir
+        });
+        if (copied.error) {
+            process.stderr.write(`capture-har: ${copied.error}`);
+            return 1;
+        }
+    }
+
     fs.mkdirSync(paths.sessionDir, { recursive: true });
     const playwright = requirePlaywright();
 
@@ -6193,7 +6234,7 @@ async function start(args) {
             let launched;
             try {
                 launched = launchNativeChrome({
-                    executable: chrome.path, profileDir, port
+                    executable: chrome.path, profileDir, port, profileDirectory
                 });
             } catch (e) {
                 process.stderr.write(
@@ -6292,7 +6333,8 @@ async function start(args) {
         // launch-time option on a context Playwright creates, and a browser
         // Playwright did not launch has no way to accept one.
         const options = persistentLaunchOptions({
-            harPath: paths.harPath, port, isolated, storageState, platform: process.platform
+            harPath: paths.harPath, port, isolated, storageState, platform: process.platform,
+            profileDirectory
         });
 
         try {
