@@ -61,7 +61,7 @@ public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
     {
         // The default jar keeps only 20 cookies a domain and drops the oldest without a word: a Google session has more.
         var jar = new CookieContainer { PerDomainCapacity = 200, Capacity = 400 };
-        var kept = 0;
+        var names = new HashSet<string>(StringComparer.Ordinal);
         var leftOut = 0;
         foreach (var pair in cookieHeader.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
@@ -74,7 +74,7 @@ public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
             try
             {
                 jar.Add(new Cookie(pair[..eq], pair[(eq + 1)..], "/", ".google.com") { Secure = true });
-                kept++;
+                names.Add(pair[..eq]); // a name given twice is one cookie: the jar keeps the later value
             }
             catch (CookieException)
             {
@@ -82,8 +82,8 @@ public sealed class GooglePhotosLiveTests(ITestOutputHelper output)
                 leftOut++;
             }
         }
-        output.WriteLine($"cookies: {kept} kept, {leftOut} left out");
-        Assert.True(jar.GetCookies(new Uri("https://photos.google.com/")).Count == kept,
+        output.WriteLine($"cookies: {names.Count} kept, {leftOut} left out");
+        Assert.True(jar.GetCookies(new Uri("https://photos.google.com/")).Count == names.Count,
             "Not every session cookie kept would be sent to photos.google.com.");
         var http = new HttpClient(new HttpClientHandler { CookieContainer = jar, UseCookies = true, MaxAutomaticRedirections = 5 })
         {
