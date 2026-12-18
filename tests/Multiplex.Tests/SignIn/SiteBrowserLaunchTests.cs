@@ -27,6 +27,8 @@ public sealed class SiteBrowserLaunchTests
         "noerrdialogs",
         // On Linux it also adds these, for drawing with no display (Chrome 158, #157).
         "ozone-platform", "ozone-override-screen-size", "use-angle",
+        // Chrome 159 headless on Linux adds this one too; the server does not pass it.
+        "disable-gpu",
         // chrome://version brackets the switches set in chrome://flags; there are none.
         "flag-switches-begin", "flag-switches-end",
     ];
