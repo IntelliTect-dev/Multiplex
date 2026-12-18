@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Shared plumbing for Google's web APIs (#430): the batchexecute request and response codec, the page tokens in
+    WIZ_global_data, and safe reads from Google's positional JSON. Google Maps uses it today; Google Photos will.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.Google.Web</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Google.Web</AssemblyName>
+    <Description>Google web API plumbing: batchexecute, page tokens and positional JSON reads.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+  </ItemGroup>
+
+</Project>

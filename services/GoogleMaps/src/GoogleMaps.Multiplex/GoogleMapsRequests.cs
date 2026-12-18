@@ -1,3 +1,4 @@
+using Multiplex.Sites.Google.Web;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -173,8 +174,7 @@ public static partial class GoogleMapsRequests
         var inner = $"[[[\"{RequirePlaceId(placeId)}\"],null,null,null,null,[null,null,null,[[1],[3]]]],[10,{JsonSerializer.Serialize(continuation ?? "")}],null,null,"
                     + $"[{(kei is null ? "null" : JsonSerializer.Serialize(kei))},null,null,null,null,null,81],null,null,[null,1,1,null,1,null,1,null,null,null,null,[1,1,null,[[1]]]],"
                     + $"null,null,[3,1,null,null,null,[2]],null,[{(int)sort}]]";
-        var freq = JsonSerializer.Serialize(new object?[] { new object?[] { new object?[] { "qv9Egd", inner, null, "generic" } } });
-        return "f.req=" + Uri.EscapeDataString(freq) + (at is null ? "" : "&at=" + Uri.EscapeDataString(at));
+        return BatchExecute.Body("qv9Egd", inner, at);
     }
 
     /// <summary>A review page token from this service, checked before it reaches a request: Google's own, of base64 characters.</summary>
