@@ -84,13 +84,13 @@ public sealed class FakeTrakt : HttpMessageHandler
             "sync/ratings/movies" => request.RequestUri.Query.Contains("page=2", StringComparison.Ordinal)
                 ? Paged(new object[] { new { rated_at = "2026-12-02T00:00:00.000Z", rating = 4, type = "movie", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") } }, 2)
                 : Paged(new object[] { new { rated_at = "2026-11-02T00:00:00.000Z", rating = 10, type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") } }, 2),
-            "sync/watchlist/movies/rank/asc" => Ok(new object[]
+            "sync/watchlist/movies/rank/asc" or "sync/favorites/movies/rank/asc" => Ok(new object[]
             {
-                new { rank = 1, listed_at = "2026-10-01T00:00:00.000Z", type = "movie", movie = Movie(3, "Some Comedy", 2020, 7.9, "comedy") },
-                new { rank = 2, listed_at = "2026-10-02T00:00:00.000Z", type = "movie", movie = Movie(4, "Ronin", 1998, 7.2, "action", "crime") },
-                new { rank = 3, listed_at = "2026-10-03T00:00:00.000Z", type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
+                new { rank = 2, listed_at = "2026-10-01T00:00:00.000Z", type = "movie", movie = Movie(3, "Some Comedy", 2020, 7.9, "comedy") },
+                new { rank = 3, listed_at = "2026-10-02T00:00:00.000Z", type = "movie", movie = Movie(4, "Ronin", 1998, 7.2, "action", "crime") },
+                new { rank = 4, listed_at = "2026-10-03T00:00:00.000Z", type = "movie", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
             }),
-            "sync/watchlist/shows/rank/asc" => Ok(new object[]
+            "sync/watchlist/shows/rank/asc" or "sync/favorites/shows/rank/asc" => Ok(new object[]
             {
                 new { rank = 1, listed_at = "2026-10-04T00:00:00.000Z", type = "show", show = Show(10, "Some Show", 2019, 8.8, "drama") },
             }),
