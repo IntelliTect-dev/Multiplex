@@ -376,15 +376,31 @@ public static class ConnectEndpoints
         SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}" + (notice is null ? "" : "&n=" + notice));
     }
 
-    /// <summary>The person's own accounts on the site with a usable saved session: a stored snapshot and a kept browser profile.</summary>
+    /// <summary>
+    /// The person's own accounts on the site with a usable saved session: a stored snapshot and a kept browser profile.
+    /// A site in a sign-in group (#439) also offers the accounts the person signed in to on any other site of the group:
+    /// they share the kept profile, so "Continue as" captures this site's session from it with no second sign-in.
+    /// </summary>
     private static async Task<IReadOnlyList<SiteAccount>> SavedAccountsAsync(IServiceProvider services, string owner, ISiteSignInDefinition site, CancellationToken ct)
     {
         var store = services.GetRequiredService<SiteSessionStore>();
         var paths = services.GetRequiredService<SignInPaths>();
-        var accounts = await services.GetRequiredService<SiteAccountIndex>().ListAsync(owner, site.Slug, ct);
-        // A form sign-in keeps no browser profile: its stored session is all it needs.
-        return [.. accounts.Where(a => store.Exists(owner, site.Slug, a.AccountId)
-                                      && (site is ISiteFormSignIn || Directory.Exists(paths.AccountProfile(owner, site.Slug, a.AccountId))))];
+        var index = services.GetRequiredService<SiteAccountIndex>();
+        // A form sign-in keeps no browser profile: its stored session is all it needs, and it shares no sign-in.
+        if (site is ISiteFormSignIn)
+            return [.. (await index.ListAsync(owner, site.Slug, ct)).Where(a => store.Exists(owner, site.Slug, a.AccountId))];
+
+        var saved = new List<SiteAccount>();
+        foreach (var member in paths.SitesSharingSignIn(site.Slug))
+        {
+            foreach (var account in await index.ListAsync(owner, member, ct))
+            {
+                if (saved.Any(a => a.AccountId == account.AccountId)) continue;
+                if (store.Exists(owner, member, account.AccountId) && Directory.Exists(paths.AccountProfile(owner, site.Slug, account.AccountId)))
+                    saved.Add(account with { Site = site.Slug });
+            }
+        }
+        return saved;
     }
 
     /// <summary>
