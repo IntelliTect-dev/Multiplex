@@ -37,7 +37,9 @@ with the catalog of services, is `spec/product.md`.
   `IMultiplexProvider` named by `[assembly: MultiplexProvider(typeof(...))]`.
   The built-in ones are in `Services/BuiltInProviders.cs`; installed ones are
   the subfolders of `Multiplex:Providers:Path` (each one `dotnet publish`
-  output), built in other repositories. `Providers/ProviderCatalog.cs` loads
+  output), built in other repositories: Polarsteps in codi, Google Photos in
+  MemoryVault (#445; it builds against `services/Google/src/Google.Web` from this
+  repository's source, so keep Google.Web backward compatible). `Providers/ProviderCatalog.cs` loads
   both kinds, checks them (`Providers/ProviderRules.cs`, and
   `Multiplex.Server`'s `ServiceRules` for each service) and registers each
   service with `MultiplexServerBuilder.AddService` (its sign-in and sign-in
@@ -75,7 +77,7 @@ with the catalog of services, is `spec/product.md`.
 - `tests/Multiplex.Tests/` -- xUnit: `WebApplicationFactory<Program>`
   integration tests, HTML-fixture parsing tests, and opt-in browser and live
   tests. `tests/Multiplex.FakeProvider/` and `tests/Multiplex.BadProvider/`
-  stand in for providers from other repositories (CI cannot build codi); the
+  stand in for providers from other repositories (CI cannot build codi or MemoryVault); the
   test build copies them to `test-providers/good/fake` and `test-providers/bad/bad`.
 - `web-api-discovery/` -- PowerShell + Node skill with its own Pester suites and
   its own CI workflow (`.github/workflows/web-api-discovery.yml`), which runs

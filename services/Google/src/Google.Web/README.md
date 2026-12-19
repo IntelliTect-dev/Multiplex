@@ -12,9 +12,17 @@ Google web app has in common:
 | `Positional` | Safe reads from Google's positional JSON arrays: a missing index or the wrong kind reads as null. |
 | `GoogleSignIn` | The sign-in group every Google service names (`google`), and how every Google service names an account (its email, lower case). |
 
-Who uses it today: Google Maps. Google Photos is next. Google Flights still has its
-own copy of this plumbing (`services/GoogleFlights/src/GoogleFlights/Wire`) and
-moves onto this project in #431.
+Who uses it today: Google Maps, and Google Photos, which lives in its own
+repository, [MemoryVault](https://github.com/MarkMichaelis/MemoryVault) (#445).
+Google Flights still has its own copy of this plumbing
+(`services/GoogleFlights/src/GoogleFlights/Wire`) and moves onto this project in #431.
+
+**Google Photos builds against this project from outside.** MemoryVault's CI checks
+this repository's `main` out and references `Google.Web.csproj` (and through it
+`Multiplex.Hosting`) from it, so a breaking change here fails MemoryVault's CI, not
+this repository's. When Google Photos is installed as a provider, the host's copy of
+`Multiplex.Sites.Google.Web` is the one loaded (`Providers/ProviderAssemblies.cs`),
+so keep changes here backward compatible, or change MemoryVault in step.
 
 ## One Google sign-in for every Google service (#439)
 
@@ -29,8 +37,8 @@ Google sign-in. Each service still stores its own session (what it needs to call
 its site). If Google signs the account out, every Google service's session for it
 ends together, and the person signs in once more.
 
-Google Maps (signed in) is in the group today. Google Photos and any later signed-in
-Google service join it the same way.
+Google Maps (signed in) is in the group today. Google Photos (from MemoryVault) and any
+later signed-in Google service join it the same way.
 
 Rule for a new Google service: put only what is specific to that site in its own
 library. Anything a second Google site would need goes here, with a test.
