@@ -543,8 +543,7 @@ public sealed class GoogleMapsLiveWorkflowTests
     {
         var text = string.Join('\n', s_lines);
         Assert.Contains("LogFileName=googlemaps-live.trx", text);
-        Assert.Contains("LogFileName=googlephotos-live.trx", text);
-        Assert.Contains("for name in googlemaps-live googlephotos-live", text);
+        Assert.Contains("for name in googlemaps-live; do", text);
         Assert.Contains("No $name test passed", text);
     }
 

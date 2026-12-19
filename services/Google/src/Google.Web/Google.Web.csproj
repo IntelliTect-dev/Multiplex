@@ -2,7 +2,8 @@
 
   <!--
     Shared plumbing for Google's web APIs (#430): the batchexecute request and response codec, the page tokens in
-    WIZ_global_data, and safe reads from Google's positional JSON. Google Maps uses it today; Google Photos will.
+    WIZ_global_data, and safe reads from Google's positional JSON. Google Maps uses it; so does Google Photos, built in the
+    MemoryVault repository against this project's source (#445): keep it backward compatible.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
