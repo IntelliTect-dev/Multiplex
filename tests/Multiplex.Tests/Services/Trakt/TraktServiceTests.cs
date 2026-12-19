@@ -153,6 +153,20 @@ public sealed class TraktServiceTests
     }
 
     [Fact]
+    public async Task Mixed_watchlist_and_favorites_keep_rank_before_limiting()
+    {
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
+
+        using var watchlist = JsonDocument.Parse(await TraktTools.GetWatchlist(_client, http, services, limit: 1));
+        var first = Assert.Single(watchlist.RootElement.GetProperty("titles").EnumerateArray());
+        Assert.Equal("Some Show", first.GetProperty("title").GetString());
+
+        using var favorites = JsonDocument.Parse(await TraktTools.GetFavorites(_client, http, services));
+        Assert.Equal(new[] { "Some Show", "Some Comedy", "Ronin", "Heat" },
+            favorites.RootElement.EnumerateArray().Select(item => item.GetProperty("title").GetString()));
+    }
+
+    [Fact]
     public async Task Ratings_show_the_average_per_genre_and_filter_by_minimum()
     {
         var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
