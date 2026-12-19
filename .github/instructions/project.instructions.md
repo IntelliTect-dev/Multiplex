@@ -141,7 +141,8 @@ The exceptions still apply. **Stop and ask only when:**
 - the PR or its issue carries the `hold` label, or is otherwise explicitly held;
 - hosted CI ran and failed (that is red, not green), unless the identical
   failure is shown in the PR to be pre-existing on `main`. When hosted CI cannot
-  run at all, follow **Merging a Finished PR Is Pre-Authorized** in `CLAUDE.md`;
+  run at all, follow **Merging a Finished PR Is Pre-Authorized** in `CLAUDE.md`
+  and **Local CI Fallback** below;
 - the reviewer's model is not recorded;
 - the PR belongs to another session or another author;
 - the change is outside the approved design and needs an owner decision.
@@ -149,25 +150,39 @@ The exceptions still apply. **Stop and ask only when:**
 ## Local CI Fallback
 
 When hosted CI cannot run at all (billing block, quota, outage), run the
-checks that `.github/workflows/ci.yml` runs on these machines, in this order,
-and merge on a passing run. The owner set this list (issue #443). It is the
-committed developer confirmation that **Hosted CI that cannot run is not "CI
-red"** in `CLAUDE.md` asks for, so do not ask again each time. (The next
-IntelliSDLC sync adds **Where the local run happens** there, which reads this
-list.)
+checks on these machines, in this order, and merge on a passing run. The
+passing run satisfies the CI gate; the independent review and the other gates
+in the standing rule above still apply. The owner set this list (issue #443).
+It is the committed developer confirmation that **Hosted CI that cannot run is
+not "CI red"** in `CLAUDE.md` asks for, so do not ask again each time.
 
-1. xr12 (`xr12-claude`) -- in a clean checkout of the PR's head commit:
-   `dotnet restore Multiplex.slnx`, `dotnet build Multiplex.slnx --no-restore`,
-   `dotnet test Multiplex.slnx --no-build` (with `MULTIPLEX_CHROMIUM` set), the
-   Pester step for `scripts/Install-MultiplexAutoDeploy.Tests.ps1` and
-   `scripts/MultiplexJobs.Tests.ps1`, and both `dotnet pack` steps.
-2. Dakar -- the same commands -- report-on-use. Use it only when xr12 is
-   blocked. The owner expects this to be rare and wants to hear each time it
-   is used.
+1. xr12 (`xr12-claude`).
+2. Dakar -- report-on-use. Use it only when xr12 is blocked. The owner expects
+   this to be rare.
 
-Name the machine and paste its output, with real counts, in the PR. A run that
-finishes with failures is a failed check, not a blocked machine: fix it rather
-than moving to Dakar.
+On each machine:
+
+- Check out the PR's head commit cleanly.
+- Run every step of the `ci / build and test` job in
+  `.github/workflows/ci.yml`, in its order. Do not copy the steps into this
+  file; the job is the list.
+- Make sure the job's guards hold, because a hand run can skip them silently:
+  - `MULTIPLEX_CHROMIUM` points at an installed browser, and
+    `& $env:MULTIPLEX_CHROMIUM --version` succeeds. Without it the
+    `[ChromiumFact]` tests skip and still pass.
+  - pwsh is 7.6 or later.
+  - The Pester step fails on any failed or skipped test, or on zero passed.
+
+Then:
+
+- Name the machine in the PR and paste its output, with real counts. Quote the
+  error GitHub showed for this PR's head commit.
+- When a run used Dakar, pass or fail, say so in a numbered Results item of the
+  end-of-turn report and in the PR next to that run's output.
+- A machine is blocked when the run cannot start or cannot finish there. A run
+  that finishes with failures is a failed check: fix it, do not move to Dakar.
+- If both machines are blocked: do not merge. List the PR under **Needs you**
+  with what blocked each machine.
 
 ## Key Conventions
 
