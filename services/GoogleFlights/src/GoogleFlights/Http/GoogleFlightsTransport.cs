@@ -210,6 +210,11 @@ internal sealed class GoogleFlightsTransport : IDisposable
         if (location.Contains("/sorry/", StringComparison.OrdinalIgnoreCase))
             throw Challenge();
 
+        // A redirect to /sgsync is Google's "Verifying..." page, which runs its bot-check script (seen 2026-12-19).
+        // The client never runs that script: it is a check, like /sorry/.
+        if (location.Length > 0 && new Uri(Google, location).AbsolutePath.StartsWith("/sgsync", StringComparison.OrdinalIgnoreCase))
+            throw Challenge("Google Flights is sending this client to its \"Verifying...\" page, a bot check that runs in a browser. The client never runs it; it has stopped sending requests for a while.");
+
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
             var until = _gate.Refused(RetryAfter(response));
@@ -272,9 +277,9 @@ internal sealed class GoogleFlightsTransport : IDisposable
     }
 
 
-    private GoogleFlightsThrottledException Challenge() => new(
-        "Google Flights is asking for a check that a person must clear in a browser (\"unusual traffic\"). The client never clears it; it has stopped sending requests.",
-        ThrottleReason.Challenge, _gate.Refused());
+    private GoogleFlightsThrottledException Challenge(
+        string message = "Google Flights is asking for a check that a person must clear in a browser (\"unusual traffic\"). The client never clears it; it has stopped sending requests.")
+        => new(message, ThrottleReason.Challenge, _gate.Refused());
 
     private DateTimeOffset? RetryAfter(HttpResponseMessage response)
     {
