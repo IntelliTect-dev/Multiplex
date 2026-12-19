@@ -186,17 +186,19 @@ public class SearchPageTests
         Assert.Single(_google.Sent);
     }
 
-    [Fact]
-    public async Task A_redirect_to_the_verifying_page_is_a_check_with_a_cool_down()
+    [Theory]
+    [InlineData("https://www.google.com/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights")]
+    [InlineData("/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights")]
+    public async Task A_redirect_to_the_verifying_page_is_a_check_with_a_cool_down(string location)
     {
         // Seen 2026-12-19: Google sent every search page to /sgsync, a "Verifying..." page that runs its bot-check
         // script. The client never runs it: it is a check, with a cool-down, never retried at once.
-        _google.Answer(HttpStatusCode.Found, "", r => r.Headers.Location = new Uri(
-            "https://www.google.com/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights"));
+        _google.Answer(HttpStatusCode.Found, "", r => r.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute));
         using var client = Client();
 
         var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
         Assert.Equal(ThrottleReason.Challenge, e.Reason);
+        Assert.Contains("Verifying", e.Message, StringComparison.Ordinal);
 
         var again = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
         Assert.Equal(ThrottleReason.CoolingDown, again.Reason);

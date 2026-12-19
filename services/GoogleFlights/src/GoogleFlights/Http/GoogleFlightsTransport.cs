@@ -175,9 +175,8 @@ internal sealed class GoogleFlightsTransport : IDisposable
         // How Google turns away a page request from a client it does not serve pages to (P5, P9): a refusal, with a
         // cool-down like any other. Read before the status, which would call it an unexpected redirect.
         // Only a redirect TO that page: a /sorry/ check whose own link mentions it is still a check.
-        if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location
-            && new Uri(Google, location).AbsolutePath
-                .StartsWith("/travel/flights/unsupported", StringComparison.OrdinalIgnoreCase))
+        if ((int)response.StatusCode is >= 300 and < 400
+            && RedirectPath(response).StartsWith("/travel/flights/unsupported", StringComparison.OrdinalIgnoreCase))
         {
             var until = _gate.Refused();
             throw new GoogleFlightsThrottledException(
@@ -212,7 +211,7 @@ internal sealed class GoogleFlightsTransport : IDisposable
 
         // A redirect to /sgsync is Google's "Verifying..." page, which runs its bot-check script (seen 2026-12-19).
         // The client never runs that script: it is a check, like /sorry/.
-        if (location.Length > 0 && new Uri(Google, location).AbsolutePath.StartsWith("/sgsync", StringComparison.OrdinalIgnoreCase))
+        if (RedirectPath(response).StartsWith("/sgsync", StringComparison.OrdinalIgnoreCase))
             throw Challenge("Google Flights is sending this client to its \"Verifying...\" page, a bot check that runs in a browser. The client never runs it; it has stopped sending requests for a while.");
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -280,6 +279,10 @@ internal sealed class GoogleFlightsTransport : IDisposable
     private GoogleFlightsThrottledException Challenge(
         string message = "Google Flights is asking for a check that a person must clear in a browser (\"unusual traffic\"). The client never clears it; it has stopped sending requests.")
         => new(message, ThrottleReason.Challenge, _gate.Refused());
+
+    /// <summary>The path a redirect points to, resolved against google.com; empty when there is none or it cannot be read.</summary>
+    private static string RedirectPath(HttpResponseMessage response) =>
+        response.Headers.Location is { } location && Uri.TryCreate(Google, location, out var target) ? target.AbsolutePath : "";
 
     private DateTimeOffset? RetryAfter(HttpResponseMessage response)
     {
