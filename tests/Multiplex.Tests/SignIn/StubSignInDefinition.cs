@@ -8,13 +8,15 @@ namespace Multiplex.Tests.SignIn;
 
 /// <summary>
 /// The stub site's sign-in definition, shaped like TripIt's: cookie check, then an in-page API call.
-/// <paramref name="slug"/> lets it stand in for a real service's sign-in, e.g. TripIt's.
+/// <paramref name="slug"/> lets it stand in for a real service's sign-in, e.g. TripIt's; <paramref name="group"/> puts it
+/// in a sign-in group (#439).
 /// </summary>
-public sealed class StubSignInDefinition(Uri baseUrl, string slug = StubSignInDefinition.SiteSlug) : ISiteSignInDefinition
+public sealed class StubSignInDefinition(Uri baseUrl, string slug = StubSignInDefinition.SiteSlug, string? group = null) : ISiteSignInDefinition
 {
     public const string SiteSlug = "stub";
 
     public string Slug => slug;
+    public string? SignInGroup => group;
     public string DisplayName => "Stub Site";
     public Uri SignInStartUrl => new(baseUrl, "/login");
     public Uri RefreshUrl => new(baseUrl, "/app");

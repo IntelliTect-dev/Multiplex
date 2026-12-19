@@ -41,12 +41,13 @@ public sealed class SiteBrowserManager(
     public IDisposable? TryAcquireLiveSlot() => _liveSlots.Wait(0) ? new Releaser(_liveSlots) : null;
 
     /// <summary>
-    /// One lock per person and account, shared by refresh and profile replacement, so Chrome never
-    /// opens a profile that is being replaced (Chrome also locks a profile to one process).
+    /// One lock per person and account profile, shared by refresh and profile replacement, so Chrome never
+    /// opens a profile that is being replaced (Chrome also locks a profile to one process). The sites of one
+    /// sign-in group share their profiles, so they share this lock too (#439).
     /// </summary>
     public async Task<IDisposable> LockAccountAsync(string owner, string site, string accountId, CancellationToken ct)
     {
-        var key = SignInPaths.CheckOwner(owner) + "\n" + SignInPaths.CheckSlug(site) + "\n" + accountId;
+        var key = SignInPaths.CheckOwner(owner) + "\n" + paths.ProfileOwnerKey(site) + "\n" + accountId;
         var gate = _accountLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
         return new Releaser(gate);

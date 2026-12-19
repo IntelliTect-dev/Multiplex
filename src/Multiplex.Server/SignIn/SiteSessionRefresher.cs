@@ -168,15 +168,23 @@ public sealed class SiteSessionRefresher(
         }
     }
 
+    /// <summary>
+    /// The account is signed out of the site's browser profile. Every site that shares that profile (its sign-in group,
+    /// #439) is signed out of the account with it: their sessions and grants go too, since the profile they renew from
+    /// is about to be deleted.
+    /// </summary>
     private async Task SignedOutAsync(string owner, string site, string accountId, CancellationToken ct)
     {
-        logger.LogWarning("The {Site} account {AccountId} is signed out; removing its session and revoking its grants.", site, accountId);
-        await store.RemoveAsync(owner, site, accountId, ct);
-        await index.RemoveAsync(owner, site, accountId, ct);
-        if (services.GetService<IGrantRevoker>() is { } revoker)
-            await revoker.RevokeAccountAsync(owner, site, accountId, ct);
-        else
-            logger.LogWarning("No IGrantRevoker is registered; grants for {Site} account {AccountId} were not revoked.", site, accountId);
+        foreach (var member in manager.Paths.SitesSharingSignIn(site))
+        {
+            logger.LogWarning("The {Site} account {AccountId} is signed out; removing its session and revoking its grants.", member, accountId);
+            await store.RemoveAsync(owner, member, accountId, ct);
+            await index.RemoveAsync(owner, member, accountId, ct);
+            if (services.GetService<IGrantRevoker>() is { } revoker)
+                await revoker.RevokeAccountAsync(owner, member, accountId, ct);
+            else
+                logger.LogWarning("No IGrantRevoker is registered; grants for {Site} account {AccountId} were not revoked.", member, accountId);
+        }
     }
 
     private sealed record LastRefresh(DateTimeOffset At, Exception? Failure);

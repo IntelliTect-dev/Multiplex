@@ -42,6 +42,12 @@ public sealed class SignInTestOptions
     /// <summary>Any further configuration.</summary>
     public Dictionary<string, string> Settings { get; } = [];
 
+    /// <summary>
+    /// When set, the stub site's sign-in is in this sign-in group, and so is a second one, <see cref="SignInTestHost.GroupSlug"/>,
+    /// on the same stub site (#439).
+    /// </summary>
+    public string? Group { get; set; }
+
     /// <summary>Any further services, added after the host's own fakes.</summary>
     public Action<IServiceCollection>? Services { get; set; }
 }
@@ -62,10 +68,17 @@ public sealed class SignInTestHost : IAsyncDisposable
     public WebApplicationFactory<Program> Factory { get; }
     public StubSignInDefinition Definition { get; }
 
+    /// <summary>The second site of the sign-in group, when <see cref="SignInTestOptions.Group"/> is set.</summary>
+    public const string GroupSlug = "stub-two";
+
+    /// <summary>The second site's sign-in, when <see cref="SignInTestOptions.Group"/> is set.</summary>
+    public StubSignInDefinition? GroupDefinition { get; }
+
     public SignInTestHost(SignInTestOptions? options = null)
     {
         options ??= new SignInTestOptions();
-        Definition = new StubSignInDefinition(options.StubBaseUrl ?? new Uri("http://127.0.0.1:9/"));
+        Definition = new StubSignInDefinition(options.StubBaseUrl ?? new Uri("http://127.0.0.1:9/"), group: options.Group);
+        GroupDefinition = options.Group is { } group ? new StubSignInDefinition(options.StubBaseUrl ?? new Uri("http://127.0.0.1:9/"), GroupSlug, group) : null;
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.WithoutMicrosoftSignIn();
@@ -82,6 +95,7 @@ public sealed class SignInTestHost : IAsyncDisposable
             {
                 services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
                 services.AddSingleton<ISiteSignInDefinition>(Definition);
+                if (GroupDefinition is not null) services.AddSingleton<ISiteSignInDefinition>(GroupDefinition);
                 services.RemoveAll<IAuthorizationCompleter>();
                 services.AddSingleton<IAuthorizationCompleter>(Completer);
                 services.RemoveAll<IGrantRevoker>();
