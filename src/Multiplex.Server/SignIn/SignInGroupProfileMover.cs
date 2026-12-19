@@ -12,8 +12,7 @@ namespace Multiplex.Server.SignIn;
 /// <item>a half-finished sign-in's leftover (<c>temp-*</c>, <c>*.old-*</c>) is deleted, as the startup sweep would.</item>
 /// </list>
 /// Runs after <see cref="SiteDataMover"/> (a renamed service's folder is in place first) and before the sweeps. Never
-/// stops the server from starting: a profile a running Chrome still holds, or one that cannot be moved now, is left
-/// where it is and tried again at the next start. Running again changes nothing.
+/// stops the server from starting: a profile that cannot be moved now is left where it is and tried again at the next start. Running again changes nothing.
 /// </summary>
 public sealed class SignInGroupProfileMover(
     IEnumerable<ISiteSignInDefinition> definitions,
@@ -59,7 +58,7 @@ public sealed class SignInGroupProfileMover(
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    logger.LogWarning("Could not move a person's {Site} sign-in profiles into its group yet ({Error}); trying again at the next start.",
+                    logger.LogWarning("Could not move a person's {Site} sign-in profiles into its group yet ({Error}); until it moves, that sign-in cannot renew. Trying again at the next start.",
                         site, ex.GetType().Name);
                 }
             }
@@ -79,11 +78,9 @@ public sealed class SignInGroupProfileMover(
         foreach (var profile in Directory.GetDirectories(from))
         {
             var name = Path.GetFileName(profile);
-            if (SiteBrowserManager.IsProfileInUse(profile))
-            {
-                logger.LogInformation("Left {Site} sign-in profile {Profile} where it is for now: a browser is still using it.", site, name);
-                continue;
-            }
+            // No lock check: no browser of this server runs before it starts, and on Linux a killed Chrome leaves a
+            // SingletonLock link behind that would hold the profile back at every start. A folder something really holds
+            // fails the move below and is tried again at the next start.
             var target = Path.Combine(to, name);
             if (SignInPaths.IsTransientProfileName(name) || Directory.Exists(target))
             {

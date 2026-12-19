@@ -56,8 +56,9 @@ public sealed partial class SignInPaths(IConfiguration config, IEnumerable<ISite
     private static Dictionary<string, string> GroupsOf(IEnumerable<ISiteSignInDefinition>? definitions)
     {
         var groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // A form sign-in keeps no browser profile, so it has nothing to share: its group is ignored.
         foreach (var definition in definitions ?? [])
-            if (!string.IsNullOrWhiteSpace(definition.SignInGroup))
+            if (definition is not ISiteFormSignIn && !string.IsNullOrWhiteSpace(definition.SignInGroup))
                 groups[CheckSlug(definition.Slug)] = CheckSlug(definition.SignInGroup);
         return groups;
     }
