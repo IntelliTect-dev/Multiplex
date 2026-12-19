@@ -146,6 +146,29 @@ The exceptions still apply. **Stop and ask only when:**
 - the PR belongs to another session or another author;
 - the change is outside the approved design and needs an owner decision.
 
+## Local CI Fallback
+
+When hosted CI cannot run at all (billing block, quota, outage), run the
+checks that `.github/workflows/ci.yml` runs on these machines, in this order,
+and merge on a passing run. The owner set this list (issue #443). It is the
+committed developer confirmation that **Hosted CI that cannot run is not "CI
+red"** in `CLAUDE.md` asks for, so do not ask again each time. (The next
+IntelliSDLC sync adds **Where the local run happens** there, which reads this
+list.)
+
+1. xr12 (`xr12-claude`) -- in a clean checkout of the PR's head commit:
+   `dotnet restore Multiplex.slnx`, `dotnet build Multiplex.slnx --no-restore`,
+   `dotnet test Multiplex.slnx --no-build` (with `MULTIPLEX_CHROMIUM` set), the
+   Pester step for `scripts/Install-MultiplexAutoDeploy.Tests.ps1` and
+   `scripts/MultiplexJobs.Tests.ps1`, and both `dotnet pack` steps.
+2. Dakar -- the same commands -- report-on-use. Use it only when xr12 is
+   blocked. The owner expects this to be rare and wants to hear each time it
+   is used.
+
+Name the machine and paste its output, with real counts, in the PR. A run that
+finishes with failures is a failed check, not a blocked machine: fix it rather
+than moving to Dakar.
+
 ## Key Conventions
 
 - **Call the site's API, not its pages.** Find the API with the
