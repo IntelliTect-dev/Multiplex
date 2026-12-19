@@ -183,6 +183,25 @@ public sealed class SignInGroupRefresherTests
     }
 
     [ChromiumFact]
+    public async Task A_group_site_that_names_the_account_differently_changes_nothing()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl, Group = "test-group" });
+        // The shared profile kept for "earlier-account" shows the stub's own account: an id the group's sites disagree on.
+        const string earlier = "earlier-account";
+        var profile = host.Get<SignInPaths>().AccountProfile(Owner, "stub", earlier);
+        await RefresherTests.SignInDirectlyAsync(profile, site);
+        await host.Get<SiteSessionStore>().SetAsync(Owner, "stub", earlier, "first-site", CancellationToken.None);
+
+        await Assert.ThrowsAsync<SiteRefreshException>(() =>
+            host.Get<ISiteSessionRefresher>().RefreshAsync(Owner, SignInTestHost.GroupSlug, earlier, CancellationToken.None));
+
+        Assert.Equal("first-site", await host.Get<ISiteSessionStore>().GetAsync(Owner, "stub", earlier, CancellationToken.None));
+        Assert.Empty(host.Revoker.Revoked);
+        Assert.True(Directory.Exists(profile));
+    }
+
+    [ChromiumFact]
     public async Task Signed_out_on_one_site_of_the_group_signs_the_account_out_of_every_site_of_it()
     {
         await using var site = await StubLoginSite.StartAsync();
@@ -280,6 +299,22 @@ public sealed class SignInGroupProfileMoveTests : IDisposable
         Assert.False(Directory.Exists(old));
         Assert.False(Directory.Exists(leftover));
         Assert.False(Directory.Exists(Path.Combine(_paths.ProfilesDirectory(Owner, "first"), "temp-abc")));
+    }
+
+    [Fact]
+    public async Task The_server_moves_a_grouped_sites_own_profiles_and_sweeps_the_groups_leftovers_when_it_starts()
+    {
+        var owner = TestPeople.OwnerOf();
+        await using var host = new SignInTestHost(new SignInTestOptions { Group = "test-group" });
+        var own = Seed(Path.Combine(host.DataPath, "users", owner, "sites", "stub", "profiles"), "acct", "signed-in");
+        var groupFolder = Path.Combine(host.DataPath, "users", owner, "signin-groups", "test-group", "profiles");
+        var leftover = Seed(groupFolder, "temp-" + Guid.NewGuid().ToString("N"), "half-done");
+
+        _ = host.Services; // starts the server
+
+        Assert.False(Directory.Exists(own));
+        Assert.Equal("signed-in", File.ReadAllText(Path.Combine(groupFolder, "acct", "Preferences")));
+        Assert.False(Directory.Exists(leftover));
     }
 
     [Fact]

@@ -43,7 +43,12 @@ public sealed class SiteSessionRefresher(
             {
                 if (last.Failure is not null)
                     throw new SiteRefreshException("The last refresh for this account failed moments ago; try again shortly.", last.Failure);
-                return await store.GetAsync(owner, definition.Slug, accountId, ct);
+                // Nothing stored since: a group sign-out may have removed it, and a sign-in on another site of the group may
+                // have signed the profile in again since (#439), so look once more rather than repeat the old answer.
+                var stored = await store.GetAsync(owner, definition.Slug, accountId, ct);
+                if (stored is not null || manager.Paths.GroupOf(definition.Slug) is null
+                    || !Directory.Exists(manager.Paths.AccountProfile(owner, definition.Slug, accountId)))
+                    return stored;
             }
 
             try
@@ -87,6 +92,15 @@ public sealed class SiteSessionRefresher(
 
             if (outcome.Account is { } account)
             {
+                if (account.AccountId != accountId && manager.Paths.GroupOf(site) is not null)
+                {
+                    // In a sign-in group, one site's answer must not sign every site out: a site that names the account
+                    // differently would wipe the others' sign-ins (#439). Nothing is touched; the site's id is at fault.
+                    logger.LogError("The {Site} profile for account {AccountId} names the account {Other}; its sign-in group shares the profile, so nothing was changed.",
+                        site, accountId, account.AccountId);
+                    throw new SiteRefreshException($"{definition.DisplayName} named the signed-in account differently from the rest of its sign-in group.");
+                }
+
                 if (account.AccountId != accountId)
                 {
                     logger.LogWarning("The {Site} profile for account {AccountId} is now signed in as {Other}; treating {AccountId} as signed out.",

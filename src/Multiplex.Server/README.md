@@ -93,6 +93,11 @@ Every capture the host stores (a live sign-in, "Continue as", a refresh) passes 
 before by the site's `MergeSnapshot` (default: the capture as it is; a merge that throws stores the capture as it is).
 Both are default interface members since `Multiplex.Hosting` 1.2, so an older provider is unchanged.
 
+Since 1.3, a sign-in may also name a `SignInGroup` (#439). Sites in one group share the person's browser profile
+per account, as one browser would: a sign-in on one is offered as "Continue as" on the others, and a sign-out found
+by one signs the account out of all. Every site in a group must give an account the same id. Every Google service
+uses the group `google` (`GoogleSignIn` in Google.Web).
+
 ## Configuration
 
 | Key | Description |
