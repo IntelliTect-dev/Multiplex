@@ -187,6 +187,23 @@ public class SearchPageTests
     }
 
     [Fact]
+    public async Task A_redirect_to_the_verifying_page_is_a_check_with_a_cool_down()
+    {
+        // Seen 2026-12-19: Google sent every search page to /sgsync, a "Verifying..." page that runs its bot-check
+        // script. The client never runs it: it is a check, with a cool-down, never retried at once.
+        _google.Answer(HttpStatusCode.Found, "", r => r.Headers.Location = new Uri(
+            "https://www.google.com/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights"));
+        using var client = Client();
+
+        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
+        Assert.Equal(ThrottleReason.Challenge, e.Reason);
+
+        var again = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
+        Assert.Equal(ThrottleReason.CoolingDown, again.Reason);
+        Assert.Single(_google.Sent);
+    }
+
+    [Fact]
     public async Task A_check_whose_link_mentions_the_unsupported_page_is_still_a_check()
     {
         // Only a redirect TO the unsupported page is that refusal; a /sorry/ check is a check, whatever its query says.
