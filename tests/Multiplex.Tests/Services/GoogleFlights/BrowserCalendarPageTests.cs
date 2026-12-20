@@ -21,6 +21,11 @@ public sealed class BrowserCalendarPageTests : IAsyncLifetime
     private readonly List<string> _requested = [];
 
     private string _searchHtml = SearchHtml(withButtons: true);
+    private HttpStatusCode _gridStatus = HttpStatusCode.OK;
+    private HttpStatusCode _searchStatus = HttpStatusCode.OK;
+    private int _gridRequests;
+
+    private string CountGridRequest() { Interlocked.Increment(ref _gridRequests); return GridBody; }
 
     /// <summary>A search page with, perhaps, the page's two view buttons; each, pressed, asks for its view.</summary>
     private static string SearchHtml(bool withButtons) =>
@@ -55,9 +60,9 @@ public sealed class BrowserCalendarPageTests : IAsyncLifetime
             var answer = url switch
             {
                 { Host: "www.google.com", AbsolutePath: "/travel/flights/search" } =>
-                    new ResponseData { Status = HttpStatusCode.OK, ContentType = "text/html", Body = _searchHtml },
+                    new ResponseData { Status = _searchStatus, ContentType = "text/html", Body = _searchHtml },
                 { Host: "www.google.com" } when url.AbsolutePath == CalendarPageSigns.AnswerPath(CalendarView.DateGrid) =>
-                    new ResponseData { Status = HttpStatusCode.OK, Body = GridBody },
+                    new ResponseData { Status = _gridStatus, Body = CountGridRequest() },
                 { Host: "www.google.com" } when url.AbsolutePath == CalendarPageSigns.AnswerPath(CalendarView.PriceGraph) =>
                     new ResponseData { Status = HttpStatusCode.OK, Body = GraphBody },
                 { Host: "www.google.com", AbsolutePath: "/sorry/index" } =>
@@ -77,8 +82,8 @@ public sealed class BrowserCalendarPageTests : IAsyncLifetime
     }
 
     private Task<CalendarPageResult> ReadAsync(CalendarView view, Uri? page = null, int buttonSeconds = 10) =>
-        BrowserCalendarPage.ReadAsync(_page, page ?? SearchPage, view, TimeSpan.FromSeconds(buttonSeconds),
-            new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+        BrowserCalendarPage.ReadAsync(_page, page ?? SearchPage, view, TimeSpan.FromSeconds(buttonSeconds), TimeSpan.FromSeconds(10),
+            new CancellationTokenSource(TimeSpan.FromSeconds(30)).Token);
 
     [ChromiumFact]
     public async Task The_date_grid_button_is_pressed_and_the_answer_Googles_own_page_gets_is_read()
@@ -119,6 +124,46 @@ public sealed class BrowserCalendarPageTests : IAsyncLifetime
 
         Assert.Equal(CalendarPageOutcome.Challenged, result.Outcome);
         Assert.DoesNotContain(CalendarPageSigns.AnswerPath(CalendarView.DateGrid), _requested);
+    }
+
+    [ChromiumFact]
+    public async Task A_refusal_of_the_views_request_is_reported_as_a_refusal()
+    {
+        _gridStatus = HttpStatusCode.TooManyRequests;
+
+        var result = await ReadAsync(CalendarView.DateGrid);
+
+        Assert.Equal(CalendarPageOutcome.Refused, result.Outcome);
+    }
+
+    [ChromiumFact]
+    public async Task A_refused_search_page_is_reported_as_a_refusal()
+    {
+        _searchStatus = HttpStatusCode.Forbidden;
+
+        var result = await ReadAsync(CalendarView.DateGrid, buttonSeconds: 3);
+
+        Assert.Equal(CalendarPageOutcome.Refused, result.Outcome);
+    }
+
+    [ChromiumFact]
+    public async Task A_press_before_the_pages_script_is_ready_is_pressed_again()
+    {
+        // The button is drawn at once, but its handler is attached only after two seconds: the first press asks nothing.
+        _searchHtml = $$"""
+            <html><body>
+            <div role="button" id="grid"><span>Date grid</span></div>
+            <script>
+            setTimeout(() => document.getElementById('grid').onclick = () =>
+              fetch('{{CalendarPageSigns.AnswerPath(CalendarView.DateGrid)}}?f.sid=fake', { method: 'POST', body: 'x' }), 2000);
+            </script>
+            </body></html>
+            """;
+
+        var result = await ReadAsync(CalendarView.DateGrid, buttonSeconds: 15);
+
+        Assert.Equal(CalendarPageOutcome.Answered, result.Outcome);
+        Assert.Equal(1, _gridRequests);
     }
 
     [ChromiumFact]

@@ -59,9 +59,32 @@ public static class GoogleFlightsServiceRegistration
     /// use for Google Flights, Date grid and Price graph only). No sign-in and no saved profile: each read gets a fresh
     /// throwaway profile inside the data folder, deleted when the browser closes (a leftover is only browser cache).
     /// </summary>
+    /// <summary>
+    /// Deletes profiles an earlier read could not delete (Chrome's helpers held files past the discard wait). The sign-in
+    /// sweep does not look in this folder. One read runs at a time, so a profile an hour old is no browser's.
+    /// </summary>
+    internal static void SweepLeftovers(SiteBrowserManager browsers, string root)
+    {
+        if (!Directory.Exists(root)) return;
+        foreach (var dir in Directory.GetDirectories(root, "temp-*"))
+        {
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddHours(-1))
+                    Directory.Delete(browsers.Paths.EnsureInsideDataPath(dir), recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Still held: the next read tries again.
+            }
+        }
+    }
+
     internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(async ct =>
     {
-        var profile = Path.Combine(browsers.Paths.DataPath, "google-flights-browser", "temp-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(browsers.Paths.DataPath, "google-flights-browser");
+        SweepLeftovers(browsers, root);
+        var profile = Path.Combine(root, "temp-" + Guid.NewGuid().ToString("N"));
         IPuppeteerBrowser browser;
         try
         {

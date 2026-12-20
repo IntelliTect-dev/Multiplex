@@ -15,7 +15,7 @@ public abstract class GoogleFlightsCmdlet : PSCmdlet
     // The Date grid and Price graph open Google's own page in this computer's Chrome or Edge (#464); without either,
     // they answer that they are not available, with the page's link.
     private static readonly Lazy<GoogleFlightsClient> SharedClient = new(() => new GoogleFlightsClient(
-        new GoogleFlightsClientOptions { CalendarPage = Browser.LocalBrowser.CalendarPage() }));
+        new GoogleFlightsClientOptions { CalendarPage = new LocalCalendarPage() }));
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>The client the commands use; tests replace it.</summary>
@@ -373,4 +373,21 @@ public sealed class GetAirlineCommand : PSCmdlet
         foreach (var airline in GoogleFlightsClient.Airlines.Lookup(Name))
             WriteObject(airline);
     }
+}
+
+/// <summary>
+/// This computer's Chrome or Edge, found and loaded only when a Date grid or Price graph is first asked for (#464), so
+/// the browser library never loads for the other commands.
+/// </summary>
+internal sealed class LocalCalendarPage : IGoogleFlightsCalendarPage
+{
+    private readonly Lazy<IGoogleFlightsCalendarPage?> _reader = new(Find);
+
+    public Task<CalendarPageResult> ReadAsync(Uri searchPage, CalendarView view, CancellationToken ct) =>
+        _reader.Value is { } reader
+            ? reader.ReadAsync(searchPage, view, ct)
+            : throw new InvalidOperationException("Neither Google Chrome nor Microsoft Edge is installed on this computer");
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static IGoogleFlightsCalendarPage? Find() => Browser.LocalBrowser.CalendarPage();
 }

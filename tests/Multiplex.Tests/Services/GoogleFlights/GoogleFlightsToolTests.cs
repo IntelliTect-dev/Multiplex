@@ -208,7 +208,9 @@ public class GoogleFlightsToolTests : IDisposable
         var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
 
         Assert.True(grid.GetProperty("available").GetBoolean());
+        Assert.Equal("USD", grid.GetProperty("currency").GetString());
         Assert.Equal(49, grid.GetProperty("prices").GetArrayLength());
+        Assert.False(grid.TryGetProperty("note", out _));
         var cheapest = grid.GetProperty("cheapest");
         Assert.Equal(grid.GetProperty("prices").EnumerateArray().Min(p => p.GetProperty("price").GetDecimal()), cheapest.GetProperty("price").GetDecimal());
         Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", grid.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
@@ -223,9 +225,24 @@ public class GoogleFlightsToolTests : IDisposable
         var graph = await CallAsync(_app.Mcp(), "get_price_graph", Graph);
 
         Assert.True(graph.GetProperty("available").GetBoolean());
+        Assert.Equal("USD", graph.GetProperty("currency").GetString());
         Assert.Equal(11, graph.GetProperty("prices").GetArrayLength());
         Assert.All(graph.GetProperty("prices").EnumerateArray(), p => Assert.Equal(
             7, DateOnly.Parse(p.GetProperty("return").GetString()!).DayNumber - DateOnly.Parse(p.GetProperty("departure").GetString()!).DayNumber));
+    }
+
+    [Fact]
+    public async Task A_graph_that_stopped_before_the_last_date_asked_says_where_and_how_to_get_the_rest()
+    {
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Answered(RecordedGoogle.RecordedAnswer("calendar-grid-and-graph-2026-11-19", 1)));
+
+        var graph = await CallAsync(_app.Mcp(), "get_price_graph", new
+        {
+            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2027-02-08", trip_length_days = 7,
+        });
+
+        Assert.Equal("2027-01-31", graph.GetProperty("shown_through").GetString());
+        Assert.Contains("Ask again from 2027-02-01", graph.GetProperty("note").GetString(), StringComparison.Ordinal);
     }
 
     [Theory]

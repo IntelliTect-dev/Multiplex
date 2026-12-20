@@ -180,6 +180,123 @@ public class CalendarPageTests
         Assert.Equal(2, _page.Reads.Count);
     }
 
+    [Fact]
+    public async Task A_wider_range_on_the_same_page_gets_its_own_dates_from_the_cached_view()
+    {
+        // Many ranges open one page: the view is cached whole, and each call keeps its own dates.
+        _page.Answer(K[1].ResponseText);
+        using var client = Client();
+        var from = new DateOnly(2026, 12, 10);
+
+        var narrow = await client.GetPriceGraphAsync(new CalendarRequest(SeaDen, from, from.AddDays(2)));
+        var wide = await client.GetPriceGraphAsync(new CalendarRequest(SeaDen, from, from.AddDays(10)));
+
+        Assert.Equal(3, narrow.Prices.Count);
+        Assert.Equal(11, wide.Prices.Count);
+        Assert.True(wide.FromCache);
+        Assert.Equal(from.AddDays(10), wide.Request.DepartureTo);
+        Assert.Single(_page.Reads);
+    }
+
+    [Fact]
+    public async Task The_answer_says_how_far_the_pages_view_went_and_its_currency()
+    {
+        _page.Answer(K[1].ResponseText);
+        using var client = Client();
+        var from = new DateOnly(2026, 12, 10);
+
+        var graph = await client.GetPriceGraphAsync(new CalendarRequest(SeaDen, from, from.AddDays(60)));
+
+        Assert.Equal(new DateOnly(2027, 1, 31), graph.ShownThrough); // K's graph ended on 2027-01-31
+        Assert.Equal("USD", graph.Currency);
+        Assert.All(graph.Prices, p => Assert.True(p.Departure <= graph.ShownThrough));
+    }
+
+    [Fact]
+    public async Task An_answer_with_no_prices_is_a_format_error_never_no_prices()
+    {
+        _page.Answer(")]}'\n\n[[\"wrb.fr\",null,\"[null,[]]\"]]\n");
+        using var client = Client();
+
+        await Assert.ThrowsAsync<GoogleFlightsFormatException>(() => client.GetDateGridAsync(WholeGrid));
+    }
+
+    [Fact]
+    public async Task An_answer_for_other_dates_than_asked_is_not_available_never_no_prices()
+    {
+        _page.Answer(K[1].ResponseText); // K's graph, 2026-12-08 to 2027-01-31, given for a later window
+        using var client = Client();
+        var from = new DateOnly(2027, 2, 10);
+
+        var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
+            client.GetPriceGraphAsync(new CalendarRequest(FlightSearchRequest.RoundTrip("SEA", "DEN", from, from.AddDays(7)), from, from.AddDays(5))));
+
+        Assert.Contains("none of them asked for", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Near_the_end_of_what_Google_sells_the_grid_page_is_opened_on_a_date_it_sells()
+    {
+        // Today is 2026-11-20 here; Google sells through 2027-11-21 (366 days on).
+        _page.Answer(K[0].ResponseText);
+        using var client = Client();
+        var last = new DateOnly(2027, 11, 21);
+
+        await Assert.ThrowsAnyAsync<GoogleFlightsException>(() => client.GetDateGridAsync(
+            new CalendarRequest(FlightSearchRequest.RoundTrip("SEA", "DEN", last.AddDays(-1), last), last.AddDays(-1), last.AddDays(-1))
+            {
+                ReturnFrom = last,
+                ReturnTo = last,
+            }));
+
+        Assert.Equal(PageOf(FlightSearchRequest.RoundTrip("SEA", "DEN", last, last)), Assert.Single(_page.Reads).Url);
+    }
+
+    [Fact]
+    public async Task A_refusal_seen_by_the_browser_is_a_refusal_with_a_cool_down()
+    {
+        _page.Answer(CalendarPageResult.Refused);
+        using var client = Client();
+
+        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid));
+
+        Assert.Equal(ThrottleReason.Refused, e.Reason);
+        var search = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(SeaDen));
+        Assert.Equal(ThrottleReason.CoolingDown, search.Reason);
+        Assert.Empty(_google.Sent);
+    }
+
+    [Fact]
+    public async Task A_browser_that_fails_is_not_available_never_no_prices()
+    {
+        using var client = Client(new ThrowingPage());
+
+        var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
+        Assert.Contains("could not read Google's page", e.Message, StringComparison.Ordinal);
+        Assert.Equal(PageOf(SeaDen), e.GoogleFlightsUrl);
+    }
+
+    [Fact]
+    public async Task Browser_reads_take_their_turn_under_the_clients_pacing()
+    {
+        _page.Answer(K[0].ResponseText).Answer(K[0].ResponseText);
+        using var client = new GoogleFlightsClient(new GoogleFlightsClientOptions
+        {
+            BurstRequests = 1,
+            MaxWaitingRequests = 0,
+            RequestInterval = TimeSpan.FromHours(1),
+            MaxRetries = 0,
+            CalendarPage = _page,
+        }, _time, _google);
+
+        await client.GetDateGridAsync(WholeGrid);
+        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid, verify: true));
+
+        Assert.Equal(ThrottleReason.Paced, e.Reason);
+        Assert.Single(_page.Reads);
+    }
+
     [Theory]
     [InlineData("https://www.google.com/_/FlightsFrontendUi/data/travel.frontend.flights.FlightsFrontendService/GetCalendarGrid?f.sid=1", CalendarView.DateGrid, true)]
     [InlineData("https://www.google.com/_/FlightsFrontendUi/data/travel.frontend.flights.FlightsFrontendService/GetCalendarGraph?f.sid=1", CalendarView.PriceGraph, true)]
@@ -216,6 +333,12 @@ public class CalendarPageTests
             Reads.Add((searchPage, view));
             return Task.FromResult(_answers.Count > 0 ? _answers.Dequeue() : throw new InvalidOperationException("No answer queued."));
         }
+    }
+
+    private sealed class ThrowingPage : IGoogleFlightsCalendarPage
+    {
+        public Task<CalendarPageResult> ReadAsync(Uri searchPage, CalendarView view, CancellationToken ct) =>
+            throw new InvalidOperationException("Chrome would not start");
     }
 
     private sealed class HangingPage : IGoogleFlightsCalendarPage

@@ -24,6 +24,11 @@ public enum CalendarPageOutcome
 
     /// <summary>Google sent the browser to a bot check (<c>/sorry/</c> or <c>/sgsync</c>). Nobody clears it.</summary>
     Challenged,
+
+    /// <summary>
+    /// Google refused the page or the view's request: HTTP 429 or 403, or a redirect to its "unsupported browser" page.
+    /// </summary>
+    Refused,
 }
 
 /// <summary>What a <see cref="IGoogleFlightsCalendarPage"/> read found.</summary>
@@ -36,6 +41,8 @@ public sealed record CalendarPageResult(CalendarPageOutcome Outcome, string? Bod
     public static CalendarPageResult NotShown { get; } = new(CalendarPageOutcome.NotShown);
 
     public static CalendarPageResult Challenged { get; } = new(CalendarPageOutcome.Challenged);
+
+    public static CalendarPageResult Refused { get; } = new(CalendarPageOutcome.Refused);
 }
 
 /// <summary>

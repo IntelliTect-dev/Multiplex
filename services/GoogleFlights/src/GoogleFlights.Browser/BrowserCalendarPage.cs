@@ -1,3 +1,4 @@
+using System.Net;
 using PuppeteerSharp;
 
 namespace Multiplex.Sites.GoogleFlights.Browser;
@@ -17,8 +18,11 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
     /// <summary>A desktop window: the page's grid and graph buttons are in its desktop layout.</summary>
     internal static readonly ViewPortOptions Viewport = new() { Width = 1366, Height = 900 };
 
-    /// <summary>How long to wait for the page to draw its button; the rest of the caller's time is for Google's answer.</summary>
+    /// <summary>How long to wait for the page to draw its button and ask for the view.</summary>
     public TimeSpan ButtonTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long to wait for Google's answer once the page has asked for the view.</summary>
+    public TimeSpan AnswerTimeout { get; init; } = TimeSpan.FromSeconds(20);
 
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
 
@@ -27,18 +31,22 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
         ArgumentNullException.ThrowIfNull(searchPage);
         // One browser at a time: the client's pacing already spaces them out, and each is a whole Chrome.
         await _oneAtATime.WaitAsync(ct).ConfigureAwait(false);
-        OpenBrowser? browser = null;
         try
         {
-            browser = await launch(ct).ConfigureAwait(false);
-            var page = await browser.Browser.NewPageAsync().ConfigureAwait(false);
-            await page.SetViewportAsync(Viewport).ConfigureAwait(false);
-            return await ReadAsync(page, searchPage, view, ButtonTimeout, ct).ConfigureAwait(false);
+            var browser = await launch(ct).ConfigureAwait(false);
+            try
+            {
+                var page = await browser.Browser.NewPageAsync().WaitAsync(ct).ConfigureAwait(false);
+                await page.SetViewportAsync(Viewport).WaitAsync(ct).ConfigureAwait(false);
+                return await ReadAsync(page, searchPage, view, ButtonTimeout, AnswerTimeout, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                await browser.CloseAsync().ConfigureAwait(false);
+            }
         }
         finally
         {
-            if (browser is not null)
-                await browser.CloseAsync().ConfigureAwait(false);
             _oneAtATime.Release();
         }
     }
@@ -46,28 +54,44 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
     /// <summary>
     /// Opens <paramref name="searchPage"/> in <paramref name="page"/>, presses the page's own button for
     /// <paramref name="view"/>, and returns the first answer Google gives the page for it. A bot check at any point is
-    /// <see cref="CalendarPageResult.Challenged"/>; no button within <paramref name="buttonTimeout"/>, or no answer before
-    /// <paramref name="ct"/> ends, is <see cref="CalendarPageResult.NotShown"/>. Cancellation of <paramref name="ct"/> by
-    /// the caller is reported as not shown too: the caller's deadline is the only one.
+    /// <see cref="CalendarPageResult.Challenged"/>; HTTP 429 or 403 for the page or the view, or a redirect to Google's
+    /// "unsupported browser" page, is <see cref="CalendarPageResult.Refused"/>. When a press asks for nothing (the page's
+    /// script was not ready), the button is pressed again. No request for the view within <paramref name="buttonTimeout"/>,
+    /// no answer within <paramref name="answerTimeout"/> of it, or <paramref name="ct"/> ending, is
+    /// <see cref="CalendarPageResult.NotShown"/>.
     /// </summary>
     internal static async Task<CalendarPageResult> ReadAsync(IPage page, Uri searchPage, CalendarView view, TimeSpan buttonTimeout,
-        CancellationToken ct)
+        TimeSpan answerTimeout, CancellationToken ct)
     {
         var answer = new TaskCompletionSource<CalendarPageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = 0;
+
+        void OnRequest(object? sender, RequestEventArgs e)
+        {
+            if (CalendarPageSigns.IsAnswer(e.Request.Url, view))
+                Interlocked.Exchange(ref asked, 1);
+        }
 
         async void OnResponse(object? sender, ResponseCreatedEventArgs e)
         {
             try
             {
-                var url = e.Response.Url;
-                if (CalendarPageSigns.IsBotCheck(url) || IsRedirectToBotCheck(e.Response))
+                var response = e.Response;
+                var url = response.Url;
+                if (CalendarPageSigns.IsBotCheck(url) || IsRedirectTo(response, CalendarPageSigns.IsBotCheck))
                 {
                     answer.TrySetResult(CalendarPageResult.Challenged);
                     return;
                 }
-                if (!CalendarPageSigns.IsAnswer(url, view) || !e.Response.Ok)
+                var isAnswer = CalendarPageSigns.IsAnswer(url, view);
+                if ((isAnswer || response.Request.IsNavigationRequest) && IsRefusal(response))
+                {
+                    answer.TrySetResult(CalendarPageResult.Refused);
                     return;
-                answer.TrySetResult(CalendarPageResult.Answered(await e.Response.TextAsync().ConfigureAwait(false)));
+                }
+                if (!isAnswer || !response.Ok)
+                    return;
+                answer.TrySetResult(CalendarPageResult.Answered(await response.TextAsync().ConfigureAwait(false)));
             }
             catch (Exception)
             {
@@ -75,6 +99,7 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
             }
         }
 
+        page.Request += OnRequest;
         page.Response += OnResponse;
         try
         {
@@ -90,35 +115,51 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
             {
                 // A slow page: look for the button anyway, until its deadline.
             }
-            if (answer.Task.IsCompleted || CalendarPageSigns.IsBotCheck(page.Url))
-                return answer.Task.IsCompleted ? await answer.Task.ConfigureAwait(false) : CalendarPageResult.Challenged;
+            if (!answer.Task.IsCompleted && CalendarPageSigns.IsBotCheck(page.Url))
+                return CalendarPageResult.Challenged;
 
-            using var buttonDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            buttonDeadline.CancelAfter(buttonTimeout);
-            try
+            using (var buttonDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                while (!answer.Task.IsCompleted && !await TryPressAsync(page, view).ConfigureAwait(false))
+                buttonDeadline.CancelAfter(buttonTimeout);
+                DateTime? pressed = null;
+                try
                 {
-                    if (CalendarPageSigns.IsBotCheck(page.Url))
-                        return CalendarPageResult.Challenged;
-                    await Task.Delay(ButtonPoll, buttonDeadline.Token).ConfigureAwait(false);
+                    while (!answer.Task.IsCompleted && Volatile.Read(ref asked) == 0)
+                    {
+                        if (CalendarPageSigns.IsBotCheck(page.Url))
+                            return CalendarPageResult.Challenged;
+                        if ((pressed is null || DateTime.UtcNow - pressed > PressAgainAfter)
+                            && await TryPressAsync(page, view).WaitAsync(buttonDeadline.Token).ConfigureAwait(false))
+                        {
+                            pressed = DateTime.UtcNow;
+                        }
+                        await Task.Delay(ButtonPoll, buttonDeadline.Token).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (!answer.Task.IsCompleted && !ct.IsCancellationRequested)
+                {
+                    return CalendarPageResult.NotShown;
                 }
             }
-            catch (OperationCanceledException) when (!answer.Task.IsCompleted)
-            {
-                return CalendarPageResult.NotShown;
-            }
-            return await answer.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            using var answerDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            answerDeadline.CancelAfter(answerTimeout);
+            return await answer.Task.WaitAsync(answerDeadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return CalendarPageResult.NotShown;
+            // An answer that came in the same moment as a deadline still counts.
+            return answer.Task.IsCompleted ? await answer.Task.ConfigureAwait(false) : CalendarPageResult.NotShown;
         }
         finally
         {
+            page.Request -= OnRequest;
             page.Response -= OnResponse;
         }
     }
+
+    /// <summary>How long after a press that asked for nothing the button is pressed again.</summary>
+    private static readonly TimeSpan PressAgainAfter = TimeSpan.FromSeconds(5);
 
     private static readonly TimeSpan ButtonPoll = TimeSpan.FromMilliseconds(500);
 
@@ -155,11 +196,17 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
         }
     }
 
-    private static bool IsRedirectToBotCheck(IResponse response) =>
+    private static bool IsRedirectTo(IResponse response, Func<string, bool> where) =>
         (int)response.Status is >= 300 and < 400
         && response.Headers.TryGetValue("location", out var location)
         && Uri.TryCreate(new Uri(response.Url), location, out var target)
-        && CalendarPageSigns.IsBotCheck(target.AbsoluteUri);
+        && where(target.AbsoluteUri);
+
+    /// <summary>HTTP 429 or 403, or a redirect to Google's "unsupported browser" page: how Google refuses a client.</summary>
+    internal static bool IsRefusal(IResponse response) =>
+        response.Status is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden
+        || IsRedirectTo(response, url => Uri.TryCreate(url, UriKind.Absolute, out var u)
+            && u.AbsolutePath.StartsWith("/travel/flights/unsupported", StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>A browser started for one read, and how to close it and delete its throwaway profile.</summary>

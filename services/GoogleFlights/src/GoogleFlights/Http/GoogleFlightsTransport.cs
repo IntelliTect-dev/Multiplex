@@ -133,32 +133,56 @@ internal sealed class GoogleFlightsTransport : IDisposable
     public async Task<RpcFrames> CalendarPageAsync(IGoogleFlightsCalendarPage page, Uri pageUrl, CalendarView view, CancellationToken ct)
     {
         _gate.ThrowIfCoolingDown();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(_totalTimeout);
+        var name = CalendarPageSigns.ButtonText(view);
         CalendarPageResult result;
-        try
+        using (var turn = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
-            using var lease = await _limiter.AcquireAsync(1, deadline.Token).ConfigureAwait(false);
-            if (!lease.IsAcquired)
+            turn.CancelAfter(_totalTimeout);
+            RateLimitLease lease;
+            try
             {
-                throw new GoogleFlightsThrottledException(
-                    "Too many Google Flights requests are already waiting their turn; the client paces itself to avoid a block. Try again shortly.",
-                    ThrottleReason.Paced, _time.GetUtcNow() + _interval);
+                lease = await _limiter.AcquireAsync(1, turn.Token).ConfigureAwait(false);
             }
-            // The wait for a turn may have outlasted a refusal that came in meanwhile.
-            _gate.ThrowIfCoolingDown();
-            result = await page.ReadAsync(pageUrl, view, deadline.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            result = CalendarPageResult.NotShown;
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw Paced();
+            }
+            using (lease)
+            {
+                if (!lease.IsAcquired)
+                    throw Paced();
+                // The wait for a turn may have outlasted a refusal that came in meanwhile.
+                _gate.ThrowIfCoolingDown();
+                // The read's own deadline starts once it has its turn, so waiting in line does not use it up.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(_totalTimeout);
+                try
+                {
+                    result = await page.ReadAsync(pageUrl, view, deadline.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    result = CalendarPageResult.NotShown;
+                }
+                catch (Exception e) when (e is not OperationCanceledException and not GoogleFlightsException)
+                {
+                    // The browser itself failed (it would not start, or closed mid-way): nothing is known about prices.
+                    throw new GoogleFlightsUnavailableException(
+                        $"The {name} is not available right now: the browser could not read Google's page ({e.GetType().Name}: {e.Message}). " +
+                        $"Open the search page and its {name}: {pageUrl}", pageUrl);
+                }
+            }
         }
 
-        var name = CalendarPageSigns.ButtonText(view);
         switch (result.Outcome)
         {
             case CalendarPageOutcome.Challenged:
                 throw Challenge($"Google Flights sent the browser to a bot check when it opened the {name}. Nobody clears it; the client has stopped sending requests for a while.");
+            case CalendarPageOutcome.Refused:
+                var until = _gate.Refused();
+                throw new GoogleFlightsThrottledException(
+                    $"Google Flights refused the page's {name} (HTTP 429 or 403, or its \"unsupported browser\" page). The client will not ask again until {until:u}.",
+                    ThrottleReason.Refused, until);
             case CalendarPageOutcome.Answered when result.Body is { } body:
                 if (!ResponseFrames.TryParse(body, out var frames))
                     throw new GoogleFlightsFormatException($"Google's answer to the page's {name} was not in its usual framed format.");
@@ -171,6 +195,10 @@ internal sealed class GoogleFlightsTransport : IDisposable
                     $"Try again in a few minutes, or open the search page and its {name}: {pageUrl}", pageUrl);
         }
     }
+
+    private GoogleFlightsThrottledException Paced() => new(
+        "Too many Google Flights requests are already waiting their turn; the client paces itself to avoid a block. Try again shortly.",
+        ThrottleReason.Paced, _time.GetUtcNow() + _interval);
 
     private async Task<RpcFrames> SendAsync(HttpRequestMessage request, Func<HttpResponseMessage, string, RpcFrames> classify, CancellationToken ct)
     {

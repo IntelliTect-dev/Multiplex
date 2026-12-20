@@ -160,6 +160,15 @@ public sealed record PriceCalendar(CalendarRequest Request, IReadOnlyList<Calend
 
     /// <summary>The Google Flights search page whose view this is, for a person to open.</summary>
     public Uri? GoogleFlightsUrl { get; init; }
+
+    /// <summary>The currency of the prices.</summary>
+    public string? Currency { get; init; }
+
+    /// <summary>
+    /// The last departure date the page's view showed. Before <see cref="CalendarRequest.DepartureTo"/>, the later
+    /// dates were not shown at all (not unpriced): ask again from the day after.
+    /// </summary>
+    public DateOnly? ShownThrough { get; init; }
 }
 
 /// <summary>
