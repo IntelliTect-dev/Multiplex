@@ -41,11 +41,11 @@ public static class GrammarlyProTools
         CancellationToken ct = default)
     {
         GrammarlyTools.RequireIdsOrAll(ids, all);
-        if (all) return GrammarlyTools.Run(() => GrammarlyClient.ApplyAllAsync(text, CheckAsync(grammarly, sessions, http, services, text, ct)));
+        if (all) return GrammarlyTools.Run(() => GrammarlyClient.ApplyAllAsync(text, CheckAsync(grammarly, sessions, http, services, text, ct), GrammarlyEdits.ProCheckTool));
         return GrammarlyTools.Run(() =>
         {
             GrammarlyClient.RequireText(text);
-            return Task.FromResult(GrammarlyEdits.Apply(text, ids!));
+            return Task.FromResult(GrammarlyEdits.Apply(text, ids!, GrammarlyEdits.ProCheckTool));
         });
     }
 
