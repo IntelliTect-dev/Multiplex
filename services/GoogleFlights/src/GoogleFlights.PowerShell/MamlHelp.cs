@@ -34,9 +34,14 @@ public static class MamlHelp
         [
             ("Find-Flight SEA DEN 2026-12-15 | Select-Object -First 1 | Get-FlightBookingOption", "Not available: writes an error holding the Google Flights booking page's link for the first one-way option."),
         ],
-        ["Get-FlightPriceCalendar"] =
+        ["Get-FlightDateGrid"] =
         [
-            ("Get-FlightPriceCalendar SEA DEN 2026-12-01 2026-12-31 -TripLengthDays 7", "Not available: writes an error holding the Google Flights search page's link, whose Date grid shows the prices."),
+            ("Get-FlightDateGrid SEA DEN 2026-12-12 2026-12-18 -ReturnFrom 2026-12-19 -ReturnTo 2026-12-25 | Sort-Object { $_.Price.Amount } | Select-Object -First 5",
+                "The five cheapest departure and return pairs in Google Flights' Date grid."),
+        ],
+        ["Get-FlightPriceGraph"] =
+        [
+            ("Get-FlightPriceGraph SEA DEN 2026-12-01 2026-12-31 -TripLengthDays 7", "A week-long round trip's price for each December departure, as Google Flights' Price graph shows it."),
         ],
         ["Find-Airport"] = [("Find-Airport Denver", "Airports for Denver.")],
         ["Get-Airline"] = [("Get-Airline 'star alliance'", "The Star Alliance members in the data file.")],

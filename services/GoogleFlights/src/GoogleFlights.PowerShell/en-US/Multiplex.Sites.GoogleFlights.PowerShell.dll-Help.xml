@@ -934,19 +934,19 @@
   </command:command>
   <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
     <command:details>
-      <command:name>Get-FlightPriceCalendar</command:name>
+      <command:name>Get-FlightDateGrid</command:name>
       <command:verb>Get</command:verb>
-      <command:noun>FlightPriceCalendar</command:noun>
+      <command:noun>FlightDateGrid</command:noun>
       <maml:description>
-        <maml:para>Not available: Google Flights prices dates only through its page's own script.</maml:para>
+        <maml:para>Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: up to 7 departure dates by 7 return dates, with the cheapest pair.</maml:para>
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Not available: Google Flights prices dates only through its page's own script. For a one-way or round trip, this answers that price calendars are not available (available: false; an error in PowerShell) with the Google Flights search page's link, whose Date grid the person can open; to compare dates here, search each date with search_flights (Find-Flight). Nothing is sent to Google; verify changes nothing here.</maml:para>
+      <maml:para>Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
-        <maml:name>Get-FlightPriceCalendar</maml:name>
+        <maml:name>Get-FlightDateGrid</maml:name>
         <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
           <maml:name>Origin</maml:name>
           <maml:description>
@@ -980,21 +980,11 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
           <maml:name>DepartureTo</maml:name>
           <maml:description>
-            <maml:para>Last departure date to price, yyyy-MM-dd.</maml:para>
+            <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
             <maml:name>System.DateTime</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>TripLengthDays</maml:name>
-          <maml:description>
-            <maml:para>Days between departure and return for a round trip. Give this or the return date range; neither for one way.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Int32</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Int32</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
@@ -1066,53 +1056,10 @@
             <maml:name>System.Management.Automation.SwitchParameter</maml:name>
           </dev:type>
         </command:parameter>
-      </command:syntaxItem>
-      <command:syntaxItem>
-        <maml:name>Get-FlightPriceCalendar</maml:name>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
-          <maml:name>Origin</maml:name>
-          <maml:description>
-            <maml:para>Departure airport: a three-letter IATA code such as SEA.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">String</command:parameterValue>
-          <dev:type>
-            <maml:name>System.String</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
-          <maml:name>Destination</maml:name>
-          <maml:description>
-            <maml:para>Arrival airport: a three-letter IATA code such as DEN.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">String</command:parameterValue>
-          <dev:type>
-            <maml:name>System.String</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="2">
-          <maml:name>DepartureFrom</maml:name>
-          <maml:description>
-            <maml:para>First departure date to price, yyyy-MM-dd.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
-          <dev:type>
-            <maml:name>System.DateTime</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
-          <maml:name>DepartureTo</maml:name>
-          <maml:description>
-            <maml:para>Last departure date to price, yyyy-MM-dd.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
-          <dev:type>
-            <maml:name>System.DateTime</maml:name>
-          </dev:type>
-        </command:parameter>
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>ReturnFrom</maml:name>
           <maml:description>
-            <maml:para>For a round trip's date grid: first return date, yyyy-MM-dd.</maml:para>
+            <maml:para>First return date of the Date grid, yyyy-MM-dd.</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
@@ -1122,80 +1069,11 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>ReturnTo</maml:name>
           <maml:description>
-            <maml:para>For a round trip's date grid: last return date, yyyy-MM-dd.</maml:para>
+            <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
             <maml:name>System.DateTime</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>MaxStops</maml:name>
-          <maml:description>
-            <maml:para>Most stops allowed: any (default), nonstop, one or two.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">MaxStops</command:parameterValue>
-          <dev:type>
-            <maml:name>Multiplex.Sites.GoogleFlights.MaxStops</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Airline</maml:name>
-          <maml:description>
-            <maml:para>Only these airlines: IATA codes such as DL or AS. Find codes with lookup_airline (Get-Airline).</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">String[]</command:parameterValue>
-          <dev:type>
-            <maml:name>System.String[]</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Cabin</maml:name>
-          <maml:description>
-            <maml:para>Cabin: economy (default), premium_economy, business or first.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">CabinClass</command:parameterValue>
-          <dev:type>
-            <maml:name>Multiplex.Sites.GoogleFlights.CabinClass</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Adults</maml:name>
-          <maml:description>
-            <maml:para>Adults (default 1). At most 9 travelers in all.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Int32</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Int32</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Currency</maml:name>
-          <maml:description>
-            <maml:para>ISO 4217 currency for prices, e.g. USD (default), EUR, GBP.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">String</command:parameterValue>
-          <dev:type>
-            <maml:name>System.String</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Region</maml:name>
-          <maml:description>
-            <maml:para>Two-letter country Google prices for, e.g. US (default).</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">String</command:parameterValue>
-          <dev:type>
-            <maml:name>System.String</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Verify</maml:name>
-          <maml:description>
-            <maml:para>Ask Google again instead of using a cached answer. Set it when the user asks to verify, confirm, double-check or refresh.</maml:para>
-          </maml:description>
-          <dev:type>
-            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
           </dev:type>
         </command:parameter>
       </command:syntaxItem>
@@ -1234,37 +1112,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
         <maml:name>DepartureTo</maml:name>
         <maml:description>
-          <maml:para>Last departure date to price, yyyy-MM-dd.</maml:para>
-        </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
-        <dev:type>
-          <maml:name>System.DateTime</maml:name>
-        </dev:type>
-      </command:parameter>
-      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-        <maml:name>TripLengthDays</maml:name>
-        <maml:description>
-          <maml:para>Days between departure and return for a round trip. Give this or the return date range; neither for one way.</maml:para>
-        </maml:description>
-        <command:parameterValue required="true">Int32</command:parameterValue>
-        <dev:type>
-          <maml:name>System.Int32</maml:name>
-        </dev:type>
-      </command:parameter>
-      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
-        <maml:name>ReturnFrom</maml:name>
-        <maml:description>
-          <maml:para>For a round trip's date grid: first return date, yyyy-MM-dd.</maml:para>
-        </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
-        <dev:type>
-          <maml:name>System.DateTime</maml:name>
-        </dev:type>
-      </command:parameter>
-      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
-        <maml:name>ReturnTo</maml:name>
-        <maml:description>
-          <maml:para>For a round trip's date grid: last return date, yyyy-MM-dd.</maml:para>
+          <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
         </maml:description>
         <command:parameterValue required="true">DateTime</command:parameterValue>
         <dev:type>
@@ -1340,6 +1188,26 @@
           <maml:name>System.Management.Automation.SwitchParameter</maml:name>
         </dev:type>
       </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ReturnFrom</maml:name>
+        <maml:description>
+          <maml:para>First return date of the Date grid, yyyy-MM-dd.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <dev:type>
+          <maml:name>System.DateTime</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ReturnTo</maml:name>
+        <maml:description>
+          <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <dev:type>
+          <maml:name>System.DateTime</maml:name>
+        </dev:type>
+      </command:parameter>
     </command:parameters>
     <command:returnValues>
       <command:returnValue>
@@ -1351,9 +1219,283 @@
     <command:examples>
       <command:example>
         <maml:title>-------------------------- Example 1 --------------------------</maml:title>
-        <dev:code>Get-FlightPriceCalendar SEA DEN 2026-12-01 2026-12-31 -TripLengthDays 7</dev:code>
+        <dev:code>Get-FlightDateGrid SEA DEN 2026-12-12 2026-12-18 -ReturnFrom 2026-12-19 -ReturnTo 2026-12-25 | Sort-Object { $_.Price.Amount } | Select-Object -First 5</dev:code>
         <dev:remarks>
-          <maml:para>Not available: writes an error holding the Google Flights search page's link, whose Date grid shows the prices.</maml:para>
+          <maml:para>The five cheapest departure and return pairs in Google Flights' Date grid.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-FlightPriceGraph</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>FlightPriceGraph</command:noun>
+      <maml:description>
+        <maml:para>Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows them: up to 61 departure dates, with the cheapest.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a date Google did not price is missing. A one-way Price graph is not available yet: without a trip length this answers that it is not available, with the search page's link. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-FlightPriceGraph</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Origin</maml:name>
+          <maml:description>
+            <maml:para>Departure airport: a three-letter IATA code such as SEA.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Destination</maml:name>
+          <maml:description>
+            <maml:para>Arrival airport: a three-letter IATA code such as DEN.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="2">
+          <maml:name>DepartureFrom</maml:name>
+          <maml:description>
+            <maml:para>First departure date to price, yyyy-MM-dd.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <dev:type>
+            <maml:name>System.DateTime</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
+          <maml:name>DepartureTo</maml:name>
+          <maml:description>
+            <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <dev:type>
+            <maml:name>System.DateTime</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MaxStops</maml:name>
+          <maml:description>
+            <maml:para>Most stops allowed: any (default), nonstop, one or two.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">MaxStops</command:parameterValue>
+          <dev:type>
+            <maml:name>Multiplex.Sites.GoogleFlights.MaxStops</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Airline</maml:name>
+          <maml:description>
+            <maml:para>Only these airlines: IATA codes such as DL or AS. Find codes with lookup_airline (Get-Airline).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String[]</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Cabin</maml:name>
+          <maml:description>
+            <maml:para>Cabin: economy (default), premium_economy, business or first.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">CabinClass</command:parameterValue>
+          <dev:type>
+            <maml:name>Multiplex.Sites.GoogleFlights.CabinClass</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Adults</maml:name>
+          <maml:description>
+            <maml:para>Adults (default 1). At most 9 travelers in all.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Currency</maml:name>
+          <maml:description>
+            <maml:para>ISO 4217 currency for prices, e.g. USD (default), EUR, GBP.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Region</maml:name>
+          <maml:description>
+            <maml:para>Two-letter country Google prices for, e.g. US (default).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Verify</maml:name>
+          <maml:description>
+            <maml:para>Ask Google again instead of using a cached answer. Set it when the user asks to verify, confirm, double-check or refresh.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>TripLengthDays</maml:name>
+          <maml:description>
+            <maml:para>Days between departure and return for a round trip's Price graph, e.g. 7. Omit for one way, which is not available yet.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Origin</maml:name>
+        <maml:description>
+          <maml:para>Departure airport: a three-letter IATA code such as SEA.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+        <maml:name>Destination</maml:name>
+        <maml:description>
+          <maml:para>Arrival airport: a three-letter IATA code such as DEN.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="2">
+        <maml:name>DepartureFrom</maml:name>
+        <maml:description>
+          <maml:para>First departure date to price, yyyy-MM-dd.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <dev:type>
+          <maml:name>System.DateTime</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
+        <maml:name>DepartureTo</maml:name>
+        <maml:description>
+          <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <dev:type>
+          <maml:name>System.DateTime</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MaxStops</maml:name>
+        <maml:description>
+          <maml:para>Most stops allowed: any (default), nonstop, one or two.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">MaxStops</command:parameterValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleFlights.MaxStops</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Airline</maml:name>
+        <maml:description>
+          <maml:para>Only these airlines: IATA codes such as DL or AS. Find codes with lookup_airline (Get-Airline).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String[]</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Cabin</maml:name>
+        <maml:description>
+          <maml:para>Cabin: economy (default), premium_economy, business or first.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">CabinClass</command:parameterValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleFlights.CabinClass</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Adults</maml:name>
+        <maml:description>
+          <maml:para>Adults (default 1). At most 9 travelers in all.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Currency</maml:name>
+        <maml:description>
+          <maml:para>ISO 4217 currency for prices, e.g. USD (default), EUR, GBP.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Region</maml:name>
+        <maml:description>
+          <maml:para>Two-letter country Google prices for, e.g. US (default).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Verify</maml:name>
+        <maml:description>
+          <maml:para>Ask Google again instead of using a cached answer. Set it when the user asks to verify, confirm, double-check or refresh.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>TripLengthDays</maml:name>
+        <maml:description>
+          <maml:para>Days between departure and return for a round trip's Price graph, e.g. 7. Omit for one way, which is not available yet.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleFlights.CalendarPrice</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-FlightPriceGraph SEA DEN 2026-12-01 2026-12-31 -TripLengthDays 7</dev:code>
+        <dev:remarks>
+          <maml:para>A week-long round trip's price for each December departure, as Google Flights' Price graph shows it.</maml:para>
         </dev:remarks>
       </command:example>
     </command:examples>

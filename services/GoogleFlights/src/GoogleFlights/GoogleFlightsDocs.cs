@@ -26,11 +26,23 @@ public static class GoogleFlightsDocs
         "in PowerShell) with the Google Flights booking page's link, for the person to open and buy from there. Nothing " +
         "is sent to Google and nothing is booked; verify changes nothing here.";
 
-    public const string GetPriceCalendar =
-        "Not available: Google Flights prices dates only through its page's own script. For a one-way or round trip, this " +
-        "answers that price calendars are not available (available: false; an error in PowerShell) with the Google " +
-        "Flights search page's link, whose Date grid the person can open; to compare dates here, search each date with " +
-        "search_flights (Find-Flight). Nothing is sent to Google; verify changes nothing here.";
+    private const string BrowserNote =
+        " Google shows this view only through its search page's own script, so the service opens that page in a browser " +
+        "and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it " +
+        "is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices.";
+
+    public const string GetDateGrid =
+        "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +
+        "up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a " +
+        "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight)." +
+        BrowserNote + VerifyNote;
+
+    public const string GetPriceGraph =
+        "Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows " +
+        "them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a " +
+        "date Google did not price is missing. A one-way Price graph is not available yet: without a trip length this " +
+        "answers that it is not available, with the search page's link. Then search the chosen dates with search_flights " +
+        "(Find-Flight)." + BrowserNote + VerifyNote;
 
     public const string LookupAirport =
         "Finds airports for a place name, city or code, as Google Flights' own airport box does, e.g. 'Denver', 'Paris' or " +
@@ -98,13 +110,13 @@ public static class GoogleFlightsDocs
 
     public const string DepartureDateFrom = "First departure date to price, yyyy-MM-dd.";
 
-    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd.";
+    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.";
 
-    public const string TripLengthDays = "Days between departure and return for a round trip. Give this or the return date range; neither for one way.";
+    public const string TripLengthDays = "Days between departure and return for a round trip's Price graph, e.g. 7. Omit for one way, which is not available yet.";
 
-    public const string ReturnDateFrom = "For a round trip's date grid: first return date, yyyy-MM-dd.";
+    public const string ReturnDateFrom = "First return date of the Date grid, yyyy-MM-dd.";
 
-    public const string ReturnDateTo = "For a round trip's date grid: last return date, yyyy-MM-dd.";
+    public const string ReturnDateTo = "Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.";
 
     public const string AirportQuery = "What to look up: a city, airport name or code, e.g. 'Denver'.";
 

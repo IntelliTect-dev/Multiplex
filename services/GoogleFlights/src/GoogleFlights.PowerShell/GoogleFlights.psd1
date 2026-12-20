@@ -14,7 +14,8 @@
         'Find-Flight',
         'Get-FlightReturn',
         'Get-FlightBookingOption',
-        'Get-FlightPriceCalendar',
+        'Get-FlightDateGrid',
+        'Get-FlightPriceGraph',
         'Find-Airport',
         'Get-Airline'
     )

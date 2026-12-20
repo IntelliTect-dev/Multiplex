@@ -27,6 +27,7 @@
     <ProjectReference Include="../../services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMaps.Multiplex.csproj" />
     <ProjectReference Include="../../services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
     <ProjectReference Include="../../services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
+    <ProjectReference Include="../../services/GoogleFlights/src/GoogleFlights.Browser/GoogleFlights.Browser.csproj" />
     <ProjectReference Include="../../services/Delta/src/Delta/Delta.csproj" />
     <ProjectReference Include="../../services/Pushover/src/Pushover/Pushover.csproj" />
     <ProjectReference Include="../../services/Trakt/src/Trakt/Trakt.csproj" />

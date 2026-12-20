@@ -211,8 +211,13 @@ Then:
   the signed-out Google Maps - No Sign-In connector still uses no browser); **and reading the person's list of saved lists,
   approved by the owner 2026-12-09 (#370)**: Google Maps' own page in the server's browser makes the lists call, at a live sign-in
   or "Continue as", then at most once a day on a query, or at most once an hour when asked (`googlemaps_refresh_lists`),
-  never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Facebook and
-  Instagram are not approved yet** for any browser use.
+  never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Google Flights:
+  the Date grid and Price graph only, approved by the owner 2026-12-20 (#464, N92 option 1)**: Google's own search page,
+  in a headless browser on a throwaway profile (the server's browser, or the PowerShell module's local Chrome or
+  Edge), makes its own calendar request when its "Date grid" or "Price graph" button is pressed, and the service reads
+  that answer; no sign-in. Flight search, return flights and airport lookup stay plain HTTPS, and the service never
+  sends the calendar requests itself or computes Google's BotGuard token. **Facebook and Instagram are not approved
+  yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
   shared pieces (`SiteGate`, `RobotsRules`, `CircuitBreaker`, the site errors and the
