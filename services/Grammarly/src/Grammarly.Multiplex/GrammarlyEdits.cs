@@ -15,6 +15,12 @@ public static class GrammarlyEdits
 {
     private const string Prefix = "g1.";
 
+    /// <summary>The guest connector's check tool, named in a skip reason that asks for a fresh check.</summary>
+    public const string GuestCheckTool = "grammarly_check";
+
+    /// <summary>The Grammarly Pro connector's check tool (#326): that connector has no <see cref="GuestCheckTool"/>.</summary>
+    public const string ProCheckTool = "grammarly_pro_check";
+
     /// <summary>One edit: replace <see cref="Begin"/>..<see cref="End"/> with <see cref="Replacement"/>.</summary>
     public sealed record Edit(string Id, int Begin, int End, string Replacement, string Fingerprint);
 
@@ -50,10 +56,11 @@ public static class GrammarlyEdits
     /// <summary>
     /// Applies the edits in <paramref name="ids"/> to <paramref name="text"/>. When two overlap, the one listed first
     /// wins and the other is skipped with the reason. Edits are applied from the end of the text backwards, so each
-    /// one's positions still hold when its turn comes.
+    /// one's positions still hold when its turn comes. A skip reason that asks for a fresh check names
+    /// <paramref name="checkTool"/>, the check tool of the connector that called.
     /// </summary>
     [Description(GrammarlyDocs.ApplyByIds)]
-    public static GrammarlyApplyAnswer Apply(string text, IEnumerable<string> ids)
+    public static GrammarlyApplyAnswer Apply(string text, IEnumerable<string> ids, string checkTool = GuestCheckTool)
     {
         var skipped = new List<GrammarlySkipped>();
         var chosen = new List<(Edit Edit, string Original)>();
@@ -63,13 +70,13 @@ public static class GrammarlyEdits
             if (!seen.Add(id)) continue;
             if (!TryRead(id, out var edit))
             {
-                skipped.Add(new GrammarlySkipped(id, null, null, "This is not a correction id from grammarly_check."));
+                skipped.Add(new GrammarlySkipped(id, null, null, $"This is not a correction id from {checkTool}."));
                 continue;
             }
             if (edit.End > text.Length || Fingerprint(text[edit.Begin..edit.End]) != edit.Fingerprint)
             {
                 skipped.Add(new GrammarlySkipped(id, edit.Begin, edit.End,
-                    $"The text at characters {edit.Begin}-{edit.End} is not what Grammarly checked; check the text again with grammarly_check."));
+                    $"The text at characters {edit.Begin}-{edit.End} is not what Grammarly checked; check the text again with {checkTool}."));
                 continue;
             }
             var clash = chosen.FirstOrDefault(c => Overlap(c.Edit, edit));

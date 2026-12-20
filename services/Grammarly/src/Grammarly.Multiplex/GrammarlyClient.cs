@@ -147,10 +147,11 @@ public sealed class GrammarlyClient(
 
     /// <summary>Applies every correction of <paramref name="checking"/> (a check of <paramref name="text"/>) that has a replacement.</summary>
     [Description(GrammarlyDocs.ApplyAllChecked)]
-    public static async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, Task<GrammarlyCheckAnswer> checking)
+    public static async Task<GrammarlyApplyAnswer> ApplyAllAsync(string text, Task<GrammarlyCheckAnswer> checking,
+        string checkTool = GrammarlyEdits.GuestCheckTool)
     {
         var check = await checking.ConfigureAwait(false);
-        var applied = GrammarlyEdits.Apply(text, check.Corrections.Where(c => c.Id is not null).Select(c => c.Id!));
+        var applied = GrammarlyEdits.Apply(text, check.Corrections.Where(c => c.Id is not null).Select(c => c.Id!), checkTool);
         var noReplacement = check.Corrections.Where(c => c.Id is null)
             .Select(c => new GrammarlySkipped(null, c.Begin, c.End, $"Grammarly offered no replacement ({c.Title})."));
         return applied with { Skipped = [.. applied.Skipped, .. noReplacement] };
