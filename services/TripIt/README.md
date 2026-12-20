@@ -243,8 +243,6 @@ Add-TripItParticipant <trip-uuid> -Email a@example.com -Role Editor   # sends an
 Get-TripItParticipant <trip-uuid> | ? Name -eq 'X' | Remove-TripItParticipant
 Invoke-TripItRaw -Path '/api/v2/list/trip' | ConvertFrom-Json
 
-# Push the captured session to GitHub Actions secrets for CI:
-Sync-TripItSecretToGitHub -Repository MarkMichaelis/TripItEx
 ```
 
 > **Requires PowerShell 7.5+** (binary module is built against `net10.0`).
@@ -284,9 +282,15 @@ tools/
 
 The repository's root `.github/workflows/ci.yml` builds and tests `TripIt`, `TripIt.Multiplex`
 and `TripIt.UnitTests` as part of `Multiplex.slnx` on every pull request and every push to
-`main`. GitHub runs only the root's workflows, so this folder keeps none of its own (#71). The
-Pester suite in `tests/TripIt.PowerShell.Tests` is not run by hosted CI; run it by hand with
-`Invoke-Pester -Path tests/TripIt.PowerShell.Tests`.
+`main`, on Linux. GitHub runs only the root's workflows, so this folder keeps none of its own
+(#71). The `TripIt.PowerShell` module, its Pester suite in `tests/TripIt.PowerShell.Tests` and
+`TripIt.FunctionalTests` are not in the solution, so hosted CI does not build or run them. To run
+the Pester suite by hand, build the module first:
+
+```powershell
+dotnet build src/TripIt.PowerShell
+Invoke-Pester -Path tests/TripIt.PowerShell.Tests
+```
 
 ## Functional tests
 
