@@ -84,7 +84,7 @@ public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser
                     return;
                 }
                 var isAnswer = CalendarPageSigns.IsAnswer(url, view);
-                if ((isAnswer || response.Request.IsNavigationRequest) && IsRefusal(response))
+                if ((isAnswer || (response.Request.IsNavigationRequest && response.Request.Frame == page.MainFrame)) && IsRefusal(response))
                 {
                     answer.TrySetResult(CalendarPageResult.Refused);
                     return;
