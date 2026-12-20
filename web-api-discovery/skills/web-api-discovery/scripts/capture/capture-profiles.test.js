@@ -184,7 +184,7 @@ function startWith(w, profile) {
     spawnSync('git', ['init', '--quiet', '-b', 'main'], { cwd, windowsHide: true });
     fs.writeFileSync(path.join(cwd, '.gitignore'), '.har-captures/\n.har-profile.json\n');
     fs.writeFileSync(path.join(cwd, '.har-profile.json'), JSON.stringify({ salt: 'a'.repeat(48), literals: {} }));
-    const env = gates.childEnv(Object.assign(gates.gateVars(w.base), { LOCALAPPDATA: w.base, HAR_CAPTURE_PROFILE: '' }));
+    const env = gates.childEnv(Object.assign(gates.gateVars(w.base), { LOCALAPPDATA: w.base, XDG_CONFIG_HOME: path.join(w.base, 'config'), HAR_CAPTURE_PROFILE: '' }));
     const r = spawnSync(process.execPath, [captureJs, 'start', '--uri', 'https://example.com',
         '--describe', 'profile fixture', '--validate-only', '--browser', 'native', '--profile', profile],
     { cwd, encoding: 'utf8', windowsHide: true, env });
@@ -194,7 +194,8 @@ function startWith(w, profile) {
 function worldUnderLocalAppData() {
     const w = world();
     w.root = path.join(w.base, 'har-capture');
-    w.everyday = path.join(w.base, 'Google', 'Chrome', 'User Data');
+    // The everyday Chrome sits where Chrome keeps it on this platform.
+    w.everyday = profiles.everydayChromeDir({ LOCALAPPDATA: w.base, XDG_CONFIG_HOME: path.join(w.base, 'config') });
     return w;
 }
 
