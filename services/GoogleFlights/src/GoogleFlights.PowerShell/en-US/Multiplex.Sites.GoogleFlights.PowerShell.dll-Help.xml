@@ -942,7 +942,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
+      <maml:para>Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read usually takes under a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -980,7 +980,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
           <maml:name>DepartureTo</maml:name>
           <maml:description>
-            <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+            <maml:para>Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
@@ -1069,7 +1069,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>ReturnTo</maml:name>
           <maml:description>
-            <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.</maml:para>
+            <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 6 days after the first (7 dates).</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
@@ -1112,7 +1112,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
         <maml:name>DepartureTo</maml:name>
         <maml:description>
-          <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+          <maml:para>Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).</maml:para>
         </maml:description>
         <command:parameterValue required="true">DateTime</command:parameterValue>
         <dev:type>
@@ -1201,7 +1201,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>ReturnTo</maml:name>
         <maml:description>
-          <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.</maml:para>
+          <maml:para>Last return date of the Date grid, yyyy-MM-dd; at most 6 days after the first (7 dates).</maml:para>
         </maml:description>
         <command:parameterValue required="true">DateTime</command:parameterValue>
         <dev:type>
@@ -1236,7 +1236,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a date Google did not price is missing. A one-way Price graph is not available yet: without a trip length this answers that it is not available, with the search page's link. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
+      <maml:para>Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask again from the next day for later dates. A one-way Price graph is not available yet: without a trip length this answers that it is not available, with the search page's link. Then search the chosen dates with search_flights (Find-Flight). Google shows this view only through its search page's own script, so the service opens that page in a browser and reads the page's own answer; a read usually takes under a minute. If the page does not show it, the answer says it is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices. Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -1274,7 +1274,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
           <maml:name>DepartureTo</maml:name>
           <maml:description>
-            <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+            <maml:para>Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).</maml:para>
           </maml:description>
           <command:parameterValue required="true">DateTime</command:parameterValue>
           <dev:type>
@@ -1396,7 +1396,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="3">
         <maml:name>DepartureTo</maml:name>
         <maml:description>
-          <maml:para>Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.</maml:para>
+          <maml:para>Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).</maml:para>
         </maml:description>
         <command:parameterValue required="true">DateTime</command:parameterValue>
         <dev:type>

@@ -125,9 +125,10 @@ public sealed class GoogleFlightsClient : IDisposable
             throw new ArgumentException("Every return date is before the first departure.", nameof(request));
 
         // The page's grid shows three days either side of the search's own dates (capture K), so a search on the
-        // fourth day of each range covers it.
-        var departure = request.DepartureFrom.AddDays(GridReach);
-        var @return = returnFrom.AddDays(GridReach);
+        // fourth day of each range covers it. Near the end of what Google sells, an earlier day still covers the range
+        // (every range ends on a date Google sells), and the page is never opened on a date it would not search.
+        var departure = Min(request.DepartureFrom.AddDays(GridReach), LatestDate);
+        var @return = Min(returnFrom.AddDays(GridReach), LatestDate);
         if (@return < departure)
             @return = departure;
         var page = search with { Legs = [search.Legs[0] with { Date = departure }, search.Legs[1] with { Date = @return }] };
@@ -139,9 +140,9 @@ public sealed class GoogleFlightsClient : IDisposable
     /// <summary>
     /// A round trip's price for each departure date, for the trip length of <see cref="CalendarRequest.Search"/>: the
     /// search page's own Price graph, read in a browser (<see cref="GoogleFlightsClientOptions.CalendarPage"/>, #464).
-    /// The departure range covers at most <see cref="MaxGraphDays"/> days. The page's graph covers about two months
-    /// from about a week before the first departure; dates outside the range asked for are left out, and a date Google
-    /// did not price is missing. A one-way graph is not available (#102): the page's own one-way request has not been
+    /// The departure range covers at most <see cref="MaxGraphDays"/> days. The page's graph covers about six or seven
+    /// weeks from the first departure (capture K); <see cref="PriceCalendar.ShownThrough"/> says how far it went, dates
+    /// outside the range asked for are left out, and a date Google did not price is missing. A one-way graph is not available (#102): the page's own one-way request has not been
     /// recorded. Without a browser, or for one way, nothing is sent and the task fails with a
     /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link.
     /// </summary>
@@ -247,12 +248,48 @@ public sealed class GoogleFlightsClient : IDisposable
                 $"browser is set up to open that page. Search the dates that matter one at a time, or open the search page and its {name}: {url}", url));
         }
 
-        return CachedAsync($"{view}\n{url.AbsoluteUri}", verify, ct,
-            () => _transport.CalendarPageAsync(reader, url, view, CancellationToken.None),
-            frames => new PriceCalendar(request, ResponseParser.Calendar(frames, page).Where(asked).OrderBy(p => p.Departure).ThenBy(p => p.Return).ToList(),
-                _time.GetUtcNow(), FromCache: false) { GoogleFlightsUrl = url },
-            r => r with { FromCache = true });
+        return Filtered();
+
+        // The whole view is cached under the page's link, and each call keeps only its own dates: many ranges open the
+        // same page, so a cached answer must never be another call's filtered one.
+        async Task<PriceCalendar> Filtered()
+        {
+            var shown = await CachedAsync($"{view}\n{url.AbsoluteUri}", verify, ct,
+                () => _transport.CalendarPageAsync(reader, url, view, CancellationToken.None),
+                frames =>
+                {
+                    var cells = ResponseParser.Calendar(frames, page);
+                    if (cells.Count == 0)
+                        throw new GoogleFlightsFormatException($"Google's answer to the page's {name} held no prices; its layout may have changed.");
+                    return new ShownCalendar(cells, _time.GetUtcNow(), FromCache: false);
+                },
+                r => r with { FromCache = true }).ConfigureAwait(false);
+
+            var prices = shown.Cells.Where(asked).OrderBy(p => p.Departure).ThenBy(p => p.Return).ToList();
+            if (prices.Count == 0)
+            {
+                // Google priced dates, just not these: the page showed another window than the one asked for.
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available for these dates: Google's page showed departures from " +
+                    $"{shown.Cells.Min(p => p.Departure):yyyy-MM-dd} to {shown.Cells.Max(p => p.Departure):yyyy-MM-dd}, none of them asked for. " +
+                    $"Open the search page and its {name}: {url}", url);
+            }
+            return new PriceCalendar(request, prices, shown.RetrievedAt, shown.FromCache)
+            {
+                GoogleFlightsUrl = url,
+                Currency = page.Currency,
+                ShownThrough = shown.Cells.Max(p => p.Departure),
+            };
+        }
     }
+
+    /// <summary>Every price a view showed, before a call keeps its own dates.</summary>
+    private sealed record ShownCalendar(IReadOnlyList<CalendarPrice> Cells, DateTimeOffset RetrievedAt, bool FromCache);
+
+    /// <summary>The last date Google sells, as <see cref="CheckDate"/> counts it.</summary>
+    private DateOnly LatestDate => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime).AddDays(366);
+
+    private static DateOnly Min(DateOnly a, DateOnly b) => a < b ? a : b;
 
     private FlightSearchRequest CalendarSearch(CalendarRequest request)
     {

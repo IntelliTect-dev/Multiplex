@@ -28,7 +28,7 @@ public static class GoogleFlightsDocs
 
     private const string BrowserNote =
         " Google shows this view only through its search page's own script, so the service opens that page in a browser " +
-        "and reads the page's own answer; a read takes up to a minute. If the page does not show it, the answer says it " +
+        "and reads the page's own answer; a read usually takes under a minute. If the page does not show it, the answer says it " +
         "is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices.";
 
     public const string GetDateGrid =
@@ -40,7 +40,8 @@ public static class GoogleFlightsDocs
     public const string GetPriceGraph =
         "Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows " +
         "them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a " +
-        "date Google did not price is missing. A one-way Price graph is not available yet: without a trip length this " +
+        "date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask " +
+        "again from the next day for later dates. A one-way Price graph is not available yet: without a trip length this " +
         "answers that it is not available, with the search page's link. Then search the chosen dates with search_flights " +
         "(Find-Flight)." + BrowserNote + VerifyNote;
 
@@ -110,13 +111,13 @@ public static class GoogleFlightsDocs
 
     public const string DepartureDateFrom = "First departure date to price, yyyy-MM-dd.";
 
-    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd: at most 7 days after the first for the Date grid, 61 for the Price graph.";
+    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).";
 
     public const string TripLengthDays = "Days between departure and return for a round trip's Price graph, e.g. 7. Omit for one way, which is not available yet.";
 
     public const string ReturnDateFrom = "First return date of the Date grid, yyyy-MM-dd.";
 
-    public const string ReturnDateTo = "Last return date of the Date grid, yyyy-MM-dd; at most 7 days after the first.";
+    public const string ReturnDateTo = "Last return date of the Date grid, yyyy-MM-dd; at most 6 days after the first (7 dates).";
 
     public const string AirportQuery = "What to look up: a city, airport name or code, e.g. 'Denver'.";
 

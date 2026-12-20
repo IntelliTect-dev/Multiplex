@@ -334,12 +334,14 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
         {
             available = true,
             view,
-            currency = calendar.Request.Search.Currency,
+            currency = calendar.Currency,
             retrieved_at = calendar.RetrievedAt,
             from_cache = calendar.FromCache,
             google_flights_url = calendar.GoogleFlightsUrl,
-            note = calendar.Prices.Count == 0
-                ? $"Google's {view} priced none of the dates asked for. The person can check google_flights_url."
+            shown_through = calendar.ShownThrough?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            note = calendar.ShownThrough is { } through && through < calendar.Request.DepartureTo
+                ? $"Google's {view} showed departures only through {through:yyyy-MM-dd}; later dates were not shown, not unpriced. " +
+                  $"Ask again from {through.AddDays(1):yyyy-MM-dd} for them."
                 : null,
             cheapest = cheapest is null ? null : CalendarCell(cheapest),
             prices = calendar.Prices.Select(CalendarCell),
