@@ -5187,7 +5187,9 @@ function runCatalogue(session, digestPath, cataloguePath, state, opts = {}) {
 
     const rows = readJson(cataloguePath) || [];
     result.actions = captureStore.exercisedActions(rows);
-    result.files = rows.map((r) => r.HarFile).filter(Boolean);
+    // Each reference once, in first-seen order (#65): every scaffold row names
+    // the same proposed reference, and one copy per row carries no information.
+    result.files = [...new Set(rows.map((r) => r.HarFile).filter(Boolean))];
     return result;
 }
 
