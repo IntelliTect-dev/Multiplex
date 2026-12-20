@@ -29,12 +29,15 @@ internal sealed class GoogleFlightsTransport : IDisposable
     private readonly RefusalGate _gate;
     private readonly TimeProvider _time;
     private readonly RateLimiter? _ownedLimiter;
+    private readonly RateLimiter _limiter;
     private readonly TimeSpan _interval;
+    private readonly TimeSpan _totalTimeout;
 
     public GoogleFlightsTransport(GoogleFlightsClientOptions options, TimeProvider time, HttpMessageHandler? transport)
     {
         _time = time;
         _interval = options.RequestInterval;
+        _totalTimeout = options.TotalTimeout;
         _gate = new RefusalGate(options.RefusalCooldown, options.MaxRefusalCooldown, time);
 
         var limiter = options.RateLimiter;
@@ -50,6 +53,8 @@ internal sealed class GoogleFlightsTransport : IDisposable
                 AutoReplenishment = true,
             });
         }
+
+        _limiter = limiter;
 
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = time }
             .AddTimeout(options.TotalTimeout);
@@ -117,6 +122,54 @@ internal sealed class GoogleFlightsTransport : IDisposable
         request.Headers.TryAddWithoutValidation("x-same-domain", "1");
         request.Headers.TryAddWithoutValidation("x-goog-ext-259736195-jspb", jspb);
         return SendAsync(request, ClassifyRpc, ct);
+    }
+
+    /// <summary>
+    /// A price view read from Google Flights' own search page, in a browser (#464): never a request of the client's own.
+    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down; a bot check, or a
+    /// refusal of the page's own request, starts one, as for the client's own requests.
+    /// </summary>
+    /// <exception cref="GoogleFlightsUnavailableException">The page did not show the view this time.</exception>
+    public async Task<RpcFrames> CalendarPageAsync(IGoogleFlightsCalendarPage page, Uri pageUrl, CalendarView view, CancellationToken ct)
+    {
+        _gate.ThrowIfCoolingDown();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_totalTimeout);
+        CalendarPageResult result;
+        try
+        {
+            using var lease = await _limiter.AcquireAsync(1, deadline.Token).ConfigureAwait(false);
+            if (!lease.IsAcquired)
+            {
+                throw new GoogleFlightsThrottledException(
+                    "Too many Google Flights requests are already waiting their turn; the client paces itself to avoid a block. Try again shortly.",
+                    ThrottleReason.Paced, _time.GetUtcNow() + _interval);
+            }
+            // The wait for a turn may have outlasted a refusal that came in meanwhile.
+            _gate.ThrowIfCoolingDown();
+            result = await page.ReadAsync(pageUrl, view, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            result = CalendarPageResult.NotShown;
+        }
+
+        var name = CalendarPageSigns.ButtonText(view);
+        switch (result.Outcome)
+        {
+            case CalendarPageOutcome.Challenged:
+                throw Challenge($"Google Flights sent the browser to a bot check when it opened the {name}. Nobody clears it; the client has stopped sending requests for a while.");
+            case CalendarPageOutcome.Answered when result.Body is { } body:
+                if (!ResponseFrames.TryParse(body, out var frames))
+                    throw new GoogleFlightsFormatException($"Google's answer to the page's {name} was not in its usual framed format.");
+                CheckRpcErrors(frames);
+                _gate.Answered();
+                return frames;
+            default:
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: the Google Flights page did not show its {name} this time, so nothing is known about those prices. " +
+                    $"Try again in a few minutes, or open the search page and its {name}: {pageUrl}", pageUrl);
+        }
     }
 
     private async Task<RpcFrames> SendAsync(HttpRequestMessage request, Func<HttpResponseMessage, string, RpcFrames> classify, CancellationToken ct)

@@ -4,7 +4,7 @@ using Multiplex.Tests.Services.TripIt;
 
 namespace Multiplex.Tests.Services.GoogleFlights;
 
-/// <summary>A test that reaches the real Google Flights (no browser); opt in with MULTIPLEX_LIVE_TESTS=1.</summary>
+/// <summary>A test that reaches the real Google Flights; opt in with MULTIPLEX_LIVE_TESTS=1.</summary>
 public sealed class GoogleFlightsLiveFactAttribute : FactAttribute
 {
     public GoogleFlightsLiveFactAttribute()
@@ -16,7 +16,8 @@ public sealed class GoogleFlightsLiveFactAttribute : FactAttribute
 
 /// <summary>
 /// Every Google Flights tool over the real MCP pipeline against the real Google Flights: three requests (the airport
-/// lookup and two search pages), paced by the client. Assertions are on structure, never on prices.
+/// lookup and two search pages), paced by the client, then the page's own Date grid and Price graph in the server's
+/// browser (#464). Assertions are on structure, never on prices.
 /// </summary>
 public class GoogleFlightsMcpLiveTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -45,13 +46,22 @@ public class GoogleFlightsMcpLiveTests(WebApplicationFactory<Program> factory) :
         Assert.False(booking.GetProperty("available").GetBoolean());
         Assert.StartsWith("https://www.google.com/travel/flights/booking?tfs=", booking.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
 
-        var calendar = await CallAsync(mcp, "get_price_calendar", new
+        // The page's own Date grid and Price graph, read in the server's browser (#464).
+        var grid = await CallAsync(mcp, "get_date_grid", new
         {
-            origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(50).ToString("yyyy-MM-dd"),
+            origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(46).ToString("yyyy-MM-dd"),
+            return_date_from = back, return_date_to = DateTime.Today.AddDays(53).ToString("yyyy-MM-dd"),
+        });
+        Assert.True(grid.GetProperty("available").GetBoolean(), grid.ToString());
+        Assert.True(grid.GetProperty("prices").GetArrayLength() > 0, grid.ToString());
+
+        var graph = await CallAsync(mcp, "get_price_graph", new
+        {
+            origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(54).ToString("yyyy-MM-dd"),
             trip_length_days = 7,
         });
-        Assert.False(calendar.GetProperty("available").GetBoolean());
-        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", calendar.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
+        Assert.True(graph.GetProperty("available").GetBoolean(), graph.ToString());
+        Assert.True(graph.GetProperty("prices").GetArrayLength() > 0, graph.ToString());
 
         var airlines = await CallAsync(mcp, "lookup_airline", new { query = "DL" });
         Assert.Equal("Delta", airlines.GetProperty("airlines")[0].GetProperty("name").GetString());

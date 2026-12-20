@@ -115,16 +115,15 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
                 "The person opens google_flights_url and buys from the seller there.").ConfigureAwait(false);
         });
 
-    [McpServerTool(Name = "get_price_calendar", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
-    [Description(Docs.GetPriceCalendar)]
-    public Task<string> GetPriceCalendar(
+    [McpServerTool(Name = "get_date_grid", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.GetDateGrid)]
+    public Task<string> GetDateGrid(
         [Description(Docs.Origin)] string origin,
         [Description(Docs.Destination)] string destination,
         [Description(Docs.DepartureDateFrom)] string departure_date_from,
         [Description(Docs.DepartureDateTo)] string departure_date_to,
-        [Description(Docs.TripLengthDays)] int? trip_length_days = null,
-        [Description(Docs.ReturnDateFrom)] string? return_date_from = null,
-        [Description(Docs.ReturnDateTo)] string? return_date_to = null,
+        [Description(Docs.ReturnDateFrom)] string return_date_from,
+        [Description(Docs.ReturnDateTo)] string return_date_to,
         [Description(Docs.MaxStops)] string? max_stops = null,
         [Description(Docs.Airlines)] string[]? airlines = null,
         [Description(Docs.Cabin)] string? cabin = null,
@@ -133,31 +132,40 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
         [Description(Docs.Region)] string? region = null,
         [Description(Docs.Verify)] bool verify = false,
         CancellationToken ct = default)
-        => RunAsync(async () =>
+        => RunAsync(() =>
         {
-            var parameters = new SearchParameters
-            {
-                Origin = origin,
-                Destination = destination,
-                Stops = SearchParameters.Text.Stops(max_stops),
-                Airlines = airlines ?? [],
-                Cabin = SearchParameters.Text.Cabin(cabin),
-                Adults = adults,
-                Currency = currency,
-                Region = region,
-            };
-            var request = parameters.ToCalendarRequest(
+            var request = CalendarParameters(origin, destination, max_stops, airlines, cabin, adults, currency, region).ToCalendarRequest(
                 SearchParameters.Text.Date(departure_date_from, nameof(departure_date_from)),
                 SearchParameters.Text.Date(departure_date_to, nameof(departure_date_to)),
-                trip_length_days,
-                SearchParameters.Text.OptionalDate(return_date_from, nameof(return_date_from)),
-                SearchParameters.Text.OptionalDate(return_date_to, nameof(return_date_to)));
-            return await UnavailableAsync(
-                () => client.GetCalendarAsync(request, verify, ct),
-                "Price calendars are not available here: Google Flights prices dates only through its page's own script, " +
-                "which this service does not run. Nothing was sent to Google.",
-                "To compare dates here, search each date that matters with search_flights; or the person opens " +
-                "google_flights_url and its Date grid.").ConfigureAwait(false);
+                tripLengthDays: null,
+                SearchParameters.Text.Date(return_date_from, nameof(return_date_from)),
+                SearchParameters.Text.Date(return_date_to, nameof(return_date_to)));
+            return CalendarAsync(() => client.GetDateGridAsync(request, verify, ct), "Date grid");
+        });
+
+    [McpServerTool(Name = "get_price_graph", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.GetPriceGraph)]
+    public Task<string> GetPriceGraph(
+        [Description(Docs.Origin)] string origin,
+        [Description(Docs.Destination)] string destination,
+        [Description(Docs.DepartureDateFrom)] string departure_date_from,
+        [Description(Docs.DepartureDateTo)] string departure_date_to,
+        [Description(Docs.TripLengthDays)] int? trip_length_days = null,
+        [Description(Docs.MaxStops)] string? max_stops = null,
+        [Description(Docs.Airlines)] string[]? airlines = null,
+        [Description(Docs.Cabin)] string? cabin = null,
+        [Description(Docs.Adults)] int adults = 1,
+        [Description(Docs.Currency)] string? currency = null,
+        [Description(Docs.Region)] string? region = null,
+        [Description(Docs.Verify)] bool verify = false,
+        CancellationToken ct = default)
+        => RunAsync(() =>
+        {
+            var request = CalendarParameters(origin, destination, max_stops, airlines, cabin, adults, currency, region).ToCalendarRequest(
+                SearchParameters.Text.Date(departure_date_from, nameof(departure_date_from)),
+                SearchParameters.Text.Date(departure_date_to, nameof(departure_date_to)),
+                trip_length_days, returnFrom: null, returnTo: null);
+            return CalendarAsync(() => client.GetPriceGraphAsync(request, verify, ct), "Price graph");
         });
 
     [McpServerTool(Name = "lookup_airport", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -284,6 +292,67 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
         }
         throw new McpException("The Google Flights client returned data for a call this tool answers as not available; this service needs updating.");
     }
+
+    private static SearchParameters CalendarParameters(string origin, string destination, string? maxStops, string[]? airlines,
+        string? cabin, int adults, string? currency, string? region) => new()
+    {
+        Origin = origin,
+        Destination = destination,
+        Stops = SearchParameters.Text.Stops(maxStops),
+        Airlines = airlines ?? [],
+        Cabin = SearchParameters.Text.Cabin(cabin),
+        Adults = adults,
+        Currency = currency,
+        Region = region,
+    };
+
+    /// <summary>
+    /// A Date grid or Price graph: the prices Google's page showed, or, when it was not available (no browser, a one-way
+    /// graph, or the page did not show it this time), a normal answer that says so with the page's link (#140). That
+    /// answer has no prices list at all, so it can never be read as "no prices".
+    /// </summary>
+    private static async Task<string> CalendarAsync(Func<Task<PriceCalendar>> call, string view)
+    {
+        PriceCalendar calendar;
+        try
+        {
+            calendar = await call().ConfigureAwait(false);
+        }
+        catch (GoogleFlightsUnavailableException e) when (e.GoogleFlightsUrl is { } url)
+        {
+            return Serialize(new
+            {
+                available = false,
+                reason = e.Message,
+                google_flights_url = url,
+                next_step = $"To compare dates here, search each date that matters with search_flights; or the person opens google_flights_url and its {view}.",
+            });
+        }
+
+        var cheapest = calendar.Cheapest;
+        return Serialize(new
+        {
+            available = true,
+            view,
+            currency = calendar.Request.Search.Currency,
+            retrieved_at = calendar.RetrievedAt,
+            from_cache = calendar.FromCache,
+            google_flights_url = calendar.GoogleFlightsUrl,
+            note = calendar.Prices.Count == 0
+                ? $"Google's {view} priced none of the dates asked for. The person can check google_flights_url."
+                : null,
+            cheapest = cheapest is null ? null : CalendarCell(cheapest),
+            prices = calendar.Prices.Select(CalendarCell),
+            next_step = "Search the chosen dates with search_flights to see their flights.",
+        });
+    }
+
+    private static object CalendarCell(CalendarPrice p) => new
+    {
+        departure = p.Departure.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        @return = p.Return?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        price = p.Price.Amount,
+    };
 
     private static string Local(DateTime t) => t.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
 

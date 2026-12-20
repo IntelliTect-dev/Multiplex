@@ -12,7 +12,10 @@ namespace Multiplex.Sites.GoogleFlights.PowerShell;
 /// </summary>
 public abstract class GoogleFlightsCmdlet : PSCmdlet
 {
-    private static readonly Lazy<GoogleFlightsClient> SharedClient = new(() => new GoogleFlightsClient());
+    // The Date grid and Price graph open Google's own page in this computer's Chrome or Edge (#464); without either,
+    // they answer that they are not available, with the page's link.
+    private static readonly Lazy<GoogleFlightsClient> SharedClient = new(() => new GoogleFlightsClient(
+        new GoogleFlightsClientOptions { CalendarPage = Browser.LocalBrowser.CalendarPage() }));
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>The client the commands use; tests replace it.</summary>
@@ -231,14 +234,12 @@ public sealed class GetFlightBookingOptionCommand : GoogleFlightsCmdlet
     }
 }
 
-[Cmdlet(VerbsCommon.Get, "FlightPriceCalendar", DefaultParameterSetName = TripLengthSet)]
-[OutputType(typeof(CalendarPrice))]
-[Description(Docs.GetPriceCalendar)]
-public sealed class GetFlightPriceCalendarCommand : GoogleFlightsCmdlet
+/// <summary>
+/// What the Date grid and Price graph commands share: the route, the departure range and the filters both views take,
+/// and how their prices are written.
+/// </summary>
+public abstract class GoogleFlightsCalendarCmdlet : GoogleFlightsCmdlet
 {
-    private const string TripLengthSet = "TripLength";
-    private const string ReturnRangeSet = "ReturnRange";
-
     [Parameter(Mandatory = true, Position = 0, HelpMessage = Docs.Origin)]
     public string Origin { get; set; } = "";
 
@@ -250,15 +251,6 @@ public sealed class GetFlightPriceCalendarCommand : GoogleFlightsCmdlet
 
     [Parameter(Mandatory = true, Position = 3, HelpMessage = Docs.DepartureDateTo)]
     public DateTime DepartureTo { get; set; }
-
-    [Parameter(ParameterSetName = TripLengthSet, HelpMessage = Docs.TripLengthDays)]
-    public int? TripLengthDays { get; set; }
-
-    [Parameter(Mandatory = true, ParameterSetName = ReturnRangeSet, HelpMessage = Docs.ReturnDateFrom)]
-    public DateTime ReturnFrom { get; set; }
-
-    [Parameter(Mandatory = true, ParameterSetName = ReturnRangeSet, HelpMessage = Docs.ReturnDateTo)]
-    public DateTime ReturnTo { get; set; }
 
     [Parameter(HelpMessage = Docs.MaxStops)]
     public MaxStops MaxStops { get; set; } = MaxStops.Any;
@@ -281,28 +273,64 @@ public sealed class GetFlightPriceCalendarCommand : GoogleFlightsCmdlet
     [Parameter(HelpMessage = Docs.Verify)]
     public SwitchParameter Verify { get; set; }
 
-    protected override void ProcessRecord()
+    protected SearchParameters Parameters => new()
     {
-        var parameters = new SearchParameters
-        {
-            Origin = Origin,
-            Destination = Destination,
-            Stops = MaxStops,
-            Airlines = Airline,
-            Cabin = Cabin,
-            Adults = Adults,
-            Currency = Currency,
-            Region = Region,
-        };
-        var range = ParameterSetName == ReturnRangeSet;
-        var calendar = Run(ct => Client.GetCalendarAsync(
-            parameters.ToCalendarRequest(Date(DepartureFrom), Date(DepartureTo), TripLengthDays,
-                range ? Date(ReturnFrom) : null, range ? Date(ReturnTo) : null),
-            Verify, ct), parameters);
+        Origin = Origin,
+        Destination = Destination,
+        Stops = MaxStops,
+        Airlines = Airline,
+        Cabin = Cabin,
+        Adults = Adults,
+        Currency = Currency,
+        Region = Region,
+    };
+
+    protected void WritePrices(PriceCalendar? calendar)
+    {
         if (calendar is null)
             return;
         foreach (var price in calendar.Prices)
-            WriteResult(price, ("RetrievedAt", calendar.RetrievedAt), ("FromCache", calendar.FromCache));
+        {
+            WriteResult(price, ("RetrievedAt", calendar.RetrievedAt), ("FromCache", calendar.FromCache),
+                ("GoogleFlightsUrl", calendar.GoogleFlightsUrl));
+        }
+    }
+}
+
+[Cmdlet(VerbsCommon.Get, "FlightDateGrid")]
+[OutputType(typeof(CalendarPrice))]
+[Description(Docs.GetDateGrid)]
+public sealed class GetFlightDateGridCommand : GoogleFlightsCalendarCmdlet
+{
+    [Parameter(Mandatory = true, HelpMessage = Docs.ReturnDateFrom)]
+    public DateTime ReturnFrom { get; set; }
+
+    [Parameter(Mandatory = true, HelpMessage = Docs.ReturnDateTo)]
+    public DateTime ReturnTo { get; set; }
+
+    protected override void ProcessRecord()
+    {
+        var parameters = Parameters;
+        WritePrices(Run(ct => Client.GetDateGridAsync(
+            parameters.ToCalendarRequest(Date(DepartureFrom), Date(DepartureTo), tripLengthDays: null, Date(ReturnFrom), Date(ReturnTo)),
+            Verify, ct), parameters));
+    }
+}
+
+[Cmdlet(VerbsCommon.Get, "FlightPriceGraph")]
+[OutputType(typeof(CalendarPrice))]
+[Description(Docs.GetPriceGraph)]
+public sealed class GetFlightPriceGraphCommand : GoogleFlightsCalendarCmdlet
+{
+    [Parameter(HelpMessage = Docs.TripLengthDays)]
+    public int? TripLengthDays { get; set; }
+
+    protected override void ProcessRecord()
+    {
+        var parameters = Parameters;
+        WritePrices(Run(ct => Client.GetPriceGraphAsync(
+            parameters.ToCalendarRequest(Date(DepartureFrom), Date(DepartureTo), TripLengthDays, returnFrom: null, returnTo: null),
+            Verify, ct), parameters));
     }
 }
 

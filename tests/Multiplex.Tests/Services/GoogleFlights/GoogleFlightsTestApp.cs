@@ -22,6 +22,9 @@ public sealed class GoogleFlightsTestApp : WebApplicationFactory<Program>
 
     public RecordedGoogle Google { get; } = new();
 
+    /// <summary>The browser reader the client gets; none by default, as on a host without a browser.</summary>
+    public IGoogleFlightsCalendarPage? CalendarPage { get; set; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("Multiplex:DataPath", _dataPath);
@@ -30,7 +33,7 @@ public sealed class GoogleFlightsTestApp : WebApplicationFactory<Program>
             services.RemoveAll<GoogleFlightsClient>();
             // The day the references were recorded, so their dates are always "the future" to the client.
             services.AddSingleton(_ => new GoogleFlightsClient(
-                new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0 }, new RecordedDay(), Google));
+                new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0, CalendarPage = CalendarPage }, new RecordedDay(), Google));
         });
     }
 
@@ -112,7 +115,7 @@ public sealed class RecordedGoogle : HttpMessageHandler
         return this;
     }
 
-    private static string RecordedAnswer(string reference, int index)
+    internal static string RecordedAnswer(string reference, int index)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Services", "GoogleFlights", "References", $"google-flights-{reference}.har");
         using var har = JsonDocument.Parse(File.ReadAllText(path));

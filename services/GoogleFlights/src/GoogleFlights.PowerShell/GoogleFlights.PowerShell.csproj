@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GoogleFlights\GoogleFlights.csproj" />
+    <ProjectReference Include="..\GoogleFlights.Browser\GoogleFlights.Browser.csproj" />
   </ItemGroup>
 
   <ItemGroup>

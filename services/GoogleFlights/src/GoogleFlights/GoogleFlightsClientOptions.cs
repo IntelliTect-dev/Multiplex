@@ -61,6 +61,13 @@ public sealed class GoogleFlightsClientOptions
     public RateLimiter? RateLimiter { get; set; }
 
     /// <summary>
+    /// Reads the search page's own Date grid and Price graph in a browser (#464). Without one, those calls answer that
+    /// they are not available, with the page's link, and send nothing. The reads share the client's pacing and its
+    /// refusal cool-down.
+    /// </summary>
+    public IGoogleFlightsCalendarPage? CalendarPage { get; set; }
+
+    /// <summary>
     /// The User-Agent the client sends: Chrome's form, followed by this project's name and link in the conventional
     /// <c>(compatible; ...)</c> comment. Google serves its search pages only to browser User-Agents and redirects
     /// anything else to its "unsupported browser" page (protocol.md section 2, P5, P9, H1). Owner's decision,

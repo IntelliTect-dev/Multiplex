@@ -1,7 +1,7 @@
 # Google Flights service
 
 The MCP tools at `/google-flights/mcp`: `search_flights`, `get_return_flights`,
-`get_booking_options`, `get_price_calendar`, `lookup_airport` and
+`get_booking_options`, `get_date_grid`, `get_price_graph`, `lookup_airport` and
 `lookup_airline`. They are thin wrappers over the Google Flights client in
 `services/GoogleFlights/`, where everything else lives: the client, its docs,
 the protocol field maps, the references and the tests. Start with
@@ -21,13 +21,16 @@ the protocol field maps, the references and the tests. Start with
   more, `more_flights` saying how to narrow the search (owner's decisions,
   #134: a busy route's full list is past an AI's limit for one tool answer).
   The PowerShell commands return every flight, in the same order.
-  `get_booking_options` and
-  `get_price_calendar` answer normally with `available: false`, a reason, the
+  `get_booking_options`, and `get_date_grid` and `get_price_graph` when the
+  page did not show its view, answer normally with `available: false`, a reason, the
   Google Flights link and the next step, not with a tool error, which Claude
   shows as a failed step (#140). They never return an empty `options` or
   `prices` list, so "not available" cannot be read as "none found".
 - `GoogleFlightsServiceRegistration.cs`: one shared client for the whole
-  server, so its cache, pacing and refusal cool-down cover every request.
+  server, so its cache, pacing and refusal cool-down cover every request. It
+  gives the client a browser reader on the server's `SiteBrowserManager` (#464):
+  the Date grid and Price graph open Google's own search page in a headless
+  browser on a throwaway profile under the data folder, deleted afterwards.
   Settings come from the `GoogleFlights` section (`Currency`, `Region`,
   `CacheMinutes`).
 

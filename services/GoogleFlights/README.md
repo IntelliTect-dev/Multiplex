@@ -9,9 +9,12 @@ service. Read-only: nothing is booked or bought.
 Since the evening of 2026-11-20 Google answers its flight data endpoint only
 with a token the page's own script computes for each request (#101). So what
 the page loads only through its script is **not available** here: booking
-options, price calendars and multi-city trips. Those calls send nothing and
-answer with the Google Flights link to open instead (`docs/protocol.md`
-section 2). The MCP tools `get_booking_options` and `get_price_calendar` give
+options and multi-city trips. Those calls send nothing and answer with the
+Google Flights link to open instead (`docs/protocol.md` section 2). The page's
+own **Date grid** and **Price graph** are read from Google's own page in a
+headless browser (#464; owner's decision 2026-12-20, browser for those two
+views only): without a browser they are not available either. The MCP tools
+`get_booking_options`, `get_date_grid` and `get_price_graph` give
 that as a normal answer, `available: false` with a reason, the link and the
 next step, never as a tool error or an empty list (#140); the client raises
 `GoogleFlightsUnavailableException` and the PowerShell commands write it as an
@@ -28,7 +31,8 @@ error.
 | Flights for a one-way or round-trip search, with filters | `SearchAsync` | `search_flights` | `Find-Flight` |
 | A round trip's return flights after its outbound is chosen | `GetReturnFlightsAsync` | `get_return_flights` | `Get-FlightReturn` |
 | **Not available:** sellers and fares for a chosen trip; answers with the booking page's link | `GetBookingOptionsAsync` | `get_booking_options` | `Get-FlightBookingOption` |
-| **Not available:** a price calendar; answers with the search page's link | `GetCalendarAsync` | `get_price_calendar` | `Get-FlightPriceCalendar` |
+| A round trip's Date grid: prices for up to 7 departures by 7 returns, from Google's own page in a browser | `GetDateGridAsync` | `get_date_grid` | `Get-FlightDateGrid` |
+| A round trip's Price graph: a price per departure for a trip length, from Google's own page in a browser (one way: not available, #102) | `GetPriceGraphAsync` | `get_price_graph` | `Get-FlightPriceGraph` |
 | Airports for a place name or code | `LookupAirportsAsync` | `lookup_airport` | `Find-Airport` |
 | Airlines and alliances, from a dated data file | `GoogleFlightsClient.Airlines` | `lookup_airline` | `Get-Airline` |
 
@@ -40,7 +44,7 @@ false, or `-ExcludeBasicEconomy:$false`, includes them. Currency and region per 
 when Google answered (`RetrievedAt`) and whether it came from the cache
 (`FromCache`); every call can skip the cache (`verify` / `-Verify`).
 
-**Not available:** booking options, price calendars and multi-city trips
+**Not available:** booking options, a one-way Price graph and multi-city trips
 (Google provides them only through its page's own script; above), emissions
 data (deliberately not exposed), and anything that books.
 

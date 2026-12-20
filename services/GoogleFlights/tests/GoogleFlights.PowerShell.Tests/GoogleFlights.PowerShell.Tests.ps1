@@ -3,7 +3,7 @@
 <#
     The Google Flights PowerShell module. Build first (dotnet build), then:
         Invoke-Pester services/GoogleFlights/tests/GoogleFlights.PowerShell.Tests
-    The live part runs only with MULTIPLEX_LIVE_TESTS=1 and spends two requests.
+    The live part runs only with MULTIPLEX_LIVE_TESTS=1: two requests, then two reads of Google's own page in Chrome or Edge.
 #>
 
 BeforeAll {
@@ -21,9 +21,14 @@ AfterAll {
 }
 
 Describe 'The GoogleFlights module' {
-    It 'exports exactly the six commands the spec names' {
+    It 'exports exactly the seven commands' {
         (Get-Command -Module GoogleFlights).Name | Sort-Object |
-            Should -Be @('Find-Airport', 'Find-Flight', 'Get-Airline', 'Get-FlightBookingOption', 'Get-FlightPriceCalendar', 'Get-FlightReturn')
+            Should -Be @('Find-Airport', 'Find-Flight', 'Get-Airline', 'Get-FlightBookingOption', 'Get-FlightDateGrid', 'Get-FlightPriceGraph', 'Get-FlightReturn')
+    }
+
+    It 'gives the Date grid and Price graph the same descriptions as their MCP tools' {
+        ((Get-Help Get-FlightDateGrid -Full).description.Text -join '') | Should -BeExactly $docs::GetDateGrid
+        ((Get-Help Get-FlightPriceGraph -Full).description.Text -join '') | Should -BeExactly $docs::GetPriceGraph
     }
 
     It 'has every command take -Verify' {
@@ -54,6 +59,20 @@ Describe 'Commands without a request to Google' {
         Find-Flight 'Seattle' DEN 2026-12-15 -ErrorVariable failed -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $failed[0].FullyQualifiedErrorId | Should -Match '^InvalidArgument'
         $failed[0].Exception.Message | Should -Match 'three-letter IATA airport code'
+    }
+
+    It 'Get-FlightPriceGraph answers a one-way graph as not available, with the search link, without a browser' {
+        $day = (Get-Date).Date.AddDays(30)
+        Get-FlightPriceGraph SEA DEN $day $day.AddDays(5) -ErrorVariable failed -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $failed[0].Exception | Should -BeOfType ([Multiplex.Sites.GoogleFlights.GoogleFlightsUnavailableException])
+        $failed[0].Exception.GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/search'
+    }
+
+    It 'Get-FlightDateGrid refuses a range wider than the page''s grid before anything opens' {
+        $day = (Get-Date).Date.AddDays(30)
+        Get-FlightDateGrid SEA DEN $day $day.AddDays(9) -ReturnFrom $day.AddDays(10) -ReturnTo $day.AddDays(12) -ErrorVariable failed -ErrorAction SilentlyContinue |
+            Should -BeNullOrEmpty
+        $failed[0].FullyQualifiedErrorId | Should -Match '^InvalidArgument'
     }
 
     It 'Get-FlightReturn takes a selection from the pipeline by property name' {
@@ -89,5 +108,17 @@ Describe 'Live, against Google Flights' -Skip:($env:MULTIPLEX_LIVE_TESTS -ne '1'
         $options | Should -BeNullOrEmpty
         $failed[0].Exception | Should -BeOfType ([Multiplex.Sites.GoogleFlights.GoogleFlightsUnavailableException])
         $failed[0].Exception.GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/booking'
+    }
+
+    It 'Get-FlightDateGrid and Get-FlightPriceGraph read Google''s own page in this computer''s browser' {
+        $back = $departure.AddDays(7)
+        $grid = Get-FlightDateGrid SEA DEN $departure $departure.AddDays(6) -ReturnFrom $back -ReturnTo $back.AddDays(6)
+        $grid | Should -Not -BeNullOrEmpty
+        $grid[0].GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/search'
+        Write-Host "Date grid: $(@($grid).Count) prices"
+
+        $graph = Get-FlightPriceGraph SEA DEN $departure $departure.AddDays(20) -TripLengthDays 7
+        $graph | Should -Not -BeNullOrEmpty
+        Write-Host "Price graph: $(@($graph).Count) prices"
     }
 }

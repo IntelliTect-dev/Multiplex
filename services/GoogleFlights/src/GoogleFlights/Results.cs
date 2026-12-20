@@ -157,6 +157,9 @@ public sealed record PriceCalendar(CalendarRequest Request, IReadOnlyList<Calend
 {
     /// <summary>The cheapest date, or <c>null</c> when nothing was priced.</summary>
     public CalendarPrice? Cheapest => Prices.MinBy(p => p.Price.Amount);
+
+    /// <summary>The Google Flights search page whose view this is, for a person to open.</summary>
+    public Uri? GoogleFlightsUrl { get; init; }
 }
 
 /// <summary>
