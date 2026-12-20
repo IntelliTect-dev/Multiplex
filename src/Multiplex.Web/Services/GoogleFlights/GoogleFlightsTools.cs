@@ -339,8 +339,10 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
             from_cache = calendar.FromCache,
             google_flights_url = calendar.GoogleFlightsUrl,
             shown_through = calendar.ShownThrough?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            note = calendar.ShownThrough is { } through && through < calendar.Request.DepartureTo
-                ? $"Google's {view} showed departures only through {through:yyyy-MM-dd}; later dates were not shown, not unpriced. " +
+            // The Price graph covers about six weeks from the page's date, so a longer range can end past it. Google sends
+            // no price for an unpriced date either, so the note says what is known: no prices after this date.
+            note = view == "Price graph" && calendar.ShownThrough is { } through && through < calendar.Request.DepartureTo
+                ? $"Google's {view} gave prices only through {through:yyyy-MM-dd}; it may not have shown later dates. " +
                   $"Ask again from {through.AddDays(1):yyyy-MM-dd} for them."
                 : null,
             cheapest = cheapest is null ? null : CalendarCell(cheapest),

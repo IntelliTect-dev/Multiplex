@@ -55,31 +55,41 @@ public static class GoogleFlightsServiceRegistration
     internal const string Site = "google-flights";
 
     /// <summary>
-    /// Reads Google's own Date grid and Price graph in the server's browser (#464; owner's decision 2026-12-20: browser
-    /// use for Google Flights, Date grid and Price graph only). No sign-in and no saved profile: each read gets a fresh
-    /// throwaway profile inside the data folder, deleted when the browser closes (a leftover is only browser cache).
-    /// </summary>
-    /// <summary>
     /// Deletes profiles an earlier read could not delete (Chrome's helpers held files past the discard wait). The sign-in
-    /// sweep does not look in this folder. One read runs at a time, so a profile an hour old is no browser's.
+    /// sweep does not look in this folder. One read runs at a time, so a profile an hour old is no browser's. A failure
+    /// here never fails the read: the next read tries again.
     /// </summary>
     internal static void SweepLeftovers(SiteBrowserManager browsers, string root)
     {
-        if (!Directory.Exists(root)) return;
-        foreach (var dir in Directory.GetDirectories(root, "temp-*"))
+        string[] leftovers;
+        try
+        {
+            if (!Directory.Exists(root)) return;
+            leftovers = Directory.GetDirectories(root, "temp-*");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        foreach (var dir in leftovers)
         {
             try
             {
                 if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddHours(-1))
                     Directory.Delete(browsers.Paths.EnsureInsideDataPath(dir), recursive: true);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                // Still held: the next read tries again.
+                // Still held, or not inside the data folder: leave it.
             }
         }
     }
 
+    /// <summary>
+    /// Reads Google's own Date grid and Price graph in the server's browser (#464; owner's decision 2026-12-20: browser
+    /// use for Google Flights, Date grid and Price graph only). No sign-in and no saved profile: each read gets a fresh
+    /// throwaway profile inside the data folder, deleted when the browser closes (a leftover is only browser cache).
+    /// </summary>
     internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(async ct =>
     {
         var root = Path.Combine(browsers.Paths.DataPath, "google-flights-browser");
