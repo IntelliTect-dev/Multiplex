@@ -3,7 +3,7 @@
 <#
     The Google Flights PowerShell module. Build first (dotnet build), then:
         Invoke-Pester services/GoogleFlights/tests/GoogleFlights.PowerShell.Tests
-    The live part runs only with MULTIPLEX_LIVE_TESTS=1: two requests, then two reads of Google's own page in Chrome or Edge.
+    The live part runs only with MULTIPLEX_LIVE_TESTS=1: two requests; no browser opens (#466).
 #>
 
 BeforeAll {
