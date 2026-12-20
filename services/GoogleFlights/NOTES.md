@@ -39,6 +39,17 @@ trips (the page carries no flights, H4). Those calls send nothing and raise
 `GoogleFlightsUnavailableException` with the Google Flights link for a person
 to open.
 
+**Off at present (#466).** On 2026-12-20, the first live use on xr12 got no
+Date grid, and Google sent the server's browser to its bot check when it opened
+the Price graph. That check started the client's cool-down, and every flight
+search was refused for an hour. Since #466 the server and the PowerShell module
+set no calendar reader, so both views answer "not available" without opening a
+browser. A browser's bot check, refusal or failure is now reported for that read
+alone and never starts the cool-down that plain-HTTPS search shares. The reader
+below is kept, tested against a fake page, for the day Google's page answers an
+automated read; setting it again is an owner decision. Do not retry the real
+page from DAKAR or xr12 to find out.
+
 **Date grid and Price graph: Google's own page, in a browser (#464).** Owner's
 decision (Mark, 2026-12-20, N92 option 1): browser use is approved for
 Google Flights, use case "Date grid and Price graph only". Google answers

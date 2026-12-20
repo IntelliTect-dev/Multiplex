@@ -11,6 +11,7 @@ namespace Multiplex.Sites.GoogleFlights.Tests;
 public class CalendarPageTests
 {
     private static readonly HarFixture K = HarFixture.Load("calendar-grid-and-graph-2026-11-19");
+    private static readonly HarFixture Flow = HarFixture.Load("direct-http-flow-2026-11-20");
     private static readonly DateOnly Dec15 = new(2026, 12, 15);
     private static readonly DateOnly Dec22 = new(2026, 12, 22);
 
@@ -134,37 +135,6 @@ public class CalendarPageTests
     private static DateOnly Soon => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(30));
 
     [Fact]
-    public async Task A_bot_check_in_the_browser_stops_every_request_for_a_while()
-    {
-        _page.Answer(CalendarPageResult.Challenged);
-        using var client = Client();
-
-        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid));
-        Assert.Equal(ThrottleReason.Challenge, e.Reason);
-
-        // The cool-down covers the client's own searches too, and the next view: nothing reaches Google.
-        var search = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(SeaDen));
-        Assert.Equal(ThrottleReason.CoolingDown, search.Reason);
-        var again = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid, verify: true));
-        Assert.Equal(ThrottleReason.CoolingDown, again.Reason);
-        Assert.Single(_page.Reads);
-        Assert.Empty(_google.Sent);
-    }
-
-    [Fact]
-    public async Task A_refusal_of_the_pages_own_request_is_a_refusal_with_a_cool_down()
-    {
-        _page.Answer(")]}'\n\n[[\"wrb.fr\",null,null,null,null,[13]]]\n");
-        using var client = Client();
-
-        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid));
-
-        Assert.Equal(ThrottleReason.Refused, e.Reason);
-        await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetPriceGraphAsync(new CalendarRequest(SeaDen, Dec15, Dec22)));
-        Assert.Single(_page.Reads);
-    }
-
-    [Fact]
     public async Task A_view_read_again_soon_comes_from_the_cache_unless_verified()
     {
         _page.Answer(K[0].ResponseText).Answer(K[0].ResponseText);
@@ -252,18 +222,47 @@ public class CalendarPageTests
         Assert.Equal(PageOf(FlightSearchRequest.RoundTrip("SEA", "DEN", last, last)), Assert.Single(_page.Reads).Url);
     }
 
-    [Fact]
-    public async Task A_refusal_seen_by_the_browser_is_a_refusal_with_a_cool_down()
+    /// <summary>
+    /// #466: on 2026-12-20 one Price graph bot check on xr12 stopped every flight search for an hour. Whatever the
+    /// browser meets, it is reported for that read alone: flight search still goes to Google straight after.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BrowserTroubles))]
+    public async Task Trouble_in_the_browser_is_not_available_and_never_stops_flight_search(string trouble)
     {
-        _page.Answer(CalendarPageResult.Refused);
+        _page.Answer(Trouble(trouble));
+        _google.AnswerPage(Flow[0]);
         using var client = Client();
 
-        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.GetDateGridAsync(WholeGrid));
+        var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
 
-        Assert.Equal(ThrottleReason.Refused, e.Reason);
-        var search = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(SeaDen));
-        Assert.Equal(ThrottleReason.CoolingDown, search.Reason);
-        Assert.Empty(_google.Sent);
+        Assert.Contains("Flight search is not affected", e.Message, StringComparison.Ordinal);
+        Assert.Equal(PageOf(SeaDen), e.GoogleFlightsUrl);
+        await client.SearchAsync(SeaDen);
+        Assert.Single(_google.Sent);
+    }
+
+    public static TheoryData<string> BrowserTroubles() => ["bot check", "refused", "gRPC 13", "gRPC 7"];
+
+    private static CalendarPageResult Trouble(string trouble) => trouble switch
+    {
+        "bot check" => CalendarPageResult.Challenged,
+        "refused" => CalendarPageResult.Refused,
+        "gRPC 13" => CalendarPageResult.Answered(")]}'\n\n[[\"wrb.fr\",null,null,null,null,[13]]]\n"),
+        _ => CalendarPageResult.Answered(")]}'\n\n[[\"wrb.fr\",null,null,null,null,[7]]]\n"),
+    };
+
+    [Fact]
+    public async Task A_bot_check_in_the_browser_does_not_stop_the_next_read_either()
+    {
+        _page.Answer(CalendarPageResult.Challenged).Answer(K[0].ResponseText);
+        using var client = Client();
+
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+        var grid = await client.GetDateGridAsync(WholeGrid, verify: true);
+
+        Assert.NotEmpty(grid.Prices);
+        Assert.Equal(2, _page.Reads.Count);
     }
 
     [Fact]

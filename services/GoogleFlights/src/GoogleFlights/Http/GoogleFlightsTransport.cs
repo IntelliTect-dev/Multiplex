@@ -174,20 +174,26 @@ internal sealed class GoogleFlightsTransport : IDisposable
             }
         }
 
+        // A browser's bot check, refusal or failure is reported for this read alone. It never starts the cool-down that
+        // the plain-HTTPS search shares (#466): on 2026-12-20 one Price graph bot check on xr12 stopped every flight
+        // search for an hour. Nor does a browser answer end a cool-down that search started.
         switch (result.Outcome)
         {
             case CalendarPageOutcome.Challenged:
-                throw Challenge($"Google Flights sent the browser to a bot check when it opened the {name}. Nobody clears it; the client has stopped sending requests for a while.");
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: Google Flights sent the browser to a bot check when it opened the {name}. " +
+                    $"Nobody clears it. Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
             case CalendarPageOutcome.Refused:
-                var until = _gate.Refused();
-                throw new GoogleFlightsThrottledException(
-                    $"Google Flights refused the page's {name} (HTTP 429 or 403, or its \"unsupported browser\" page). The client will not ask again until {until:u}.",
-                    ThrottleReason.Refused, until);
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: Google Flights refused the page's {name} (HTTP 429 or 403, or its \"unsupported browser\" page). " +
+                    $"Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
             case CalendarPageOutcome.Answered when result.Body is { } body:
                 if (!ResponseFrames.TryParse(body, out var frames))
                     throw new GoogleFlightsFormatException($"Google's answer to the page's {name} was not in its usual framed format.");
-                CheckRpcErrors(frames);
-                _gate.Answered();
+                if (frames.Errors.Count > 0 && frames.Payloads.Count == 0)
+                    throw new GoogleFlightsUnavailableException(
+                        $"The {name} is not available right now: Google Flights answered the page's {name} with an error (gRPC {frames.Errors[0].Code}). " +
+                        $"Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
                 return frames;
             default:
                 throw new GoogleFlightsUnavailableException(
