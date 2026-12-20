@@ -68,6 +68,17 @@ Describe 'Commands without a request to Google' {
         $failed[0].Exception.GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/search'
     }
 
+    It 'Get-FlightDateGrid and Get-FlightPriceGraph answer not available without opening a browser (#466)' {
+        $day = (Get-Date).Date.AddDays(30)
+        Get-FlightDateGrid SEA DEN $day $day.AddDays(2) -ReturnFrom $day.AddDays(7) -ReturnTo $day.AddDays(9) -ErrorVariable failed -ErrorAction SilentlyContinue |
+            Should -BeNullOrEmpty
+        $failed[0].Exception | Should -BeOfType ([Multiplex.Sites.GoogleFlights.GoogleFlightsUnavailableException])
+        $failed[0].Exception.Message | Should -Match 'does not open that page in a browser'
+        Get-FlightPriceGraph SEA DEN $day $day.AddDays(5) -TripLengthDays 7 -ErrorVariable failed -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $failed[0].Exception.Message | Should -Match 'does not open that page in a browser'
+        $failed[0].Exception.GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/search'
+    }
+
     It 'Get-FlightDateGrid refuses a range wider than the page''s grid before anything opens' {
         $day = (Get-Date).Date.AddDays(30)
         Get-FlightDateGrid SEA DEN $day $day.AddDays(9) -ReturnFrom $day.AddDays(10) -ReturnTo $day.AddDays(12) -ErrorVariable failed -ErrorAction SilentlyContinue |
@@ -108,17 +119,5 @@ Describe 'Live, against Google Flights' -Skip:($env:MULTIPLEX_LIVE_TESTS -ne '1'
         $options | Should -BeNullOrEmpty
         $failed[0].Exception | Should -BeOfType ([Multiplex.Sites.GoogleFlights.GoogleFlightsUnavailableException])
         $failed[0].Exception.GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/booking'
-    }
-
-    It 'Get-FlightDateGrid and Get-FlightPriceGraph read Google''s own page in this computer''s browser' {
-        $back = $departure.AddDays(7)
-        $grid = Get-FlightDateGrid SEA DEN $departure $departure.AddDays(6) -ReturnFrom $back -ReturnTo $back.AddDays(6)
-        $grid | Should -Not -BeNullOrEmpty
-        $grid[0].GoogleFlightsUrl.AbsolutePath | Should -Be '/travel/flights/search'
-        Write-Host "Date grid: $(@($grid).Count) prices"
-
-        $graph = Get-FlightPriceGraph SEA DEN $departure $departure.AddDays(20) -TripLengthDays 7
-        $graph | Should -Not -BeNullOrEmpty
-        Write-Host "Price graph: $(@($graph).Count) prices"
     }
 }

@@ -5,7 +5,7 @@
     Author                 = 'Mark Michaelis'
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
-    Description            = 'Google Flights from PowerShell, over Google Flights'' own web endpoints (direct HTTP); the Date grid and Price graph open Google''s own page in this computer''s Chrome or Edge. Read-only: nothing is booked.'
+    Description            = 'Google Flights from PowerShell, over Google Flights'' own web endpoints (direct HTTP). The Date grid and Price graph are not available at present: Google showed its bot check to automated reads. Read-only: nothing is booked.'
     PowerShellVersion      = '7.5'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')

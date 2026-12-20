@@ -12,10 +12,11 @@ namespace Multiplex.Sites.GoogleFlights.PowerShell;
 /// </summary>
 public abstract class GoogleFlightsCmdlet : PSCmdlet
 {
-    // The Date grid and Price graph open Google's own page in this computer's Chrome or Edge (#464); without either,
-    // they answer that they are not available, with the page's link.
     private static readonly Lazy<GoogleFlightsClient> SharedClient = new(() => new GoogleFlightsClient(
-        new GoogleFlightsClientOptions { CalendarPage = new LocalCalendarPage() }));
+        // No calendar reader (#466): Google shows its bot check to automated reads of the Date grid and Price graph,
+        // so the commands answer "not available" without opening a browser. LocalCalendarPage is the reader to set
+        // here again if Google's page ever answers an automated read.
+        new GoogleFlightsClientOptions()));
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>The client the commands use; tests replace it.</summary>

@@ -286,14 +286,17 @@ public class GoogleFlightsToolTests : IDisposable
     }
 
     [Fact]
-    public async Task A_bot_check_in_the_browser_is_a_tool_error_that_says_not_to_retry()
+    public async Task A_bot_check_in_the_browser_is_not_available_and_leaves_flight_search_working()
     {
+        // #466: a browser's bot check is that read's own trouble, never the cool-down flight search shares.
         _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Challenged);
 
-        var (isError, text) = await _app.Mcp().CallAsync("get_date_grid", Grid);
+        var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
 
-        Assert.True(isError);
-        Assert.Contains("Do not retry before", text, StringComparison.Ordinal);
+        AssertUnavailable(grid, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("Flight search is not affected", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        var (isError, text) = await _app.Mcp().CallAsync("search_flights", new { origin = "SEA", destination = "DEN", departure_date = "2026-12-15" });
+        Assert.DoesNotContain("Do not retry before", text, StringComparison.Ordinal);
     }
 
     [Fact]

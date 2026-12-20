@@ -57,39 +57,6 @@ public class GoogleFlightsLiveTests(LiveClientFixture live)
     }
 
     [LiveFact]
-    public async Task The_pages_own_date_grid_prices_departure_and_return_pairs()
-    {
-        // #464: read in this computer's Chrome or Edge, from Google's own page; the client sends no calendar request.
-        var grid = await live.Client.GetDateGridAsync(new CalendarRequest(FlightSearchRequest.RoundTrip("SEA", "DEN", Departure, Return),
-            Departure, Departure.AddDays(6)) { ReturnFrom = Return, ReturnTo = Return.AddDays(6) });
-
-        Assert.NotEmpty(grid.Prices);
-        Assert.All(grid.Prices, p =>
-        {
-            Assert.InRange(p.Departure, Departure, Departure.AddDays(6));
-            Assert.InRange(p.Return!.Value, Return, Return.AddDays(6));
-            Assert.True(p.Price.Amount > 0);
-        });
-        Console.WriteLine($"Date grid: {grid.Prices.Count} prices, cheapest {grid.Cheapest}");
-    }
-
-    [LiveFact]
-    public async Task The_pages_own_price_graph_prices_each_departure_for_the_trip_length()
-    {
-        var graph = await live.Client.GetPriceGraphAsync(new CalendarRequest(FlightSearchRequest.RoundTrip("SEA", "DEN", Departure, Return),
-            Departure, Departure.AddDays(20)));
-
-        Assert.NotEmpty(graph.Prices);
-        var days = Return.DayNumber - Departure.DayNumber;
-        Assert.All(graph.Prices, p =>
-        {
-            Assert.InRange(p.Departure, Departure, Departure.AddDays(20));
-            Assert.Equal(days, p.Return!.Value.DayNumber - p.Departure.DayNumber);
-        });
-        Console.WriteLine($"Price graph: {graph.Prices.Count} prices, cheapest {graph.Cheapest}");
-    }
-
-    [LiveFact]
     public async Task Nonstop_airline_and_departure_hour_filters_are_honoured()
     {
         var filters = new LegFilters { Stops = MaxStops.Nonstop, Airlines = ["AS"], DepartureHours = new HourRange(6, 18) };

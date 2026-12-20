@@ -216,7 +216,9 @@ Then:
   in a headless browser on a throwaway profile (the server's browser, or the PowerShell module's local Chrome or
   Edge), makes its own calendar request when its "Date grid" or "Price graph" button is pressed, and the service reads
   that answer; no sign-in. Flight search, return flights and airport lookup stay plain HTTPS, and the service never
-  sends the calendar requests itself or computes Google's BotGuard token. **Facebook and Instagram are not approved
+  sends the calendar requests itself or computes Google's BotGuard token. Off since #466 (2026-12-20): Google showed its
+  bot check to the first live read on xr12, so no calendar reader is set and a browser's bot check never starts the
+  flight-search cool-down. **Facebook and Instagram are not approved
   yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The

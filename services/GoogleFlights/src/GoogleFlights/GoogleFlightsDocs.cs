@@ -27,9 +27,10 @@ public static class GoogleFlightsDocs
         "is sent to Google and nothing is booked; verify changes nothing here.";
 
     private const string BrowserNote =
-        " Google shows this view only through its search page's own script, so the service opens that page in a browser " +
-        "and reads the page's own answer; a read usually takes under a minute. If the page does not show it, the answer says it " +
-        "is not available (available: false; an error in PowerShell) with the search page's link: that never means no prices.";
+        " Not available at present: Google shows this view only through its search page's own script, and it showed its " +
+        "bot check to automated reads, so the service does not open that page. The answer says it is not available " +
+        "(available: false; an error in PowerShell) with the search page's link: that never means no prices. Search the " +
+        "dates that matter one at a time with search_flights (Find-Flight) instead.";
 
     public const string GetDateGrid =
         "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +

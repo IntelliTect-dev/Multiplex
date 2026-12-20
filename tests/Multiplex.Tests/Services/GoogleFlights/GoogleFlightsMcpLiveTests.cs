@@ -46,22 +46,21 @@ public class GoogleFlightsMcpLiveTests(WebApplicationFactory<Program> factory) :
         Assert.False(booking.GetProperty("available").GetBoolean());
         Assert.StartsWith("https://www.google.com/travel/flights/booking?tfs=", booking.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
 
-        // The page's own Date grid and Price graph, read in the server's browser (#464).
+        // The page's own Date grid and Price graph are off (#466): not available, and no browser opens.
         var grid = await CallAsync(mcp, "get_date_grid", new
         {
             origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(46).ToString("yyyy-MM-dd"),
             return_date_from = back, return_date_to = DateTime.Today.AddDays(53).ToString("yyyy-MM-dd"),
         });
-        Assert.True(grid.GetProperty("available").GetBoolean(), grid.ToString());
-        Assert.True(grid.GetProperty("prices").GetArrayLength() > 0, grid.ToString());
+        Assert.False(grid.GetProperty("available").GetBoolean(), grid.ToString());
+        Assert.Contains("does not open that page in a browser", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
 
         var graph = await CallAsync(mcp, "get_price_graph", new
         {
             origin = "SEA", destination = "DEN", departure_date_from = departure, departure_date_to = DateTime.Today.AddDays(54).ToString("yyyy-MM-dd"),
             trip_length_days = 7,
         });
-        Assert.True(graph.GetProperty("available").GetBoolean(), graph.ToString());
-        Assert.True(graph.GetProperty("prices").GetArrayLength() > 0, graph.ToString());
+        Assert.False(graph.GetProperty("available").GetBoolean(), graph.ToString());
 
         var airlines = await CallAsync(mcp, "lookup_airline", new { query = "DL" });
         Assert.Equal("Delta", airlines.GetProperty("airlines")[0].GetProperty("name").GetString());
