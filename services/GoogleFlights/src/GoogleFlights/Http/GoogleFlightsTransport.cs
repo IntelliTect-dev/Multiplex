@@ -126,8 +126,9 @@ internal sealed class GoogleFlightsTransport : IDisposable
 
     /// <summary>
     /// A price view read from Google Flights' own search page, in a browser (#464): never a request of the client's own.
-    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down; a bot check, or a
-    /// refusal of the page's own request, starts one, as for the client's own requests.
+    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down. Whatever the browser
+    /// meets (a bot check, a refusal, an error answer, a failure) is reported for that read alone and never starts or
+    /// ends the cool-down that the client's own requests share (#466).
     /// </summary>
     /// <exception cref="GoogleFlightsUnavailableException">The page did not show the view this time.</exception>
     public async Task<RpcFrames> CalendarPageAsync(IGoogleFlightsCalendarPage page, Uri pageUrl, CalendarView view, CancellationToken ct)

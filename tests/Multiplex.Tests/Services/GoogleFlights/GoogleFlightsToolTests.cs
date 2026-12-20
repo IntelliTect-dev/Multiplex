@@ -290,13 +290,15 @@ public class GoogleFlightsToolTests : IDisposable
     {
         // #466: a browser's bot check is that read's own trouble, never the cool-down flight search shares.
         _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Challenged);
+        _app.Google.AnswerPage("one-way-full-2026-11-24");
 
         var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
 
         AssertUnavailable(grid, "https://www.google.com/travel/flights/search?tfs=");
         Assert.Contains("Flight search is not affected", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
-        var (isError, text) = await _app.Mcp().CallAsync("search_flights", new { origin = "SEA", destination = "DEN", departure_date = "2026-12-15" });
-        Assert.DoesNotContain("Do not retry before", text, StringComparison.Ordinal);
+        var flights = await CallAsync(_app.Mcp(), "search_flights", new { origin = "SEA", destination = "DEN", departure_date = "2026-12-15" });
+        Assert.NotEqual(0, flights.GetProperty("flights").GetArrayLength());
+        Assert.Single(_app.Google.SentInnerRequests);
     }
 
     [Fact]

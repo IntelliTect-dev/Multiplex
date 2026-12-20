@@ -16,8 +16,8 @@ public sealed class GoogleFlightsLiveFactAttribute : FactAttribute
 
 /// <summary>
 /// Every Google Flights tool over the real MCP pipeline against the real Google Flights: three requests (the airport
-/// lookup and two search pages), paced by the client, then the page's own Date grid and Price graph in the server's
-/// browser (#464). Assertions are on structure, never on prices.
+/// lookup and two search pages), paced by the client. The Date grid and Price graph answer not available without a
+/// browser (#466). Assertions are on structure, never on prices.
 /// </summary>
 public class GoogleFlightsMcpLiveTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
 {

@@ -14,7 +14,7 @@ public sealed class LiveClientFixture : IDisposable
             return;
         Recorder = new RecordingHandler(GoogleFlightsTransport.CreateNetworkHandler(), "the client's live test suite");
         // The client's own default pacing, unchanged: the live suite runs at the speed real use would.
-        // The Date grid and Price graph open Google's own page in this computer's Chrome or Edge (#464).
+        // No calendar reader (#466): the live suite never opens Google's page in a browser.
         Client = new GoogleFlightsClient(new GoogleFlightsClientOptions(),
             TimeProvider.System, Recorder);
     }
