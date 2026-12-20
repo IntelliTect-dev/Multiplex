@@ -278,8 +278,15 @@ tools/
   extract-session.js         Pulls Cookie + CSRF from a logged-in Chrome
                              (used by Connect-TripIt)
   smoke-test.js              Quick smoke test of the capture pipeline
-.github/workflows/ci.yml     dotnet build/test + Pester; manual functional-tests job
 ```
+
+## CI
+
+The repository's root `.github/workflows/ci.yml` builds and tests `TripIt`, `TripIt.Multiplex`
+and `TripIt.UnitTests` as part of `Multiplex.slnx` on every pull request and every push to
+`main`. GitHub runs only the root's workflows, so this folder keeps none of its own (#71). The
+Pester suite in `tests/TripIt.PowerShell.Tests` is not run by hosted CI; run it by hand with
+`Invoke-Pester -Path tests/TripIt.PowerShell.Tests`.
 
 ## Functional tests
 
