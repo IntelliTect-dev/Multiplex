@@ -88,7 +88,9 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
             var now = DateTimeOffset.UtcNow;
             if (watch.LastSignedOutCheck is { } last && now - last < AccountPollInterval) return false;
             watch.LastSignedOutCheck = now;
-            return DashboardSaysSignedOut(await FetchDashboardRawAsync(page).ConfigureAwait(false));
+            var says = DashboardSaysSignedOut(await FetchDashboardRawAsync(page).ConfigureAwait(false));
+            (var confirmed, watch.FirstSignedOut) = ConfirmSignedOut(watch.FirstSignedOut, now, says);
+            return confirmed;
         }
         if (!IsSignInPage(page.Url)) return false;
         try
@@ -152,6 +154,16 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
             return null;
         }
     }
+
+    /// <summary>
+    /// A "not signed in" answer counts only when it is seen again at least <see cref="AccountPollInterval"/> after the
+    /// first: on a freshly loaded page, Delta's page worker may not yet add the sign-in to the account call, and a
+    /// signed-out verdict revokes the account. A signed-in answer in between starts over.
+    /// </summary>
+    internal static (bool SignedOut, DateTimeOffset? FirstSeen) ConfirmSignedOut(DateTimeOffset? firstSeen, DateTimeOffset now, bool saysSignedOut) =>
+        !saysSignedOut ? (false, null)
+        : firstSeen is { } first && now - first >= AccountPollInterval ? (true, first)
+        : (false, firstSeen ?? now);
 
     /// <summary>Delta's own account call says nobody is signed in: 401, or an answer with <c>loggedIn: false</c>.</summary>
     internal static bool DashboardSaysSignedOut((int Status, string? Body) answer)
@@ -289,6 +301,7 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
     {
         public int Attached;
         public DateTimeOffset? LastSignedOutCheck { get; set; }
+        public DateTimeOffset? FirstSignedOut { get; set; }
         public string? Account { get; set; }
         public DateTimeOffset? LastAccountCheck { get; set; }
         public System.Collections.Concurrent.ConcurrentDictionary<string, string> Tokens { get; } = new(StringComparer.OrdinalIgnoreCase);

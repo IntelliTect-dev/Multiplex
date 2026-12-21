@@ -191,6 +191,22 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     public void An_expired_session_on_Deltas_public_page_reads_as_signed_out(int status, string body, bool signedOut) =>
         Assert.Equal(signedOut, DeltaSkyMilesSignInDefinition.DashboardSaysSignedOut((status, body)));
 
+    [Fact]
+    public void One_early_not_signed_in_answer_never_revokes_the_sign_in()
+    {
+        var t0 = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        var first = DeltaSkyMilesSignInDefinition.ConfirmSignedOut(null, t0, saysSignedOut: true);
+        var tooSoon = DeltaSkyMilesSignInDefinition.ConfirmSignedOut(first.FirstSeen, t0.AddSeconds(3), saysSignedOut: true);
+        var again = DeltaSkyMilesSignInDefinition.ConfirmSignedOut(first.FirstSeen, t0.AddSeconds(10), saysSignedOut: true);
+        var recovered = DeltaSkyMilesSignInDefinition.ConfirmSignedOut(first.FirstSeen, t0.AddSeconds(10), saysSignedOut: false);
+
+        Assert.Equal((false, (DateTimeOffset?)t0), first);
+        Assert.False(tooSoon.SignedOut);
+        Assert.True(again.SignedOut);
+        Assert.Equal((false, (DateTimeOffset?)null), recovered);
+    }
+
     [Theory]
     [InlineData("_abck", true)]
     [InlineData("bm_sz", true)]

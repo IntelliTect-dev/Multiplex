@@ -175,9 +175,14 @@ public sealed class DeltaSkyMilesClient : IDisposable
             {
                 // A host whose own token was never captured: Delta may simply not take another app's token there.
                 if (!string.Equals(host, DeltaSession.AccountHost, StringComparison.OrdinalIgnoreCase) && !session.HasOwnToken(host))
+                {
+                    // Tell an ended sign-in from a token this host never takes: ask the account pages, which do take it.
+                    // An ended sign-in throws DeltaSignedOutException here, so the renewal and reconnect path runs.
+                    await GetAccountAsync(session, ct).ConfigureAwait(false);
                     throw new DeltaServiceException(
                         $"Delta's {host} refused the saved sign-in (HTTP {code}). The sign-in captured no token of its own for it, " +
-                        "so signing in again will not change this.", DeltaStep.Lookup, code);
+                        "and Delta's account pages still take the sign-in, so signing in again will not change this.", DeltaStep.Lookup, code);
+                }
                 throw new DeltaSignedOutException($"Delta answered HTTP {code}: the sign-in has ended.");
             }
             if (code is >= 300 and < 400 && response.Headers.Location is { } location && location.ToString().Contains("login", StringComparison.OrdinalIgnoreCase))

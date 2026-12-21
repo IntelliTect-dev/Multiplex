@@ -267,7 +267,12 @@ public sealed class DeltaSkyMilesSessions(TimeProvider time, ILogger<DeltaSkyMil
     /// <summary>The member's tier code read with this saved session, if read already ("" for none).</summary>
     public string? CachedTier(DeltaSession session) => _tiers.TryGetValue((session.AccountId, session.CapturedAt), out var t) ? t : null;
 
-    public void RememberTier(DeltaSession session, string tier) => _tiers[(session.AccountId, session.CapturedAt)] = tier;
+    public void RememberTier(DeltaSession session, string tier)
+    {
+        // One entry per account: an older saved session's tier is not needed again.
+        foreach (var key in _tiers.Keys.Where(k => k.Item1 == session.AccountId && k.Item2 != session.CapturedAt).ToList()) _tiers.TryRemove(key, out _);
+        _tiers[(session.AccountId, session.CapturedAt)] = tier;
+    }
 
     /// <summary>The account's stored session; throws <see cref="DeltaSignedOutException"/> when there is none.</summary>
     public async Task<DeltaSession> LoadAsync(IServiceProvider services, string owner, string accountId, CancellationToken ct) =>
