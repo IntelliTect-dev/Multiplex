@@ -96,7 +96,7 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
         {
             return await Task.Run(() => work(Client()), ct).ConfigureAwait(false);
         }
-        catch (BitwardenException ex)
+        catch (Exception ex) when (ex is BitwardenException or BitwardenAuthException)
         {
             // The SDK's message names the failure (a refused token, a missing project) but is not shown: it may quote the
             // request. A failed sign-in is not kept, so the next call signs in again.
@@ -132,15 +132,16 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
         return client;
     }
 
-    private void DropClientIfSignInFailed(BitwardenException ex)
+    private void DropClientIfSignInFailed(Exception ex)
     {
         if (Classify(ex) != "the access token was refused") return;
         _client?.Dispose();
         _client = null;
     }
 
-    private static string Classify(BitwardenException ex)
+    private static string Classify(Exception ex)
     {
+        if (ex is BitwardenAuthException) return "the access token was refused";
         var message = ex.Message ?? "";
         if (message.Contains("401", StringComparison.Ordinal) || message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase)
             || message.Contains("access token", StringComparison.OrdinalIgnoreCase) || message.Contains("invalid_client", StringComparison.OrdinalIgnoreCase))
