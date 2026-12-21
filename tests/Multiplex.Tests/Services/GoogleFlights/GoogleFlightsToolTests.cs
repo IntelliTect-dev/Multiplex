@@ -51,6 +51,9 @@ public class GoogleFlightsToolTests : IDisposable
         Assert.Equal(1, search.GetProperty("leg").GetInt32());
         Assert.Equal(2, search.GetProperty("of_legs").GetInt32());
         Assert.Contains("get_return_flights", search.GetProperty("next_step").GetString());
+        // #466: the person compares nearby dates on Google's own page, through the search's link.
+        Assert.Contains("press \"Date grid\"", search.GetProperty("compare_dates").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", search.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
         var flights = search.GetProperty("flights").EnumerateArray().ToArray();
         Assert.Equal(13, flights.Length);
         // Every flight fits in the answer, so nothing says there are more.
@@ -62,6 +65,7 @@ public class GoogleFlightsToolTests : IDisposable
 
         var returns = await CallAsync(mcp, "get_return_flights", new { selection = delta.GetProperty("selection").GetString() });
         Assert.Equal(21, returns.GetProperty("flights").GetArrayLength());
+        Assert.False(returns.TryGetProperty("compare_dates", out _));
         // On the last leg the next step is the person's: booking options are not available here (H3).
         var lastStep = returns.GetProperty("next_step").GetString();
         Assert.Contains("google_flights_url", lastStep, StringComparison.Ordinal);
@@ -97,6 +101,7 @@ public class GoogleFlightsToolTests : IDisposable
 
         var flights = search.GetProperty("flights").EnumerateArray().ToArray();
         Assert.Equal(30, flights.Length);
+        Assert.False(search.TryGetProperty("compare_dates", out _));
         Assert.Equal(98, search.GetProperty("total_flights").GetInt32());
         // Google's order: its 4 best flights first.
         Assert.Equal([true, true, true, true, false], flights.Take(5).Select(f => f.GetProperty("best").GetBoolean()));
@@ -255,6 +260,7 @@ public class GoogleFlightsToolTests : IDisposable
 
         AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
         Assert.Contains("search_flights", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
+        Assert.Contains("pressing \"" + (tool == "get_date_grid" ? "Date grid" : "Price graph") + "\"", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
         Assert.Empty(_app.Google.SentInnerRequests);
     }
 

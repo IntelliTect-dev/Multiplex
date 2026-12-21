@@ -14,7 +14,9 @@ public static class GoogleFlightsDocs
         "times, stops, layovers and airlines. A round trip's prices are for the whole trip. Each option has a selection: " +
         "pass a round trip's outbound choice to get_return_flights (Get-FlightReturn). Multi-city trips are not available: " +
         "Google loads them only through its page's own script; search each leg as one way instead (one-way prices). " +
-        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport)." + VerifyNote;
+        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport). To compare nearby " +
+        "dates, a person opens the search's google_flights_url (GoogleFlightsUrl) and presses \"Date grid\" or \"Price " +
+        "graph\" above the results." + VerifyNote;
 
     public const string GetReturnFlights =
         "Lists a round trip's return flights after its outbound is chosen, with round-trip prices. Pass the selection of " +
@@ -29,7 +31,8 @@ public static class GoogleFlightsDocs
     private const string BrowserNote =
         " Not available at present: Google shows this view only through its search page's own script, and it showed its " +
         "bot check to automated reads, so the service does not open that page. The answer says it is not available " +
-        "(available: false; an error in PowerShell) with the search page's link: that never means no prices. Search the " +
+        "(available: false; an error in PowerShell) with the search page's link, where a person presses the view's button to " +
+        "see it: that never means no prices. Search the " +
         "dates that matter one at a time with search_flights (Find-Flight) instead.";
 
     public const string GetDateGrid =
