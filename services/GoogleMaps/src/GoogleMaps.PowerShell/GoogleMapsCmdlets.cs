@@ -11,7 +11,7 @@ namespace Multiplex.Sites.GoogleMaps.PowerShell;
 /// The commands' shared plumbing: one signed-out client for the process (so its gate and pause hold across commands and
 /// runspaces), and a refusal as a PowerShell error.
 /// </summary>
-public abstract class GoogleMapsCmdlet : PSCmdlet, IDisposable
+public abstract class GoogleMapsCmdlet : PSCmdlet
 {
     private static readonly Lock s_clientLock = new();
     private static GoogleMapsClient? s_client;
@@ -36,12 +36,6 @@ public abstract class GoogleMapsCmdlet : PSCmdlet, IDisposable
     }
 
     protected override void StopProcessing() => _stopping.Cancel();
-
-    public void Dispose()
-    {
-        _stopping.Dispose();
-        GC.SuppressFinalize(this);
-    }
 
     private static GoogleMapsClient Create()
     {
@@ -88,7 +82,14 @@ public abstract class GoogleMapsCmdlet : PSCmdlet, IDisposable
     /// <summary>One handler for the process, set up as the server sets up its own.</summary>
     private sealed class OneHandler : IHttpClientFactory
     {
-        private readonly HttpMessageHandler _handler = GoogleMapsHttp.CreateHandler();
+        // A PowerShell session can last for days: renew connections, so a change of Google's addresses is seen.
+        private readonly HttpMessageHandler _handler = WithLifetime(GoogleMapsHttp.CreateHandler());
+
+        private static SocketsHttpHandler WithLifetime(SocketsHttpHandler handler)
+        {
+            handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
+            return handler;
+        }
 
         public HttpClient CreateClient(string name)
         {
@@ -175,10 +176,12 @@ public sealed class GetGoogleMapsDirectionsCommand : GoogleMapsCmdlet
     public GoogleMapsTravelMode TravelMode { get; set; } = GoogleMapsTravelMode.Driving;
 
     [Parameter(HelpMessage = Docs.DepartAtCommand)]
-    public DateTime? DepartAt { get; set; }
+    [ClockTime]
+    public string? DepartAt { get; set; }
 
     [Parameter(HelpMessage = Docs.ArriveByCommand)]
-    public DateTime? ArriveBy { get; set; }
+    [ClockTime]
+    public string? ArriveBy { get; set; }
 
     [Parameter(HelpMessage = Docs.AvoidHighways)]
     public SwitchParameter AvoidHighways { get; set; }
@@ -188,30 +191,39 @@ public sealed class GetGoogleMapsDirectionsCommand : GoogleMapsCmdlet
 
     protected override void EndProcessing()
     {
-        var request = new GoogleMapsDirectionsRequest(Stop, TravelMode, Local(DepartAt), Local(ArriveBy), AvoidHighways, AvoidTolls);
-        if (Run(ct => Client.GetDirectionsAsync(request, ct), Stop) is { } answer) WriteObject(answer);
+        if (Run(ct => Client.GetDirectionsAsync(new GoogleMapsDirectionsRequest(Stop, TravelMode,
+                GoogleMapsInput.LocalTime(DepartAt, "departAt"), GoogleMapsInput.LocalTime(ArriveBy, "arriveBy"), AvoidHighways, AvoidTolls), ct), Stop)
+            is { } answer) WriteObject(answer);
     }
+}
 
-    /// <summary>The clock time as given: Google reads it where the trip starts or ends, never as this machine's zone.</summary>
-    private static DateTime? Local(DateTime? at) => at is { } t ? DateTime.SpecifyKind(t, DateTimeKind.Unspecified) : null;
+/// <summary>
+/// A date or time is read as Google reads it: the clock time where the place is, never converted to this machine's zone.
+/// A [datetime] keeps its own date and clock digits; text is read as the tools read it, so text with a zone is refused.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class ClockTimeAttribute(bool dateOnly = false) : ArgumentTransformationAttribute
+{
+    public override object? Transform(EngineIntrinsics engineIntrinsics, object? inputData) =>
+        (inputData is PSObject ps ? ps.BaseObject : inputData) switch
+        {
+            DateTime at => at.ToString(dateOnly ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+            DateOnly day => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            var other => other,
+        };
 }
 
 /// <summary>A command that prices a stay: both dates, checked before anything is sent.</summary>
 internal interface IGoogleMapsStay
 {
-    DateTime CheckIn { get; }
+    string CheckIn { get; }
 
-    DateTime CheckOut { get; }
+    string CheckOut { get; }
 }
 
 internal static class GoogleMapsStays
 {
-    public static GoogleMapsStay Of(IGoogleMapsStay command)
-    {
-        var stay = new GoogleMapsStay(DateOnly.FromDateTime(command.CheckIn), DateOnly.FromDateTime(command.CheckOut));
-        GoogleMapsRequests.RequireStay(stay);
-        return stay;
-    }
+    public static GoogleMapsStay Of(IGoogleMapsStay command) => GoogleMapsInput.Stay(command.CheckIn, command.CheckOut);
 }
 
 [Cmdlet(VerbsCommon.Find, "GoogleMapsHotel")]
@@ -223,10 +235,12 @@ public sealed class FindGoogleMapsHotelCommand : GoogleMapsSearchCmdlet, IGoogle
     public string Area { get; set; } = "";
 
     [Parameter(Mandatory = true, HelpMessage = Docs.CheckInCommand)]
-    public DateTime CheckIn { get; set; }
+    [ClockTime(dateOnly: true)]
+    public string CheckIn { get; set; } = "";
 
     [Parameter(Mandatory = true, HelpMessage = Docs.CheckOutCommand)]
-    public DateTime CheckOut { get; set; }
+    [ClockTime(dateOnly: true)]
+    public string CheckOut { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -244,10 +258,12 @@ public sealed class GetGoogleMapsHotelPriceCommand : GoogleMapsCmdlet, IGoogleMa
     public string PlaceId { get; set; } = "";
 
     [Parameter(Mandatory = true, HelpMessage = Docs.CheckInCommand)]
-    public DateTime CheckIn { get; set; }
+    [ClockTime(dateOnly: true)]
+    public string CheckIn { get; set; } = "";
 
     [Parameter(Mandatory = true, HelpMessage = Docs.CheckOutCommand)]
-    public DateTime CheckOut { get; set; }
+    [ClockTime(dateOnly: true)]
+    public string CheckOut { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -255,15 +271,11 @@ public sealed class GetGoogleMapsHotelPriceCommand : GoogleMapsCmdlet, IGoogleMa
     }
 }
 
-[Cmdlet(VerbsCommon.Find, "GoogleMapsRestaurant", DefaultParameterSetName = AnyTime)]
+[Cmdlet(VerbsCommon.Find, "GoogleMapsRestaurant")]
 [OutputType(typeof(GoogleMapsPlace))]
 [Description(Docs.FindRestaurantCommand)]
 public sealed class FindGoogleMapsRestaurantCommand : GoogleMapsSearchCmdlet
 {
-    private const string AnyTime = "AnyTime";
-    private const string At = "At";
-    private const string Now = "Now";
-
     [Parameter(Mandatory = true, Position = 0, ValueFromPipeline = true, HelpMessage = Docs.RestaurantQuery)]
     public string Query { get; set; } = "";
 
@@ -271,21 +283,13 @@ public sealed class FindGoogleMapsRestaurantCommand : GoogleMapsSearchCmdlet
     [ValidateRange(0.0, 5.0)]
     public double MinRating { get; set; } = 4.5;
 
-    [Parameter(Mandatory = true, ParameterSetName = At, HelpMessage = Docs.OpenAtCommand)]
-    public DateTime OpenAt { get; set; }
-
-    [Parameter(Mandatory = true, ParameterSetName = Now, HelpMessage = Docs.OpenNowCommand)]
-    public SwitchParameter OpenNow { get; set; }
+    [Parameter(HelpMessage = Docs.OpenAtCommand)]
+    [ClockTime]
+    public string? OpenAt { get; set; }
 
     protected override void ProcessRecord()
     {
-        GoogleMapsOpenAt? open = ParameterSetName switch
-        {
-            At => new GoogleMapsOpenAt(DateTime.SpecifyKind(OpenAt, DateTimeKind.Unspecified)),
-            Now => new GoogleMapsOpenAt(null),
-            _ => null,
-        };
-        if (Run(ct => Client.SearchRestaurantsAsync(Query, MinRating, open, Limit, Near, ct), Query) is { } answer)
+        if (Run(ct => Client.SearchRestaurantsAsync(Query, MinRating, GoogleMapsInput.OpenAt(OpenAt), Limit, Near, ct), Query) is { } answer)
             WriteAll(answer.Results, answer.Note);
     }
 }

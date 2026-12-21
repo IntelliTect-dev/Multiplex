@@ -15,7 +15,7 @@ public static class GoogleMapsHelp
         ["Get-GoogleMapsDirections"] = [("(Get-GoogleMapsDirections 'Spokane, WA', 'Coeur d''Alene, ID' -AvoidTolls).Routes | Select-Object Via, Distance, Duration", "Each route's distance and time.")],
         ["Find-GoogleMapsHotel"] = [("Find-GoogleMapsHotel 'Spokane, WA' -CheckIn 2027-02-05 -CheckOut 2027-02-07", "Hotels with a price for those nights, cheapest vendor's price shown.")],
         ["Get-GoogleMapsHotelPrice"] = [("Find-GoogleMapsHotel 'Spokane, WA' -CheckIn 2027-02-05 -CheckOut 2027-02-07 -Limit 1 | Get-GoogleMapsHotelPrice -CheckIn 2027-02-05 -CheckOut 2027-02-07 | ForEach-Object Offers", "Every vendor's offer for the first hotel found.")],
-        ["Find-GoogleMapsRestaurant"] = [("Find-GoogleMapsRestaurant 'thai restaurants in Spokane WA' -OpenAt '2027-02-05 19:00'", "Restaurants rated 4.5 or higher that are open at 7 PM that day.")],
+        ["Find-GoogleMapsRestaurant"] = [("Find-GoogleMapsRestaurant 'thai restaurants in Spokane WA' -OpenAt 2027-02-05T19:00", "Restaurants rated 4.5 or higher that are open at 7 PM that day.")],
         ["Find-GoogleMapsThingToDo"] = [("Find-GoogleMapsThingToDo 'Leavenworth, WA' -MinRating 4.5", "Sights and activities rated 4.5 or higher.")],
     };
 

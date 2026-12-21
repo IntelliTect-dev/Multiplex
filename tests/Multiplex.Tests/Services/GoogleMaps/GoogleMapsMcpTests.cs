@@ -389,7 +389,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task SearchHotels_WhenNoHotelHasAPrice_ShowsNone_AndSaysTheyAreMostLikelyFull()
     {
-        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(StripPrices(GoogleMapsFixture.Read("hotels-search.json"))) : null;
+        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(GoogleMapsFixture.StripPrices(GoogleMapsFixture.Read("hotels-search.json"))) : null;
 
         var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_search_hotels",
             new { area = "Spokane, WA", checkIn = "2099-02-05", checkOut = "2099-02-08" });
@@ -425,7 +425,7 @@ public sealed class GoogleMapsMcpTests : IDisposable
     [Fact]
     public async Task GetHotelPrices_WhenGoogleListsNoPriceForTheHotel_SaysItIsMostLikelyFull()
     {
-        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(StripPrices(GoogleMapsFixture.Read("hotel-one.json"))) : null;
+        _google.When = r => r.RequestUri!.AbsolutePath == "/search" ? Ok(GoogleMapsFixture.StripPrices(GoogleMapsFixture.Read("hotel-one.json"))) : null;
 
         var (isError, text) = await _mcp.CallAsync("googlemaps-noauth_get_hotel_prices",
             new { placeId = "0x1111111111111111:0x1", checkIn = "2099-02-05", checkOut = "2099-02-08" });
@@ -614,18 +614,4 @@ public sealed class GoogleMapsMcpTests : IDisposable
 
     private static HttpResponseMessage Ok(string body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-
-    /// <summary>The same answer with every hotel's prices taken out: the lowest price and the offers.</summary>
-    private static string StripPrices(string fixture)
-    {
-        var root = System.Text.Json.Nodes.JsonNode.Parse(fixture[4..])!.AsArray();
-        var places = root[64] is { } list ? list.AsArray().Select(r => r![1]!) : root[0]![1]!.AsArray().Select(r => r![14]!);
-        foreach (var place in places)
-            if (place[35] is System.Text.Json.Nodes.JsonArray hotel)
-            {
-                hotel[9] = null;
-                hotel[44] = new System.Text.Json.Nodes.JsonArray();
-            }
-        return ")]}'\n" + root.ToJsonString();
-    }
 }

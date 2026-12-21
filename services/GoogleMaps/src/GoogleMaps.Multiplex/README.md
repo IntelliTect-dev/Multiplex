@@ -151,10 +151,10 @@ Find-GoogleMapsHotel 'Spokane, WA' -CheckIn 2027-02-05 -CheckOut 2027-02-07
 | `Find-GoogleMapsPlace` | `googlemaps-noauth_search`; writes each place |
 | `Get-GoogleMapsPlace` | `googlemaps-noauth_get_place`; takes `PlaceId` from the pipeline |
 | `Get-GoogleMapsReview` | `googlemaps-noauth_get_reviews`; writes each review, the note as verbose text |
-| `Get-GoogleMapsDirections` | `googlemaps-noauth_get_directions`; `-DepartAt` and `-ArriveBy` are local clock times, `-AvoidHighways` and `-AvoidTolls` are switches |
+| `Get-GoogleMapsDirections` | `googlemaps-noauth_get_directions`; `-DepartAt` and `-ArriveBy` are clock times where the trip starts or ends (text with a time zone is refused; a `[datetime]` keeps its own clock time), `-AvoidHighways` and `-AvoidTolls` are switches |
 | `Find-GoogleMapsHotel` | `googlemaps-noauth_search_hotels`; `-CheckIn` and `-CheckOut` are dates |
 | `Get-GoogleMapsHotelPrice` | `googlemaps-noauth_get_hotel_prices` |
-| `Find-GoogleMapsRestaurant` | `googlemaps-noauth_search_restaurants`; `openAt` is `-OpenAt <time>` or `-OpenNow` |
+| `Find-GoogleMapsRestaurant` | `googlemaps-noauth_search_restaurants`; `-OpenAt` takes a clock time or `now` |
 | `Find-GoogleMapsThingToDo` | `googlemaps-noauth_search_things_to_do` |
 
 ## Pacing and blocks
