@@ -91,4 +91,37 @@ public static class DeltaDocs
         "before filing unless -Confirm:$false is given, which a non-interactive session needs. Needs no Delta sign-in; " +
         "Delta's form is for US and Canadian residents only.";
     public const string ExpenseObjects = "The expenses, 1 to 10, each made with New-DeltaExpense.";
+
+    // The SkyMiles (signed-in) connector, delta-skymiles (#343).
+    public const string SkyMilesAccount =
+        "The signed-in person's Delta SkyMiles account: SkyMiles number, name, miles balance, Medallion status and " +
+        "tier code, Medallion qualifying miles, Million Miler, member since, home airport, co-brand cards and Sky Club " +
+        "membership. Read-only.";
+    public const string SearchFlights =
+        "Searches Delta flights as delta.com does, signed in as the person: one way (one flight), round trip (two " +
+        "flights, the second back to the first's origin) or multi-city (up to six). Prices in cash or in SkyMiles " +
+        "(award fares, with taxes in cash). Basic Economy and refundable-only are off unless asked. For each itinerary " +
+        "it lists the flights and the fare in each cabin brand (Main, Comfort, First, Premium Select, Delta One) with " +
+        "seats left, booking classes, refundability and whether a Global or Regional Upgrade Certificate can be used, " +
+        "per trip and per flight. Read-only.";
+    public const string PriceCalendar =
+        "Delta's price calendar: the lowest fare for each day over about five weeks around the search's dates, in cash " +
+        "or miles, as delta.com shows it. Use it to find the cheapest day, or award availability across days. Read-only.";
+    public const string FlexibleDates =
+        "Delta's \"My dates are flexible\" grid: each outbound day within 1 to 3 days of the first flight's date against " +
+        "each return day around the second's, with the lowest fare of each pair, in cash or miles. One-way and round " +
+        "trips only. Read-only.";
+    public const string Flights =
+        "The flights, in order: each with origin, destination (three-letter airport codes) and date (yyyy-MM-dd). One " +
+        "for one way; two, the second returning to the first's origin, for a round trip; up to six for multi-city.";
+    public const string PriceInMiles = "Price in SkyMiles (award fares) instead of cash. False by default.";
+    public const string Adults = "How many adults, 1 to 9. 1 by default.";
+    public const string Brand =
+        "The cabin brand to sort and price by: MAIN (Main), DCP (Comfort), FIRST (First), DPPS (Premium Select) or D1 " +
+        "(Delta One). MAIN by default.";
+    public const string IncludeBasic = "Also show Basic Economy fares. False by default.";
+    public const string RefundableOnly = "Only refundable fares. False by default.";
+    public const string NonstopOnly = "Only nonstop flights. False by default.";
+    public const string ResultsPage = "The page of results, from 1. 1 by default.";
+    public const string FlexDays = "How many days before and after each date to cover, 1 to 3. 3 by default.";
 }
