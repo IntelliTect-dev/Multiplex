@@ -19,4 +19,9 @@
     <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The session shared through the person's Bitwarden Secrets Manager project (#485). -->
+    <ProjectReference Include="..\Multiplex.Secrets\Multiplex.Secrets.csproj" />
+  </ItemGroup>
+
 </Project>

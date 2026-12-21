@@ -14,7 +14,7 @@ namespace TripIt.PowerShell;
 public abstract class TripItCmdletBase : PSCmdlet
 {
     [Parameter]
-    [ValidateSet("UserSecrets", "Dpapi")]
+    [ValidateSet("UserSecrets", "Dpapi", "Bitwarden")]
     public string? StoreLocation { get; set; }
 
     /// <summary>
@@ -42,6 +42,11 @@ public abstract class TripItCmdletBase : PSCmdlet
                 ? new DpapiSessionStore()
                 : throw new PlatformNotSupportedException(
                     "DPAPI is only available on Windows. Use -StoreLocation UserSecrets instead."),
+            // The session every machine and the Multiplex server share, through Bitwarden Secrets Manager (#472).
+            "Bitwarden" => RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? BitwardenSessionStore.ForMachine()
+                : throw new PlatformNotSupportedException(
+                    "The machine's Bitwarden access token is kept in Windows Credential Manager, so -StoreLocation Bitwarden needs Windows."),
             _ => null,
         };
     }

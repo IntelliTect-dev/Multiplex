@@ -1,5 +1,8 @@
 using System.Management.Automation;
 using System.Net;
+using InMemorySessionHolder = Multiplex.PowerShell.InMemorySessionHolder;
+using SessionHolders = Multiplex.PowerShell.SessionHolders;
+using Multiplex.Secrets;
 using Multiplex.Sites.Pushover.PowerShell;
 using PS = System.Management.Automation.PowerShell;
 
@@ -25,6 +28,7 @@ public sealed class PushoverCmdletTests : IDisposable
     {
         var client = new PushoverClient(_site.Client(), new Uri("https://pushover.test/"));
         PushoverCmdlet.ClientFactory = () => client;
+        PushoverCmdlet.Sessions = new InMemorySessionHolder();
         PushoverCmdlet.Session = null;
     }
 
@@ -190,8 +194,23 @@ public sealed class PushoverCmdletTests : IDisposable
     }
 
     [Fact]
-    public void Committed_help_is_what_MamlHelp_generates()
+    public void With_Bitwarden_access_a_sign_in_here_is_the_session_on_another_machine()
     {
+        var vault = new InMemorySecretVault();
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => vault);
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+
+        // Another machine: a new holder on the same Bitwarden project, no Connect-Pushover.
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => vault);
+        var (output, errors) = Run("Get-PushoverDevice");
+
+        Assert.Empty(errors);
+        Assert.NotEmpty(output);
+        Assert.Equal([SecretKeys.SessionForHash("pushover", SecretKeys.LocalAccount)], vault.Keys);
+    }
+
+    [Fact]
+    public void Committed_help_is_what_MamlHelp_generates()    {
         var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Pushover.PowerShell", "en-US", MamlHelp.FileName);
         Assert.True(File.Exists(path), $"Generate the help first: {path}");
         Assert.Equal(MamlHelp.Generate(), File.ReadAllText(path));
