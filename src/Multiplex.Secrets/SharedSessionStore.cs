@@ -71,6 +71,18 @@ public sealed class SharedSessionStore
     }
 
     /// <summary>
+    /// Stores a new sign-in of the site account <paramref name="accountId"/> under that account's key, the one the
+    /// server reads, and makes it the key this store writes to next.
+    /// </summary>
+    public async Task SaveSignInAsync(string accountId, string snapshotJson, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
+        var key = SecretKeys.Session(_site, accountId);
+        await _vault.SetAsync(key, snapshotJson, ct);
+        _key = key;
+    }
+
+    /// <summary>
     /// Removes the session this store last read or wrote. Every holder of it, the server included, then has to sign in
     /// again. False when there was none.
     /// </summary>

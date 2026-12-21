@@ -24,10 +24,26 @@ public abstract class PushoverCmdlet : PSCmdlet
     /// </summary>
     internal static ISessionHolder Sessions { get; set; } = SessionHolders.ForSite("pushover");
 
+    private static string? s_inUse;
+
+    /// <summary>
+    /// Forgets the session Pushover just refused, only while it is still the stored one: another machine or the server
+    /// may already hold a working one.
+    /// </summary>
+    private static void ForgetRefused()
+    {
+        if (Volatile.Read(ref s_inUse) is { } refused) Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
     /// <summary>The session <c>Connect-Pushover</c> made, or null; null removes it.</summary>
     internal static PushoverSession? Session
     {
-        get => PushoverSession.FromJson(Sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult());
+        get
+        {
+            var held = Sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Volatile.Write(ref s_inUse, held);
+            return PushoverSession.FromJson(held);
+        }
         set
         {
             if (value is null) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
@@ -62,7 +78,7 @@ public abstract class PushoverCmdlet : PSCmdlet
         }
         catch (PushoverException e)
         {
-            if (e.Kind == PushoverFailureKind.SignedOut) Session = null;
+            if (e.Kind == PushoverFailureKind.SignedOut) ForgetRefused();
             WriteError(new ErrorRecord(e, "Pushover." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(e.Message) });
         }
         return null;
@@ -110,13 +126,14 @@ public sealed class ConnectPushoverCommand : PushoverCmdlet
         }
 
         // A new sign-in replaces the old session, even when it fails: later commands never act as an account by surprise.
-        Session = null;
+        // A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
+        if (!Sessions.IsShared) Session = null;
 
         var result = Run(ct => Client.SignInAsync(credential.UserName, credential.GetNetworkCredential().Password, TwoFactorCode, ct), credential.UserName);
         switch (result)
         {
             case PushoverSignInResult.SignedIn signedIn:
-                Session = signedIn.Session;
+                Sessions.SaveSignInAsync(signedIn.Session.ToJson(), signedIn.Session.AccountId, CancellationToken.None).GetAwaiter().GetResult();
                 WriteObject(new PushoverSignedIn(signedIn.Session.Email, signedIn.Session.AccountId));
                 break;
             case PushoverSignInResult.NeedsTwoFactorCode more:

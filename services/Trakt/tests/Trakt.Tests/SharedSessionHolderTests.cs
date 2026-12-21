@@ -65,6 +65,55 @@ public sealed class SharedSessionHolderTests
     }
 
     [Fact]
+    public async Task Signing_out_removes_every_stored_session_of_the_site()
+    {
+        var vault = new InMemorySecretVault();
+        await vault.SetAsync(SecretKeys.Session("trakt", "account-1"), "{\"session\":1}", Ct);
+        await vault.SetAsync(SecretKeys.SessionForHash("trakt", SecretKeys.LocalAccount), "{\"session\":2}", Ct);
+        await vault.SetAsync(SecretKeys.Session("pushover", "account-1"), "{\"session\":3}", Ct);
+
+        await SessionHolders.ForSite("trakt", () => vault).RemoveAsync(Ct);
+
+        Assert.Equal([SecretKeys.Session("pushover", "account-1")], vault.Keys);
+    }
+
+    [Fact]
+    public async Task A_new_sign_in_goes_to_the_accounts_key_the_server_reads()
+    {
+        var vault = new InMemorySecretVault();
+
+        await SessionHolders.ForSite("trakt", () => vault).SaveSignInAsync("{\"session\":1}", "account-1", Ct);
+
+        Assert.Equal([SecretKeys.Session("trakt", "account-1")], vault.Keys);
+    }
+
+    [Fact]
+    public async Task A_refused_session_is_forgotten_only_while_it_is_still_the_stored_one()
+    {
+        var vault = new InMemorySecretVault();
+        var key = SecretKeys.Session("trakt", "account-1");
+        await vault.SetAsync(key, "{\"session\":\"renewed elsewhere\"}", Ct);
+        var holder = SessionHolders.ForSite("trakt", () => vault);
+
+        Assert.False(await holder.ForgetRefusedAsync("{\"session\":\"old\"}", Ct));
+        Assert.Equal([key], vault.Keys);
+
+        Assert.True(await holder.ForgetRefusedAsync("{\"session\":\"renewed elsewhere\"}", Ct));
+        Assert.Empty(vault.Keys);
+    }
+
+    [Fact]
+    public async Task A_session_in_this_process_is_shared_with_nothing_and_a_refusal_forgets_it()
+    {
+        var holder = SessionHolders.ForSite("trakt", () => null);
+        await holder.SaveSignInAsync("{\"session\":1}", "account-1", Ct);
+
+        Assert.False(holder.IsShared);
+        Assert.True(await holder.ForgetRefusedAsync("{\"session\":1}", Ct));
+        Assert.Null(await holder.LoadAsync(Ct));
+    }
+
+    [Fact]
     public async Task Another_sites_session_is_never_read()
     {
         var vault = new InMemorySecretVault();

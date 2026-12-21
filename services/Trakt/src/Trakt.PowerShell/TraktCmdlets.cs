@@ -19,6 +19,7 @@ public abstract class TraktCmdlet : PSCmdlet
     private static readonly SemaphoreSlim s_renewal = new(1, 1);
     private static readonly Lock s_clientLock = new();
     private static TraktClient? s_client;
+    private static string? s_inUse;
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>
@@ -112,11 +113,18 @@ public abstract class TraktCmdlet : PSCmdlet
         await s_renewal.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (TraktSession.FromJson(await Sessions.LoadAsync(ct).ConfigureAwait(false)) is not { } session) return null;
+            var held = await Sessions.LoadAsync(ct).ConfigureAwait(false);
+            Volatile.Write(ref s_inUse, held);
+            if (TraktSession.FromJson(held) is not { } session) return null;
             try
             {
                 var (fresh, renewed) = await Client.EnsureFreshAsync(session, CancellationToken.None).ConfigureAwait(false);
-                if (renewed) await Sessions.SaveAsync(fresh.ToJson(), CancellationToken.None).ConfigureAwait(false);
+                if (renewed)
+                {
+                    var json = fresh.ToJson();
+                    await Sessions.SaveAsync(json, CancellationToken.None).ConfigureAwait(false);
+                    Volatile.Write(ref s_inUse, json);
+                }
                 return fresh;
             }
             catch (TraktException e) when (e.Kind != TraktFailureKind.SignedOut && !session.ExpiresWithin(TimeSpan.Zero, Time.GetUtcNow()))
@@ -135,8 +143,13 @@ public abstract class TraktCmdlet : PSCmdlet
         var message = e.Message;
         if (e.Kind == TraktFailureKind.SignedOut)
         {
-            Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
-            message = "The Trakt sign-in has ended. Run Connect-Trakt to sign in again.";
+            // Only the session this command used, and only while it is still the stored one: another machine or the
+            // server may already hold a working one, which the next command then uses.
+            var forgotten = Volatile.Read(ref s_inUse) is not { } refused
+                || Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
+            message = forgotten
+                ? "The Trakt sign-in has ended. Run Connect-Trakt to sign in again."
+                : "Trakt refused this sign-in, but a newer one is stored now. Run the command again.";
         }
         else if (e.Kind == TraktFailureKind.NotConfigured)
         {
@@ -192,7 +205,8 @@ public sealed class ConnectTraktCommand : TraktCmdlet
         ResetClient();
 
         // A new sign-in replaces the old session, even when it fails: later commands never act as an account by surprise.
-        Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
+        // A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
+        if (!Sessions.IsShared) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         if (Run(ct => Client.RequestDeviceCodeAsync(ct), null) is not { } code) return;
         WriteInformation(new HostInformationMessage
@@ -221,7 +235,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
                 switch (poll)
                 {
                     case TraktDevicePoll.Approved approved:
-                        await Sessions.SaveAsync(approved.Session.ToJson(), CancellationToken.None).ConfigureAwait(false);
+                        await Sessions.SaveSignInAsync(approved.Session.ToJson(), approved.Session.AccountId, CancellationToken.None).ConfigureAwait(false);
                         return (object)approved.Session;
                     case TraktDevicePoll.Ended ended:
                         return ended.Message;

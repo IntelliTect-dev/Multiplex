@@ -15,6 +15,26 @@ public interface ISessionHolder
 
     /// <summary>Forgets the session.</summary>
     Task RemoveAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Whether the session is shared beyond this process (the server, other machines). A failed sign-in then leaves
+    /// it alone, since removing it would sign them all out.
+    /// </summary>
+    bool IsShared => false;
+
+    /// <summary>Keeps a new sign-in of the site account <paramref name="accountId"/>.</summary>
+    Task SaveSignInAsync(string session, string accountId, CancellationToken ct) => SaveAsync(session, ct);
+
+    /// <summary>
+    /// Forgets <paramref name="refused"/>, the session the site just refused, only while it is still the one held:
+    /// another holder may already have replaced it with a working one. True when it was forgotten.
+    /// </summary>
+    async Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct)
+    {
+        if (await LoadAsync(ct).ConfigureAwait(false) != refused) return false;
+        await RemoveAsync(ct).ConfigureAwait(false);
+        return true;
+    }
 }
 
 /// <summary>A session kept only in this process: never written anywhere, gone when PowerShell exits.</summary>
