@@ -9,6 +9,20 @@ internal static class GoogleMapsFixture
 {
     public static string Read(string name) =>
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "GoogleMaps", "Fixtures", name));
+
+    /// <summary>The same answer with every hotel's prices taken out: the lowest price and the offers.</summary>
+    public static string StripPrices(string fixture)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(fixture[4..])!.AsArray();
+        var places = root[64] is { } list ? list.AsArray().Select(r => r![1]!) : root[0]![1]!.AsArray().Select(r => r![14]!);
+        foreach (var place in places)
+            if (place[35] is System.Text.Json.Nodes.JsonArray hotel)
+            {
+                hotel[9] = null;
+                hotel[44] = new System.Text.Json.Nodes.JsonArray();
+            }
+        return ")]}'\n" + root.ToJsonString();
+    }
 }
 
 /// <summary>

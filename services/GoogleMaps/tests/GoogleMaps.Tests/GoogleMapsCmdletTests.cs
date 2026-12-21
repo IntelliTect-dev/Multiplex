@@ -95,7 +95,9 @@ public sealed class GoogleMapsCmdletTests : IDisposable
         var (output, errors, _) = Run("Find-GoogleMapsHotel 'hotels in Boise' -CheckIn 2099-03-05 -CheckOut 2099-03-01");
 
         Assert.Empty(output);
-        Assert.Equal(ErrorCategory.InvalidArgument, Assert.Single(errors).CategoryInfo.Category);
+        var error = Assert.Single(errors);
+        Assert.StartsWith("GoogleMaps.InvalidArgument", error.FullyQualifiedErrorId);
+        Assert.Contains("checkOut", error.Exception.Message);
         Assert.Empty(_google.Requests);
     }
 
@@ -109,25 +111,116 @@ public sealed class GoogleMapsCmdletTests : IDisposable
         Assert.All(output, o => Assert.NotNull(Assert.IsType<GoogleMapsHotelSummary>(o.BaseObject).LowestNightlyPrice));
     }
 
-    [Fact]
-    public void Directions_read_a_given_time_as_the_local_clock_time()
+    private static string Sent(GoogleMapsDirectionsRequest request) => GoogleMapsRequests.Directions(request).PathAndQuery;
+
+    [Theory]
+    [InlineData("'2099-12-07T09:00'")]
+    [InlineData("(Get-Date -Year 2099 -Month 12 -Day 7 -Hour 9 -Minute 0 -Second 0 -Millisecond 0)")]
+    [InlineData("([datetime]::SpecifyKind([datetime]'2099-12-07T09:00', 'Utc'))")]
+    public void Directions_read_a_time_as_the_clock_time_given(string departAt)
     {
-        var (output, errors, _) = Run("Get-GoogleMapsDirections 'Spokane, WA', 'Seattle, WA' -TravelMode Transit -DepartAt '2099-12-07T09:00'");
+        var (output, errors, _) = Run($"Get-GoogleMapsDirections 'Spokane, WA', 'Seattle, WA' -TravelMode Transit -DepartAt {departAt}");
 
         NoErrors(errors);
-        var answer = Assert.IsType<GoogleMapsDirectionsAnswer>(Assert.Single(output).BaseObject);
-        Assert.NotEmpty(answer.Routes);
-        Assert.Equal(GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["Spokane, WA", "Seattle, WA"], GoogleMapsTravelMode.Transit,
-            new DateTime(2099, 12, 7, 9, 0, 0))).PathAndQuery, Assert.Single(_google.Requests).Url.PathAndQuery);
+        Assert.NotEmpty(Assert.IsType<GoogleMapsDirectionsAnswer>(Assert.Single(output).BaseObject).Routes);
+        Assert.Equal(Sent(new GoogleMapsDirectionsRequest(["Spokane, WA", "Seattle, WA"], GoogleMapsTravelMode.Transit,
+            new DateTime(2099, 12, 7, 9, 0, 0))), Assert.Single(_google.Requests).Url.PathAndQuery);
+    }
+
+    [Theory]
+    [InlineData("Get-GoogleMapsDirections 'A', 'B' -ArriveBy '2099-12-07T09:00Z'")]
+    [InlineData("Find-GoogleMapsRestaurant 'restaurants in Spokane' -OpenAt '2099-02-05T19:00+02:00'")]
+    public void A_time_with_a_zone_is_refused_rather_than_converted(string script)
+    {
+        var (output, errors, _) = Run(script);
+
+        Assert.Empty(output);
+        var error = Assert.Single(errors);
+        Assert.StartsWith("GoogleMaps.InvalidArgument", error.FullyQualifiedErrorId);
+        Assert.Contains("no time zone", error.Exception.Message);
+        Assert.Empty(_google.Requests);
     }
 
     [Fact]
-    public void Restaurants_take_open_now_or_a_time_but_not_both()
+    public void Directions_send_arrive_by_and_what_to_avoid()
     {
-        var (_, errors, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane' -OpenNow -OpenAt '2099-02-05 19:00'");
+        var (_, errors, _) = Run("Get-GoogleMapsDirections 'Spokane, WA', 'Medical Lake, WA' -ArriveBy 2099-12-07T17:30 -AvoidHighways -AvoidTolls");
 
-        Assert.Contains("AmbiguousParameterSet", Assert.Single(errors).FullyQualifiedErrorId);
-        Assert.Empty(_google.Requests);
+        NoErrors(errors);
+        Assert.Equal(Sent(new GoogleMapsDirectionsRequest(["Spokane, WA", "Medical Lake, WA"], GoogleMapsTravelMode.Driving, null,
+            new DateTime(2099, 12, 7, 17, 30, 0), AvoidHighways: true, AvoidTolls: true)), Assert.Single(_google.Requests).Url.PathAndQuery);
+    }
+
+    [Fact]
+    public void Restaurants_keep_only_those_rated_at_least_the_minimum()
+    {
+        var (all, errors, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane WA' -MinRating 0");
+        var (best, _, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane WA' -MinRating 4.7");
+
+        NoErrors(errors);
+        var rated = best.Select(o => Assert.IsType<GoogleMapsPlace>(o.BaseObject)).ToList();
+        Assert.All(rated, p => Assert.True(p.Rating >= 4.7));
+        Assert.True(all.Count > rated.Count);
+    }
+
+    [Fact]
+    public void Restaurants_open_at_a_time_leave_out_those_closed_then()
+    {
+        var (all, _, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane WA' -MinRating 0");
+        var (open, errors, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane WA' -MinRating 0 -OpenAt 2099-12-21T03:00");
+
+        NoErrors(errors);
+        Assert.True(open.Count < all.Count);
+    }
+
+    [Fact]
+    public void Things_to_do_are_written_with_their_summary()
+    {
+        var (output, errors, _) = Run("Find-GoogleMapsThingToDo 'Leavenworth, WA'");
+
+        NoErrors(errors);
+        Assert.NotEmpty(output);
+        Assert.Contains(output, o => Assert.IsType<GoogleMapsPlace>(o.BaseObject).Summary is not null);
+        Assert.Contains("things to do in Leavenworth", Uri.UnescapeDataString(Assert.Single(_google.Requests).Url.Query));
+    }
+
+    [Fact]
+    public void A_hotel_pipes_into_its_prices_for_the_same_stay()
+    {
+        var (output, errors, _) = Run("[pscustomobject]@{ PlaceId = '0x1111111111111111:0x1' } | " +
+            "Get-GoogleMapsHotelPrice -CheckIn 2099-02-05 -CheckOut ([datetime]'2099-02-08')");
+
+        NoErrors(errors);
+        var answer = Assert.IsType<GoogleMapsHotelPricesAnswer>(Assert.Single(output).BaseObject);
+        Assert.Equal("2099-02-05", answer.CheckIn);
+        Assert.NotEmpty(answer.Offers);
+    }
+
+    [Fact]
+    public void Reviews_are_asked_for_in_the_sort_given_and_the_note_is_verbose()
+    {
+        var (output, errors, warnings) = Run($"Get-GoogleMapsReview '{Rockwood}' -Sort Newest -Verbose 4>&1");
+
+        NoErrors(errors);
+        Assert.Empty(warnings);
+        Assert.Contains(output, o => o.BaseObject is VerboseRecord);
+        Assert.Contains(output, o => o.BaseObject is GoogleMapsReview);
+        var sent = Assert.Single(_google.Requests).Body;
+        Assert.Equal(GoogleMapsRequests.ReviewsBody(Rockwood, GoogleMapsReviewSort.Newest), sent);
+    }
+
+    [Fact]
+    public void A_search_that_finds_nothing_warns_with_its_note()
+    {
+        _google.When = r => r.RequestUri!.AbsolutePath == "/search"
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(GoogleMapsFixture.StripPrices(GoogleMapsFixture.Read("hotels-search.json"))) }
+            : null;
+
+        var (output, errors, warnings) = Run("Find-GoogleMapsHotel 'Boise' -CheckIn 2099-02-05 -CheckOut 2099-02-08");
+
+        NoErrors(errors);
+        Assert.Empty(output);
+        Assert.NotEmpty(Assert.Single(warnings));
     }
 
     [Fact]

@@ -264,11 +264,10 @@ public static class GoogleMapsDocs
 
     public const string PlaceIdCommand = "The place's PlaceId (0x...:0x...), from Find-GoogleMapsPlace or any command that writes places.";
     public const string HotelPlaceIdCommand = "The hotel's PlaceId (0x...:0x...), from Find-GoogleMapsHotel or Find-GoogleMapsPlace.";
-    public const string CheckInCommand = "Check-in date, from today on. Only the date is used.";
-    public const string CheckOutCommand = "Check-out date, after CheckIn, at most 30 nights later. Only the date is used.";
-    public const string DepartAtCommand = "Leave at this local time where the trip starts (no time zone). Give this or ArriveBy, not both.";
-    public const string ArriveByCommand = "Arrive by this local time where the trip ends (no time zone). Give this or DepartAt, not both.";
+    public const string CheckInCommand = "Check-in date, yyyy-MM-dd such as 2027-02-05, or a [datetime] (only its date is used). From today on.";
+    public const string CheckOutCommand = "Check-out date, yyyy-MM-dd or a [datetime], after CheckIn, at most 30 nights later.";
+    public const string DepartAtCommand = "Leave at this clock time where the trip starts, such as 2026-12-07T09:00, with no time zone; a [datetime] keeps its own clock time. Give this or ArriveBy, not both.";
+    public const string ArriveByCommand = "Arrive by this clock time where the trip ends, such as 2026-12-07T17:30, with no time zone; a [datetime] keeps its own clock time. Give this or DepartAt, not both.";
     public const string OpenAtCommand =
-        "Keep only places open at this local time where the restaurant is (no time zone). Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.";
-    public const string OpenNowCommand = "Keep only places open now, where the restaurant is.";
+        "Keep only places open at this clock time where the restaurant is, such as 2027-02-05T19:00 with no time zone (a [datetime] keeps its own clock time), or \"now\". Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.";
 }

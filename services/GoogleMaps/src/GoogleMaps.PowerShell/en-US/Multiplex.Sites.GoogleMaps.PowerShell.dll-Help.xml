@@ -58,21 +58,21 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>CheckIn</maml:name>
           <maml:description>
-            <maml:para>Check-in date, from today on. Only the date is used.</maml:para>
+            <maml:para>Check-in date, yyyy-MM-dd such as 2027-02-05, or a [datetime] (only its date is used). From today on.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>CheckOut</maml:name>
           <maml:description>
-            <maml:para>Check-out date, after CheckIn, at most 30 nights later. Only the date is used.</maml:para>
+            <maml:para>Check-out date, yyyy-MM-dd or a [datetime], after CheckIn, at most 30 nights later.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
       </command:syntaxItem>
@@ -121,21 +121,21 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>CheckIn</maml:name>
         <maml:description>
-          <maml:para>Check-in date, from today on. Only the date is used.</maml:para>
+          <maml:para>Check-in date, yyyy-MM-dd such as 2027-02-05, or a [datetime] (only its date is used). From today on.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>CheckOut</maml:name>
         <maml:description>
-          <maml:para>Check-out date, after CheckIn, at most 30 nights later. Only the date is used.</maml:para>
+          <maml:para>Check-out date, yyyy-MM-dd or a [datetime], after CheckIn, at most 30 nights later.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
     </command:parameters>
@@ -337,76 +337,14 @@
             <maml:name>System.Double</maml:name>
           </dev:type>
         </command:parameter>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>OpenAt</maml:name>
           <maml:description>
-            <maml:para>Keep only places open at this local time where the restaurant is (no time zone). Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
-          <dev:type>
-            <maml:name>System.DateTime</maml:name>
-          </dev:type>
-        </command:parameter>
-      </command:syntaxItem>
-      <command:syntaxItem>
-        <maml:name>Find-GoogleMapsRestaurant</maml:name>
-        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
-          <maml:name>Query</maml:name>
-          <maml:description>
-            <maml:para>What to eat and where, as typed into Google Maps, e.g. "restaurants in Spokane WA" or "sushi near Pike Place Market".</maml:para>
+            <maml:para>Keep only places open at this clock time where the restaurant is, such as 2027-02-05T19:00 with no time zone (a [datetime] keeps its own clock time), or "now". Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
             <maml:name>System.String</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Limit</maml:name>
-          <maml:description>
-            <maml:para>How many places to return, 1 to 20. Default 10.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Int32</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Int32</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Latitude</maml:name>
-          <maml:description>
-            <maml:para>Latitude to search around, -90 to 90; give it with longitude.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Double</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Double</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>Longitude</maml:name>
-          <maml:description>
-            <maml:para>Longitude to search around, -180 to 180; give it with latitude.</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Double</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Double</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
-          <maml:name>MinRating</maml:name>
-          <maml:description>
-            <maml:para>Lowest star rating to keep, 0 to 5. Default 4.5 (highly rated); 0 keeps every rated place (a place with no rating yet is always left out).</maml:para>
-          </maml:description>
-          <command:parameterValue required="true">Double</command:parameterValue>
-          <dev:type>
-            <maml:name>System.Double</maml:name>
-          </dev:type>
-        </command:parameter>
-        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
-          <maml:name>OpenNow</maml:name>
-          <maml:description>
-            <maml:para>Keep only places open now, where the restaurant is.</maml:para>
-          </maml:description>
-          <dev:type>
-            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
           </dev:type>
         </command:parameter>
       </command:syntaxItem>
@@ -462,23 +400,14 @@
           <maml:name>System.Double</maml:name>
         </dev:type>
       </command:parameter>
-      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>OpenAt</maml:name>
         <maml:description>
-          <maml:para>Keep only places open at this local time where the restaurant is (no time zone). Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.</maml:para>
+          <maml:para>Keep only places open at this clock time where the restaurant is, such as 2027-02-05T19:00 with no time zone (a [datetime] keeps its own clock time), or "now". Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
-        </dev:type>
-      </command:parameter>
-      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
-        <maml:name>OpenNow</maml:name>
-        <maml:description>
-          <maml:para>Keep only places open now, where the restaurant is.</maml:para>
-        </maml:description>
-        <dev:type>
-          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
     </command:parameters>
@@ -492,7 +421,7 @@
     <command:examples>
       <command:example>
         <maml:title>-------------------------- Example 1 --------------------------</maml:title>
-        <dev:code>Find-GoogleMapsRestaurant 'thai restaurants in Spokane WA' -OpenAt '2027-02-05 19:00'</dev:code>
+        <dev:code>Find-GoogleMapsRestaurant 'thai restaurants in Spokane WA' -OpenAt 2027-02-05T19:00</dev:code>
         <dev:remarks>
           <maml:para>Restaurants rated 4.5 or higher that are open at 7 PM that day.</maml:para>
         </dev:remarks>
@@ -673,21 +602,21 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>DepartAt</maml:name>
           <maml:description>
-            <maml:para>Leave at this local time where the trip starts (no time zone). Give this or ArriveBy, not both.</maml:para>
+            <maml:para>Leave at this clock time where the trip starts, such as 2026-12-07T09:00, with no time zone; a [datetime] keeps its own clock time. Give this or ArriveBy, not both.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ArriveBy</maml:name>
           <maml:description>
-            <maml:para>Arrive by this local time where the trip ends (no time zone). Give this or DepartAt, not both.</maml:para>
+            <maml:para>Arrive by this clock time where the trip ends, such as 2026-12-07T17:30, with no time zone; a [datetime] keeps its own clock time. Give this or DepartAt, not both.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
@@ -734,21 +663,21 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>DepartAt</maml:name>
         <maml:description>
-          <maml:para>Leave at this local time where the trip starts (no time zone). Give this or ArriveBy, not both.</maml:para>
+          <maml:para>Leave at this clock time where the trip starts, such as 2026-12-07T09:00, with no time zone; a [datetime] keeps its own clock time. Give this or ArriveBy, not both.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ArriveBy</maml:name>
         <maml:description>
-          <maml:para>Arrive by this local time where the trip ends (no time zone). Give this or DepartAt, not both.</maml:para>
+          <maml:para>Arrive by this clock time where the trip ends, such as 2026-12-07T17:30, with no time zone; a [datetime] keeps its own clock time. Give this or DepartAt, not both.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
@@ -815,21 +744,21 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>CheckIn</maml:name>
           <maml:description>
-            <maml:para>Check-in date, from today on. Only the date is used.</maml:para>
+            <maml:para>Check-in date, yyyy-MM-dd such as 2027-02-05, or a [datetime] (only its date is used). From today on.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>CheckOut</maml:name>
           <maml:description>
-            <maml:para>Check-out date, after CheckIn, at most 30 nights later. Only the date is used.</maml:para>
+            <maml:para>Check-out date, yyyy-MM-dd or a [datetime], after CheckIn, at most 30 nights later.</maml:para>
           </maml:description>
-          <command:parameterValue required="true">DateTime</command:parameterValue>
+          <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
-            <maml:name>System.DateTime</maml:name>
+            <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
       </command:syntaxItem>
@@ -848,21 +777,21 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>CheckIn</maml:name>
         <maml:description>
-          <maml:para>Check-in date, from today on. Only the date is used.</maml:para>
+          <maml:para>Check-in date, yyyy-MM-dd such as 2027-02-05, or a [datetime] (only its date is used). From today on.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>CheckOut</maml:name>
         <maml:description>
-          <maml:para>Check-out date, after CheckIn, at most 30 nights later. Only the date is used.</maml:para>
+          <maml:para>Check-out date, yyyy-MM-dd or a [datetime], after CheckIn, at most 30 nights later.</maml:para>
         </maml:description>
-        <command:parameterValue required="true">DateTime</command:parameterValue>
+        <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
-          <maml:name>System.DateTime</maml:name>
+          <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
     </command:parameters>
