@@ -17,6 +17,7 @@ public abstract class TraktCmdlet : PSCmdlet
     public const string ClientSecretVariable = "Trakt__ClientSecret";
 
     private static readonly SemaphoreSlim s_renewal = new(1, 1);
+    private static readonly Lock s_clientLock = new();
     private static TraktClient? s_client;
     private readonly CancellationTokenSource _stopping = new();
 
@@ -36,9 +37,21 @@ public abstract class TraktCmdlet : PSCmdlet
     internal static TraktClientOptions? Options { get; set; }
 
     /// <summary>Forgets the client, so the next command makes one for the current API app.</summary>
-    internal static void ResetClient() => Interlocked.Exchange(ref s_client, null)?.Dispose();
+    internal static void ResetClient()
+    {
+        TraktClient? old;
+        lock (s_clientLock) (old, s_client) = (s_client, null);
+        old?.Dispose();
+    }
 
-    protected static TraktClient Client => s_client ??= ClientFactory(Options ?? FromEnvironment(null, null));
+    /// <summary>One client for every runspace of the process (ForEach-Object -Parallel included).</summary>
+    protected static TraktClient Client
+    {
+        get
+        {
+            lock (s_clientLock) return s_client ??= ClientFactory(Options ?? FromEnvironment(null, null));
+        }
+    }
 
     protected CancellationToken Cancellation => _stopping.Token;
 
