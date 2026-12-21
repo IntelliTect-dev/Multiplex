@@ -67,7 +67,7 @@ Describe 'Get-MultiplexPSModule' {
     }
 
     It 'finds the modules this repository ships' {
-        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Delta', 'GoogleFlights', 'Pushover', 'Trakt', 'TripIt')
+        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Amazon', 'Delta', 'GoogleFlights', 'GoogleMaps', 'Grammarly', 'Pushover', 'Trakt', 'TripIt')
     }
 }
 
@@ -92,6 +92,8 @@ Describe 'Test-MultiplexPSModuleChanged' {
         @{ Path = './scripts/Multiplex.PSModules.psm1' }
         @{ Path = 'scripts\Publish-MultiplexPSModules.ps1' }
         @{ Path = 'src/Multiplex.PowerShell/MamlHelp.cs' }
+        @{ Path = 'src/Multiplex.Core/SiteGate.cs' }
+        @{ Path = 'services/Google/src/Google.Web/GoogleSignIn.cs' }
     ) {
         Test-MultiplexPSModuleChanged -Service 'Delta' -ChangedPath $Path | Should -BeTrue
     }
