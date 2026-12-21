@@ -83,6 +83,7 @@ public abstract class AmazonCmdlet : PSCmdlet
     private static string IdOf(SiteException e) => e switch
     {
         SiteNotFoundException => "Amazon.NotFound",
+        SiteLayoutChangedException => "Amazon.LayoutChanged",
         SiteBlockedException => "Amazon.Paused",
         SiteBusyException => "Amazon.Busy",
         SiteUnavailableException => "Amazon.Unavailable",
