@@ -6,14 +6,20 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Paths outside a service whose change can change every module: the shared sources, the build settings, and the
-# packing itself.
-$script:SharedPrefixes = @('src/', 'scripts/Multiplex.PSModules.psm1', 'scripts/Publish-MultiplexPSModules.ps1',
+# Paths outside a service whose change can change every module: the repository's build settings and the packing.
+# src/ is not one: no module references the app or its packages.
+$script:SharedPrefixes = @('scripts/Multiplex.PSModules.psm1', 'scripts/Publish-MultiplexPSModules.ps1',
     '.github/workflows/psmodule-packages.yml', 'global.json', 'Directory.Build.props', 'Directory.Build.targets',
     'Directory.Packages.props', 'NuGet.config', 'nuget.config')
 
+# A service's own files, beside its src/ folder, that change how its module builds.
+$script:ServiceBuildFiles = @('Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json')
+
 function Get-MultiplexPSModule {
-    <# The modules under -Root: one per services/<Service>/src/<Project>.PowerShell folder holding a .psd1. #>
+    <#
+    .SYNOPSIS
+        The modules under -Root: one per services/<Service>/src/<Project>.PowerShell folder with one .psd1 and one .csproj.
+    #>
     [CmdletBinding()] [OutputType([pscustomobject])]
     param([Parameter(Mandatory)] [string] $Root)
     $services = Join-Path $Root 'services'
@@ -32,13 +38,18 @@ function Get-MultiplexPSModule {
 }
 
 function Test-MultiplexPSModuleChanged {
-    <# Whether a change to -ChangedPath (paths relative to the repository root) can change -Service's module. #>
+    <#
+    .SYNOPSIS
+        Whether a change to -ChangedPath (paths relative to the repository root) can change -Service's module.
+    #>
     [CmdletBinding()] [OutputType([bool])]
     param([Parameter(Mandatory)] [string] $Service, [AllowEmptyCollection()] [string[]] $ChangedPath = @())
-    $own = "services/$Service/src/"
+    # Per service, not per project: a change to a service's MCP project publishes its module too, which is safe.
+    $own = "services/$Service/"
     foreach ($path in $ChangedPath) {
         $p = ($path -replace '\\', '/') -replace '^(\./)+', ''
-        if ($p.StartsWith($own, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($p.StartsWith("${own}src/", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        foreach ($file in $script:ServiceBuildFiles) { if ($p -ieq "$own$file") { return $true } }
         foreach ($shared in $script:SharedPrefixes) {
             if ($shared.EndsWith('/')) {
                 if ($p.StartsWith($shared, [StringComparison]::OrdinalIgnoreCase)) { return $true }
@@ -50,15 +61,35 @@ function Test-MultiplexPSModuleChanged {
 }
 
 function Get-MultiplexPSModuleVersion {
-    <# The version a build publishes: the manifest's major.minor, then the build number (hosting-package.yml's rule). #>
+    <#
+    .SYNOPSIS
+        The version a build publishes: the manifest's major.minor, then the build number (hosting-package.yml's rule).
+    #>
     [CmdletBinding()] [OutputType([version])]
     param([Parameter(Mandatory)] [version] $ManifestVersion, [Parameter(Mandatory)] [ValidateRange(0, [int]::MaxValue)] [int] $BuildNumber)
     return [version]::new($ManifestVersion.Major, $ManifestVersion.Minor, $BuildNumber)
 }
 
+function Set-MultiplexPSModuleVersion {
+    <#
+    .SYNOPSIS
+        The manifest text -Manifest with its ModuleVersion = '...' line set to -Version; every other line kept.
+    #>
+    [CmdletBinding()] [OutputType([string])]
+    param([Parameter(Mandatory)] [string] $Manifest, [Parameter(Mandatory)] [version] $Version)
+    $pattern = [regex]::new("(?m)^(\s*ModuleVersion\s*=\s*)(['""])[^'""]*\2", 'None', [timespan]::FromSeconds(1))
+    $found = $pattern.Matches($Manifest).Count
+    if ($found -ne 1) { throw "The manifest has $found ModuleVersion = '...' lines; it needs exactly one to stamp." }
+    return $pattern.Replace($Manifest, { param($m) "$($m.Groups[1].Value)'$Version'" })
+}
+
 function Set-NupkgRepository {
-    <# Writes <repository type="git" url="-Url"/> into the .nuspec of the package at -Path, replacing any there.
-       GitHub Packages links a package to the repository it names, so the repository's workflows may update it. #>
+    <#
+    .SYNOPSIS
+        Writes <repository type="git" url="-Url"/> into the .nuspec of the package at -Path, replacing any there.
+    .DESCRIPTION
+        GitHub Packages links a package to the repository it names, so the repository's workflows may update it.
+    #>
     [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [string] $Url)
     Add-Type -AssemblyName System.IO.Compression
@@ -88,4 +119,5 @@ function Set-NupkgRepository {
     finally { $zip.Dispose() }
 }
 
-Export-ModuleMember -Function Get-MultiplexPSModule, Test-MultiplexPSModuleChanged, Get-MultiplexPSModuleVersion, Set-NupkgRepository
+Export-ModuleMember -Function Get-MultiplexPSModule, Test-MultiplexPSModuleChanged, Get-MultiplexPSModuleVersion,
+    Set-MultiplexPSModuleVersion, Set-NupkgRepository

@@ -76,8 +76,16 @@ Describe 'Test-MultiplexPSModuleChanged' {
         Test-MultiplexPSModuleChanged -Service 'Delta' -ChangedPath 'services/Delta/src/Delta/DeltaClient.cs' | Should -BeTrue
     }
 
-    It 'is true for a change to the shared sources, the build settings or the packing' -ForEach @(
-        @{ Path = 'src/Multiplex.Hosting/SiteAccount.cs' }
+    It 'is true for a change to the service''s build settings' -ForEach @(
+        @{ Path = 'services/Delta/Directory.Build.props' }
+        @{ Path = 'services/Delta/Directory.Build.targets' }
+        @{ Path = 'services/Delta/Directory.Packages.props' }
+        @{ Path = 'services/Delta/global.json' }
+    ) {
+        Test-MultiplexPSModuleChanged -Service 'Delta' -ChangedPath $Path | Should -BeTrue
+    }
+
+    It 'is true for a change to the repository''s build settings or the packing' -ForEach @(
         @{ Path = 'Directory.Packages.props' }
         @{ Path = 'global.json' }
         @{ Path = '.github/workflows/psmodule-packages.yml' }
@@ -88,7 +96,10 @@ Describe 'Test-MultiplexPSModuleChanged' {
     }
 
     It 'is false for a change to another service, a service''s tests, or the docs' -ForEach @(
+        @{ Path = 'src/Multiplex.Web/Program.cs' }
+        @{ Path = 'src/Multiplex.Hosting/SiteAccount.cs' }
         @{ Path = 'services/TripIt/src/TripIt/TripItClient.cs' }
+        @{ Path = 'services/TripIt/Directory.Build.props' }
         @{ Path = 'services/Delta/tests/Delta.Tests/DeltaTests.cs' }
         @{ Path = 'services/Delta/README.md' }
         @{ Path = 'docs/infographic/README.md' }
@@ -114,6 +125,25 @@ Describe 'Get-MultiplexPSModuleVersion' {
 
     It 'ignores the manifest''s own patch' {
         Get-MultiplexPSModuleVersion -ManifestVersion '1.2.9' -BuildNumber 5 | Should -Be ([version]'1.2.5')
+    }
+}
+
+Describe 'Set-MultiplexPSModuleVersion' {
+    It 'sets the ModuleVersion line and keeps the rest of the manifest' {
+        $manifest = "@{`n    # The module.`n    RootModule    = 'Delta.dll'`n    ModuleVersion = '0.1.0'`n    VariablesToExport = @()`n}"
+        $stamped = Set-MultiplexPSModuleVersion -Manifest $manifest -Version '0.1.42'
+        $stamped | Should -Be ($manifest -replace "'0\.1\.0'", "'0.1.42'")
+    }
+
+    It 'refuses a manifest without a ModuleVersion line' {
+        { Set-MultiplexPSModuleVersion -Manifest "@{ RootModule = 'x.dll' }" -Version '1.0.1' } | Should -Throw '*0 ModuleVersion*'
+    }
+
+    It 'stamps every shipped manifest' -ForEach $shipped {
+        $stamped = Set-MultiplexPSModuleVersion -Manifest (Get-Content -Raw -LiteralPath $Manifest) -Version '9.8.7'
+        $file = Join-Path $TestDrive "$Name.psd1"
+        Set-Content -LiteralPath $file -Value $stamped
+        (Import-PowerShellDataFile -LiteralPath $file).ModuleVersion | Should -Be '9.8.7'
     }
 }
 
