@@ -255,6 +255,23 @@ public sealed class TraktCmdletTests : IDisposable
     }
 
     [Fact]
+    public void A_code_that_never_could_be_read_says_why_when_it_expires()
+    {
+        _site.DeviceTokenStatus = HttpStatusCode.Forbidden;
+        TraktCmdlet.Delay = (wait, _) =>
+        {
+            _time.Advance(wait);
+            return Task.CompletedTask;
+        };
+
+        var (_, errors, _) = Run("Connect-Trakt");
+
+        var message = Assert.Single(errors).ErrorDetails.Message;
+        Assert.Contains("expired", message);
+        Assert.Contains("403", message);
+    }
+
+    [Fact]
     public void A_failed_renewal_while_the_token_still_works_goes_on_with_it()
     {
         SignedIn(_time.GetUtcNow().AddHours(2));
