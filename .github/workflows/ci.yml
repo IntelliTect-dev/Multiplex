@@ -70,6 +70,10 @@ jobs:
       - name: Pack Multiplex.Core
         run: dotnet pack src/Multiplex.Core/Multiplex.Core.csproj -c Debug --no-build -o out
 
+      # secrets-package.yml packs and publishes Multiplex.Secrets on main (#483); a packing error shows here first.
+      - name: Pack Multiplex.Secrets
+        run: dotnet pack src/Multiplex.Secrets/Multiplex.Secrets.csproj -c Debug --no-build -o out
+
       # psmodule-packages.yml packs and publishes the PowerShell modules on main (#470); a packing error shows here
       # first. Without -ApiKey it packs only.
       - name: Pack the PowerShell modules
