@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Multiplex.Sites.GoogleMaps.Tests</RootNamespace>
+    <AssemblyName>GoogleMaps.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.11" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The stand-in Google the client's own tests use, and its saved answers; one copy, kept beside those tests. -->
+    <Compile Include="..\..\..\..\tests\Multiplex.Tests\Services\GoogleMaps\FakeGoogleMaps.cs" Link="FakeGoogleMaps.cs" />
+    <None Include="..\..\..\..\tests\Multiplex.Tests\Services\GoogleMaps\Fixtures\**" LinkBase="Services\GoogleMaps\Fixtures" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\GoogleMaps\GoogleMaps.csproj" />
+    <ProjectReference Include="..\..\src\GoogleMaps.PowerShell\GoogleMaps.PowerShell.csproj" />
+  </ItemGroup>
+
+</Project>

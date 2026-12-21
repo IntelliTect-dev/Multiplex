@@ -319,9 +319,3 @@ public class GoogleMapsResponsesTests
         Assert.Null(places[2].Summary);
     }
 }
-
-internal static class GoogleMapsFixture
-{
-    public static string Read(string name) =>
-        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "GoogleMaps", "Fixtures", name));
-}

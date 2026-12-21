@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Multiplex.Sites.GoogleMaps.PowerShell</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GoogleMaps.PowerShell</AssemblyName>
+    <Version>0.1.0</Version>
+    <Description>PowerShell commands that search Google Maps signed out: places, reviews, directions, hotels, restaurants and things to do, over the Multiplex Google Maps client.</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GoogleMaps\GoogleMaps.csproj" />
+    <ProjectReference Include="..\..\..\..\src\Multiplex.PowerShell\Multiplex.PowerShell.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="GoogleMaps.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="GoogleMaps.Format.ps1xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generated from GoogleMapsDocs by GoogleMapsHelp.Generate(): edit the descriptions there, not here. -->
+    <None Include="en-US\Multiplex.Sites.GoogleMaps.PowerShell.dll-Help.xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('en-US\Multiplex.Sites.GoogleMaps.PowerShell.dll-Help.xml')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GoogleMaps.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -121,3 +121,6 @@ public sealed record GoogleMapsSession(string Email, string Cookie, DateTimeOffs
 
 /// <summary>Google did not show this session as signed in to its account: renew the session, or reconnect.</summary>
 public sealed class GoogleMapsSignedOutException(string message) : SiteException(message);
+
+/// <summary>An input the client refuses before any request: the caller's mistake, in words the caller can act on.</summary>
+public sealed class GoogleMapsInputException(string message) : SiteException(message);

@@ -1,0 +1,179 @@
+using System.Management.Automation;
+using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
+using Multiplex.Hosting;
+using Multiplex.PowerShell;
+using Multiplex.Sites.GoogleMaps.PowerShell;
+using Multiplex.Tests.Services.GoogleMaps;
+using Multiplex.Web.Services.GoogleMaps;
+using PS = System.Management.Automation.PowerShell;
+
+namespace Multiplex.Sites.GoogleMaps.Tests;
+
+/// <summary>The commands share one process-wide client, so they run one at a time.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CmdletCollection
+{
+    public const string Name = "Google Maps cmdlets";
+}
+
+/// <summary>
+/// The PowerShell commands (#473), run in-process against the stand-in Google the client's own tests use: the same
+/// signed-out client the MCP tools use.
+/// </summary>
+[Collection(CmdletCollection.Name)]
+public sealed class GoogleMapsCmdletTests : IDisposable
+{
+    private const string Rockwood = "0x549e22816021bae3:0x9f2980aa46d621c1";
+
+    private readonly FakeGoogleMaps _google = new();
+
+    public GoogleMapsCmdletTests()
+    {
+        var gate = new GoogleMapsGate(new SiteGate(
+            new SiteGateOptions { Site = "Google Maps", PageSpacing = TimeSpan.Zero, PageJitter = TimeSpan.Zero }, TimeProvider.System));
+        GoogleMapsCmdlet.ClientFactory = () => new GoogleMapsClient(new Clients(_google), gate, TimeProvider.System,
+            NullLogger<GoogleMapsClient>.Instance);
+        GoogleMapsCmdlet.ResetClient();
+    }
+
+    public void Dispose() => GoogleMapsCmdlet.ResetClient();
+
+    private static (List<PSObject> Output, List<ErrorRecord> Errors, List<string> Warnings) Run(string script)
+    {
+        using var ps = PS.Create();
+        ps.AddScript($"Import-Module '{typeof(GoogleMapsCmdlet).Assembly.Location}'\n" + script);
+        var output = ps.Invoke().ToList();
+        return (output, ps.Streams.Error.ToList(), ps.Streams.Warning.Select(w => w.Message).ToList());
+    }
+
+    private static void NoErrors(List<ErrorRecord> errors) =>
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => $"{e.FullyQualifiedErrorId}: {e.ErrorDetails?.Message ?? e.Exception.Message}")));
+
+    [Fact]
+    public void A_search_writes_each_place_signed_out()
+    {
+        var (output, errors, _) = Run("Find-GoogleMapsPlace 'coffee shops in Spokane WA' -Limit 5");
+
+        NoErrors(errors);
+        var places = output.Select(o => Assert.IsType<GoogleMapsPlace>(o.BaseObject)).ToList();
+        Assert.InRange(places.Count, 1, 5);
+        Assert.Equal("First Avenue Coffee", places[0].Name);
+        var request = Assert.Single(_google.Requests);
+        Assert.Contains("!7i5!", Uri.UnescapeDataString(request.Url.Query));
+        Assert.False(request.Headers.ContainsKey("Cookie"));
+        Assert.Contains("Multiplex-GoogleMaps", request.Headers["User-Agent"]);
+    }
+
+    [Fact]
+    public void A_place_from_a_search_pipes_into_its_details_and_reviews()
+    {
+        var (output, errors, _) = Run($"[pscustomobject]@{{ PlaceId = '{Rockwood}' }} | Get-GoogleMapsPlace; '{Rockwood}' | Get-GoogleMapsReview");
+
+        NoErrors(errors);
+        Assert.Equal("Rockwood Bakery", Assert.IsType<GoogleMapsPlace>(output[0].BaseObject).Name);
+        Assert.All(output.Skip(1), o => Assert.IsType<GoogleMapsReview>(o.BaseObject));
+        Assert.True(output.Count > 1);
+    }
+
+    [Fact]
+    public void Latitude_without_longitude_is_refused_before_Google_is_asked()
+    {
+        var (output, errors, _) = Run("Find-GoogleMapsPlace 'pizza' -Latitude 47.6");
+
+        Assert.Empty(output);
+        var error = Assert.Single(errors);
+        Assert.Equal("GoogleMaps.InvalidArgument,Multiplex.Sites.GoogleMaps.PowerShell.FindGoogleMapsPlaceCommand", error.FullyQualifiedErrorId);
+        Assert.Equal(ErrorCategory.InvalidArgument, error.CategoryInfo.Category);
+        Assert.Equal("pizza", error.TargetObject);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public void A_stay_that_ends_before_it_starts_is_refused_before_Google_is_asked()
+    {
+        var (output, errors, _) = Run("Find-GoogleMapsHotel 'hotels in Boise' -CheckIn 2099-03-05 -CheckOut 2099-03-01");
+
+        Assert.Empty(output);
+        Assert.Equal(ErrorCategory.InvalidArgument, Assert.Single(errors).CategoryInfo.Category);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public void A_hotel_search_writes_the_priced_hotels_for_the_dates()
+    {
+        var (output, errors, _) = Run("Find-GoogleMapsHotel 'Boise' -CheckIn 2099-02-05 -CheckOut 2099-02-08");
+
+        NoErrors(errors);
+        Assert.NotEmpty(output);
+        Assert.All(output, o => Assert.NotNull(Assert.IsType<GoogleMapsHotelSummary>(o.BaseObject).LowestNightlyPrice));
+    }
+
+    [Fact]
+    public void Directions_read_a_given_time_as_the_local_clock_time()
+    {
+        var (output, errors, _) = Run("Get-GoogleMapsDirections 'Spokane, WA', 'Seattle, WA' -TravelMode Transit -DepartAt '2099-12-07T09:00'");
+
+        NoErrors(errors);
+        var answer = Assert.IsType<GoogleMapsDirectionsAnswer>(Assert.Single(output).BaseObject);
+        Assert.NotEmpty(answer.Routes);
+        Assert.Equal(GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["Spokane, WA", "Seattle, WA"], GoogleMapsTravelMode.Transit,
+            new DateTime(2099, 12, 7, 9, 0, 0))).PathAndQuery, Assert.Single(_google.Requests).Url.PathAndQuery);
+    }
+
+    [Fact]
+    public void Restaurants_take_open_now_or_a_time_but_not_both()
+    {
+        var (_, errors, _) = Run("Find-GoogleMapsRestaurant 'restaurants in Spokane' -OpenNow -OpenAt '2099-02-05 19:00'");
+
+        Assert.Contains("AmbiguousParameterSet", Assert.Single(errors).FullyQualifiedErrorId);
+        Assert.Empty(_google.Requests);
+    }
+
+    [Fact]
+    public void A_refusal_pauses_every_command_and_says_so()
+    {
+        _google.Next = () => new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+
+        var (_, first, _) = Run("Find-GoogleMapsPlace 'pizza in Boise'");
+        var (_, second, _) = Run($"Get-GoogleMapsPlace '{Rockwood}'");
+
+        Assert.Single(first);
+        var paused = Assert.Single(second);
+        Assert.StartsWith("GoogleMaps.Paused", paused.FullyQualifiedErrorId);
+        Assert.Equal(ErrorCategory.LimitsExceeded, paused.CategoryInfo.Category);
+        Assert.Single(_google.Requests);
+    }
+
+    [Fact]
+    public void Committed_help_is_what_the_module_generates()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GoogleMaps.PowerShell", "en-US", GoogleMapsHelp.FileName);
+        Assert.True(File.Exists(path), $"Generate the help first: {path}");
+        Assert.Equal(GoogleMapsHelp.Generate(), File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Every_command_has_a_description_and_the_manifest_exports_them_all()
+    {
+        var commands = MamlHelp.Commands(typeof(GoogleMapsCmdlet).Assembly).ToList();
+        var manifestPath = Path.Combine(Path.GetDirectoryName(typeof(GoogleMapsCmdlet).Assembly.Location)!, "GoogleMaps.psd1");
+        var state = System.Management.Automation.Runspaces.InitialSessionState.CreateDefault2();
+        // Windows runs the format file only under a policy that allows it; elsewhere there is no policy to set.
+        if (OperatingSystem.IsWindows()) state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        using var ps = PS.Create(state);
+        ps.AddScript($"Import-Module '{manifestPath}' -PassThru | Out-Null; (Get-Command -Module GoogleMaps).Name");
+        var output = ps.Invoke().ToList();
+        NoErrors(ps.Streams.Error.ToList());
+
+        Assert.Equal(8, commands.Count);
+        Assert.Equal(commands.Count, output.Count);
+        Assert.All(commands, c => Assert.False(string.IsNullOrWhiteSpace(
+            ((System.ComponentModel.DescriptionAttribute?)Attribute.GetCustomAttribute(c, typeof(System.ComponentModel.DescriptionAttribute)))?.Description)));
+    }
+
+    private sealed class Clients(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+}

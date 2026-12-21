@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ModelContextProtocol;
 
 namespace Multiplex.Web.Services.GoogleMaps;
 
@@ -58,13 +57,13 @@ public static partial class GoogleMapsRequests
     /// <summary>A place search: up to <paramref name="count"/> places for <paramref name="query"/>, around <paramref name="near"/>.</summary>
     public static Uri Search(string query, int count, GoogleMapsPoint? near, string? authUser = null)
     {
-        if (string.IsNullOrWhiteSpace(query)) throw new McpException("query is empty: say what to search for, e.g. \"coffee near Pike Place Market\".");
+        if (string.IsNullOrWhiteSpace(query)) throw new GoogleMapsInputException("query is empty: say what to search for, e.g. \"coffee near Pike Place Market\".");
         RequireLength(query, "query");
-        if (count is < 1 or > MaxResults) throw new McpException($"limit must be 1 to {MaxResults}; it was {count}.");
+        if (count is < 1 or > MaxResults) throw new GoogleMapsInputException($"limit must be 1 to {MaxResults}; it was {count}.");
         if (near is { Latitude: < -90 or > 90 or double.NaN })
-            throw new McpException($"latitude must be -90 to 90; it was {near.Latitude.ToString(CultureInfo.InvariantCulture)}.");
+            throw new GoogleMapsInputException($"latitude must be -90 to 90; it was {near.Latitude.ToString(CultureInfo.InvariantCulture)}.");
         if (near is { Longitude: < -180 or > 180 or double.NaN })
-            throw new McpException($"longitude must be -180 to 180; it was {near.Longitude.ToString(CultureInfo.InvariantCulture)}.");
+            throw new GoogleMapsInputException($"longitude must be -180 to 180; it was {near.Longitude.ToString(CultureInfo.InvariantCulture)}.");
         var center = near ?? UnitedStates;
         var span = near is null ? 5_000_000 : 50_000;
         var pb = $"!4m12!1m3!1d{Number(span)}!2d{Number(center.Longitude)}!3d{Number(center.Latitude)}"
@@ -144,11 +143,11 @@ public static partial class GoogleMapsRequests
     {
         var (checkIn, checkOut) = (stay.CheckIn, stay.CheckOut);
         var nights = checkOut.DayNumber - checkIn.DayNumber;
-        if (nights < 1) throw new McpException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
-        if (nights > MaxNights) throw new McpException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
+        if (nights < 1) throw new GoogleMapsInputException($"checkOut ({checkOut:yyyy-MM-dd}) must be after checkIn ({checkIn:yyyy-MM-dd}).");
+        if (nights > MaxNights) throw new GoogleMapsInputException($"A stay can be at most {MaxNights} nights; this one is {nights}.");
         // A day of slack: it is already tomorrow somewhere when it is today in UTC, and yesterday somewhere else.
         if (checkIn < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1))
-            throw new McpException($"checkIn ({checkIn:yyyy-MM-dd}) is in the past: give a check-in date from today on.");
+            throw new GoogleMapsInputException($"checkIn ({checkIn:yyyy-MM-dd}) is in the past: give a check-in date from today on.");
     }
 
     /// <summary>How many <c>!</c> entries a <c>pb</c> fragment holds: the count a containing <c>m</c> entry names.</summary>
@@ -183,7 +182,7 @@ public static partial class GoogleMapsRequests
         var t = token?.Trim() ?? "";
         return ReviewsToken().IsMatch(t)
             ? t
-            : throw new McpException("pageToken is not a reviews page token from this service: pass nextPageToken from the previous answer, or leave it out for the first page.");
+            : throw new GoogleMapsInputException("pageToken is not a reviews page token from this service: pass nextPageToken from the previous answer, or leave it out for the first page.");
     }
 
     [GeneratedRegex("^[A-Za-z0-9+/=_-]{8,512}$")]
@@ -194,12 +193,12 @@ public static partial class GoogleMapsRequests
     {
         var stops = request.Stops ?? [];
         if (stops.Count is < 2 or > MaxStops)
-            throw new McpException($"stops needs 2 to {MaxStops} places in travel order (start, any stops, destination); it had {stops.Count}.");
+            throw new GoogleMapsInputException($"stops needs 2 to {MaxStops} places in travel order (start, any stops, destination); it had {stops.Count}.");
         if (stops.Any(string.IsNullOrWhiteSpace))
-            throw new McpException("Every one of stops must name a place or address; one was empty.");
+            throw new GoogleMapsInputException("Every one of stops must name a place or address; one was empty.");
         foreach (var stop in stops) RequireLength(stop, "Each of stops");
         if (request.DepartAt is not null && request.ArriveBy is not null)
-            throw new McpException("Give departAt or arriveBy, not both.");
+            throw new GoogleMapsInputException("Give departAt or arriveBy, not both.");
 
         var pb = new StringBuilder();
         foreach (var stop in stops) pb.Append("!1m1!1s").Append(Escape(stop.Trim()));
@@ -228,7 +227,7 @@ public static partial class GoogleMapsRequests
         var id = placeId?.Trim().ToLowerInvariant() ?? "";
         return FeatureId().IsMatch(id)
             ? id
-            : throw new McpException(
+            : throw new GoogleMapsInputException(
                 $"placeId '{(id.Length > 60 ? id[..60] + "..." : id)}' is not a Google Maps place id: use the placeId (0x...:0x...) from googlemaps_search (or googlemaps-noauth_search).");
     }
 
@@ -236,7 +235,7 @@ public static partial class GoogleMapsRequests
     private static void RequireLength(string text, string name)
     {
         if (text.Trim().Length > MaxText)
-            throw new McpException($"{name} must be at most {MaxText} characters; it was {text.Trim().Length}.");
+            throw new GoogleMapsInputException($"{name} must be at most {MaxText} characters; it was {text.Trim().Length}.");
     }
 
     /// <summary>A text value inside <c>pb</c>: its own syntax characters written the way the Maps page writes them.</summary>

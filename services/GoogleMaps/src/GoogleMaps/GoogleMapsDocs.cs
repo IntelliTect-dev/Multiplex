@@ -236,4 +236,39 @@ public static class GoogleMapsDocs
 
     public const string ClientChangeListItem =
         "Saves a place to a list, or removes it, with the person's Google session; sent once, never retried.";
+
+    // ---- The PowerShell commands (#473): signed out, as Google Maps - No Sign-In ----
+
+    private const string ModuleSignedOut =
+        " Signed out: no Google account is used. Requests are paced, and a Google refusal pauses every command in this PowerShell session for a while.";
+
+    public const string FindPlaceCommand =
+        "Searches Google Maps for places" + SearchBody + " Pipe a place to Get-GoogleMapsPlace or Get-GoogleMapsReview." + ModuleSignedOut;
+
+    public const string GetPlaceCommand = "Reads one place's details from Google Maps" + PlaceBody + ModuleSignedOut;
+
+    public const string GetReviewCommand =
+        "Reads a place's Google reviews: author, stars, when, and text. Signed out, Google gives only the first few reviews " +
+        "(about 5) in each order and no further pages; ask with another -Sort for others. Read-only." + ModuleSignedOut;
+
+    public const string GetDirectionsCommand = "Gets directions from Google Maps" + DirectionsBody + ModuleSignedOut;
+
+    public const string FindHotelCommand =
+        "Searches Google Maps for hotels in an area" + SearchHotelsBody + " Pipe a hotel to Get-GoogleMapsHotelPrice for each vendor's price." + ModuleSignedOut;
+
+    public const string GetHotelPriceCommand = "Lists one hotel's prices by vendor from Google Maps" + HotelPricesBody + ModuleSignedOut;
+
+    public const string FindRestaurantCommand = "Searches Google Maps for highly rated restaurants" + RestaurantsBody + ModuleSignedOut;
+
+    public const string FindThingToDoCommand = "Finds places to see and things to do in an area on Google Maps" + ThingsToDoBody + ModuleSignedOut;
+
+    public const string PlaceIdCommand = "The place's PlaceId (0x...:0x...), from Find-GoogleMapsPlace or any command that writes places.";
+    public const string HotelPlaceIdCommand = "The hotel's PlaceId (0x...:0x...), from Find-GoogleMapsHotel or Find-GoogleMapsPlace.";
+    public const string CheckInCommand = "Check-in date, from today on. Only the date is used.";
+    public const string CheckOutCommand = "Check-out date, after CheckIn, at most 30 nights later. Only the date is used.";
+    public const string DepartAtCommand = "Leave at this local time where the trip starts (no time zone). Give this or ArriveBy, not both.";
+    public const string ArriveByCommand = "Arrive by this local time where the trip ends (no time zone). Give this or DepartAt, not both.";
+    public const string OpenAtCommand =
+        "Keep only places open at this local time where the restaurant is (no time zone). Google Maps lists hours for the coming week; a later date uses the usual hours for that weekday, so holiday hours may differ.";
+    public const string OpenNowCommand = "Keep only places open now, where the restaurant is.";
 }

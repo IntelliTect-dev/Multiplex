@@ -64,8 +64,8 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     public async Task<GoogleMapsHotelSearchAnswer> SearchHotelsAsync(string area, GoogleMapsStay stay, int limit, GoogleMapsPoint? near,
         CancellationToken ct, GoogleMapsSession? session = null)
     {
-        if (string.IsNullOrWhiteSpace(area)) throw new ModelContextProtocol.McpException("area is empty: name a town, neighborhood or address, e.g. \"Spokane, WA\".");
-        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        if (string.IsNullOrWhiteSpace(area)) throw new GoogleMapsInputException("area is empty: name a town, neighborhood or address, e.g. \"Spokane, WA\".");
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new GoogleMapsInputException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
         var query = $"hotels in {area.Trim()}";
         var hotels = GoogleMapsResponses.ParseHotelSearch(await GetAsync(
             GoogleMapsRequests.HotelSearch(query, FilteredSearchCount, near, stay, GoogleMapsRequests.NewRequestId(), session?.Email), session, ct)
@@ -122,7 +122,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         GoogleMapsPoint? near, CancellationToken ct, GoogleMapsSession? session = null)
     {
         RequireRating(minRating);
-        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new GoogleMapsInputException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
         var all = (await SearchAsync(query, FilteredSearchCount, near, ct, session).ConfigureAwait(false)).Results;
         var rated = all.Where(p => p.Rating >= minRating)
             .OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewCount ?? 0).ToList();
@@ -154,9 +154,9 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     public async Task<GoogleMapsRatedSearchAnswer> SearchThingsToDoAsync(string area, double? minRating, int limit, GoogleMapsPoint? near,
         CancellationToken ct, GoogleMapsSession? session = null)
     {
-        if (string.IsNullOrWhiteSpace(area)) throw new ModelContextProtocol.McpException("area is empty: name a town, region or neighborhood, e.g. \"Leavenworth, WA\".");
+        if (string.IsNullOrWhiteSpace(area)) throw new GoogleMapsInputException("area is empty: name a town, region or neighborhood, e.g. \"Leavenworth, WA\".");
         if (minRating is { } min) RequireRating(min);
-        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new ModelContextProtocol.McpException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
+        if (limit is < 1 or > GoogleMapsRequests.MaxResults) throw new GoogleMapsInputException($"limit must be 1 to {GoogleMapsRequests.MaxResults}; it was {limit}.");
         var query = $"things to do in {area.Trim()}";
         var all = (await SearchAsync(query, FilteredSearchCount, near, ct, session).ConfigureAwait(false)).Results;
         var kept = minRating is { } m ? [.. all.Where(p => p.Rating >= m)] : all;
@@ -183,7 +183,7 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
     private static void RequireRating(double minRating)
     {
         if (double.IsNaN(minRating) || minRating is < 0 or > 5)
-            throw new ModelContextProtocol.McpException($"minRating must be 0 to 5; it was {minRating.ToString(System.Globalization.CultureInfo.InvariantCulture)}.");
+            throw new GoogleMapsInputException($"minRating must be 0 to 5; it was {minRating.ToString(System.Globalization.CultureInfo.InvariantCulture)}.");
     }
 
     private static string RatedNote(int listed, int kept, double minRating) => listed == 0
