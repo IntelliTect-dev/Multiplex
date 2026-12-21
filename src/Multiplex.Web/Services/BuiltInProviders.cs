@@ -34,8 +34,9 @@ public sealed class GoogleFlightsProvider : IMultiplexProvider
 }
 
 /// <summary>
-/// Delta acts for no one: its reimbursement form needs no Delta sign-in, so connecting it is a consent page. Signing in
-/// to Delta needs Delta's own page script (PingOne Protect), which waits for the owner's approval of a browser (#196).
+/// Delta, as two connectors: <c>delta</c> acts for no one (its reimbursement form needs no Delta sign-in, so connecting
+/// it is a consent page); <c>delta-skymiles</c> reads Delta as the person's own SkyMiles account, signed in on Delta's
+/// own page in the mirrored browser (#343).
 /// </summary>
 public sealed class DeltaProvider : IMultiplexProvider
 {
@@ -46,6 +47,12 @@ public sealed class DeltaProvider : IMultiplexProvider
                 NeedsSiteAccount = false,
                 Stage = ServiceStage.Beta,
                 Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test.",
+            },
+            new(DeltaServiceRegistration.SkyMilesSlug, DeltaServiceRegistration.SkyMilesDisplayName, "https://www.delta.com/")
+            {
+                SignIn = typeof(DeltaSkyMilesSignInDefinition),
+                Stage = ServiceStage.Beta,
+                Warning = "Unproven against delta.com: Delta's bot shield may refuse searches made outside a browser, and Delta ends a sign-in after about 30 minutes.",
             },
         ];
 

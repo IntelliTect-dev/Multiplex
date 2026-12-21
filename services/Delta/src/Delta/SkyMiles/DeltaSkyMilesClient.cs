@@ -101,7 +101,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         return DeltaShop.ParseFlexibleDates(doc.RootElement);
     }
 
-    internal static SkyMilesAccount ParseAccount(JsonElement root)
+    public static SkyMilesAccount ParseAccount(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new DeltaFormatException("Delta's account answer did not have the expected shape.");
         if (Str(root, "loggedIn") is "false" || (root.TryGetProperty("loggedIn", out var li) && li.ValueKind == JsonValueKind.False))
@@ -137,7 +137,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         request.Headers.TryAddWithoutValidation("origin", "https://www.delta.com");
         request.Headers.Referrer ??= Origin;
         request.Headers.TryAddWithoutValidation("transactionid", $"{Guid.NewGuid()}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
-        request.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
+        if (session.CookieFor(url.Host) is { Length: > 0 } cookie) request.Headers.TryAddWithoutValidation("Cookie", cookie);
         if (session.TokenFor(url.Host) is { Length: > 0 } token) request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
         foreach (var (name, value) in headers) request.Headers.TryAddWithoutValidation(name, value);
         return request;
