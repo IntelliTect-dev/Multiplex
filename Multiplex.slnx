@@ -28,6 +28,8 @@
   <Folder Name="/services/GoogleMaps/">
     <Project Path="services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMaps.Multiplex.csproj" />
     <Project Path="services/GoogleMaps/src/GoogleMaps/GoogleMaps.csproj" />
+    <Project Path="services/GoogleMaps/src/GoogleMaps.PowerShell/GoogleMaps.PowerShell.csproj" />
+    <Project Path="services/GoogleMaps/tests/GoogleMaps.Tests/GoogleMaps.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Grammarly/">
     <Project Path="services/Grammarly/src/Grammarly/Grammarly.csproj" />

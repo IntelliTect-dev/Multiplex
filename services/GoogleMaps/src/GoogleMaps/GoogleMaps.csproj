@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Google Maps' client library piece that every front end shares: GoogleMapsDocs, the one source of the descriptions
-    the MCP tools (both connectors) and the client methods show (#305, #314). The client and the MCP host live in
-    GoogleMaps.Multiplex, which references this project.
+    Google Maps' client: search, places, reviews, directions, hotels and saved lists over Google's own web endpoints,
+    and GoogleMapsDocs, the one source of every description the MCP tools (both connectors), the client methods and the
+    PowerShell commands show (#305, #314). No ASP.NET Core, so GoogleMaps.Multiplex (the MCP host) and
+    GoogleMaps.PowerShell (the module) share it (#473). The client keeps the namespace the host has always used.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -11,8 +12,28 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Multiplex.Sites.GoogleMaps</RootNamespace>
     <AssemblyName>Multiplex.Sites.GoogleMaps</AssemblyName>
-    <Description>The descriptions of Google Maps' MCP tools and client methods, shared by every front end.</Description>
+    <Description>Google Maps over its own web endpoints: search, places, reviews, directions, hotels and saved lists.</Description>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GoogleMaps.Multiplex" />
+    <InternalsVisibleTo Include="Multiplex.Sites.GoogleMaps.PowerShell" />
+    <InternalsVisibleTo Include="Multiplex.Web" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <InternalsVisibleTo Include="GoogleMaps.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+    <ProjectReference Include="../../../Google/src/Google.Web/Google.Web.csproj" />
+  </ItemGroup>
 
 </Project>

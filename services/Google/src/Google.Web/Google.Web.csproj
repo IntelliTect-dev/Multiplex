@@ -16,7 +16,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../../../src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <!-- Only the site errors: Multiplex.Core, not the ASP.NET host, so a PowerShell module can load it (#473). -->
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
   </ItemGroup>
 
 </Project>

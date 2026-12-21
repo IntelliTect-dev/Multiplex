@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using ModelContextProtocol;
 
 namespace Multiplex.Web.Services.GoogleMaps;
 
@@ -107,7 +106,7 @@ public static partial class GoogleMapsRequests
         var t = token?.Trim() ?? "";
         return ListPageToken().IsMatch(t)
             ? t
-            : throw new McpException("pageToken is not a list page token from this service: pass nextPageToken from the previous page, or leave it out for the first page.");
+            : throw new GoogleMapsInputException("pageToken is not a list page token from this service: pass nextPageToken from the previous page, or leave it out for the first page.");
     }
 
     /// <summary>Google hands the page token out in standard base64 and takes it back in base64url, the same length.</summary>
@@ -115,7 +114,7 @@ public static partial class GoogleMapsRequests
 
     public static string RequireListName(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name)) throw new McpException("name is empty: give the list a name.");
+        if (string.IsNullOrWhiteSpace(name)) throw new GoogleMapsInputException("name is empty: give the list a name.");
         RequireLength(name, "name");
         return name.Trim();
     }
@@ -161,7 +160,7 @@ public sealed partial record GoogleMapsListHandle(string Id, int Type, IReadOnly
     {
         var m = Pattern().Match(listId?.Trim() ?? "");
         if (!m.Success)
-            throw new McpException(
+            throw new GoogleMapsInputException(
                 $"listId '{Short(listId)}' is not a list id from this service: use a listId from googlemaps_list_lists.");
         return new GoogleMapsListHandle(m.Groups[3].Value, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
             [.. m.Groups[2].Value.Split('-').Select(f => int.Parse(f, CultureInfo.InvariantCulture))]);

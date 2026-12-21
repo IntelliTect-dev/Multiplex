@@ -136,6 +136,27 @@ route Google says does not exist.
   (`[2]` text), `[10][0][0]` seconds in traffic, `[10][4][2]` range; route `[1][l][0]` a leg (`[2]` distance,
   `[3]` duration).
 
+## PowerShell
+
+The client is its own library, `../GoogleMaps/` (assembly `Multiplex.Sites.GoogleMaps`, no ASP.NET Core), so the tools here and the PowerShell module in `../GoogleMaps.PowerShell/` share it (#473). The module is for PowerShell 7.6+ and works signed out, as Google Maps - No Sign-In does: it has no saved lists and no Google sign-in yet. Its gate and pause belong to the PowerShell process, not to this server.
+
+```powershell
+Import-Module ./GoogleMaps.psd1
+Find-GoogleMapsPlace 'coffee shops in Spokane WA' -Limit 5 | Get-GoogleMapsReview -Sort Newest
+Find-GoogleMapsHotel 'Spokane, WA' -CheckIn 2027-02-05 -CheckOut 2027-02-07
+```
+
+| Command | Tool |
+|---|---|
+| `Find-GoogleMapsPlace` | `googlemaps-noauth_search`; writes each place |
+| `Get-GoogleMapsPlace` | `googlemaps-noauth_get_place`; takes `PlaceId` from the pipeline |
+| `Get-GoogleMapsReview` | `googlemaps-noauth_get_reviews`; writes each review, the note as verbose text |
+| `Get-GoogleMapsDirections` | `googlemaps-noauth_get_directions`; `-DepartAt` and `-ArriveBy` are local clock times, `-AvoidHighways` and `-AvoidTolls` are switches |
+| `Find-GoogleMapsHotel` | `googlemaps-noauth_search_hotels`; `-CheckIn` and `-CheckOut` are dates |
+| `Get-GoogleMapsHotelPrice` | `googlemaps-noauth_get_hotel_prices` |
+| `Find-GoogleMapsRestaurant` | `googlemaps-noauth_search_restaurants`; `openAt` is `-OpenAt <time>` or `-OpenNow` |
+| `Find-GoogleMapsThingToDo` | `googlemaps-noauth_search_things_to_do` |
+
 ## Pacing and blocks
 
 Every request goes through one `SiteGate` for the whole host: one at a time, 3 to 5 seconds apart, at most 60 an hour
