@@ -151,4 +151,24 @@ function fieldTypeFor(key, policy) {
     return null;
 }
 
-module.exports = { compileDictionaries, piiDictionaries, DEFAULT_DICTIONARIES, keyWords, fieldTypeFor };
+/**
+ * Whether a JSON path ends at a GENERIC key (`id`, `code`, `value`, ...) held
+ * by a booking-reference field or an element of a collection of them:
+ * `bookingReferences[1].id`, `recordLocator.code` (#468, S9). Such a leaf is
+ * the booking reference itself, not a word, so it must never count as
+ * evidence AGAINST one. It is not evidence FOR one either -- plural keys
+ * still never enrol a value.
+ */
+const GENERIC_HELD_KEYS = new Set(['id', 'code', 'value', 'number', 'ref', 'reference', 'locator']);
+function heldByBookingReference(jsonPath, policy) {
+    if (typeof jsonPath !== 'string' || jsonPath === '') return false;
+    const segments = jsonPath.replace(/(\[\d+\])+$/, '').split('.');
+    if (segments.length < 2) return false;
+    if (!GENERIC_HELD_KEYS.has(segments[segments.length - 1].toLowerCase())) return false;
+    const container = segments[segments.length - 2].replace(/(\[\d+\])+$/, '');
+    if (container === '') return false;
+    if (fieldTypeFor(container, policy) === 'booking-reference') return true;
+    return /s$/i.test(container) && fieldTypeFor(container.slice(0, -1), policy) === 'booking-reference';
+}
+
+module.exports = { compileDictionaries, piiDictionaries, DEFAULT_DICTIONARIES, keyWords, fieldTypeFor, heldByBookingReference };
