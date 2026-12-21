@@ -14,7 +14,10 @@ Google Flights link to open instead (`docs/protocol.md` section 2). The page's
 own **Date grid** and **Price graph** are read from Google's own page in a
 headless browser (#464; owner's decision 2026-12-20, browser for those two
 views only). They are **off at present** (#466): Google showed its bot check to
-automated reads, so they answer "not available" without opening a browser. The MCP tools
+automated reads, so they answer "not available" without opening a browser.
+Each answer gives the Google Flights search link, where a person presses "Date
+grid" or "Price graph" above the results; a round-trip `search_flights` answer
+carries the same hint in `compare_dates`. The MCP tools
 `get_booking_options`, `get_date_grid` and `get_price_graph` give
 that as a normal answer, `available: false` with a reason, the link and the
 next step, never as a tool error or an empty list (#140); the client raises

@@ -334,7 +334,7 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
                 available = false,
                 reason = e.Message,
                 google_flights_url = url,
-                next_step = $"Give the person google_flights_url: it opens Google Flights on these dates, and pressing \"{view}\" above the results shows the {view}. " +
+                next_step = $"Give the person google_flights_url: it opens Google Flights near these dates, and pressing \"{view}\" above the results shows the {view}. " +
                     "To compare dates here, search each date that matters with search_flights.",
             });
         }
