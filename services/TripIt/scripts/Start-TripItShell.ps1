@@ -1,4 +1,4 @@
-#Requires -Version 7.5
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Build the TripIt.PowerShell binary module, launch a fresh pwsh session with it

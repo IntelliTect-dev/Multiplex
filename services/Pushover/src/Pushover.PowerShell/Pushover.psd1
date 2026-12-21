@@ -6,7 +6,7 @@
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
     Description            = 'Sets up a Pushover account from PowerShell, over pushover.net''s own account pages (direct HTTPS, no browser): sign in, list devices and applications, register a desktop device, create an application.'
-    PowerShellVersion      = '7.5'
+    PowerShellVersion      = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     CmdletsToExport        = @(

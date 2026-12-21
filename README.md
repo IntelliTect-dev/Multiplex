@@ -258,6 +258,27 @@ does not fit is refused with the reason, for example:
 `dotnet Multiplex.Web.dll --check-providers` prints what is loaded: each
 built-in provider, each installed one and each one removed.
 
+## PowerShell modules
+
+Four services also ship a PowerShell module: Delta, GoogleFlights, Pushover and
+TripIt. Each needs PowerShell 7.6 or later. On a push to `main` that changes a
+module's sources, [`psmodule-packages.yml`](.github/workflows/psmodule-packages.yml)
+publishes it to the `IntelliTect-dev` GitHub Packages feed, versioned
+`<major>.<minor>.<run number>` from its manifest. CI packs every module on each
+pull request without publishing.
+
+The feed needs a token with `read:packages`, even to read:
+
+```powershell
+$token = gh auth token   # after: gh auth refresh -s read:packages
+$cred = [pscredential]::new('token', (ConvertTo-SecureString $token -AsPlainText -Force))
+Register-PSResourceRepository -Name IntelliTect-dev -Uri https://nuget.pkg.github.com/IntelliTect-dev/index.json -Trusted -Priority 10
+Install-PSResource -Name TripIt -Repository IntelliTect-dev -Credential $cred
+```
+
+To pack them locally: `./scripts/Publish-MultiplexPSModules.ps1 -BuildNumber 0`
+(writes `out/psmodules`).
+
 ## Hosting Multiplex.Server in your own app
 
 A provider can add only MCP tools. An app that needs more, such as its own
