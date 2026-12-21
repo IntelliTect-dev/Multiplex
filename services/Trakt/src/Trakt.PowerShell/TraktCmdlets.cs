@@ -44,8 +44,6 @@ public abstract class TraktCmdlet : PSCmdlet
 
     protected override void StopProcessing() => _stopping.Cancel();
 
-    protected override void EndProcessing() => _stopping.Dispose();
-
     /// <summary>The API app from the arguments, or else from the environment.</summary>
     internal static TraktClientOptions FromEnvironment(string? clientId, string? clientSecret) => new()
     {
@@ -186,6 +184,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
             Message = $"Open {code.VerificationUrl} and enter the code {code.UserCode}, then approve it. Waiting until you do (Ctrl+C stops).",
         }, ["PSHOST"]);
 
+        string? lastFailure = null;
         var result = Run(async ct =>
         {
             while (Time.GetUtcNow() < code.ExpiresAt)
@@ -200,6 +199,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
                 {
                     // Trakt down for a moment, or the network: the code still works, so keep waiting for the approval.
                     // No WriteVerbose here: this runs off the pipeline thread, where PowerShell refuses writes.
+                    lastFailure = e.Message;
                     continue;
                 }
                 switch (poll)
@@ -211,7 +211,8 @@ public sealed class ConnectTraktCommand : TraktCmdlet
                         return ended.Message;
                 }
             }
-            return "The sign-in code expired before it was approved. Run Connect-Trakt again.";
+            return "The sign-in code expired before it was approved. Run Connect-Trakt again."
+                   + (lastFailure is null ? "" : " The last look at it failed: " + lastFailure);
         }, code.UserCode);
 
         switch (result)
