@@ -39,8 +39,8 @@ public sealed record FlightSearch(
     public TripKind Kind => Legs.Count switch
     {
         1 => TripKind.OneWay,
-        2 when string.Equals(Legs[1].Destination, Legs[0].Origin, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(Legs[1].Origin, Legs[0].Destination, StringComparison.OrdinalIgnoreCase) => TripKind.RoundTrip,
+        2 when string.Equals(Legs[1].Destination?.Trim(), Legs[0].Origin?.Trim(), StringComparison.OrdinalIgnoreCase)
+               && string.Equals(Legs[1].Origin?.Trim(), Legs[0].Destination?.Trim(), StringComparison.OrdinalIgnoreCase) => TripKind.RoundTrip,
         _ => TripKind.MultiCity,
     };
 }

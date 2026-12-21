@@ -179,7 +179,7 @@ None of these is needed to request a reimbursement.
 
 ## Flight shopping and the SkyMiles account (#343)
 
-Recorded 2026-12-20 (scrubbed references only; no recorded value is copied here).
+Recorded 2026-12-20 (scrubbed references only). No personal value is copied here; the client ids below are Delta's public OAuth client ids.
 
 - Flight search, price calendar and flexible dates are one GraphQL call:
   `POST https://offer-api-prd.delta.com/prd/rm-offer-gql`, `gqlSearchOffers(offerSearchCriteria)`, with the headers
@@ -195,3 +195,6 @@ Recorded 2026-12-20 (scrubbed references only; no recorded value is copied here)
   reimbursement form's calls and the brand catalogue answer 200; the flight search answers HTTP 444 "Access Denied"
   (Akamai), with or without Origin and Referer. Whether a signed-in session's cookies and token get a search through
   is the first sign-in's test.
+- The signed-in connector never keeps or replays Akamai Bot Manager's cookies (`_abck`, `bm_*`, `ak_bmsc`): they are
+  the browser's pass through the shield. A 444, or a 403 that is the shield's HTML page, is reported as a block and
+  starts no renewal.

@@ -67,7 +67,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         ArgumentNullException.ThrowIfNull(session);
         using var request = Post(session, new Uri(Origin, "login/login/getDashBrdData"), new JsonObject(), []);
         request.Headers.Referrer = new Uri(Origin, "flightsearch/book-a-flight");
-        using var doc = await SendAsync(request, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(session, request, ct).ConfigureAwait(false);
         return ParseAccount(doc.RootElement);
     }
 
@@ -77,7 +77,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         CancellationToken ct = default)
     {
         using var request = Post(session, DeltaShop.Endpoint, DeltaShop.SearchBody(search, member), DeltaShop.Headers("search"));
-        using var doc = await SendAsync(request, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(session, request, ct).ConfigureAwait(false);
         return DeltaShop.ParseSearch(doc.RootElement, search);
     }
 
@@ -87,7 +87,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         DeltaShop.Member? member = null, CancellationToken ct = default)
     {
         using var request = Post(session, DeltaShop.Endpoint, DeltaShop.CalendarBody(search, member), DeltaShop.Headers("calendar"));
-        using var doc = await SendAsync(request, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(session, request, ct).ConfigureAwait(false);
         return DeltaShop.ParseCalendar(doc.RootElement);
     }
 
@@ -97,7 +97,7 @@ public sealed class DeltaSkyMilesClient : IDisposable
         DeltaShop.Member? member = null, CancellationToken ct = default)
     {
         using var request = Post(session, DeltaShop.Endpoint, DeltaShop.FlexibleDatesBody(search, days, member), DeltaShop.Headers("dates"));
-        using var doc = await SendAsync(request, ct).ConfigureAwait(false);
+        using var doc = await SendAsync(session, request, ct).ConfigureAwait(false);
         return DeltaShop.ParseFlexibleDates(doc.RootElement);
     }
 
@@ -143,7 +143,12 @@ public sealed class DeltaSkyMilesClient : IDisposable
         return request;
     }
 
-    private async Task<JsonDocument> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    /// <summary>Akamai's refusal page (HTML "Access Denied"), not Delta's own JSON answer.</summary>
+    private static bool IsShieldPage(HttpResponseMessage response, string text) =>
+        response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true
+        || text.Contains("Access Denied", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<JsonDocument> SendAsync(DeltaSession session, HttpRequestMessage request, CancellationToken ct)
     {
         HttpResponseMessage response;
         try
@@ -154,15 +159,27 @@ public sealed class DeltaSkyMilesClient : IDisposable
         {
             throw new DeltaServiceException($"Could not reach Delta ({request.RequestUri?.Host}).", DeltaStep.Lookup, null, ex);
         }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new DeltaServiceException($"Delta ({request.RequestUri?.Host}) did not answer in time.", DeltaStep.Lookup, null, ex);
+        }
         using (response)
         {
             var text = await response.Content.ReadAsStringAsync(CancellationToken.None).ConfigureAwait(false);
             var code = (int)response.StatusCode;
-            if (code == 444)
+            var host = request.RequestUri?.Host ?? "";
+            if (code == 444 || (code == 403 && IsShieldPage(response, text)))
                 throw new DeltaBlockedException(
-                    $"Delta's bot shield refused the call to {request.RequestUri?.Host} (HTTP 444 Access Denied). Nothing was changed.");
+                    $"Delta's bot shield refused the call to {host} (HTTP {code} Access Denied). Nothing was changed.");
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                // A host whose own token was never captured: Delta may simply not take another app's token there.
+                if (!string.Equals(host, DeltaSession.AccountHost, StringComparison.OrdinalIgnoreCase) && !session.HasOwnToken(host))
+                    throw new DeltaServiceException(
+                        $"Delta's {host} refused the saved sign-in (HTTP {code}). The sign-in captured no token of its own for it, " +
+                        "so signing in again will not change this.", DeltaStep.Lookup, code);
                 throw new DeltaSignedOutException($"Delta answered HTTP {code}: the sign-in has ended.");
+            }
             if (code is >= 300 and < 400 && response.Headers.Location is { } location && location.ToString().Contains("login", StringComparison.OrdinalIgnoreCase))
                 throw new DeltaSignedOutException("Delta sent the call to its sign-in page: the sign-in has ended.");
             if (!response.IsSuccessStatusCode)

@@ -20,15 +20,28 @@ public sealed record DeltaSession(
 {
     public const string AccountHost = "www.delta.com";
 
-    /// <summary>The Cookie header for <paramref name="host"/>: its own, else the account pages'.</summary>
-    public string? CookieFor(string host) =>
-        Cookies.TryGetValue(host, out var own) ? own : Cookies.TryGetValue(AccountHost, out var account) ? account : null;
+    public const string ShopHost = "offer-api-prd.delta.com";
 
-    /// <summary>The token to send to <paramref name="host"/>: its own, else the account pages' token, else any.</summary>
+    /// <summary>The only hosts a session's cookies and tokens are ever sent to.</summary>
+    public static bool IsSessionHost(string host) =>
+        host.Equals(AccountHost, StringComparison.OrdinalIgnoreCase) || host.Equals(ShopHost, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The Cookie header for <paramref name="host"/>: its own, else the account pages'; none for another host.</summary>
+    public string? CookieFor(string host) =>
+        !IsSessionHost(host) ? null
+        : Cookies.TryGetValue(host, out var own) ? own
+        : Cookies.TryGetValue(AccountHost, out var account) ? account
+        : null;
+
+    /// <summary>Whether the sign-in captured a token minted for <paramref name="host"/> itself.</summary>
+    public bool HasOwnToken(string host) => Tokens.ContainsKey(host);
+
+    /// <summary>The token to send to <paramref name="host"/>: its own, else the account pages'; none for another host.</summary>
     public string? TokenFor(string host) =>
-        Tokens.TryGetValue(host, out var own) ? own
+        !IsSessionHost(host) ? null
+        : Tokens.TryGetValue(host, out var own) ? own
         : Tokens.TryGetValue(AccountHost, out var account) ? account
-        : Tokens.Values.FirstOrDefault();
+        : null;
 
     public string ToJson() => new JsonObject
     {
