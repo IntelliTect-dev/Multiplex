@@ -16,9 +16,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
-    <VersionPrefix>1.3.0</VersionPrefix>
-    <AssemblyVersion>1.3.0.0</AssemblyVersion>
-    <FileVersion>1.3.0.0</FileVersion>
+    <VersionPrefix>1.4.0</VersionPrefix>
+    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <FileVersion>1.4.0.0</FileVersion>
     <PackageId>Multiplex.Hosting</PackageId>
     <Authors>IntelliTect</Authors>
     <Description>Contracts for a Multiplex provider: the services it adds, its MCP tools, its site sign-in and confirm tokens.</Description>
@@ -36,6 +36,10 @@
     <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The client-side pieces (gate, errors, robots, hand-over) live here and are forwarded (#473). -->
+    <ProjectReference Include="../Multiplex.Core/Multiplex.Core.csproj" />
+  </ItemGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
   </ItemGroup>

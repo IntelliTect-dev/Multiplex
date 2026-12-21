@@ -67,6 +67,8 @@ jobs:
       # hosting-package.yml packs and publishes Multiplex.Hosting on main; a packing error shows here first.
       - name: Pack Multiplex.Hosting
         run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Debug --no-build -o out   # pack defaults to Release; the build above is Debug
+      - name: Pack Multiplex.Core
+        run: dotnet pack src/Multiplex.Core/Multiplex.Core.csproj -c Debug --no-build -o out
 
       # psmodule-packages.yml packs and publishes the PowerShell modules on main (#470); a packing error shows here
       # first. Without -ApiKey it packs only.
