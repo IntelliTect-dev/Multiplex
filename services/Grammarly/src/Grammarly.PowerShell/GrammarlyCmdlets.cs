@@ -96,7 +96,7 @@ public sealed class GetGrammarlySuggestionCommand : GrammarlyCmdlet
 
     protected override void ProcessRecord()
     {
-        if (Run(ct => Client.CheckAsync(Text, ct), null) is { } answer) WriteObject(answer);
+        if (Run(ct => Client.CheckAsync(Text, ct), Text) is { } answer) WriteObject(answer);
     }
 }
 
@@ -119,9 +119,9 @@ public sealed class RepairGrammarlyTextCommand : GrammarlyCmdlet
             ? Run(_ =>
             {
                 GrammarlyClient.RequireText(Text);
-                return Task.FromResult(GrammarlyEdits.Apply(Text, ids));
-            }, null)
-            : Run(ct => Client.ApplyAllAsync(Text, ct), null);
+                return Task.FromResult(GrammarlyEdits.Apply(Text, ids, GrammarlyEdits.ModuleCheckCommand));
+            }, Text)
+            : Run(ct => GrammarlyClient.ApplyAllAsync(Text, Client.CheckAsync(Text, ct), GrammarlyEdits.ModuleCheckCommand), Text);
         if (answer is not null) WriteObject(answer);
     }
 }

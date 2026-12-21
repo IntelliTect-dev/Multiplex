@@ -139,7 +139,7 @@
       </command:example>
       <command:example>
         <maml:title>-------------------------- Example 2 --------------------------</maml:title>
-        <dev:code>$text = Get-Content ./draft.txt -Raw; $ids = (Get-GrammarlySuggestion $text).Corrections | Where-Object Group -eq 'Correctness' | ForEach-Object Id; (Repair-GrammarlyText $text -Id $ids).Text</dev:code>
+        <dev:code>$text = Get-Content ./draft.txt -Raw; $ids = (Get-GrammarlySuggestion $text).Corrections | Where-Object Group -eq 'Correctness' | ForEach-Object Id; if ($ids) { (Repair-GrammarlyText $text -Id $ids).Text }</dev:code>
         <dev:remarks>
           <maml:para>Only the correctness fixes, applied without asking Grammarly again.</maml:para>
         </dev:remarks>

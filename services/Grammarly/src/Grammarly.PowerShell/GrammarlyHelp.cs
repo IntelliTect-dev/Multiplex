@@ -12,7 +12,7 @@ public static class GrammarlyHelp
         ["Get-GrammarlySuggestion"] = [("(Get-GrammarlySuggestion 'Their going to the libary tomorow.').Corrections", "Each correction Grammarly offers a guest, with its id."),
             ("Get-Content ./draft.txt -Raw | Get-GrammarlySuggestion | Select-Object OverallScore, HiddenPremiumCount", "A file's overall score, and how many paid suggestions Grammarly withheld.")],
         ["Repair-GrammarlyText"] = [("(Repair-GrammarlyText 'Their going to the libary tomorow.').Text", "The text with every correction that has a replacement applied."),
-            ("$text = Get-Content ./draft.txt -Raw; $ids = (Get-GrammarlySuggestion $text).Corrections | Where-Object Group -eq 'Correctness' | ForEach-Object Id; (Repair-GrammarlyText $text -Id $ids).Text",
+            ("$text = Get-Content ./draft.txt -Raw; $ids = (Get-GrammarlySuggestion $text).Corrections | Where-Object Group -eq 'Correctness' | ForEach-Object Id; if ($ids) { (Repair-GrammarlyText $text -Id $ids).Text }",
                 "Only the correctness fixes, applied without asking Grammarly again.")],
     };
 

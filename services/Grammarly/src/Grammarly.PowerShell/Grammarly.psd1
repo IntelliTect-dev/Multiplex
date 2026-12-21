@@ -7,7 +7,6 @@
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
     Description            = 'Checks text with Grammarly as a guest, from PowerShell, and applies its corrections. No Grammarly account is used; the text is sent to Grammarly to be checked.'
     PowerShellVersion      = '7.6'
-    DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     FormatsToProcess       = @('Grammarly.Format.ps1xml')
     CmdletsToExport        = @(
