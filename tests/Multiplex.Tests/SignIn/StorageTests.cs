@@ -57,7 +57,7 @@ public sealed class StorageTests : IDisposable
         await store.RemoveAsync(Owner, "tripit", "a", CancellationToken.None);
 
         Assert.Null(await store.GetAsync(Owner, "tripit", "a", CancellationToken.None));
-        Assert.False(store.Exists(Owner, "tripit", "a"));
+        Assert.False(await store.ExistsAsync(Owner, "tripit", "a", CancellationToken.None));
         Assert.Empty(Directory.GetFiles(Path.Combine(_dataPath, "users", Owner, "sites", "tripit", "sessions")));
     }
 

@@ -3,17 +3,25 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Multiplex.Secrets;
 using Multiplex.Server.Sites;
 
 namespace Multiplex.Server.SignIn;
 
 /// <summary>
-/// <see cref="ISiteSessionStore"/> on disk: one Data Protection-encrypted file per person and account at
-/// <c>DataPath\users\{owner}\sites\{slug}\sessions\{sha256(accountId)}.bin</c>, written atomically. The
-/// encryption is bound to the owner too, so a file copied into another person's folder does not decrypt.
-/// Snapshot values are never logged.
+/// <see cref="ISiteSessionStore"/>, chosen per person on every call (#472). A person who linked Bitwarden
+/// (<see cref="BitwardenLinks"/>) keeps their sessions in their own Bitwarden Secrets Manager project, under
+/// <see cref="SecretKeys.Session"/>, where their PowerShell modules read and refresh the same sessions. Everyone else keeps
+/// them on disk: one Data Protection-encrypted file per person and account at
+/// <c>DataPath\users\{owner}\sites\{slug}\sessions\{sha256(accountId)}.bin</c>, written atomically. The encryption is
+/// bound to the owner too, so a file copied into another person's folder does not decrypt. Snapshot values are never logged.
 /// </summary>
-public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPaths paths, ILogger<SiteSessionStore> logger)
+/// <remarks>
+/// A person's Bitwarden project that cannot be reached is an error (<see cref="SecretVaultException"/>), not a missing
+/// session: reading it as missing would send them to sign in again for nothing.
+/// </remarks>
+public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPaths paths, ILogger<SiteSessionStore> logger,
+    BitwardenLinks? links = null)
     : ISiteSessionStore
 {
     private readonly IDataProtector _protector = provider.CreateProtector("Multiplex.SignIn.SiteSession.v2");
@@ -22,7 +30,40 @@ public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPat
 
     public async Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct)
     {
-        var path = paths.SessionFile(owner, site, accountId);
+        if (await VaultForAsync(owner, ct) is { } vault) return await vault.GetAsync(SecretKeys.Session(site, accountId), ct);
+        return await ReadFileAsync(owner, site, SignInPaths.HashName(accountId), ct);
+    }
+
+    public async Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
+        using var _ = await WriteGateAsync(owner, ct);
+        if (await VaultForAsync(owner, ct) is { } vault)
+            await vault.SetAsync(SecretKeys.Session(site, accountId), snapshotJson, ct);
+        else
+            await WriteFileAsync(owner, site, SignInPaths.HashName(accountId), snapshotJson, ct);
+    }
+
+    public async Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct)
+    {
+        using var _ = await WriteGateAsync(owner, ct);
+        if (await VaultForAsync(owner, ct) is { } vault)
+            await vault.RemoveAsync(SecretKeys.Session(site, accountId), ct);
+        else
+            DeleteFile(owner, site, SignInPaths.HashName(accountId));
+    }
+
+    /// <summary>Whether a snapshot is stored for the account, in the person's own store.</summary>
+    public async Task<bool> ExistsAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        await VaultForAsync(owner, ct) is { } vault
+            ? await vault.GetAsync(SecretKeys.Session(site, accountId), ct) is not null
+            : File.Exists(paths.SessionFile(owner, site, accountId));
+
+    // ------------------------------------------------ the on-disk store, by account hash (also for moving to Bitwarden)
+
+    internal async Task<string?> ReadFileAsync(string owner, string site, string accountHash, CancellationToken ct)
+    {
+        var path = paths.SessionFileForHash(owner, site, accountHash);
         if (!File.Exists(path)) return null;
         try
         {
@@ -38,22 +79,42 @@ public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPat
         }
     }
 
-    public Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
+    internal Task WriteFileAsync(string owner, string site, string accountHash, string snapshotJson, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
         var bytes = ProtectorFor(owner).Protect(Encoding.UTF8.GetBytes(snapshotJson));
-        return AtomicFile.WriteAsync(paths.SessionFile(owner, site, accountId), bytes, ct);
+        return AtomicFile.WriteAsync(paths.SessionFileForHash(owner, site, accountHash), bytes, ct);
     }
 
-    public Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct)
+    internal void DeleteFile(string owner, string site, string accountHash)
     {
-        var path = paths.SessionFile(owner, site, accountId);
+        var path = paths.SessionFileForHash(owner, site, accountHash);
         if (File.Exists(path)) File.Delete(path);
-        return Task.CompletedTask;
     }
 
-    /// <summary>Whether a snapshot is stored, without decrypting it.</summary>
-    public bool Exists(string owner, string site, string accountId) => File.Exists(paths.SessionFile(owner, site, accountId));
+    private Task<ISecretVault?> VaultForAsync(string owner, CancellationToken ct) =>
+        links is null ? Task.FromResult<ISecretVault?>(null) : links.VaultForAsync(owner, ct);
+
+    private async Task<IDisposable> WriteGateAsync(string owner, CancellationToken ct)
+    {
+        if (links is null) return NoGate.Instance;
+        var gate = links.GateFor(owner);
+        await gate.WaitAsync(ct);
+        return new Release(gate);
+    }
+
+    private sealed class Release(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
+    private sealed class NoGate : IDisposable
+    {
+        public static readonly NoGate Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
 }
 
 /// <summary>

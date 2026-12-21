@@ -388,7 +388,12 @@ public static class ConnectEndpoints
         var index = services.GetRequiredService<SiteAccountIndex>();
         // A form sign-in keeps no browser profile: its stored session is all it needs, and it shares no sign-in.
         if (site is ISiteFormSignIn)
-            return [.. (await index.ListAsync(owner, site.Slug, ct)).Where(a => store.Exists(owner, site.Slug, a.AccountId))];
+        {
+            var stored = new List<SiteAccount>();
+            foreach (var account in await index.ListAsync(owner, site.Slug, ct))
+                if (await store.ExistsAsync(owner, site.Slug, account.AccountId, ct)) stored.Add(account);
+            return stored;
+        }
 
         var saved = new List<SiteAccount>();
         foreach (var member in paths.SitesSharingSignIn(site.Slug))
@@ -396,7 +401,9 @@ public static class ConnectEndpoints
             foreach (var account in await index.ListAsync(owner, member, ct))
             {
                 if (saved.Any(a => a.AccountId == account.AccountId)) continue;
-                if (store.Exists(owner, member, account.AccountId) && Directory.Exists(paths.AccountProfile(owner, site.Slug, account.AccountId)))
+                // The profile first: it is on disk, while the session may be in the person's Bitwarden project (#472).
+                if (Directory.Exists(paths.AccountProfile(owner, site.Slug, account.AccountId))
+                    && await store.ExistsAsync(owner, member, account.AccountId, ct))
                     saved.Add(account with { Site = site.Slug });
             }
         }

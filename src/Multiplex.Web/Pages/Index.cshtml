@@ -1,7 +1,8 @@
-﻿@page
+@page
 @model IndexModel
 @using Multiplex.Server.Auth
 @using Multiplex.Server.Identity
+@using Multiplex.Server.SignIn
 @{
     ViewData["Title"] = "Hello World";
     var person = MultiplexIdentity.PersonOf(User);
@@ -19,6 +20,10 @@ else
     <p>Opened on the Multiplex host itself, so no sign-in is needed here.</p>
 }
 <p><a class="tools-link" href="/tools">Tools</a>: run any service's tools from a form, as you.</p>
+@if (person is not null)
+{
+    <p><a class="bitwarden-link" href="@BitwardenEndpoints.Path">Bitwarden</a>: keep your site sessions in your own Bitwarden Secrets Manager project.</p>
+}
 <p>Multiplex is up. Add a service to your assistant:</p>
 <ul class="services">
     @foreach (var service in Model.Services)

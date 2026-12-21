@@ -120,6 +120,36 @@ public sealed partial class SignInPaths(IConfiguration config, IEnumerable<ISite
     public string SessionFile(string owner, string site, string accountId) =>
         Path.Combine(SessionsDirectory(owner, site), HashName(accountId) + ".bin");
 
+    /// <summary>A session file named by its account's hash (<see cref="HashName"/>), as found on disk.</summary>
+    public string SessionFileForHash(string owner, string site, string accountHash) =>
+        Path.Combine(SessionsDirectory(owner, site),
+            (HashPattern().IsMatch(accountHash) ? accountHash : throw new ArgumentException("Invalid account hash.", nameof(accountHash))) + ".bin");
+
+    /// <summary>
+    /// Every session file the person has on disk, as its site and account hash; the hash is the file's name, so the
+    /// sessions can move to and from Bitwarden without knowing the account ids (#472).
+    /// </summary>
+    public IEnumerable<(string Site, string AccountHash)> SessionFiles(string owner)
+    {
+        var sites = Path.Combine(UserDirectory(owner), "sites");
+        if (!Directory.Exists(sites)) yield break;
+        foreach (var siteDir in Directory.GetDirectories(sites))
+        {
+            var site = Path.GetFileName(siteDir);
+            if (!SlugPattern().IsMatch(site)) continue;
+            var sessions = Path.Combine(siteDir, "sessions");
+            if (!Directory.Exists(sessions)) continue;
+            foreach (var file in Directory.GetFiles(sessions, "*.bin"))
+            {
+                var hash = Path.GetFileNameWithoutExtension(file);
+                if (HashPattern().IsMatch(hash)) yield return (site.ToLowerInvariant(), hash);
+            }
+        }
+    }
+
+    /// <summary>Where a person's Bitwarden Secrets Manager link is kept, when they made one (#472).</summary>
+    public string BitwardenLinkFile(string owner) => Path.Combine(UserDirectory(owner), "bitwarden.bin");
+
     public string AccountIndexFile(string owner, string site) => Path.Combine(SiteDirectory(owner, site), "accounts.bin");
 
     /// <summary>Where the site's browser profiles are kept: its group's shared folder, else its own.</summary>
@@ -203,6 +233,9 @@ public sealed partial class SignInPaths(IConfiguration config, IEnumerable<ISite
 
     [GeneratedRegex("^[A-Za-z0-9-]{1,40}$")]
     private static partial Regex SlugPattern();
+
+    [GeneratedRegex("^[0-9a-f]{64}$")]
+    private static partial Regex HashPattern();
 
     [GeneratedRegex("^u[0-9a-f]{32}$")]
     private static partial Regex OwnerPattern();
