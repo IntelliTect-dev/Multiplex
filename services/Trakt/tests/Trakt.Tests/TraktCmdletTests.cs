@@ -309,7 +309,8 @@ public sealed class TraktCmdletTests : IDisposable
         var commands = MamlHelp.Commands(typeof(TraktCmdlet).Assembly).ToList();
         var manifestPath = Path.Combine(Path.GetDirectoryName(typeof(TraktCmdlet).Assembly.Location)!, "Trakt.psd1");
         var state = System.Management.Automation.Runspaces.InitialSessionState.CreateDefault2();
-        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        // Windows runs the format file only under a policy that allows it; elsewhere there is no policy to set.
+        if (OperatingSystem.IsWindows()) state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
         using var ps = PS.Create(state);
         ps.AddScript($"Import-Module '{manifestPath}' -PassThru | Out-Null; (Get-Command -Module Trakt).Name");
         var output = ps.Invoke().ToList();
