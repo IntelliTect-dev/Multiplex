@@ -77,3 +77,16 @@ test('the one-word deeplink spelling is a booking field too', () => {
     const { fieldTypeFor } = require(path.join(__dirname, 'pii-fields.js'));
     assert.strictEqual(fieldTypeFor('deeplinkRecordLocator', policy), 'booking-reference');
 });
+
+test('a key that only contains the value is masked whole', () => {
+    const policy = harPolicy.loadPolicy({ startDir: __dirname });
+    for (const key of ['QZXWVB-receipt', 'trip_QZXWVB', 'DOE/QZXWVB', 'x[QZXWVB]', 'qzxwvb.pdf']) {
+        const leaks = harShapes.findLeaksInHar(har({
+            orders: [{ bookingReference: [{ recordLocatorId: 'QZXWVB' }] }],
+            m: { [key]: { id: 'QZXWVB' } },
+        }), policy);
+        const leak = leaks.find((l) => l.kind === 'booking-reference');
+        assert.ok(leak && leak.contradicted, `not contradicted for ${key}`);
+        assert.ok(!leak.againstAt.toLowerCase().includes('qzxwvb'), `the value is in the place: ${leak.againstAt}`);
+    }
+});

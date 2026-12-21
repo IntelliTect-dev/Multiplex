@@ -337,9 +337,13 @@ const BOOKING_REFERENCE_VALUE = /^(?=[A-Z0-9]*[A-Z])(?!\d+E\d+$)[A-Z0-9]{5,8}$/;
  * that passes a field rule's value check prints as `<key>`; array positions
  * and ordinary lower-case names are kept.
  */
-function maskDataKeys(keyPath) {
+function maskDataKeys(keyPath, value) {
     if (typeof keyPath !== 'string' || keyPath === '') return null;
+    // A segment that CONTAINS the value -- `QZXWVB-receipt`, `trip_QZXWVB`,
+    // `x[QZXWVB]` -- is masked whole, before the dot split can matter.
+    const needle = typeof value === 'string' && value !== '' ? value.toLowerCase() : null;
     return keyPath.split('.').map((seg) => {
+        if (needle && seg.toLowerCase().includes(needle)) return '<key>';
         const m = /^([^[]*)(\[.*)?$/.exec(seg);
         const name = m ? m[1] : seg;
         const rest = m && m[2] ? m[2] : '';
@@ -1230,7 +1234,7 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) 
         // NON-booking key is evidence AGAINST, handed to `against`.
         const verdict = fieldRuleVerdict(() => capturedFieldName(p, keyPath), s, policy);
         if (verdict && verdict.leak) push(verdict.leak, p, null, null);
-        else if (verdict && verdict.against && against) against(verdict.against, p);
+        else if (verdict && verdict.against && against) against(verdict.against, p, s);
         if (s.length < STRUCTURAL_LIMITS.minScalarChars) return;
         for (const l of findLeaks(s, policy)) {
             const key = `${l.kind}:${l.fingerprint}`;
@@ -1607,8 +1611,8 @@ function createLeakCollector(policy) {
     // the capture (#468).
     const contradicted = new Map();
     let currentEntry = null;
-    const noteAgainst = (key, keyPath) => {
-        if (!contradicted.has(key)) contradicted.set(key, { entryIndex: currentEntry, keyPath: maskDataKeys(keyPath) });
+    const noteAgainst = (key, keyPath, value) => {
+        if (!contradicted.has(key)) contradicted.set(key, { entryIndex: currentEntry, keyPath: maskDataKeys(keyPath, value) });
     };
     // The harvest key test, compiled once (#197); null when the policy lists none.
     const harvestKey = harPolicy.harvestKeyTest(policy);
