@@ -51,6 +51,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <ProjectReference Include="../Multiplex.Secrets/Multiplex.Secrets.csproj" />
   </ItemGroup>
 
   <ItemGroup>

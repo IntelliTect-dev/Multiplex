@@ -251,7 +251,7 @@ public static class ConnectHtml
         </form>
         """;
 
-    private static string Page(string nonce, string title, string body, string? script = null, string bodyClass = "")
+    internal static string Page(string nonce, string title, string body, string? script = null, string bodyClass = "")
     {
         var html = new StringBuilder();
         html.Append($"""

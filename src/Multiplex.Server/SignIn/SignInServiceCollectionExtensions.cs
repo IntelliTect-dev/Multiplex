@@ -26,6 +26,10 @@ public static class SignInServiceCollectionExtensions
 
         services.TryAddSingleton<SignInPaths>();
         services.TryAddSingleton<SiteBrowserManager>();
+        // A person who links Bitwarden keeps their sessions in their own Secrets Manager project (#472).
+        services.TryAddSingleton<ISecretVaultFactory, BitwardenSecretVaultFactory>();
+        services.TryAddSingleton<BitwardenLinks>();
+        services.TryAddSingleton<BitwardenLinking>();
         services.TryAddSingleton<SiteSessionStore>();
         services.TryAddSingleton<ISiteSessionStore>(sp => sp.GetRequiredService<SiteSessionStore>());
         services.TryAddSingleton<SiteAccountIndex>();

@@ -75,7 +75,7 @@ public static class MultiplexServerExtensions
     /// Adds the server's middleware and maps its endpoints. The middleware is WebSockets (the live sign-in mirror),
     /// routing, the sign-in cookie, rate limits, the access gate (<see cref="AccessGate"/>) and authorization. The
     /// endpoints are <see cref="HealthPath"/>, the OAuth endpoints and metadata, sign-out, each service's
-    /// <c>/{slug}/mcp</c>, the service icons, the connect pages and the hand-over pages. Call it after the app's own
+    /// <c>/{slug}/mcp</c>, the service icons, the connect pages, the Bitwarden settings pages (#472) and the hand-over pages. Call it after the app's own
     /// exception handler and HTTPS redirection, and before mapping its own pages, which are then behind the access
     /// gate: a page needs a person signed in, except from this machine. A request counts as from this machine when it
     /// comes over loopback with no <c>X-Forwarded-For</c> or <c>Forwarded</c> header, so a reverse proxy on the same
@@ -102,6 +102,7 @@ public static class MultiplexServerExtensions
         app.MapMcpEndpoints();
         app.MapServiceIcons();
         app.MapConnectPages();
+        app.MapBitwardenPages();
         app.MapSiteHandOverPages();
         return app;
     }

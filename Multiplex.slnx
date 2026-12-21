@@ -48,6 +48,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <Project Path="src/Multiplex.Secrets/Multiplex.Secrets.csproj" />
     <Project Path="src/Multiplex.Server/Multiplex.Server.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />
   </Folder>
