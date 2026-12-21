@@ -162,7 +162,8 @@ public sealed class GoogleFlightsClient : IDisposable
             var oneWayUrl = TfsEncoder.PageUrl(oneWay, RequestEncoder.Filter(oneWay), booking: false);
             return Task.FromException<PriceCalendar>(new GoogleFlightsUnavailableException(
                 "A one-way Price graph is not available yet: how Google's page asks for it has not been recorded (#102). " +
-                $"Search the dates that matter one at a time, or open the search page and its Price graph: {oneWayUrl}", oneWayUrl));
+                $"To see it, open this search page and press \"Price graph\" above the results: {oneWayUrl} " +
+                "Or search the dates that matter one at a time.", oneWayUrl));
         }
 
         var tripDays = search.Legs[1].Date.DayNumber - search.Legs[0].Date.DayNumber;
