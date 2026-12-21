@@ -103,4 +103,29 @@ for (const [i, c] of CASES.entries()) {
     });
 }
 
+// Bodies written as raw JSON text, so escapes JSON.stringify never emits are
+// pinned too (review of #468).
+const RAW = [
+    { label: 'a literal escaped slash inside the value', text: String.raw`{"s":"a&access_token=Np4\/Qr5\/St6\"9,k"}`,
+      pieces: ['Np4', 'Qr5', 'St6'] },
+    { label: 'a value opened by an escaped quote', text: String.raw`{"s":"a&access_token=\"Uv7Wx8Yz9\"&b=1"}`,
+      pieces: ['Uv7Wx8Yz9'] },
+    { label: 'a value opened by a single quote', text: `{"s":"x access_token='Bc1De2Fg3' y"}`,
+      pieces: ['Bc1De2Fg3'] },
+    { label: 'JSON nested in a JSON string', text: String.raw`{"wrap":"{\"q\":\"x&access_token=Hi4Jk5Lm6\\\"tail\"}"}`,
+      pieces: ['Hi4Jk5Lm6'], nested: true },
+];
+
+for (const c of RAW) {
+    test(`${c.label}: the body parses and the value is gone`, () => {
+        const r = scrub([c.text]);
+        assert.strictEqual(r.status, 0, `scrub exited ${r.status}: ${r.stderr}`);
+        const text = r.entries[0].response.content.text;
+        let parsed;
+        assert.doesNotThrow(() => { parsed = JSON.parse(text); }, 'the scrubbed body no longer parses');
+        for (const piece of c.pieces) assert.ok(!text.includes(piece), `a piece of the value survived: ${c.label}`);
+        if (c.nested) assert.doesNotThrow(() => JSON.parse(parsed.wrap), 'the nested JSON no longer parses');
+    });
+}
+
 console.log(`\n${passed} passed`);
