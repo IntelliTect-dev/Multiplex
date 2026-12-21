@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    What a site's client needs from Multiplex and nothing more (#473, design #4): the request gate, the circuit
+    breaker, robots.txt rules, the site errors and the robot-check hand-over contract. Plain .NET, no ASP.NET Core,
+    so a client built on it also loads in PowerShell. The types keep the Multiplex.Hosting namespace, and
+    Multiplex.Hosting forwards them here, so providers built against an earlier Multiplex.Hosting still load.
+    Its package is published beside Multiplex.Hosting at the same package version; its assembly version has its own
+    rule, as Multiplex.Hosting's does (same major, the host's at least as new).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RootNamespace>Multiplex.Hosting</RootNamespace>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <PackageId>Multiplex.Core</PackageId>
+    <Authors>IntelliTect</Authors>
+    <Description>What a Multiplex site client needs: the request gate, circuit breaker, robots.txt rules, site errors and robot-check hand-over. No ASP.NET Core.</Description>
+    <RepositoryUrl>https://github.com/IntelliTect-dev/Multiplex</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/IntelliTect-dev/Multiplex</PackageProjectUrl>
+  </PropertyGroup>
+</Project>
