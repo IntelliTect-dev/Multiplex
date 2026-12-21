@@ -21,6 +21,9 @@ public static class GrammarlyEdits
     /// <summary>The Grammarly Pro connector's check tool (#326): that connector has no <see cref="GuestCheckTool"/>.</summary>
     public const string ProCheckTool = "grammarly_pro_check";
 
+    /// <summary>The PowerShell module's check command (#473), named in skip reasons a module user reads.</summary>
+    public const string ModuleCheckCommand = "Get-GrammarlySuggestion";
+
     /// <summary>One edit: replace <see cref="Begin"/>..<see cref="End"/> with <see cref="Replacement"/>.</summary>
     public sealed record Edit(string Id, int Begin, int End, string Replacement, string Fingerprint);
 

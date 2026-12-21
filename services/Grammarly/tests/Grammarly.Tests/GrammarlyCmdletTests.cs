@@ -97,6 +97,31 @@ public sealed class GrammarlyCmdletTests : IDisposable
     }
 
     [Fact]
+    public void A_skip_names_the_module_command_not_the_tool()
+    {
+        var (output, errors) = Run($"Repair-GrammarlyText '{Text}' -Id not-an-id");
+
+        NoErrors(errors);
+        var answer = Assert.IsType<GrammarlyApplyAnswer>(Assert.Single(output).BaseObject);
+        var skipped = Assert.Single(answer.Skipped);
+        Assert.Contains("Get-GrammarlySuggestion", skipped.Reason);
+        Assert.DoesNotContain("grammarly_check", skipped.Reason);
+    }
+
+    [Theory]
+    [InlineData("@()")]
+    [InlineData("$null")]
+    [InlineData("(1..2001 | ForEach-Object { \"id$_\" })")]
+    public void Ids_must_be_1_to_2000_and_never_mean_apply_all(string ids)
+    {
+        var (output, errors) = Run($"Repair-GrammarlyText '{Text}' -Id {ids}");
+
+        Assert.Empty(output);
+        Assert.Contains("ParameterArgumentValidationError", Assert.Single(errors).FullyQualifiedErrorId);
+        Assert.Empty(_grammarly.Connections);
+    }
+
+    [Fact]
     public void Blank_text_is_refused_before_Grammarly_is_asked()
     {
         var (output, errors) = Run("Get-GrammarlySuggestion '  '");
@@ -120,6 +145,8 @@ public sealed class GrammarlyCmdletTests : IDisposable
         Assert.Equal(ErrorCategory.LimitsExceeded, Assert.Single(first).CategoryInfo.Category);
         var paused = Assert.Single(second);
         Assert.Equal(ErrorCategory.LimitsExceeded, paused.CategoryInfo.Category);
+        Assert.StartsWith("Grammarly.Paused", paused.FullyQualifiedErrorId);
+        Assert.Contains("until", paused.Exception.Message);
         Assert.Single(_grammarly.TokenRequests);
     }
 
