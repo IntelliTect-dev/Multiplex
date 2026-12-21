@@ -90,3 +90,34 @@ test('a key that only contains the value is masked whole', () => {
         assert.ok(!leak.againstAt.toLowerCase().includes('qzxwvb'), `the value is in the place: ${leak.againstAt}`);
     }
 });
+
+// The S9 second place: `bookingReferences[1].id`. A generic `id` held by an
+// element of a booking-reference collection is not a word -- it is the
+// booking reference itself -- so it is not evidence against, for the gate or
+// the scrub. It is not evidence FOR either: plural keys still never enrol.
+test('an id inside a booking-reference collection is not evidence against', () => {
+    const policy = harPolicy.loadPolicy({ startDir: __dirname });
+    const body = {
+        orders: [{ bookingReference: [{ recordLocatorId: 'QZXWVB' }] }],
+        travelReservations: [{ reservation: { bookingReferences: [{ id: 'QZXWVB' }] } }],
+    };
+    const leaks = harShapes.findLeaksInHar(har(body), policy);
+    const leak = leaks.find((l) => l.kind === 'booking-reference');
+    assert.ok(leak, 'no booking-reference finding');
+    assert.ok(!leak.contradicted, `still contradicted at ${leak.againstAt}`);
+
+    const pii = require(path.join(__dirname, 'pii.js'));
+    const scrubbed = har(body);
+    pii.scrubPii(scrubbed, policy);
+    assert.ok(!scrubbed.log.entries[0].response.content.text.includes('QZXWVB'), 'the scrub kept the code');
+});
+
+test('an id under an unrelated collection is still evidence against', () => {
+    const policy = harPolicy.loadPolicy({ startDir: __dirname });
+    const leaks = harShapes.findLeaksInHar(har({
+        orders: [{ bookingReference: [{ recordLocatorId: 'QZXWVB' }] }],
+        statuses: [{ id: 'QZXWVB' }],
+    }), policy);
+    const leak = leaks.find((l) => l.kind === 'booking-reference');
+    assert.ok(leak && leak.contradicted, 'an unrelated id stopped counting against');
+});

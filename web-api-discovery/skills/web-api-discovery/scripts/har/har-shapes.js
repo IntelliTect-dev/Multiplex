@@ -26,6 +26,7 @@ const harPolicy = require('./har-policy.js');
 const { replaceMultipartSecretFields, splitSetCookie } = require('./har-secrets.js');
 // Which kind a field name denotes -- the scrub's own matcher, not a copy (#195).
 const { fieldTypeFor } = require('./pii-fields.js');
+const piiFields = require('./pii-fields.js');
 // Google's `<token>:<ms>` session tokens (#292) -- one rule, shared with the scrub.
 const msSessionTokens = require('./ms-session-tokens.js');
 
@@ -1234,7 +1235,8 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) 
         // NON-booking key is evidence AGAINST, handed to `against`.
         const verdict = fieldRuleVerdict(() => capturedFieldName(p, keyPath), s, policy);
         if (verdict && verdict.leak) push(verdict.leak, p, null, null);
-        else if (verdict && verdict.against && against) against(verdict.against, p, s);
+        else if (verdict && verdict.against && against
+            && !piiFields.heldByBookingReference(p, policy)) against(verdict.against, p, s);
         if (s.length < STRUCTURAL_LIMITS.minScalarChars) return;
         for (const l of findLeaks(s, policy)) {
             const key = `${l.kind}:${l.fingerprint}`;
