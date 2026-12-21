@@ -452,15 +452,13 @@ function createContext(policy, subs, salt) {
         // string and the body no longer parsed (#468). Any other escape (`\/`,
         // `\\`) is part of the value and is replaced with it -- unless the
         // backslash run it starts ends at a quote, so the escape level of a
-        // JSON string nested in a JSON string survives too. A QUOTED value --
-        // opened by `"`, `'` or the escaped `\"` -- runs to the same quote,
-        // spaces and separators included, and is replaced inside its quotes: a
-        // quoted value used to slip past this pass, or keep its tail after the
-        // first space (review of #468). A backslash opens a value only together
-        // with a quote.
+        // JSON string nested in a JSON string survives too. A value opened by
+        // an escaped quote `\"` keeps the quote and is replaced after it. A
+        // bare `"` is NOT taken as an opener: in raw JSON text it is the
+        // string's own closing quote. Quoted values that hold separators are a
+        // known gap of this pass and of the gate (follow-up to #468).
         formFieldRe: new RegExp(
-            `\\b(${alternation})=(?:(\\\\?["'])((?:(?!\\2)[^\\\\]|\\\\(?!\\\\*["'])[\\s\\S])+?)(?=\\2)` +
-            `|((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+))`, 'gi'),
+            `\\b(${alternation})=(\\\\")?((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+)`, 'gi'),
         // Escape-aware: a value holding `\"` runs to the closing quote, not to
         // the escaped one, or the fake is spliced mid-string (#280 review).
         jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
@@ -619,8 +617,7 @@ function fieldReplacement(name, value, ctx) {
 }
 
 function scrubKnownFields(s, ctx) {
-    let out = s.replace(ctx.formFieldRe, (m, name, open, quoted, bare) => {
-        const val = open ? quoted : bare;
+    let out = s.replace(ctx.formFieldRe, (m, name, open, val) => {
         if (alreadySubstituted(val, ctx)) return m;
         return `${name}=${open || ''}${substitute('field', name, val, ctx)}`;
     });

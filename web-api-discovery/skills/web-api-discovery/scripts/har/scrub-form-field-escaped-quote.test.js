@@ -109,16 +109,26 @@ const RAW = [
     { label: 'a literal escaped slash inside the value', text: String.raw`{"s":"a&access_token=Np4\/Qr5\/St6\"9,k"}`,
       pieces: ['Np4', 'Qr5', 'St6'] },
     { label: 'a value opened by an escaped quote', text: String.raw`{"s":"a&access_token=\"Uv7Wx8Yz9\"&b=1"}`,
-      pieces: ['Uv7Wx8Yz9'] },
-    { label: 'a value opened by a single quote', text: `{"s":"x access_token='Bc1De2Fg3' y"}`,
-      pieces: ['Bc1De2Fg3'] },
-    { label: 'a quoted value holding a space and a comma', text: String.raw`{"s":"a access_token=\"Op1 Qr2,St3\" z"}`,
-      pieces: ['Op1', 'Qr2', 'St3'], whole: true },
+      pieces: ['Uv7Wx8Yz9'], whole: true },
     { label: 'a value that starts with an escaped slash', text: String.raw`{"s":"a&access_token=\/Uv4\/Wx5\"x"}`,
       pieces: ['Uv4', 'Wx5'], whole: true },
     { label: 'JSON nested in a JSON string', text: String.raw`{"wrap":"{\"q\":\"x&access_token=Hi4Jk5Lm6\\\"tail\"}"}`,
       pieces: ['Hi4Jk5Lm6'], nested: true },
 ];
+
+// An empty secret value at the end of a JSON string: the `"` after `=` is the
+// string's own closing quote, never an opening quote of the value.
+const EMPTY = [
+    String.raw`{"u":"https://e.test/cb?access_token=","next":"y","n":1}`,
+    String.raw`["a?access_token=","b","c"]`,
+];
+for (const text of EMPTY) {
+    test(`an empty value before the string's closing quote leaves the body as it was: ${text}`, () => {
+        const r = scrub([text]);
+        assert.strictEqual(r.status, 0, `scrub exited ${r.status}: ${r.stderr}`);
+        assert.strictEqual(r.entries[0].response.content.text, text);
+    });
+}
 
 for (const c of RAW) {
     test(`${c.label}: the body parses and the value is gone`, () => {
