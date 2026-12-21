@@ -66,8 +66,8 @@ Describe 'Get-MultiplexPSModule' {
         @(Get-MultiplexPSModule -Root $root) | Should -BeNullOrEmpty
     }
 
-    It 'finds the four modules this repository ships' {
-        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Delta', 'GoogleFlights', 'Pushover', 'TripIt')
+    It 'finds the modules this repository ships' {
+        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Delta', 'GoogleFlights', 'Pushover', 'Trakt', 'TripIt')
     }
 }
 
@@ -91,6 +91,7 @@ Describe 'Test-MultiplexPSModuleChanged' {
         @{ Path = '.github/workflows/psmodule-packages.yml' }
         @{ Path = './scripts/Multiplex.PSModules.psm1' }
         @{ Path = 'scripts\Publish-MultiplexPSModules.ps1' }
+        @{ Path = 'src/Multiplex.PowerShell/MamlHelp.cs' }
     ) {
         Test-MultiplexPSModuleChanged -Service 'Delta' -ChangedPath $Path | Should -BeTrue
     }
