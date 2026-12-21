@@ -6,7 +6,7 @@
     CompanyName         = 'TripItEx'
     Copyright           = '(c) Mark Michaelis. All rights reserved.'
     Description         = 'PowerShell cmdlets for the TripIt web SPA backend (TripItEx).'
-    PowerShellVersion   = '7.5'
+    PowerShellVersion   = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions = @('Core')
     CmdletsToExport     = @(

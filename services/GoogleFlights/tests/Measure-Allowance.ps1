@@ -1,4 +1,4 @@
-#Requires -Version 7.5
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Finds what makes Google Flights refuse this connection's client, and how long a refusal lasts: how close

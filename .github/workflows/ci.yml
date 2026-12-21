@@ -61,12 +61,18 @@ jobs:
         shell: pwsh
         run: |
           Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser -SkipPublisherCheck
-          $result = Invoke-Pester -Path scripts/Install-MultiplexAutoDeploy.Tests.ps1, scripts/MultiplexJobs.Tests.ps1 -Output Detailed -PassThru
+          $result = Invoke-Pester -Path scripts/Install-MultiplexAutoDeploy.Tests.ps1, scripts/MultiplexJobs.Tests.ps1, scripts/Multiplex.PSModules.Tests.ps1 -Output Detailed -PassThru
           if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0 -or $result.SkippedCount -gt 0) { exit 1 }
 
       # hosting-package.yml packs and publishes Multiplex.Hosting on main; a packing error shows here first.
       - name: Pack Multiplex.Hosting
         run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Debug --no-build -o out   # pack defaults to Release; the build above is Debug
+
+      # psmodule-packages.yml packs and publishes the PowerShell modules on main (#470); a packing error shows here
+      # first. Without -ApiKey it packs only.
+      - name: Pack the PowerShell modules
+        shell: pwsh
+        run: ./scripts/Publish-MultiplexPSModules.ps1 -BuildNumber ${{ github.run_number }} -Configuration Debug
 
       # Multiplex.Server is a package another app hosts (#231); how it is published is decided on #231 and #201.
       - name: Pack Multiplex.Server

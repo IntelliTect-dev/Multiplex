@@ -245,7 +245,7 @@ Invoke-TripItRaw -Path '/api/v2/list/trip' | ConvertFrom-Json
 
 ```
 
-> **Requires PowerShell 7.5+** (binary module is built against `net10.0`).
+> **Requires PowerShell 7.6+** (binary module is built against `net10.0`).
 > Won't load in Windows PowerShell 5.1 or PowerShell 7.4.
 
 ## Project layout

@@ -1,4 +1,4 @@
-#Requires -Version 7.5
+#Requires -Version 7.6
 <#
 .SYNOPSIS
     Runs every Google Flights live test on this machine's internet connection, stopping at the first failure.

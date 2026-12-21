@@ -98,8 +98,8 @@ Describe 'Module manifest' {
         }
     }
 
-    It 'requires PowerShell 7.5+' {
-        $script:Module.PowerShellVersion | Should -BeGreaterOrEqual ([Version]'7.5')
+    It 'requires PowerShell 7.6+' {
+        $script:Module.PowerShellVersion | Should -BeGreaterOrEqual ([Version]'7.6')
     }
 }
 

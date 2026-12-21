@@ -6,7 +6,7 @@
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
     Description            = 'Google Flights from PowerShell, over Google Flights'' own web endpoints (direct HTTP). The Date grid and Price graph are not available at present: Google showed its bot check to automated reads. Read-only: nothing is booked.'
-    PowerShellVersion      = '7.5'
+    PowerShellVersion      = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     FormatsToProcess       = @('GoogleFlights.Format.ps1xml')

@@ -112,7 +112,7 @@ pwsh -File scripts/Start-TripItShell.ps1     # module built + imported, interact
 dotnet run --project src\TripItMcp\TripItMcp.csproj -c Release   # MCP over stdio
 ```
 
-Requires the .NET 10 SDK (`global.json` pins 10.0.203) and **PowerShell 7.5+** — the
+Requires the .NET 10 SDK (`global.json` pins 10.0.203) and **PowerShell 7.6+** — the
 binary module targets `net10.0` and will not load in 5.1 or 7.4.
 `Directory.Build.props` sets `TreatWarningsAsErrors`, so warnings fail the build.
 
