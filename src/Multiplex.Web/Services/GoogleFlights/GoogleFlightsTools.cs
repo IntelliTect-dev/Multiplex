@@ -207,6 +207,14 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
             }));
         });
 
+    /// <summary>
+    /// How a person compares nearby dates for a round trip (#466): Google's own page, which this service does not read.
+    /// No link opens the Date grid or Price graph directly (none was ever recorded), so the person presses its button.
+    /// </summary>
+    internal const string CompareDates =
+        "To compare nearby dates, give the person google_flights_url and tell them to press \"Date grid\" (prices for each " +
+        "departure date by each return date) or \"Price graph\" (a price for each departure date) above the results.";
+
     private static string Flights(FlightListing listing)
     {
         var result = listing.Result;
@@ -228,6 +236,7 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
             next_step = listing.IsLastLeg
                 ? "Booking options are not available here: the person opens google_flights_url and buys from the seller there."
                 : $"Pass a flight's selection to get_return_flights for leg {result.Leg + 2}.",
+            compare_dates = request.TripType == TripType.RoundTrip && result.Leg == 0 ? CompareDates : null,
             total_flights = listing.TotalFlights,
             more_flights = listing.HasMore
                 ? $"Listing the first {listing.Flights.Count} of {listing.TotalFlights} flights, {listing.Order}. To see the others, " +
@@ -325,7 +334,8 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
                 available = false,
                 reason = e.Message,
                 google_flights_url = url,
-                next_step = $"To compare dates here, search each date that matters with search_flights; or the person opens google_flights_url and its {view}.",
+                next_step = $"Give the person google_flights_url: it opens Google Flights on these dates, and pressing \"{view}\" above the results shows the {view}. " +
+                    "To compare dates here, search each date that matters with search_flights.",
             });
         }
 
