@@ -42,3 +42,38 @@ Without them, the connect page and every tool say Trakt is not set up.
 | `trakt_discover` | Trending, popular, anticipated, most watched and more, by genre, years and minimum rating |
 | `trakt_get_recommendations` | Trakt's personal recommendations |
 | `trakt_search` / `trakt_get_title` | Find a title; full details and related titles |
+
+## PowerShell
+
+The `Trakt` module runs the same reads from PowerShell 7.5 or later, as objects
+on the pipeline. It uses the same client and the same queries as the tools.
+
+```powershell
+Import-Module ./services/Trakt/src/Trakt.PowerShell/bin/Debug/net10.0/Trakt.psd1
+Connect-Trakt -ClientId $id -ClientSecret (Read-Host -AsSecureString)
+Get-TraktNextToWatch -Genre comedy -Limit 3
+Get-TraktList | Get-TraktListItem
+Find-TraktTitle 'the matrix' | Get-TraktTitle -Related 5
+```
+
+- `Connect-Trakt` needs a Trakt API app, as the server does. Pass its client
+  ID and secret, or set `Trakt__ClientId` and `Trakt__ClientSecret`.
+- It shows a code to enter at <https://trakt.tv/activate>, then waits until the
+  person approves it. No password passes through PowerShell.
+- The session lives only in the PowerShell process. The commands renew it
+  before it expires.
+- `Get-Help <command>` shows each command's description, from `TraktDocs`.
+
+| Command | Tool it matches |
+|---|---|
+| `Get-TraktAccount` | `trakt_get_account` |
+| `Get-TraktGenre` | `trakt_get_genres` |
+| `Get-TraktWatched` | `trakt_get_watched` |
+| `Get-TraktRating`, `Get-TraktGenreRating` | `trakt_get_ratings` |
+| `Get-TraktFavorite` | `trakt_get_favorites` |
+| `Get-TraktWatchlist` | `trakt_get_watchlist` |
+| `Get-TraktList`, `Get-TraktListItem` | `trakt_get_lists`, `trakt_get_list_items` |
+| `Get-TraktNextToWatch` | `trakt_next_to_watch` |
+| `Get-TraktCatalog` | `trakt_discover` |
+| `Get-TraktRecommendation` | `trakt_get_recommendations` |
+| `Find-TraktTitle`, `Get-TraktTitle` | `trakt_search`, `trakt_get_title` |

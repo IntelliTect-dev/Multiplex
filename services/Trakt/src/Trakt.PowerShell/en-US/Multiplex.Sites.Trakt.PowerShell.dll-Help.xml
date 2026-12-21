@@ -1,0 +1,1394 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Connect-Trakt</command:name>
+      <command:verb>Connect</command:verb>
+      <command:noun>Trakt</command:noun>
+      <maml:description>
+        <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID and secret, or set Trakt__ClientId and Trakt__ClientSecret in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Connect-Trakt</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>ClientId</maml:name>
+          <maml:description>
+            <maml:para>The Trakt API app's client ID. Without it, the Trakt__ClientId environment variable.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>ClientSecret</maml:name>
+          <maml:description>
+            <maml:para>The Trakt API app's client secret. Without it, the Trakt__ClientSecret environment variable.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">SecureString</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Security.SecureString</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ClientId</maml:name>
+        <maml:description>
+          <maml:para>The Trakt API app's client ID. Without it, the Trakt__ClientId environment variable.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ClientSecret</maml:name>
+        <maml:description>
+          <maml:para>The Trakt API app's client secret. Without it, the Trakt__ClientSecret environment variable.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">SecureString</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Security.SecureString</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.PowerShell.TraktSignedIn</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Connect-Trakt</dev:code>
+        <dev:remarks>
+          <maml:para>Signs in with the API app in Trakt__ClientId and Trakt__ClientSecret: shows a code to enter at https://trakt.tv/activate, then waits.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Connect-Trakt -ClientId $id -ClientSecret (Read-Host -AsSecureString)</dev:code>
+        <dev:remarks>
+          <maml:para>Signs in with an API app given here.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Disconnect-Trakt</command:name>
+      <command:verb>Disconnect</command:verb>
+      <command:noun>Trakt</command:noun>
+      <maml:description>
+        <maml:para>Forgets the Trakt session this PowerShell process holds.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Forgets the Trakt session this PowerShell process holds. Nothing changes on Trakt.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Disconnect-Trakt</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Disconnect-Trakt</dev:code>
+        <dev:remarks>
+          <maml:para>Forgets the session.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Find-TraktTitle</command:name>
+      <command:verb>Find</command:verb>
+      <command:noun>TraktTitle</command:noun>
+      <maml:description>
+        <maml:para>Searches Trakt for movies and shows by title.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Searches Trakt for movies and shows by title. Returns each match with year, genres, community rating and its Trakt slug, which Get-TraktTitle takes.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Find-TraktTitle</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Query</maml:name>
+          <maml:description>
+            <maml:para>The words to search for, for example a title.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Query</maml:name>
+        <maml:description>
+          <maml:para>The words to search for, for example a title.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Find-TraktTitle 'the matrix'</dev:code>
+        <dev:remarks>
+          <maml:para>Movies and shows called The Matrix.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktAccount</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktAccount</command:noun>
+      <maml:description>
+        <maml:para>Shows the signed-in Trakt account: username, name, whether it is VIP, and its watchlist and list limits.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Shows the signed-in Trakt account: username, name, whether it is VIP, and its watchlist and list limits.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktAccount</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktAccount</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktAccount</dev:code>
+        <dev:remarks>
+          <maml:para>The signed-in account and its limits.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktCatalog</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktCatalog</command:noun>
+      <maml:description>
+        <maml:para>Browses Trakt's catalogue: trending, popular, anticipated, or the most watched, played, collected or favorited of all time, filtered by genre, years and a minimum community rating.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Browses Trakt's catalogue: trending, popular, anticipated, or the most watched, played, collected or favorited of all time, filtered by genre, years and a minimum community rating. Popular with a genre and -MinCommunityRating is the best way to find the best titles in a category. It leaves out what the signed-in person has already watched unless -IncludeWatched is set.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktCatalog</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+          <maml:name>List</maml:name>
+          <maml:description>
+            <maml:para>trending, popular (default), anticipated, watched, played, collected or favorited.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Years</maml:name>
+          <maml:description>
+            <maml:para>Optional year or range, for example 2024 or 1990-1999.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinCommunityRating</maml:name>
+          <maml:description>
+            <maml:para>Optional: only titles Trakt's community rates at or above this, 0 to 100 (for example 75 means 7.5 out of 10).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>IncludeWatched</maml:name>
+          <maml:description>
+            <maml:para>Also show titles the signed-in person has already watched.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Page</maml:name>
+          <maml:description>
+            <maml:para>Which page, from 1.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+        <maml:name>List</maml:name>
+        <maml:description>
+          <maml:para>trending, popular (default), anticipated, watched, played, collected or favorited.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Years</maml:name>
+        <maml:description>
+          <maml:para>Optional year or range, for example 2024 or 1990-1999.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinCommunityRating</maml:name>
+        <maml:description>
+          <maml:para>Optional: only titles Trakt's community rates at or above this, 0 to 100 (for example 75 means 7.5 out of 10).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>IncludeWatched</maml:name>
+        <maml:description>
+          <maml:para>Also show titles the signed-in person has already watched.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Page</maml:name>
+        <maml:description>
+          <maml:para>Which page, from 1.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktCatalog popular -Genre science-fiction -MinCommunityRating 75</dev:code>
+        <dev:remarks>
+          <maml:para>Popular science fiction rated 7.5 or more that the person has not watched.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktFavorite</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktFavorite</command:noun>
+      <maml:description>
+        <maml:para>Lists the titles the signed-in person marked as favorites on Trakt, in their own order.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the titles the signed-in person marked as favorites on Trakt, in their own order.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktFavorite</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktFavorite</dev:code>
+        <dev:remarks>
+          <maml:para>The person's favorites.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktGenre</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktGenre</command:noun>
+      <maml:description>
+        <maml:para>Lists the genres Trakt files movies or shows under, with the slug every genre filter here takes (for example action, romance, science-fiction).</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the genres Trakt files movies or shows under, with the slug every genre filter here takes (for example action, romance, science-fiction).</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktGenre</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktGenre</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktGenre shows</dev:code>
+        <dev:remarks>
+          <maml:para>The genres shows are filed under, with their slugs.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktGenreRating</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktGenreRating</command:noun>
+      <maml:description>
+        <maml:para>Shows the signed-in person's average Trakt rating per genre, highest first, with how many titles they rated in it: what they like most.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Shows the signed-in person's average Trakt rating per genre, highest first, with how many titles they rated in it: what they like most.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktGenreRating</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktGenreRating</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktGenreRating -Type all</dev:code>
+        <dev:remarks>
+          <maml:para>The person's average rating per genre, movies and shows together.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktList</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktList</command:noun>
+      <maml:description>
+        <maml:para>Lists the signed-in person's own Trakt lists (not the watchlist): name, id, privacy and item count.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the signed-in person's own Trakt lists (not the watchlist): name, id, privacy and item count. Pass a list's id to Get-TraktListItem.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktList</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktList</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktList</dev:code>
+        <dev:remarks>
+          <maml:para>The person's own lists.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktListItem</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktListItem</command:noun>
+      <maml:description>
+        <maml:para>Lists the movies and shows on one of the signed-in person's own Trakt lists, with genres and community rating.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the movies and shows on one of the signed-in person's own Trakt lists, with genres and community rating. Filter by genre.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktListItem</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The list's id or slug, as trakt_get_lists shows it.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The list's id or slug, as trakt_get_lists shows it.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktList | Get-TraktListItem</dev:code>
+        <dev:remarks>
+          <maml:para>What is on every list.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktNextToWatch</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktNextToWatch</command:noun>
+      <maml:description>
+        <maml:para>Picks what the signed-in person should watch next from their own watchlist (default) or one of their lists, leaving out anything already watched or rated.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Picks what the signed-in person should watch next from their own watchlist (default) or one of their lists, leaving out anything already watched or rated. Each pick is scored as Trakt's community rating plus how much the person rates the title's genres above or below their own average, and says why. Use genre for the next one in a category, for example comedy.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktNextToWatch</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Source</maml:name>
+          <maml:description>
+            <maml:para>Where to pick from: watchlist (default), or a list id or slug from trakt_get_lists.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Source</maml:name>
+        <maml:description>
+          <maml:para>Where to pick from: watchlist (default), or a list id or slug from trakt_get_lists.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktPick</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktNextToWatch -Genre comedy -Limit 3</dev:code>
+        <dev:remarks>
+          <maml:para>The three comedies on the watchlist the person is likely to enjoy most, and why.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktRating</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktRating</command:noun>
+      <maml:description>
+        <maml:para>Lists the signed-in person's own Trakt ratings (1 to 10), highest first, each with the title's genres and Trakt's community rating.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the signed-in person's own Trakt ratings (1 to 10), highest first, each with the title's genres and Trakt's community rating. Use -MinRating to find their favorites (for example 8) and -Genre to narrow it (for example horror). Get-TraktGenreRating shows their average per genre.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktRating</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinRating</maml:name>
+          <maml:description>
+            <maml:para>Optional: only ratings at or above this (1 to 10).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinRating</maml:name>
+        <maml:description>
+          <maml:para>Optional: only ratings at or above this (1 to 10).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktRating -MinRating 8 -Genre horror</dev:code>
+        <dev:remarks>
+          <maml:para>Horror movies the person rated 8 or more.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktRecommendation</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktRecommendation</command:noun>
+      <maml:description>
+        <maml:para>Trakt's own personal recommendations for the signed-in person, based on what they watched and rated.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Trakt's own personal recommendations for the signed-in person, based on what they watched and rated. Filter by genre.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktRecommendation</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktRecommendation -Type shows</dev:code>
+        <dev:remarks>
+          <maml:para>Trakt's recommended shows for the person.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktTitle</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktTitle</command:noun>
+      <maml:description>
+        <maml:para>Shows one movie or show in full: overview, genres, community rating and votes, runtime, certification, release date, and titles Trakt says are related.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Shows one movie or show in full: overview, genres, community rating and votes, runtime, certification, release date, and titles Trakt says are related.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktTitle</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Related</maml:name>
+          <maml:description>
+            <maml:para>How many related titles to include, 0 to 30.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Related</maml:name>
+        <maml:description>
+          <maml:para>How many related titles to include, 0 to 30.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.PowerShell.TraktTitleDetail</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktTitle the-matrix-1999 -Related 5</dev:code>
+        <dev:remarks>
+          <maml:para>The Matrix in full, and five titles like it.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktWatched</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktWatched</command:noun>
+      <maml:description>
+        <maml:para>Lists what the signed-in person has watched on Trakt: each movie or show with play count, when they last watched it, their own rating (1 to 10) when they gave one, Trakt's community rating (0 to 10) and genres.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists what the signed-in person has watched on Trakt: each movie or show with play count, when they last watched it, their own rating (1 to 10) when they gave one, Trakt's community rating (0 to 10) and genres. Filter by genre; sort by last_watched (default), plays, my_rating or community_rating.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktWatched</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Sort</maml:name>
+          <maml:description>
+            <maml:para>last_watched (default), plays, my_rating or community_rating.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Sort</maml:name>
+        <maml:description>
+          <maml:para>last_watched (default), plays, my_rating or community_rating.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktWatched -Sort my_rating -Limit 10</dev:code>
+        <dev:remarks>
+          <maml:para>The ten watched movies the person rated highest.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-TraktWatchlist</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>TraktWatchlist</command:noun>
+      <maml:description>
+        <maml:para>Lists the signed-in person's Trakt watchlist (what they want to watch), in their own order, with genres, community rating and runtime.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists the signed-in person's Trakt watchlist (what they want to watch), in their own order, with genres, community rating and runtime. Filter by genre.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-TraktWatchlist</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies, shows, or all (both).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Genre</maml:name>
+          <maml:description>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Limit</maml:name>
+          <maml:description>
+            <maml:para>How many to return, 1 to 100.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies, shows, or all (both).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Genre</maml:name>
+        <maml:description>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Limit</maml:name>
+        <maml:description>
+          <maml:para>How many to return, 1 to 100.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktTitle</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-TraktWatchlist -Genre comedy</dev:code>
+        <dev:remarks>
+          <maml:para>Comedies on the watchlist.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>
