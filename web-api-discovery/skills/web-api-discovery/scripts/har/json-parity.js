@@ -261,7 +261,12 @@ function brokenPieces(snap, after, options) {
         // Measured against the piece as it now stands, JSON-looking or not:
         // a body cut into lines after the scrub is still that body.
         const current = twin !== undefined ? twin : ownText;
-        broken.push({ where, offset: current === undefined ? null : firstDifference(text, current) });
+        if (current === undefined) {
+            broken.push({ where, offset: null });
+        } else {
+            const offset = firstDifference(text, current);
+            broken.push({ where, offset, shape: breakShape(text, current, offset) });
+        }
     }
     return broken;
 }
@@ -276,12 +281,71 @@ function placeOf(where) {
     return where.replace(/^((?:request|response):(?:field|param)) .*(#\d+)$/, '$1 $2');
 }
 
-/** One operator-facing line per break. A place and a number; never a value. */
+/**
+ * How many characters either side of a break the shape keeps. Enough to show
+ * the structure the scrub touched; small enough that a long body stays one line.
+ */
+const SHAPE_RADIUS = 40;
+
+/**
+ * The text with every value character hidden: ASCII letters become `a`, digits
+ * `9`, any other non-ASCII code unit `?`. Punctuation, quotes, backslashes and
+ * whitespace stay, and the length is unchanged, so the shape shows what a scrub
+ * did to the structure -- an unescaped quote, a cut escape, a lost brace --
+ * without carrying the value it did it to (#468).
+ */
+function maskShape(text) {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if ((c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) out += 'a';
+        else if (c >= 0x30 && c <= 0x39) out += '9';
+        else if (c > 0x7e) out += '?';
+        else out += text[i];
+    }
+    return out;
+}
+
+function shapeWindow(text, offset) {
+    const from = Math.max(0, offset - SHAPE_RADIUS);
+    const to = Math.min(text.length, offset + SHAPE_RADIUS);
+    return (from > 0 ? '…' : '') + maskShape(text.slice(from, to)) + (to < text.length ? '…' : '');
+}
+
+/**
+ * The masked shape of a broken piece around its first change, before and
+ * after, and where the parser gave up. The parser's own message is NOT kept:
+ * V8 quotes the input in it, which would put the value back.
+ */
+function breakShape(before, after, offset) {
+    let error = 'parses';
+    let failAt = null;
+    try { JSON.parse(after); } catch (e) {
+        const at = /position (\d+)/.exec(String(e && e.message));
+        if (at) failAt = Number(at[1]);
+        error = at ? `parse fails at position ${at[1]}` : 'parse fails';
+    }
+    const shape = { before: shapeWindow(before, offset), after: shapeWindow(after, offset), error };
+    // The first change can be a correct replacement far from the damage, and a
+    // letter replaced by a letter masks to the same shape. Where the parser gave
+    // up is where the damage shows.
+    if (failAt !== null && Math.abs(failAt - offset) > SHAPE_RADIUS) {
+        shape.failBefore = shapeWindow(before, failAt);
+        shape.failAfter = shapeWindow(after, failAt);
+    }
+    return shape;
+}
+
+/** One operator-facing line per break. A place, numbers and a masked shape; never a value. */
 function describeBreak(b) {
     const at = `entry ${b.entryIndex} ${placeOf(b.where)}`;
-    return b.offset === null || b.offset === undefined
-        ? `${at} (no longer present)`
-        : `${at} (first change at offset ${b.offset})`;
+    if (b.offset === null || b.offset === undefined) return `${at} (no longer present)`;
+    const line = `${at} (first change at offset ${b.offset})`;
+    if (!b.shape) return line;
+    const s = b.shape;
+    const fail = s.failAfter !== undefined
+        ? `; at the failure, before ${s.failBefore} after ${s.failAfter}` : '';
+    return `${line}; shape before ${s.before} after ${s.after} (${s.error})${fail}`;
 }
 
 module.exports = {
@@ -289,4 +353,7 @@ module.exports = {
     brokenPieces,
     placeOf,
     describeBreak,
+    maskShape,
+    breakShape,
+    SHAPE_RADIUS,
 };
