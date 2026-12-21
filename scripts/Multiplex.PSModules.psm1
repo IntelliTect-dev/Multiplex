@@ -7,8 +7,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Paths outside a service whose change can change every module: the repository's build settings and the packing.
-# Of src/, only the projects modules reference: the shared module helpers (#473), not the app or its packages.
-$script:SharedPrefixes = @('src/Multiplex.PowerShell/', 'scripts/Multiplex.PSModules.psm1', 'scripts/Publish-MultiplexPSModules.ps1',
+# Of src/, only the projects modules reference: the shared module helpers and the client-side site plumbing (#473),
+# not the app or its packages; and services/Google/src/, the shared Google sign-in code the Google Maps module builds on.
+$script:SharedPrefixes = @('src/Multiplex.PowerShell/', 'src/Multiplex.Core/', 'services/Google/src/', 'scripts/Multiplex.PSModules.psm1', 'scripts/Publish-MultiplexPSModules.ps1',
     '.github/workflows/psmodule-packages.yml', 'global.json', 'Directory.Build.props', 'Directory.Build.targets',
     'Directory.Packages.props', 'NuGet.config', 'nuget.config')
 
