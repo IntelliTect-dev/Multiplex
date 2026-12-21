@@ -36,8 +36,7 @@ public sealed record BitwardenAccess
 
     /// <summary>
     /// Reads the organization and optional project from one text: <c>&lt;organization id&gt;</c> or
-    /// <c>&lt;organization id&gt;/&lt;project id&gt;</c>. This is the user name of the machine's Credential Manager entry
-    /// (<see cref="MachineBitwardenAccess"/>).
+    /// <c>&lt;organization id&gt;/&lt;project id&gt;</c>, as a person enters it on the server's Bitwarden page.
     /// </summary>
     public static bool TryParseScope(string? text, out Guid organizationId, out Guid? projectId)
     {
