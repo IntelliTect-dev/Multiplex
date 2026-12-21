@@ -445,7 +445,13 @@ function createContext(policy, subs, salt) {
         // parsing is wrong by construction (issue #475). Held in memory only --
         // this is the same plaintext the table is, and it is never printed.
         originals: new Map(),
-        formFieldRe: new RegExp(`\\b(${alternation})=([^&\\s"';,]+)`, 'gi'),
+        // A backslash is taken only with the character it escapes, and never
+        // when that character is a quote: inside JSON text the pair's value
+        // ends at the string's escaped quote `\"`, and a value that swallowed
+        // the backslash wrote its fake without it, so the quote closed the
+        // string and the body no longer parsed (#468). Any other escape (`\/`,
+        // `\\`) is part of the value and is replaced with it.
+        formFieldRe: new RegExp(`\\b(${alternation})=((?:[^&\\s"';,\\\\]|\\\\[^"&\\s';,])+)`, 'gi'),
         // Escape-aware: a value holding `\"` runs to the closing quote, not to
         // the escaped one, or the fake is spliced mid-string (#280 review).
         jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
