@@ -62,8 +62,9 @@ public sealed class SharedSessionStore
     public async Task SaveAsync(string snapshotJson, Func<string?, string, string>? merge = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
-        var key = _key ?? (await _vault.ListAsync(SecretKeys.SessionPrefix(_site), ct)).FirstOrDefault()?.Key
-                  ?? SecretKeys.SessionForHash(_site, SecretKeys.LocalAccount);
+        // With nothing read, the session is one this holder signed in on its own: it goes to the local key, never over
+        // a key that belongs to another account.
+        var key = _key ?? SecretKeys.SessionForHash(_site, SecretKeys.LocalAccount);
         var value = merge is null ? snapshotJson : merge(await _vault.GetAsync(key, ct), snapshotJson);
         await _vault.SetAsync(key, value, ct);
         _key = key;

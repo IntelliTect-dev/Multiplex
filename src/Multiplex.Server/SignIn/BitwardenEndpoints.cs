@@ -63,16 +63,18 @@ public static class BitwardenEndpoints
         var access = new BitwardenAccess(token, organization, project);
         try
         {
-            var moved = await context.RequestServices.GetRequiredService<BitwardenLinking>().LinkAsync(person.Owner, access, context.RequestAborted);
+            var result = await context.RequestServices.GetRequiredService<BitwardenLinking>().LinkAsync(person.Owner, access, context.RequestAborted);
+            var kept = result.KeptOnServer == 0 ? ""
+                : $" {Sessions(result.KeptOnServer)} too large for Secrets Manager stayed on this server.";
             await WriteAsync(context, 200, nonce => ConnectHtml.Message(nonce, "Bitwarden linked",
-                $"Your site sessions are now kept in your Bitwarden Secrets Manager project. {Sessions(moved)} moved there from this server.",
+                $"Your site sessions are now kept in your Bitwarden Secrets Manager project. {Sessions(result.Moved)} moved there from this server.{kept}",
                 Path, "Back to Bitwarden settings"));
         }
         catch (Exception ex) when (ex is SecretVaultException or InvalidOperationException)
         {
             // Both messages are written for the person and hold no token or value.
             await WriteAsync(context, 400, nonce => BitwardenHtml.NotLinked(nonce, person.Email, ConnectEndpoints.Token(context),
-                "Bitwarden was not linked, and nothing changed. " + ex.Message));
+                "Bitwarden was not linked, and nothing changed on this server. " + ex.Message));
         }
     }
 

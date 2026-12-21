@@ -36,7 +36,7 @@ public sealed class SecretsTests
     {
         var random = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(40_000));
 
-        var error = Assert.Throws<SecretVaultException>(() => SecretValueCodec.Encode(random));
+        var error = Assert.Throws<SecretValueTooLargeException>(() => SecretValueCodec.Encode(random));
 
         Assert.Contains("too large", error.Message);
         Assert.DoesNotContain(random[..20], error.Message);
@@ -77,5 +77,36 @@ public sealed class SecretsTests
     {
         var access = new BitwardenAccess("0.id.SECRET:KEY", Guid.NewGuid());
         Assert.DoesNotContain("SECRET", access.ToString());
+    }
+
+    [Fact]
+    public void A_compressed_value_that_expands_without_bound_is_not_read()
+    {
+        using var buffer = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionLevel.SmallestSize, leaveOpen: true))
+            gzip.Write(new byte[SecretValueCodec.MaxDecodedLength + 1].AsSpan());
+        var bomb = SecretValueCodec.CompressedPrefix + Convert.ToBase64String(buffer.ToArray());
+
+        Assert.True(bomb.Length <= SecretValueCodec.MaxLength);
+        Assert.Throws<SecretVaultException>(() => SecretValueCodec.Decode(bomb));
+    }
+
+    [Theory]
+    [InlineData("[401 Unauthorized] {}", 401, true)]
+    [InlineData("[404 Not Found]", 404, true)]
+    [InlineData("status 403 Forbidden", 403, true)]
+    [InlineData("secret 1a401b2c-0000-4040-8403-000000000404 missing", 404, false)]
+    [InlineData("secret 1a401b2c-0000-4040-8403-000000000404 missing", 401, false)]
+    public void Only_an_http_status_counts_not_digits_inside_an_id(string message, int status, bool expected) =>
+        Assert.Equal(expected, BitwardenSecretVault.HasStatus(message, status));
+
+    [Fact]
+    public async Task A_disposed_vault_fails_its_next_call_as_disposed_not_on_a_released_gate()
+    {
+        var vault = new BitwardenSecretVault(new BitwardenAccess("0.token.secret:key", Guid.NewGuid()));
+        vault.Dispose();
+        vault.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => vault.GetAsync("any", CancellationToken.None));
     }
 }
