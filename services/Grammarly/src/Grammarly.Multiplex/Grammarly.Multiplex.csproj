@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Grammarly's client and host piece: its guest token, its checking WebSocket and the MCP tools inside Multiplex.
+    Grammarly's host piece: its MCP tools, the signed-in sessions and the browser sign-in inside Multiplex, over the
+    client library in ../Grammarly (#473).
     Multiplex.Web references it and names its provider in Services/BuiltInProviders.cs (#270).
   -->
   <PropertyGroup>
@@ -21,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../../src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <ProjectReference Include="../Grammarly/Grammarly.csproj" />
   </ItemGroup>
 
 </Project>

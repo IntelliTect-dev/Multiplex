@@ -2,8 +2,8 @@ namespace Multiplex.Web.Services.Grammarly;
 
 /// <summary>
 /// Every description an AI reads for the Grammarly services (the guest one and Grammarly Pro): the MCP tools and
-/// their parameters, and the <see cref="GrammarlyClient"/> methods behind them (#305, #312). Grammarly has no
-/// separate client library, so this class lives in its Multiplex project. Edit the text here, never at the tool.
+/// their parameters, and the <see cref="GrammarlyClient"/> methods behind them (#305, #312). Grammarly.Multiplex and
+/// the Grammarly PowerShell module both read it from this client library. Edit the text here, never at the tool or the cmdlet.
 /// </summary>
 public static class GrammarlyDocs
 {
@@ -104,4 +104,27 @@ public static class GrammarlyDocs
 
     public const string ApplyAllChecked =
         "Applies every correction with a replacement from a check already running for the same text.";
+
+    // ── PowerShell commands (#473) ──────────────────────────────────────────
+
+    public const string GetSuggestionCommand =
+        "Checks text with Grammarly as a guest (no Grammarly account, Grammarly's free suggestions only) and writes " +
+        "one answer per text: its corrections, " + CorrectionFields + Scores + "suggestions Grammarly shows only to " +
+        "paid accounts. " + Limits + "Grammarly checks it as American " +
+        "English. The text is sent to Grammarly to be checked; this command does not change it: use " +
+        "Repair-GrammarlyText for that. " +
+        "If Grammarly refuses this module, checks pause for a while and the error says until when.";
+
+    public const string RepairTextCommand =
+        "Applies Grammarly corrections to text and writes the corrected text, what was applied and what was skipped, " +
+        "each skip with its reason. With -Id, applies those corrections from Get-GrammarlySuggestion for the same " +
+        "text and sends nothing to Grammarly: each id carries its own edit. Without -Id, checks the text as a guest " +
+        "and applies every correction that has a replacement. " + ApplyRules + "It edits no file or document.";
+
+    public const string TextCommand =
+        "The text to check, as plain text. 1 to 20,000 characters, not blank. Text can be piped in.";
+
+    public const string IdsCommand =
+        "Correction or alternative ids from Get-GrammarlySuggestion, in order of preference: an earlier id wins an " +
+        "overlap. At most 2,000. Leave out to check the text and apply every correction.";
 }

@@ -30,7 +30,10 @@
     <Project Path="services/GoogleMaps/src/GoogleMaps/GoogleMaps.csproj" />
   </Folder>
   <Folder Name="/services/Grammarly/">
+    <Project Path="services/Grammarly/src/Grammarly/Grammarly.csproj" />
     <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
+    <Project Path="services/Grammarly/src/Grammarly.PowerShell/Grammarly.PowerShell.csproj" />
+    <Project Path="services/Grammarly/tests/Grammarly.Tests/Grammarly.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Pushover/">
     <Project Path="services/Pushover/src/Pushover.PowerShell/Pushover.PowerShell.csproj" />

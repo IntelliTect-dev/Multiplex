@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>GrammarlyCorrection</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Web.Services.Grammarly.GrammarlyCorrection</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Begin</Label><Width>6</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Original</Label><Width>24</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Replacement</Label><Width>24</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Title</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Begin</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Original</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Replacement</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Title</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

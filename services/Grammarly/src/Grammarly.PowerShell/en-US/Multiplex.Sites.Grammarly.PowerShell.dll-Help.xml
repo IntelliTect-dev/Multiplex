@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-GrammarlySuggestion</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>GrammarlySuggestion</command:noun>
+      <maml:description>
+        <maml:para>Checks text with Grammarly as a guest (no Grammarly account, Grammarly's free suggestions only) and writes one answer per text: its corrections, each with an id (null when Grammarly offers no replacement, so it cannot be applied), begin and end (character positions in the text), original, replacement and any alternatives (each with its own id), title, a plain-text explanation, category, group, outcome (Correctness, Clarity and so on; may be null), whether it is a whole-sentence rewrite and whether it is a paid suggestion.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Checks text with Grammarly as a guest (no Grammarly account, Grammarly's free suggestions only) and writes one answer per text: its corrections, each with an id (null when Grammarly offers no replacement, so it cannot be applied), begin and end (character positions in the text), original, replacement and any alternatives (each with its own id), title, a plain-text explanation, category, group, outcome (Correctness, Clarity and so on; may be null), whether it is a whole-sentence rewrite and whether it is a paid suggestion. Also mode ('guest' or 'account'), overallScore (out of 100, null for a very short text), outcomeScores (0 to 1 for each outcome), note (when there is something to explain) and hiddenPremiumCount: suggestions Grammarly shows only to paid accounts. At most 20,000 characters per call; empty or blank text is refused. An empty corrections list means Grammarly has no suggestion to show this account; hiddenPremiumCount says how many more it found and withheld. Grammarly checks it as American English. The text is sent to Grammarly to be checked; this command does not change it: use Repair-GrammarlyText for that. If Grammarly refuses this module, checks pause for a while and the error says until when.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-GrammarlySuggestion</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+          <maml:name>Text</maml:name>
+          <maml:description>
+            <maml:para>The text to check, as plain text. 1 to 20,000 characters, not blank. Text can be piped in.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+        <maml:name>Text</maml:name>
+        <maml:description>
+          <maml:para>The text to check, as plain text. 1 to 20,000 characters, not blank. Text can be piped in.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Web.Services.Grammarly.GrammarlyCheckAnswer</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>(Get-GrammarlySuggestion 'Their going to the libary tomorow.').Corrections</dev:code>
+        <dev:remarks>
+          <maml:para>Each correction Grammarly offers a guest, with its id.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-Content ./draft.txt -Raw | Get-GrammarlySuggestion | Select-Object OverallScore, HiddenPremiumCount</dev:code>
+        <dev:remarks>
+          <maml:para>A file's overall score, and how many paid suggestions Grammarly withheld.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Repair-GrammarlyText</command:name>
+      <command:verb>Repair</command:verb>
+      <command:noun>GrammarlyText</command:noun>
+      <maml:description>
+        <maml:para>Applies Grammarly corrections to text and writes the corrected text, what was applied and what was skipped, each skip with its reason.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Applies Grammarly corrections to text and writes the corrected text, what was applied and what was skipped, each skip with its reason. With -Id, applies those corrections from Get-GrammarlySuggestion for the same text and sends nothing to Grammarly: each id carries its own edit. Without -Id, checks the text as a guest and applies every correction that has a replacement. When two corrections overlap, the first one listed is applied and the other skipped. A correction whose text has changed since the check is skipped: check the new text again. It edits no file or document.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Repair-GrammarlyText</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+          <maml:name>Text</maml:name>
+          <maml:description>
+            <maml:para>The text to check, as plain text. 1 to 20,000 characters, not blank. Text can be piped in.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>Correction or alternative ids from Get-GrammarlySuggestion, in order of preference: an earlier id wins an overlap. At most 2,000. Leave out to check the text and apply every correction.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String[]</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+        <maml:name>Text</maml:name>
+        <maml:description>
+          <maml:para>The text to check, as plain text. 1 to 20,000 characters, not blank. Text can be piped in.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="1">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>Correction or alternative ids from Get-GrammarlySuggestion, in order of preference: an earlier id wins an overlap. At most 2,000. Leave out to check the text and apply every correction.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String[]</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Web.Services.Grammarly.GrammarlyApplyAnswer</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>(Repair-GrammarlyText 'Their going to the libary tomorow.').Text</dev:code>
+        <dev:remarks>
+          <maml:para>The text with every correction that has a replacement applied.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>$text = Get-Content ./draft.txt -Raw; $ids = (Get-GrammarlySuggestion $text).Corrections | Where-Object Group -eq 'Correctness' | ForEach-Object Id; (Repair-GrammarlyText $text -Id $ids).Text</dev:code>
+        <dev:remarks>
+          <maml:para>Only the correctness fixes, applied without asking Grammarly again.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>
