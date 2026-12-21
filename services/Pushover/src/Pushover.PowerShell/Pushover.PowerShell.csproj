@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Pushover\Pushover.csproj" />
+    <ProjectReference Include="..\..\..\..\src\Multiplex.PowerShell\Multiplex.PowerShell.csproj" />
   </ItemGroup>
 
   <ItemGroup>

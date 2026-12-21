@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The session in the person's Bitwarden Secrets Manager project, shared with every machine and the server (#472). -->
+    <ProjectReference Include="..\..\..\..\src\Multiplex.Secrets\Multiplex.Secrets.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="TripIt.UnitTests" />
   </ItemGroup>
 

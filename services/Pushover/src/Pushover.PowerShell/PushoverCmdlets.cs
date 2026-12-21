@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Management.Automation;
 using System.Net;
+using Multiplex.PowerShell;
 using Docs = Multiplex.Sites.Pushover.PushoverDocs;
 
 namespace Multiplex.Sites.Pushover.PowerShell;
@@ -17,8 +18,22 @@ public abstract class PushoverCmdlet : PSCmdlet
     /// <summary>The client the commands use; tests replace it.</summary>
     internal static Func<PushoverClient> ClientFactory { get; set; } = () => SharedClient.Value;
 
-    /// <summary>The session <c>Connect-Pushover</c> made; only in this process, never written anywhere.</summary>
-    internal static PushoverSession? Session { get; set; }
+    /// <summary>
+    /// Where the session lives: the session shared through Bitwarden Secrets Manager when this machine has Bitwarden
+    /// access (#485), else this process only.
+    /// </summary>
+    internal static ISessionHolder Sessions { get; set; } = SessionHolders.ForSite("pushover");
+
+    /// <summary>The session <c>Connect-Pushover</c> made, or null; null removes it.</summary>
+    internal static PushoverSession? Session
+    {
+        get => PushoverSession.FromJson(Sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult());
+        set
+        {
+            if (value is null) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
+            else Sessions.SaveAsync(value.ToJson(), CancellationToken.None).GetAwaiter().GetResult();
+        }
+    }
 
     protected static PushoverClient Client => ClientFactory();
 

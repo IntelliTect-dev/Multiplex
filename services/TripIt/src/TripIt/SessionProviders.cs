@@ -60,7 +60,7 @@ public sealed class SnapshotSessionProvider : ITripItSessionProvider
 /// <summary>
 /// The local (stdio MCP server, PowerShell module) session source. Loads, in order:
 /// <list type="number">
-///   <item>an injected <see cref="ISessionStore"/> (user secrets, DPAPI), if it has a session;</item>
+///   <item>an injected <see cref="ISessionStore"/> (user secrets, DPAPI, Bitwarden), if it has a session;</item>
 ///   <item>the <c>TRIPIT_COOKIE</c> / <c>TRIPIT_CSRF</c> environment variables;</item>
 ///   <item>the file named by <c>TRIPIT_SESSION_FILE</c>, else <c>~/.tripit-mcp/session.json</c>.</item>
 /// </list>
@@ -167,10 +167,7 @@ public sealed class LocalSessionProvider : ITripItSessionProvider
 
     private TripItSession Load()
     {
-        if (_store is not null && _store.TryLoad(out var stored))
-        {
-            return new TripItSession(stored.Cookie, stored.CsrfToken, source: _store.Description);
-        }
+        if (_store is not null && _store.TryLoadSession(out var stored)) return stored;
         if (!_useEnvironmentAndFile) return TripItSession.Empty;
 
         var envCookie = Environment.GetEnvironmentVariable("TRIPIT_COOKIE");

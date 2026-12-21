@@ -21,8 +21,11 @@ public abstract class TraktCmdlet : PSCmdlet
     private static TraktClient? s_client;
     private readonly CancellationTokenSource _stopping = new();
 
-    /// <summary>Where the session lives: this process only, unless a saved store replaces it.</summary>
-    internal static ISessionHolder Sessions { get; set; } = new InMemorySessionHolder();
+    /// <summary>
+    /// Where the session lives: the session shared through Bitwarden Secrets Manager when this machine has Bitwarden
+    /// access (#485), else this process only.
+    /// </summary>
+    internal static ISessionHolder Sessions { get; set; } = SessionHolders.ForSite("trakt");
 
     /// <summary>Makes the client for an API app; tests replace it.</summary>
     internal static Func<TraktClientOptions, TraktClient> ClientFactory { get; set; } = options => new TraktClient(options);
