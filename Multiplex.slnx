@@ -6,7 +6,10 @@
     <Project Path="services/Agents/ChatGpt/tests/ChatGpt.Tests/ChatGpt.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Amazon/">
+    <Project Path="services/Amazon/src/Amazon/Amazon.csproj" />
     <Project Path="services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />
+    <Project Path="services/Amazon/src/Amazon.PowerShell/Amazon.PowerShell.csproj" />
+    <Project Path="services/Amazon/tests/Amazon.Tests/Amazon.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Delta/">
     <Project Path="services/Delta/src/Delta.PowerShell/Delta.PowerShell.csproj" />

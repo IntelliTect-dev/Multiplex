@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Amazon's client and host piece: its pages, search and MCP tools inside Multiplex.
+    Amazon's host piece: its MCP tools inside Multiplex, over the client library in ../Amazon (#473).
     Multiplex.Web references it and names its provider in Services/BuiltInProviders.cs (#83).
   -->
   <PropertyGroup>
@@ -27,11 +27,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="AngleSharp" Version="1.10.5" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="../../../../src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <ProjectReference Include="../Amazon/Amazon.csproj" />
   </ItemGroup>
 
 </Project>

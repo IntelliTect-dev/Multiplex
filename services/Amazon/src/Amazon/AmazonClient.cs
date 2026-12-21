@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Text.RegularExpressions;
-using ModelContextProtocol;
 
 namespace Multiplex.Web.Services.Amazon;
 
@@ -72,7 +71,7 @@ public sealed partial class AmazonClient
     private static partial Regex AsinInPath();
 
     /// <summary>The ASIN in <paramref name="product"/>: an ASIN itself, or an Amazon product link.</summary>
-    /// <exception cref="McpException">It is neither; no request is made.</exception>
+    /// <exception cref="ArgumentException">It is neither; no request is made.</exception>
     public static string ParseAsin(string? product)
     {
         var text = product?.Trim() ?? "";
@@ -85,7 +84,7 @@ public sealed partial class AmazonClient
         {
             return match.Groups[1].Value.ToUpperInvariant();
         }
-        throw new McpException(
+        throw new ArgumentException(
             $"'{Shorten(text)}' is not an Amazon product. Give a 10-character ASIN such as B088NRLMPV, or a www.amazon.com product link.");
     }
 

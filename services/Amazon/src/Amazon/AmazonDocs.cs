@@ -2,8 +2,8 @@ namespace Multiplex.Web.Services.Amazon;
 
 /// <summary>
 /// Every description an AI reads for the Amazon service: the MCP tools and their parameters, and the
-/// <see cref="AmazonClient"/> methods behind them (#305, #311). Amazon has no separate client library, so this
-/// class lives in its Multiplex project. Edit the text here, never at the tool.
+/// <see cref="AmazonClient"/> methods behind them (#305, #311). Amazon.Multiplex and the Amazon PowerShell module both read
+/// it from this client library. Edit the text here, never at the tool or the cmdlet.
 /// </summary>
 public static class AmazonDocs
 {
@@ -74,4 +74,40 @@ public static class AmazonDocs
 
     public const string Product =
         "A 10-character ASIN such as B088NRLMPV (the asin of an amazon_search result), or a www.amazon.com product link.";
+
+    // ── PowerShell commands (#473) ────────────────────────────────────────────
+
+    private const string ModuleRobotCheck =
+        "If Amazon shows a robot check, the command fails: this module cannot show the check to a person, so wait until " +
+        "the time the error gives and run the command again.";
+
+    public const string FindProductCommand =
+        "Searches amazon.com and writes each product found: its ASIN, title, link, price, stars, number of ratings and " +
+        "weightedRating. " + Public + "Sponsored results are dropped, and nothing rated below 3 stars is written. " +
+        "When more pages are left, an information message names the -StartPage to continue from; Amazon's notes and " +
+        "warnings are written as warnings. Pipe the products to Get-AmazonProduct to read each one in full. " +
+        ModuleRobotCheck;
+
+    public const string GetSearchFilterCommand =
+        "Lists Amazon's own filters for a search (brand, size and so on), each with its group and code. Pass a code to " +
+        "Find-AmazonProduct -Filter, one code per group. " + Public + ModuleRobotCheck;
+
+    public const string GetProductCommand =
+        "Reads one amazon.com product page: price, list price and deal, availability and seller, stars, number of " +
+        "ratings and the star breakdown, Amazon's AI 'Customers say' summary, features, description, details, Best " +
+        "Sellers Rank, variations and image links. " + Public +
+        "Individual reviews are not included: Amazon shows them only to signed-in visitors. FetchedAt says when the " +
+        "page was read; prices change often. " + ModuleRobotCheck;
+
+    public const string SortCommand =
+        "Relevance (default) is Amazon's own order and keeps products with no rating yet. Price is cheapest first among " +
+        "products with 4+ stars and 20+ ratings. Rating is best first by weightedRating, among products with 20+ ratings.";
+
+    public const string FiltersCommand =
+        "Filter codes from Get-AmazonSearchFilter, such as p_123:3271. At most 10, one per group. Price and stars are " +
+        "set with -MinPrice, -MaxPrice and -MinRating, not here.";
+
+    public const string ProductCommand =
+        "A 10-character ASIN such as B088NRLMPV, or a www.amazon.com product link. Find-AmazonProduct results can be " +
+        "piped in.";
 }
