@@ -23,6 +23,7 @@ on:
       - Directory.Packages.props
       - NuGet.config
       - nuget.config
+      - src/Multiplex.PowerShell/**
       - scripts/Multiplex.PSModules.psm1
       - scripts/Publish-MultiplexPSModules.ps1
       - .github/workflows/psmodule-packages.yml
