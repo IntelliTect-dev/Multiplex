@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Amazon's client: its search and product pages, with no ASP.NET Core, so Amazon.Multiplex (the MCP tools) and
+    Amazon.PowerShell (the module) share it (#473). The namespace stays the one the host has always used.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Web.Services.Amazon</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Amazon</AssemblyName>
+    <Description>Amazon (amazon.com) search and product pages, read over plain HTTP.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Amazon.Multiplex" />
+    <InternalsVisibleTo Include="Amazon.PowerShell" />
+    <InternalsVisibleTo Include="Multiplex.Sites.Amazon.PowerShell" />
+    <InternalsVisibleTo Include="Multiplex.Web" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.10.5" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+  </ItemGroup>
+
+</Project>

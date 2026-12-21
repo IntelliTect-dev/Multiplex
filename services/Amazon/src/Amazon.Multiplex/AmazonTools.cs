@@ -31,7 +31,7 @@ public static class AmazonTools
                 new AmazonSearchRequest(query, sort, pages, startPage, minPrice, maxPrice, minRating, minRatingsCount, filters), ct);
             return Text(answer);
         }
-        catch (SiteException ex)
+        catch (Exception ex) when (ex is SiteException or ArgumentException)
         {
             throw new McpException(ex.Message);
         }
@@ -50,7 +50,7 @@ public static class AmazonTools
             if (image is not null) result.Content.Add(ImageContentBlock.FromBytes(image.Data, image.MimeType));
             return result;
         }
-        catch (SiteException ex)
+        catch (Exception ex) when (ex is SiteException or ArgumentException)
         {
             throw new McpException(ex.Message);
         }

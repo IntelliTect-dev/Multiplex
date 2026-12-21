@@ -1,5 +1,4 @@
 using System.Net;
-using ModelContextProtocol;
 using Multiplex.Web.Services.Amazon;
 
 namespace Multiplex.Tests.Services.Amazon;
@@ -151,7 +150,7 @@ public class AmazonAsinTests
     [InlineData("ftp://www.amazon.com/dp/B088NRLMPV")]
     public void AnythingElse_IsRefused(string product)
     {
-        var refused = Assert.Throws<McpException>(() => AmazonClient.ParseAsin(product));
+        var refused = Assert.Throws<ArgumentException>(() => AmazonClient.ParseAsin(product));
 
         Assert.Contains("is not an Amazon product", refused.Message);
     }
