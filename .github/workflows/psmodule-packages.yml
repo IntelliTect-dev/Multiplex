@@ -58,6 +58,8 @@ jobs:
 
       # The base is the commit the last successful run of this workflow published; a shallow checkout lacks it,
       # so it is fetched. With no such run, or one that cannot be fetched (history rewritten), every module goes.
+      # Re-running an old run after a newer one succeeded can publish older code under its lower run number;
+      # installs and updates still take the newer version.
       - name: Pack and publish
         shell: pwsh
         env:

@@ -20,7 +20,7 @@
     The patch number of every version this run packs: the workflow's run number.
 
 .PARAMETER ChangedPath
-    Paths (relative to the repository root) the triggering push changed. Omitted: every module.
+    Paths (relative to the repository root) changed since the last published commit. Omitted: every module.
 
 .PARAMETER Configuration
     The dotnet configuration to publish. Defaults to Release.
