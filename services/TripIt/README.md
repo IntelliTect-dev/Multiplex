@@ -213,6 +213,10 @@ Import-Module .\src\TripIt.PowerShell\bin\Release\net10.0\TripIt.psd1
 # First-time auth: tries CLI login, falls back to browser capture.
 Connect-TripIt -StoreLocation UserSecrets
 
+# Or share one session with the Multiplex server and your other machines, through your Bitwarden Secrets Manager
+# project (needs the Multiplex:BitwardenSecretsManager entry in Windows Credential Manager):
+# Get-TripItTrip -StoreLocation Bitwarden
+
 Get-TripItProfile
 Get-TripItTrip -PageSize 5                       # upcoming; -Past, -All
 Get-TripItTrip -Uuid <trip-uuid>                 # TripDetail with .Itinerary

@@ -2,6 +2,7 @@ using System.Management.Automation;
 using System.Net;
 using InMemorySessionHolder = Multiplex.PowerShell.InMemorySessionHolder;
 using SessionHolders = Multiplex.PowerShell.SessionHolders;
+using ISessionHolder = Multiplex.PowerShell.ISessionHolder;
 using Multiplex.Secrets;
 using Multiplex.Sites.Pushover.PowerShell;
 using PS = System.Management.Automation.PowerShell;
@@ -206,11 +207,67 @@ public sealed class PushoverCmdletTests : IDisposable
 
         Assert.Empty(errors);
         Assert.NotEmpty(output);
-        Assert.Equal([SecretKeys.SessionForHash("pushover", SecretKeys.LocalAccount)], vault.Keys);
+        // The account's own key, the one the server reads.
+        Assert.Equal([SecretKeys.Session("pushover", PushoverSession.AccountIdOf(FakePushover.UserKey))], vault.Keys);
     }
 
     [Fact]
-    public void Committed_help_is_what_MamlHelp_generates()    {
+    public void With_Bitwarden_access_a_failed_sign_in_keeps_the_shared_session()
+    {
+        var vault = new InMemorySecretVault();
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => vault);
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+        var stored = vault.Keys.Single();
+
+        Run("Connect-Pushover -Credential ([pscredential]::new('other@example.test', (ConvertTo-SecureString 'wrong' -AsPlainText -Force)))");
+
+        Assert.Equal([stored], vault.Keys);
+        Assert.NotNull(PushoverCmdlet.Session);
+    }
+
+    [Fact]
+    public async Task With_Bitwarden_access_a_refused_session_is_kept_when_another_machine_already_replaced_it()
+    {
+        var vault = new InMemorySecretVault();
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => vault);
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+        var key = vault.Keys.Single();
+        _site.SessionEnded = true;
+        // This machine reads the session, then another machine signs in again before Pushover refuses it here.
+        var refused = PushoverCmdlet.Session!;
+        var replacement = refused with { Email = "renewed@example.test" };
+        PushoverCmdlet.Sessions = new ReplacedBeforeRefusal(PushoverCmdlet.Sessions, vault, key, replacement.ToJson());
+
+        Run("Get-PushoverDevice");
+
+        Assert.Equal(replacement.ToJson(), await vault.GetAsync(key, CancellationToken.None));
+    }
+
+    /// <summary>A holder whose first load hands out the session it holds, then lets another machine replace it.</summary>
+    private sealed class ReplacedBeforeRefusal(ISessionHolder inner, InMemorySecretVault vault, string key, string replacement) : ISessionHolder
+    {
+        private bool _loaded;
+
+        public async Task<string?> LoadAsync(CancellationToken ct)
+        {
+            var held = await inner.LoadAsync(ct);
+            if (!_loaded)
+            {
+                _loaded = true;
+                await vault.SetAsync(key, replacement, ct);
+            }
+            return held;
+        }
+
+        public Task SaveAsync(string session, CancellationToken ct) => inner.SaveAsync(session, ct);
+        public Task RemoveAsync(CancellationToken ct) => inner.RemoveAsync(ct);
+        public bool IsShared => inner.IsShared;
+        public Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct) => inner.ForgetRefusedAsync(refused, ct);
+    }
+
+    [Fact]
+    public void Committed_help_is_what_MamlHelp_generates()
+    {
         var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Pushover.PowerShell", "en-US", MamlHelp.FileName);
         Assert.True(File.Exists(path), $"Generate the help first: {path}");
         Assert.Equal(MamlHelp.Generate(), File.ReadAllText(path));

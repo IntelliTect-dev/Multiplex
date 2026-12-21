@@ -10,7 +10,8 @@ namespace Multiplex.PowerShell;
 /// </summary>
 /// <remarks>
 /// Every load reads the vault again, so a session another holder refreshed is the one this holder uses next.
-/// <see cref="RemoveAsync"/> removes the shared session: the server and every machine then sign in again.
+/// <see cref="RemoveAsync"/> (sign-out) removes every stored session of the site: the server and every machine then
+/// sign in again. A refused session is removed only while it is still the stored one.
 /// </remarks>
 public sealed class SharedSessionHolder(SharedSessionStore store) : ISessionHolder
 {
@@ -23,12 +24,26 @@ public sealed class SharedSessionHolder(SharedSessionStore store) : ISessionHold
 
     public Task SaveAsync(string session, CancellationToken ct) => _store.SaveAsync(session, null, ct);
 
+    public bool IsShared => true;
+
+    public Task SaveSignInAsync(string session, string accountId, CancellationToken ct) => _store.SaveSignInAsync(accountId, session, ct);
+
     public async Task RemoveAsync(CancellationToken ct)
     {
-        // Nothing read yet in this process: find the stored session first, so a sign-out removes it.
-        if (!await _store.RemoveAsync(ct).ConfigureAwait(false) && await _store.LoadAsync(ct).ConfigureAwait(false) is not null)
+        // Every stored session of the site (an account's and the local one), newest first, so none is left to read.
+        for (var i = 0; i < MaxSessionsPerSite && await _store.LoadAsync(ct).ConfigureAwait(false) is not null; i++)
             await _store.RemoveAsync(ct).ConfigureAwait(false);
     }
+
+    public async Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct)
+    {
+        // The load points the store at the newest key, so only that one goes, and only when it holds the refused value.
+        if (await _store.LoadAsync(ct).ConfigureAwait(false) != refused) return false;
+        return await _store.RemoveAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A bound on sign-out's loop, so a vault that keeps answering cannot spin it.</summary>
+    private const int MaxSessionsPerSite = 32;
 }
 
 /// <summary>Picks where a module keeps its session.</summary>
@@ -57,13 +72,21 @@ public static class SessionHolders
 
     private sealed class ChosenOnFirstUse(string site, Func<ISecretVault?> readAccess) : ISessionHolder
     {
+        // PublicationOnly: a bad Credential Manager entry, once fixed, works on the next command without a restart.
         private readonly Lazy<ISessionHolder> _holder = new(() =>
-            readAccess() is { } vault ? new SharedSessionHolder(new SharedSessionStore(site, vault)) : new InMemorySessionHolder());
+            readAccess() is { } vault ? new SharedSessionHolder(new SharedSessionStore(site, vault)) : new InMemorySessionHolder(),
+            LazyThreadSafetyMode.PublicationOnly);
 
         public Task<string?> LoadAsync(CancellationToken ct) => _holder.Value.LoadAsync(ct);
 
         public Task SaveAsync(string session, CancellationToken ct) => _holder.Value.SaveAsync(session, ct);
 
         public Task RemoveAsync(CancellationToken ct) => _holder.Value.RemoveAsync(ct);
+
+        public bool IsShared => _holder.Value.IsShared;
+
+        public Task SaveSignInAsync(string session, string accountId, CancellationToken ct) => _holder.Value.SaveSignInAsync(session, accountId, ct);
+
+        public Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct) => _holder.Value.ForgetRefusedAsync(refused, ct);
     }
 }
