@@ -30,18 +30,38 @@ public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPat
 
     public async Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct)
     {
-        if (await VaultForAsync(owner, ct) is { } vault) return await vault.GetAsync(SecretKeys.Session(site, accountId), ct);
-        return await ReadFileAsync(owner, site, SignInPaths.HashName(accountId), ct);
+        var hash = SignInPaths.HashName(accountId);
+        if (await VaultGetAsync(owner, site, accountId, ct) is var (linked, value) && linked)
+            return value ?? await ReadFileAsync(owner, site, hash, ct);
+        // Not linked when asked; a link that completed since has moved the file, so look in Bitwarden once more.
+        return await ReadFileAsync(owner, site, hash, ct)
+               ?? (await VaultGetAsync(owner, site, accountId, ct)).Value;
     }
 
     public async Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
+        var hash = SignInPaths.HashName(accountId);
         using var _ = await WriteGateAsync(owner, ct);
-        if (await VaultForAsync(owner, ct) is { } vault)
+        if (await VaultForAsync(owner, ct) is not { } vault)
+        {
+            await WriteFileAsync(owner, site, hash, snapshotJson, ct);
+            return;
+        }
+        try
+        {
             await vault.SetAsync(SecretKeys.Session(site, accountId), snapshotJson, ct);
-        else
-            await WriteFileAsync(owner, site, SignInPaths.HashName(accountId), snapshotJson, ct);
+            DeleteFile(owner, site, hash);
+        }
+        catch (SecretValueTooLargeException)
+        {
+            // Too large for Secrets Manager: this one session stays on the server, and an older copy in Bitwarden goes,
+            // so no holder reads a stale session.
+            logger.LogWarning("A {Site} session of {Length:N0} characters is too large for Bitwarden Secrets Manager; it is kept on this server.",
+                site, snapshotJson.Length);
+            await WriteFileAsync(owner, site, hash, snapshotJson, ct);
+            await vault.RemoveAsync(SecretKeys.Session(site, accountId), ct);
+        }
     }
 
     public async Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct)
@@ -49,16 +69,32 @@ public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPat
         using var _ = await WriteGateAsync(owner, ct);
         if (await VaultForAsync(owner, ct) is { } vault)
             await vault.RemoveAsync(SecretKeys.Session(site, accountId), ct);
-        else
-            DeleteFile(owner, site, SignInPaths.HashName(accountId));
+        DeleteFile(owner, site, SignInPaths.HashName(accountId));
     }
 
     /// <summary>Whether a snapshot is stored for the account, in the person's own store.</summary>
     public async Task<bool> ExistsAsync(string owner, string site, string accountId, CancellationToken ct) =>
-        await VaultForAsync(owner, ct) is { } vault
-            ? await vault.GetAsync(SecretKeys.Session(site, accountId), ct) is not null
-            : File.Exists(paths.SessionFile(owner, site, accountId));
+        File.Exists(paths.SessionFile(owner, site, accountId))
+        || (await VaultGetAsync(owner, site, accountId, ct)).Value is not null;
 
+    /// <summary>
+    /// Reads the session from the person's Bitwarden, when linked. An unlink that finishes during the read disposes the
+    /// vault; the read then runs once more against whatever store the person has now.
+    /// </summary>
+    private async Task<(bool Linked, string? Value)> VaultGetAsync(string owner, string site, string accountId, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            if (await VaultForAsync(owner, ct) is not { } vault) return (false, null);
+            try
+            {
+                return (true, await vault.GetAsync(SecretKeys.Session(site, accountId), ct));
+            }
+            catch (ObjectDisposedException) when (attempt == 0)
+            {
+            }
+        }
+    }
     // ------------------------------------------------ the on-disk store, by account hash (also for moving to Bitwarden)
 
     internal async Task<string?> ReadFileAsync(string owner, string site, string accountHash, CancellationToken ct)

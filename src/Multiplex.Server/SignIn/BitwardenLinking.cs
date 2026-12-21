@@ -17,11 +17,14 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
 
     /// <summary>
     /// Checks <paramref name="access"/> (sign-in, project, a test write), copies the person's sessions to it, saves the link
-    /// and deletes the copied files. Returns how many sessions moved.
+    /// and deletes the copied files. A session too large for Secrets Manager stays on this server. Returns the counts.
     /// </summary>
-    /// <exception cref="SecretVaultException">The access did not work, or a session could not be copied; nothing changed.</exception>
+    /// <exception cref="SecretVaultException">
+    /// The access did not work, or a session could not be copied. Nothing changed on this server; sessions already copied
+    /// stay in the person's project.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The person has already linked Bitwarden.</exception>
-    public async Task<int> LinkAsync(string owner, BitwardenAccess access, CancellationToken ct)
+    public async Task<LinkResult> LinkAsync(string owner, BitwardenAccess access, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(access);
         var gate = links.GateFor(owner);
@@ -38,17 +41,41 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
                 await vault.RemoveAsync(WriteCheckKey, ct);
 
                 var moved = new List<(string Site, string Hash)>();
+                var kept = 0;
                 foreach (var (site, hash) in paths.SessionFiles(owner).ToList())
                 {
                     if (await store.ReadFileAsync(owner, site, hash, ct) is not { } json) continue;
-                    await vault.SetAsync(SecretKeys.SessionForHash(site, hash), json, ct);
-                    moved.Add((site, hash));
+                    try
+                    {
+                        await vault.SetAsync(SecretKeys.SessionForHash(site, hash), json, ct);
+                        moved.Add((site, hash));
+                    }
+                    catch (SecretValueTooLargeException)
+                    {
+                        // Too large for Secrets Manager: it stays on this server, where the store still finds it.
+                        logger.LogWarning("A {Site} session is too large for Bitwarden Secrets Manager; it stays on this server.", site);
+                        kept++;
+                    }
                 }
 
                 await links.SaveAsync(owner, access, ct);
-                foreach (var (site, hash) in moved) store.DeleteFile(owner, site, hash);
-                logger.LogInformation("A person linked Bitwarden; {Count} sessions moved to their Secrets Manager project.", moved.Count);
-                return moved.Count;
+                var leftover = 0;
+                foreach (var (site, hash) in moved)
+                {
+                    try
+                    {
+                        store.DeleteFile(owner, site, hash);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // The link holds and Bitwarden has the session; the store prefers Bitwarden's copy.
+                        logger.LogError("A moved {Site} session file could not be deleted ({Error}).", site, ex.GetType().Name);
+                        leftover++;
+                    }
+                }
+                logger.LogInformation("A person linked Bitwarden; {Count} sessions moved, {Kept} too large stayed, {Leftover} files not deleted.",
+                    moved.Count, kept, leftover);
+                return new LinkResult(moved.Count, kept);
             }
             finally
             {
@@ -97,3 +124,6 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
         }
     }
 }
+
+/// <summary>What linking did: sessions moved to Bitwarden, and sessions too large for it that stayed on this server.</summary>
+public sealed record LinkResult(int Moved, int KeptOnServer);

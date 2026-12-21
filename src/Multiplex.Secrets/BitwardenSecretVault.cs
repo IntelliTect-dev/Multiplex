@@ -63,7 +63,7 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
     {
         var ids = Identifiers(client).Where(s => s.Key.StartsWith(keyPrefix, StringComparison.Ordinal)).Select(s => s.Id).ToArray();
         if (ids.Length == 0) return (IReadOnlyList<SecretEntry>)[];
-        return [.. client.Secrets.GetByIds(ids).Data
+        return [.. (client.Secrets.GetByIds(ids).Data ?? [])
             .GroupBy(s => s.Key, StringComparer.Ordinal)
             .Select(g => new SecretEntry(g.Key, g.Max(s => s.RevisionDate)))
             .OrderByDescending(e => e.RevisedAt)];
@@ -80,12 +80,24 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
         return null;
     }, ct);
 
+    /// <summary>
+    /// Waits for a call in flight, then signs out. The gate is not disposed, so a call that was waiting fails with
+    /// <see cref="ObjectDisposedException"/> instead of on a released semaphore.
+    /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _client?.Dispose();
-        _gate.Dispose();
+        _gate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _client?.Dispose();
+            _client = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     private async Task<T> RunAsync<T>(string what, Func<BitwardenClient, T> work, CancellationToken ct)
@@ -94,14 +106,15 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             return await Task.Run(() => work(Client()), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is BitwardenException or BitwardenAuthException)
         {
-            // The SDK's message names the failure (a refused token, a missing project) but is not shown: it may quote the
-            // request. A failed sign-in is not kept, so the next call signs in again.
+            // The SDK's message names the failure (a refused token, a missing project) but is neither shown nor kept as
+            // the inner exception: it may quote the request. A failed sign-in is not kept, so the next call signs in again.
             DropClientIfSignInFailed(ex);
-            throw new SecretVaultException($"Bitwarden Secrets Manager could not {what} ({Classify(ex)}).", ex);
+            throw new SecretVaultException($"Bitwarden Secrets Manager could not {what} ({Classify(ex)}; {ex.GetType().Name}).");
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
@@ -143,15 +156,19 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
     {
         if (ex is BitwardenAuthException) return "the access token was refused";
         var message = ex.Message ?? "";
-        if (message.Contains("401", StringComparison.Ordinal) || message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase)
+        if (HasStatus(message, 401) || message.Contains("Unauthorized", StringComparison.OrdinalIgnoreCase)
             || message.Contains("access token", StringComparison.OrdinalIgnoreCase) || message.Contains("invalid_client", StringComparison.OrdinalIgnoreCase))
             return "the access token was refused";
-        if (message.Contains("404", StringComparison.Ordinal) || message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+        if (HasStatus(message, 404) || message.Contains("not found", StringComparison.OrdinalIgnoreCase))
             return "the organization, project or secret was not found";
-        if (message.Contains("403", StringComparison.Ordinal) || message.Contains("Forbidden", StringComparison.OrdinalIgnoreCase))
+        if (HasStatus(message, 403) || message.Contains("Forbidden", StringComparison.OrdinalIgnoreCase))
             return "the machine account may not do this; give it read and write access to the project";
         return "Bitwarden reported an error";
     }
+
+    /// <summary>Whether the SDK message carries an HTTP status, written "[404 Not Found]"; a number inside an id does not count.</summary>
+    internal static bool HasStatus(string message, int status) =>
+        System.Text.RegularExpressions.Regex.IsMatch(message, $@"(^|[\[\s(]){status}(\s|\]|$)");
 
     private SecretIdentifierResponse[] Identifiers(BitwardenClient client) => client.Secrets.List(_access.OrganizationId).Data ?? [];
 
@@ -163,7 +180,7 @@ public sealed class BitwardenSecretVault : ISecretVault, IDisposable
         {
             0 => null,
             1 => ids[0],
-            _ => client.Secrets.GetByIds(ids).Data.OrderByDescending(s => s.RevisionDate).First().Id,
+            _ => (client.Secrets.GetByIds(ids).Data ?? []).OrderByDescending(s => s.RevisionDate).FirstOrDefault()?.Id,
         };
     }
 

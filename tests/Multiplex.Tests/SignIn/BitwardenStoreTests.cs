@@ -68,7 +68,7 @@ public sealed class BitwardenStoreTests : IDisposable
 
         var moved = await _linking.LinkAsync(Owner, Access, Ct);
 
-        Assert.Equal(2, moved);
+        Assert.Equal(new LinkResult(2, 0), moved);
         Assert.Empty(SessionFiles(Owner));
         Assert.Equal("""{"cookie":"trip"}""", await Vault.GetAsync(SecretKeys.Session("tripit", "ref-1"), Ct));
         Assert.Equal("""{"cookie":"trip"}""", await _store.GetAsync(Owner, "tripit", "ref-1", Ct));
@@ -184,6 +184,59 @@ public sealed class BitwardenStoreTests : IDisposable
         await Assert.ThrowsAsync<SecretVaultException>(() => _links.GetAccessAsync(Friend, Ct));
     }
 
+    /// <summary>Session data that does not compress: too large for Secrets Manager even gzip-compressed.</summary>
+    private static string Oversized() =>
+        "{\"cookie\":\"" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(30_000)) + "\"}";
+
+    [Fact]
+    public async Task A_session_too_large_for_Bitwarden_stays_on_the_server_when_linking()
+    {
+        var large = Oversized();
+        await _store.SetAsync(Owner, "google", "acct-big", large, Ct);
+        await _store.SetAsync(Owner, "tripit", "ref-1", """{"cookie":"trip"}""", Ct);
+
+        var result = await _linking.LinkAsync(Owner, Access, Ct);
+
+        Assert.Equal(new LinkResult(1, 1), result);
+        Assert.True(_links.IsLinked(Owner));
+        Assert.Single(SessionFiles(Owner));
+        Assert.Equal(large, await _store.GetAsync(Owner, "google", "acct-big", Ct));
+        Assert.True(await _store.ExistsAsync(Owner, "google", "acct-big", Ct));
+        Assert.Equal("""{"cookie":"trip"}""", await _store.GetAsync(Owner, "tripit", "ref-1", Ct));
+    }
+
+    [Fact]
+    public async Task A_refreshed_session_too_large_for_Bitwarden_is_kept_on_the_server_not_lost()
+    {
+        await _linking.LinkAsync(Owner, Access, Ct);
+        await _store.SetAsync(Owner, "google", "acct-big", """{"cookie":"small"}""", Ct);
+
+        var large = Oversized();
+        await _store.SetAsync(Owner, "google", "acct-big", large, Ct);
+
+        // The older, smaller copy is gone from Bitwarden, so no holder reads a stale session.
+        Assert.Null(await Vault.GetAsync(SecretKeys.Session("google", "acct-big"), Ct));
+        Assert.Equal(large, await _store.GetAsync(Owner, "google", "acct-big", Ct));
+
+        // Once it fits again it goes back to Bitwarden, and the server copy goes.
+        await _store.SetAsync(Owner, "google", "acct-big", """{"cookie":"small again"}""", Ct);
+        Assert.Empty(SessionFiles(Owner));
+        Assert.Equal("""{"cookie":"small again"}""", await _store.GetAsync(Owner, "google", "acct-big", Ct));
+
+        await _store.RemoveAsync(Owner, "google", "acct-big", Ct);
+        Assert.Null(await _store.GetAsync(Owner, "google", "acct-big", Ct));
+    }
+
+    [Fact]
+    public async Task A_read_that_meets_an_unlink_tries_once_more_instead_of_failing()
+    {
+        await _store.SetAsync(Owner, "tripit", "ref-1", """{"cookie":"trip"}""", Ct);
+        _vaults.DisposedOnFirstRead = true;
+        await _linking.LinkAsync(Owner, Access, Ct);
+
+        Assert.Equal("""{"cookie":"trip"}""", await _store.GetAsync(Owner, "tripit", "ref-1", Ct));
+    }
+
     /// <summary>One in-memory vault per access token; a token named <see cref="RefusedToken"/> fails its check.</summary>
     public sealed class FakeVaults : ISecretVaultFactory
     {
@@ -203,7 +256,28 @@ public sealed class BitwardenStoreTests : IDisposable
             }
         }
 
-        public ISecretVault Create(BitwardenAccess access) => FailWritesAfter is { } n ? new FailingWrites(For(access), n) : For(access);
+        /// <summary>When set, the next vault made throws <see cref="ObjectDisposedException"/> on its first read, as a vault does that an unlink disposed.</summary>
+        public bool DisposedOnFirstRead { get; set; }
+
+        public ISecretVault Create(BitwardenAccess access)
+        {
+            if (FailWritesAfter is { } n) return new FailingWrites(For(access), n);
+            return DisposedOnFirstRead ? new DisposedOnce(For(access)) : For(access);
+        }
+
+        private sealed class DisposedOnce(ISecretVault inner) : ISecretVault
+        {
+            private int _reads;
+
+            public Task<string?> GetAsync(string key, CancellationToken ct) =>
+                ++_reads == 1 ? throw new ObjectDisposedException(nameof(BitwardenSecretVault)) : inner.GetAsync(key, ct);
+
+            public Task SetAsync(string key, string value, CancellationToken ct) => inner.SetAsync(key, value, ct);
+
+            public Task<bool> RemoveAsync(string key, CancellationToken ct) => inner.RemoveAsync(key, ct);
+
+            public Task<IReadOnlyList<SecretEntry>> ListAsync(string keyPrefix, CancellationToken ct) => inner.ListAsync(keyPrefix, ct);
+        }
 
         public Task CheckAsync(ISecretVault vault, CancellationToken ct) =>
             ReferenceEquals(vault, _vaults.GetValueOrDefault(RefusedToken))

@@ -16,8 +16,11 @@ public static class SecretValueCodec
     /// <summary>Marks a compressed value. A plain value that starts with it is compressed too, so it reads back unchanged.</summary>
     public const string CompressedPrefix = "multiplex-gzip:";
 
+    /// <summary>The most characters a compressed value may expand to when read back.</summary>
+    public const int MaxDecodedLength = 2_000_000;
+
     /// <summary>The value to store for <paramref name="value"/>.</summary>
-    /// <exception cref="SecretVaultException">Even compressed, the value is longer than <see cref="MaxLength"/>.</exception>
+    /// <exception cref="SecretValueTooLargeException">Even compressed, the value is longer than <see cref="MaxLength"/>.</exception>
     public static string Encode(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -31,7 +34,7 @@ public static class SecretValueCodec
         var encoded = CompressedPrefix + Convert.ToBase64String(buffer.ToArray());
         return encoded.Length <= MaxLength
             ? encoded
-            : throw new SecretVaultException(
+            : throw new SecretValueTooLargeException(
                 $"The value is too large for Bitwarden Secrets Manager: {encoded.Length:N0} characters compressed, the limit is {MaxLength:N0}.");
     }
 
@@ -46,7 +49,17 @@ public static class SecretValueCodec
             var bytes = Convert.FromBase64String(stored[CompressedPrefix.Length..]);
             using var gzip = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
             using var reader = new StreamReader(gzip, Encoding.UTF8);
-            return reader.ReadToEnd();
+            var text = new StringBuilder();
+            var chunk = new char[8192];
+            int read;
+            while ((read = reader.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                // A stored value can be edited by anyone with access to the project; never inflate it without bound.
+                if (text.Length + read > MaxDecodedLength)
+                    throw new SecretVaultException($"A stored value expands to more than {MaxDecodedLength:N0} characters and was not read.");
+                text.Append(chunk, 0, read);
+            }
+            return text.ToString();
         }
         catch (Exception ex) when (ex is FormatException or InvalidDataException)
         {

@@ -30,9 +30,12 @@ public sealed record SecretEntry(string Key, DateTimeOffset RevisedAt);
 /// A vault could not do what was asked. The message says what went wrong in words a person can act on, and never holds
 /// a secret value or an access token.
 /// </summary>
-public sealed class SecretVaultException : Exception
+public class SecretVaultException : Exception
 {
     public SecretVaultException(string message) : base(message) { }
 
     public SecretVaultException(string message, Exception inner) : base(message, inner) { }
 }
+
+/// <summary>A value too large for the backing store even compressed. Nothing was written.</summary>
+public sealed class SecretValueTooLargeException(string message) : SecretVaultException(message);
