@@ -10,7 +10,13 @@ const path = require('path');
 const jsonParity = require(path.join(__dirname, 'json-parity.js'));
 
 test('maskShape keeps punctuation and hides every letter and digit', () => {
-    assert.strictEqual(jsonParity.maskShape('{"name":"Zoë 42"}'), '{"aaaa":"aa? 99"}');
+    assert.strictEqual(jsonParity.maskShape('{"name":"Zoë 42"}'), '{"aaaa":"aa**99"}');
+});
+
+test('a secret made of punctuation is masked like any other value', () => {
+    const shape = jsonParity.maskShape('{"password":"!@#$%^&*()_+","t":"a-b.c@d\\n\x1b"}');
+    assert.ok(!/[!@#$%^&()_+\-.\x1b]/.test(shape), `punctuation survived: ${shape}`);
+    assert.ok(!/[\r\n]/.test(jsonParity.maskShape('{"a":\n"b"}')), 'a control character makes the report two lines');
 });
 
 test('a break is described with the masked shape before and after, never a value', () => {
@@ -41,6 +47,11 @@ test('a failure far from the first change gets its own window', () => {
     assert.match(shape.failAfter, /"a"a"/);
     assert.match(jsonParity.describeBreak({ entryIndex: 1, where: 'request:body', offset: 6, shape }),
         /at the failure, before .* after /);
+});
+
+test('the failure position is never read from text V8 quotes from the body', () => {
+    const shape = jsonParity.breakShape('{"k":"p"}', '{"k":position 4155551234"}', 5);
+    assert.strictEqual(shape.error, 'parse fails');
 });
 
 test('describeBreak prints the shape when a break carries one', () => {

@@ -287,12 +287,17 @@ function placeOf(where) {
  */
 const SHAPE_RADIUS = 40;
 
+/** The characters JSON structure is made of: the only ones a shape keeps. */
+const STRUCTURAL = new Set(['{', '}', '[', ']', '"', ':', ',', '\\']);
+
 /**
  * The text with every value character hidden: ASCII letters become `a`, digits
- * `9`, any other non-ASCII code unit `?`. Punctuation, quotes, backslashes and
- * whitespace stay, and the length is unchanged, so the shape shows what a scrub
- * did to the structure -- an unescaped quote, a cut escape, a lost brace --
- * without carrying the value it did it to (#468).
+ * `9`, and every other character that is not JSON structure (`{}[]":,\`) --
+ * punctuation, whitespace, control and non-ASCII characters -- becomes `*`.
+ * The length is unchanged, so the shape shows what a scrub did to the
+ * structure -- an unescaped quote, a cut escape, a lost brace -- without
+ * carrying the value it did it to: a secret made of punctuation masks to stars
+ * like any other (#468, review).
  */
 function maskShape(text) {
     let out = '';
@@ -300,8 +305,8 @@ function maskShape(text) {
         const c = text.charCodeAt(i);
         if ((c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) out += 'a';
         else if (c >= 0x30 && c <= 0x39) out += '9';
-        else if (c > 0x7e) out += '?';
-        else out += text[i];
+        else if (STRUCTURAL.has(text[i])) out += text[i];
+        else out += '*';
     }
     return out;
 }
@@ -321,7 +326,9 @@ function breakShape(before, after, offset) {
     let error = 'parses';
     let failAt = null;
     try { JSON.parse(after); } catch (e) {
-        const at = /position (\d+)/.exec(String(e && e.message));
+        // Anchored to V8's own wording: an "Unexpected token" message quotes
+        // the input, and an unanchored match could read a number from it.
+        const at = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(String(e && e.message));
         if (at) failAt = Number(at[1]);
         error = at ? `parse fails at position ${at[1]}` : 'parse fails';
     }

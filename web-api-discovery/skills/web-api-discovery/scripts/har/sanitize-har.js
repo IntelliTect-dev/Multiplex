@@ -450,8 +450,13 @@ function createContext(policy, subs, salt) {
         // ends at the string's escaped quote `\"`, and a value that swallowed
         // the backslash wrote its fake without it, so the quote closed the
         // string and the body no longer parsed (#468). Any other escape (`\/`,
-        // `\\`) is part of the value and is replaced with it.
-        formFieldRe: new RegExp(`\\b(${alternation})=((?:[^&\\s"';,\\\\]|\\\\[^"&\\s';,])+)`, 'gi'),
+        // `\\`) is part of the value and is replaced with it -- unless the
+        // backslash run it starts ends at a quote, so the escape level of a
+        // JSON string nested in a JSON string survives too. An opening quote
+        // (`"`, `'`, or the escaped `\"`) is kept and the value inside it is
+        // replaced: a quoted value used to slip past this pass (review of #468).
+        formFieldRe: new RegExp(
+            `\\b(${alternation})=(\\\\?["']?)((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+)`, 'gi'),
         // Escape-aware: a value holding `\"` runs to the closing quote, not to
         // the escaped one, or the fake is spliced mid-string (#280 review).
         jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
@@ -610,9 +615,9 @@ function fieldReplacement(name, value, ctx) {
 }
 
 function scrubKnownFields(s, ctx) {
-    let out = s.replace(ctx.formFieldRe, (m, name, val) => {
+    let out = s.replace(ctx.formFieldRe, (m, name, open, val) => {
         if (alreadySubstituted(val, ctx)) return m;
-        return `${name}=${substitute('field', name, val, ctx)}`;
+        return `${name}=${open}${substitute('field', name, val, ctx)}`;
     });
     out = out.replace(ctx.jsonFieldRe, (m, pre, val, post) => {
         if (val === '' || alreadySubstituted(val, ctx)) return m;
@@ -1661,7 +1666,8 @@ function main() {
         }
         console.error(
             'sanitize-har: this is a defect in the scrub, not in the capture -- please file it ' +
-            'with this report. Places and counts only: a report that quoted the body would ' +
+            'with this report. Places, counts and a masked shape only -- every letter, digit ' +
+            'and non-structural character is hidden in it: a report that quoted the body would ' +
             'relocate whatever it carries into the log that reports it.');
         process.exit(EXIT_PARSE_PARITY);
     }
