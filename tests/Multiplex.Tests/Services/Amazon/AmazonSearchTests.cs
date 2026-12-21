@@ -125,7 +125,7 @@ public class AmazonSearchPlanTests
     [MemberData(nameof(Refused))]
     public void AnInputOutOfRange_IsRefused_NamingWhatIsWrong(AmazonSearchRequest request, string expected)
     {
-        var refused = Assert.Throws<ArgumentException>(() => AmazonSearch.Plan(request));
+        var refused = Assert.Throws<AmazonInputException>(() => AmazonSearch.Plan(request));
 
         Assert.Contains(expected, refused.Message);
     }

@@ -147,8 +147,9 @@ public sealed class AmazonCmdletTests : IDisposable
 
         var error = Assert.Single(errors);
         Assert.Equal("Amazon.RobotCheck", error.FullyQualifiedErrorId.Split(',')[0]);
-        Assert.Contains("This module cannot show that check", error.ErrorDetails.Message);
-        Assert.DoesNotContain("http", error.ErrorDetails.Message);
+        Assert.Contains("This module cannot show that check", error.Exception.Message);
+        Assert.DoesNotContain("http", error.Exception.Message);
+        Assert.Null(error.ErrorDetails);
     }
 
     [Fact]

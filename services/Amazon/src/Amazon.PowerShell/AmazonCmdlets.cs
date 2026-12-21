@@ -13,6 +13,7 @@ namespace Multiplex.Sites.Amazon.PowerShell;
 /// </summary>
 public abstract class AmazonCmdlet : PSCmdlet
 {
+    private static readonly Lock s_clientLock = new();
     private static AmazonClient? s_client;
     private readonly CancellationTokenSource _stopping = new();
 
@@ -20,9 +21,21 @@ public abstract class AmazonCmdlet : PSCmdlet
     internal static Func<AmazonClient> ClientFactory { get; set; } = Create;
 
     /// <summary>Forgets the client, so the next command makes a new one.</summary>
-    internal static void ResetClient() => s_client = null;
+    internal static void ResetClient()
+    {
+        lock (s_clientLock) s_client = null;
+    }
 
-    protected static AmazonClient Client => s_client ??= ClientFactory();
+    /// <summary>
+    /// One client for every runspace of the process (ForEach-Object -Parallel included), so one gate paces them all.
+    /// </summary>
+    protected static AmazonClient Client
+    {
+        get
+        {
+            lock (s_clientLock) return s_client ??= ClientFactory();
+        }
+    }
 
     protected CancellationToken Cancellation => _stopping.Token;
 
@@ -46,20 +59,19 @@ public abstract class AmazonCmdlet : PSCmdlet
         catch (OperationCanceledException) when (Cancellation.IsCancellationRequested)
         {
         }
-        catch (ArgumentException e)
+        catch (AmazonInputException e)
         {
             WriteError(new ErrorRecord(e, "Amazon.InvalidArgument", ErrorCategory.InvalidArgument, target));
         }
         catch (SiteHandOverException e)
         {
-            WriteError(new ErrorRecord(e, "Amazon.RobotCheck", ErrorCategory.LimitsExceeded, target)
-            {
-                ErrorDetails = new ErrorDetails(RobotCheckMessage(e.ExpiresAt)),
-            });
+            // The client's own message links a page on a Multiplex server; the module has none to show.
+            WriteError(new ErrorRecord(new InvalidOperationException(RobotCheckMessage(e.ExpiresAt)), "Amazon.RobotCheck",
+                ErrorCategory.LimitsExceeded, target));
         }
         catch (SiteException e)
         {
-            WriteError(new ErrorRecord(e, "Amazon." + e.GetType().Name.Replace("Site", "").Replace("Exception", ""), CategoryOf(e), target));
+            WriteError(new ErrorRecord(e, IdOf(e), CategoryOf(e), target));
         }
         return null;
     }
@@ -67,6 +79,15 @@ public abstract class AmazonCmdlet : PSCmdlet
     internal static string RobotCheckMessage(DateTimeOffset until) =>
         "Amazon wants a person to prove they're human before it answers more requests. This module cannot show that " +
         $"check. Run the command again after {until.ToLocalTime():t}; if Amazon is still paused then, the error says until when.";
+
+    private static string IdOf(SiteException e) => e switch
+    {
+        SiteNotFoundException => "Amazon.NotFound",
+        SiteBlockedException => "Amazon.Paused",
+        SiteBusyException => "Amazon.Busy",
+        SiteUnavailableException => "Amazon.Unavailable",
+        _ => "Amazon.Failed",
+    };
 
     private static ErrorCategory CategoryOf(SiteException e) => e switch
     {
@@ -148,7 +169,8 @@ public sealed class FindAmazonProductCommand : AmazonSearchCmdlet
         WriteStops(answer);
         foreach (var result in answer.Results) WriteObject(result);
         if (answer.NextPage is { } next)
-            WriteInformation(new InformationRecord($"More results: run again with -StartPage {next}.", "Find-AmazonProduct"));
+            // Tagged for the host, so it shows whatever $InformationPreference is, as Write-Host's messages do.
+            WriteInformation(new HostInformationMessage { Message = $"More results: run again with -StartPage {next}." }, ["PSHOST"]);
     }
 }
 

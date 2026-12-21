@@ -14,7 +14,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
     <RootNamespace>Multiplex.Hosting</RootNamespace>
-    <VersionPrefix>1.0.0</VersionPrefix>
+    <!-- The package version follows Multiplex.Hosting's, which publishes beside it; the assembly version has its own rule. -->
+    <VersionPrefix>1.4.0</VersionPrefix>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <FileVersion>1.0.0.0</FileVersion>
     <PackageId>Multiplex.Core</PackageId>
