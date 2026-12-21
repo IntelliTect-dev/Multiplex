@@ -371,14 +371,15 @@ public static class DeltaShop
         }
         if (a.TryGetProperty("milesEquivalentPrice", out var m) && m.ValueKind == JsonValueKind.Object
             && m.TryGetProperty("mileCnt", out var count) && count.ValueKind == JsonValueKind.Number)
-            miles = count.GetInt64();
+            miles = count.TryGetInt64(out var whole) ? whole : (long)Math.Round(count.GetDecimal());
         return cash is null && miles is null ? null : new Price(cash, cash is null ? null : currency, miles);
     }
 
     private static JsonElement Offers(JsonElement root)
     {
-        if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0
-            && !(root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object))
+        var hasOffers = root.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Object
+                        && d.TryGetProperty("gqlSearchOffers", out var o) && o.ValueKind == JsonValueKind.Object;
+        if (root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0 && !hasOffers)
         {
             var first = errors[0];
             throw new DeltaServiceException($"Delta's flight search refused the request: {Str(first, "message") ?? "no reason given"}", DeltaStep.Lookup, 200);

@@ -212,7 +212,7 @@ public sealed class DeltaShopTests
     [Theory]
     [InlineData(444, typeof(DeltaBlockedException))]
     [InlineData(401, typeof(DeltaSignedOutException))]
-    [InlineData(403, typeof(DeltaSignedOutException))]
+    [InlineData(403, typeof(DeltaBlockedException))]
     [InlineData(500, typeof(DeltaServiceException))]
     public async Task A_refusal_says_what_kind_it_is(int status, Type expected)
     {
@@ -221,6 +221,42 @@ public sealed class DeltaShopTests
         var ex = await Assert.ThrowsAnyAsync<DeltaException>(() => client.SearchFlightsAsync(Session, RoundTrip()));
 
         Assert.IsType(expected, ex);
+    }
+
+    [Fact]
+    public async Task A_403_from_Delta_itself_on_its_account_pages_means_sign_in_again()
+    {
+        using var client = new DeltaSkyMilesClient(new HttpClient(new Answering(HttpStatusCode.Forbidden, """{"error":"unauthorized"}""")));
+
+        await Assert.ThrowsAsync<DeltaSignedOutException>(() => client.GetAccountAsync(Session));
+    }
+
+    [Fact]
+    public async Task A_refused_token_on_a_host_whose_own_token_was_never_captured_is_not_called_a_signed_out_session()
+    {
+        var noShopToken = Session with { Tokens = new Dictionary<string, string> { ["www.delta.com"] = "www-token" } };
+        using var client = new DeltaSkyMilesClient(new HttpClient(new Answering(HttpStatusCode.Unauthorized, "{}")));
+
+        var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => client.SearchFlightsAsync(noShopToken, RoundTrip()));
+
+        Assert.Contains("captured no token of its own", ex.Message);
+    }
+
+    [Fact]
+    public void Miles_written_with_a_fraction_still_read()
+    {
+        var answer = SearchAnswer.Replace("\"mileCnt\":250000", "\"mileCnt\":250000.0", StringComparison.Ordinal);
+        using var doc = JsonDocument.Parse(answer);
+
+        Assert.Equal(250000, DeltaShop.ParseSearch(doc.RootElement, RoundTrip()).Itineraries[0].Fares[0].Price.Miles);
+    }
+
+    [Fact]
+    public void An_error_with_an_empty_result_reports_Deltas_message()
+    {
+        using var doc = JsonDocument.Parse("""{"errors":[{"message":"No flights"}],"data":{"gqlSearchOffers":null}}""");
+
+        Assert.Contains("No flights", Assert.Throws<DeltaServiceException>(() => DeltaShop.ParseSearch(doc.RootElement, RoundTrip())).Message);
     }
 
     [Fact]
@@ -237,9 +273,10 @@ public sealed class DeltaShopTests
 
         Assert.Equal(Session.AccountId, back.AccountId);
         Assert.Equal("a=1; b=2", back.CookieFor("offer-api-prd.delta.com"));
-        Assert.Equal("w=1", back.CookieFor("other.delta.com"));
+        Assert.Null(back.CookieFor("other.delta.com"));
+        Assert.Null(back.CookieFor("example.com"));
         Assert.Equal("shop-token", back.TokenFor("offer-api-prd.delta.com"));
-        Assert.Equal("www-token", back.TokenFor("unknown.delta.com"));
+        Assert.Null(back.TokenFor("unknown.delta.com"));
         Assert.Null(DeltaSession.FromJson("{"));
         Assert.Null(DeltaSession.FromJson("""{"accountId":"","cookies":{"www.delta.com":"x"}}"""));
         Assert.Null(DeltaSession.FromJson("""{"accountId":"1","cookies":{}}"""));

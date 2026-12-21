@@ -64,7 +64,7 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
         CancellationToken ct = default)
     {
         var search = Search(flights, price_in_miles, adults, brand, include_basic, refundable_only, nonstop_only, page);
-        return RunAsync(session => client.SearchFlightsAsync(session, search, null, ct), r => (object)new
+        return RunAsync(async session => await client.SearchFlightsAsync(session, search, await MemberAsync(session, ct), ct), r => (object)new
         {
             trip = r.Kind,
             priced_in = r.PriceIn,
@@ -122,7 +122,7 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
         CancellationToken ct = default)
     {
         var search = Search(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1);
-        return RunAsync(session => client.GetPriceCalendarAsync(session, search, null, ct), days => (object)new
+        return RunAsync(async session => await client.GetPriceCalendarAsync(session, search, await MemberAsync(session, ct), ct), days => (object)new
         {
             days = days.Select(d => new
             {
@@ -148,7 +148,7 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
         CancellationToken ct = default)
     {
         var search = Search(flights, price_in_miles, 1, brand, include_basic, false, false, 1);
-        return RunAsync(session => client.GetFlexibleDatesAsync(session, search, days, null, ct), cells => (object)new
+        return RunAsync(async session => await client.GetFlexibleDatesAsync(session, search, days, await MemberAsync(session, ct), ct), cells => (object)new
         {
             fares = cells.Select(c => new
             {
@@ -163,12 +163,25 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
         }, ct);
     }
 
+    /// <summary>
+    /// The member facts Delta's own signed-in search sends (tier code, upgrade and pay-with-miles eligible), read from
+    /// the account once per saved session.
+    /// </summary>
+    private async Task<DeltaShop.Member> MemberAsync(DeltaSession session, CancellationToken ct)
+    {
+        if (sessions.CachedTier(session) is { } tier) return new DeltaShop.Member(tier.Length > 0 ? tier : null);
+        var account = await client.GetAccountAsync(session, ct).ConfigureAwait(false);
+        sessions.RememberTier(session, account.TierCode ?? "");
+        return new DeltaShop.Member(account.TierCode);
+    }
+
     private static object Certificate(UpgradeCertificate c) => new { status = c.Status, code = c.Code.Length > 0 ? c.Code : null, brand = c.Brand };
 
     private static FlightSearch Search(SearchLegInput[]? flights, bool miles, int adults, string brand, bool basic, bool refundable,
         bool nonstop, int page)
     {
-        if (flights is not { Length: > 0 }) throw new McpException("Give at least one flight: origin, destination and date.");
+        if (flights is not { Length: > 0 } || flights.Any(f => f is null))
+            throw new McpException("Give at least one flight, each with origin, destination and date.");
         var legs = flights.Select((f, i) => new SearchLeg(f.Origin, f.Destination,
             DateOnly.TryParseExact(f.Date?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
                 ? d
@@ -249,6 +262,12 @@ public sealed class DeltaSkyMilesSessions(TimeProvider time, ILogger<DeltaSkyMil
     public static readonly TimeSpan RefreshCooldown = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<string, AccountState> _accounts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string, DateTimeOffset), string> _tiers = new();
+
+    /// <summary>The member's tier code read with this saved session, if read already ("" for none).</summary>
+    public string? CachedTier(DeltaSession session) => _tiers.TryGetValue((session.AccountId, session.CapturedAt), out var t) ? t : null;
+
+    public void RememberTier(DeltaSession session, string tier) => _tiers[(session.AccountId, session.CapturedAt)] = tier;
 
     /// <summary>The account's stored session; throws <see cref="DeltaSignedOutException"/> when there is none.</summary>
     public async Task<DeltaSession> LoadAsync(IServiceProvider services, string owner, string accountId, CancellationToken ct) =>

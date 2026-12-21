@@ -61,12 +61,35 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
         var now = DateTimeOffset.UtcNow;
         if (watch.LastAccountCheck is { } last && now - last < AccountPollInterval) return null;
         watch.LastAccountCheck = now;
-        return Account(await FetchDashboardAsync(page).ConfigureAwait(false));
+        var signedIn = Account(await FetchDashboardAsync(page).ConfigureAwait(false));
+        if (signedIn is not null && watch.Account is { } seen && seen != signedIn.AccountId) watch.Tokens.Clear();
+        if (signedIn is not null) watch.Account = signedIn.AccountId;
+        return signedIn;
     }
 
-    /// <summary>Delta's sign-in form, loaded and showing its password box: a positive signed-out signal.</summary>
+    /// <summary>
+    /// A positive signed-out signal: Delta's sign-in form, loaded and showing its password box; or a loaded
+    /// www.delta.com page whose own account call Delta answers as not signed in (401, or <c>loggedIn: false</c>), which
+    /// is what an expired session looks like on the public page the renewal loads.
+    /// </summary>
     public async Task<bool> IsSignedOutAsync(IPage page)
     {
+        if (IsDeltaPage(page.Url) && !IsSignInPage(page.Url))
+        {
+            try
+            {
+                if (!await page.EvaluateFunctionAsync<bool>("() => document.readyState === 'complete'").ConfigureAwait(false)) return false;
+            }
+            catch (PuppeteerException)
+            {
+                return false;
+            }
+            var watch = Watch(page);
+            var now = DateTimeOffset.UtcNow;
+            if (watch.LastSignedOutCheck is { } last && now - last < AccountPollInterval) return false;
+            watch.LastSignedOutCheck = now;
+            return DashboardSaysSignedOut(await FetchDashboardRawAsync(page).ConfigureAwait(false));
+        }
         if (!IsSignInPage(page.Url)) return false;
         try
         {
@@ -84,6 +107,9 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
         var watch = Watch(page);
         var account = Account(await FetchDashboardAsync(page).ConfigureAwait(false))
                       ?? throw new InvalidOperationException("Delta did not say which SkyMiles account is signed in.");
+        // Tokens seen while another account was signed in on this page are not this account's.
+        if (watch.Account is { } seen && seen != account.AccountId) watch.Tokens.Clear();
+        watch.Account = account.AccountId;
         if (watch.Tokens.IsEmpty)
         {
             // The page got its tokens before this browser watched (a renewal): load it once more while watching.
@@ -101,7 +127,8 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
         foreach (var host in new[] { "www.delta.com", ShopHost })
         {
             var jar = await page.GetCookiesAsync($"https://{host}/").ConfigureAwait(false);
-            if (jar.Length > 0) cookies[host] = string.Join("; ", jar.Select(c => $"{c.Name}={c.Value}"));
+            var kept = jar.Where(c => !IsBotManagerCookie(c.Name)).ToList();
+            if (kept.Count > 0) cookies[host] = string.Join("; ", kept.Select(c => $"{c.Name}={c.Value}"));
         }
         if (!HasSignedInCookie(await page.GetCookiesAsync(Origin + "/").ConfigureAwait(false)))
             throw new InvalidOperationException("Delta's signed-in cookie disappeared before it could be kept.");
@@ -126,6 +153,24 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
         }
     }
 
+    /// <summary>Delta's own account call says nobody is signed in: 401, or an answer with <c>loggedIn: false</c>.</summary>
+    internal static bool DashboardSaysSignedOut((int Status, string? Body) answer)
+    {
+        if (answer.Status == 401) return true;
+        if (answer.Status != 200 || string.IsNullOrEmpty(answer.Body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(answer.Body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("loggedIn", out var v)
+                   && (v.ValueKind == JsonValueKind.False || (v.ValueKind == JsonValueKind.String && v.GetString() == "false"));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     internal static bool IsDeltaPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
         && uri.Host.Equals("www.delta.com", StringComparison.OrdinalIgnoreCase);
@@ -135,6 +180,14 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
         && (uri.Host.Equals("signin.delta.com", StringComparison.OrdinalIgnoreCase)
             || (uri.Host.Equals("www.delta.com", StringComparison.OrdinalIgnoreCase)
                 && uri.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// Akamai Bot Manager's own cookies (<c>_abck</c>, <c>bm_*</c>, <c>ak_bmsc</c>). They are proof the browser passed
+    /// Delta's bot shield; replaying them from the server would carry the browser's pass to a call it never made, so
+    /// they are never kept. Calls go out as this server, and the shield decides about them on their own.
+    /// </summary>
+    internal static bool IsBotManagerCookie(string name) =>
+        name == "_abck" || name == "ak_bmsc" || name.StartsWith("bm_", StringComparison.Ordinal);
 
     internal static bool HasSignedInCookie(IEnumerable<CookieParam> cookies) =>
         cookies.Any(c => SignedInCookies.Contains(c.Name) && !string.IsNullOrEmpty(c.Value));
@@ -163,10 +216,8 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
     /// <summary>Starts watching the page's sign-in tokens, once per page.</summary>
     private PageWatch Watch(IPage page)
     {
-        if (s_watches.TryGetValue(page, out var existing)) return existing;
         var watch = s_watches.GetValue(page, _ => new PageWatch());
-        if (watch.Attached) return watch;
-        watch.Attached = true;
+        if (Interlocked.Exchange(ref watch.Attached, 1) == 1) return watch;
         page.Request += (_, e) =>
         {
             try
@@ -205,6 +256,12 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
     /// <summary>Delta's own account call, made from the page: Delta's page worker adds the sign-in to it.</summary>
     private static async Task<string?> FetchDashboardAsync(IPage page)
     {
+        var (status, body) = await FetchDashboardRawAsync(page).ConfigureAwait(false);
+        return status == 200 && body is { Length: > 0 } ? body : null;
+    }
+
+    private static async Task<(int Status, string? Body)> FetchDashboardRawAsync(IPage page)
+    {
         try
         {
             var result = await page.EvaluateFunctionAsync<FetchResult>(
@@ -220,17 +277,19 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
                   } catch { return { status: 0, body: '' }; }
                 }
                 """).ConfigureAwait(false);
-            return result is { Status: 200, Body: { Length: > 0 } body } ? body : null;
+            return result is null ? (0, null) : (result.Status, result.Body);
         }
         catch (PuppeteerException)
         {
-            return null;
+            return (0, null);
         }
     }
 
     private sealed class PageWatch
     {
-        public bool Attached { get; set; }
+        public int Attached;
+        public DateTimeOffset? LastSignedOutCheck { get; set; }
+        public string? Account { get; set; }
         public DateTimeOffset? LastAccountCheck { get; set; }
         public System.Collections.Concurrent.ConcurrentDictionary<string, string> Tokens { get; } = new(StringComparer.OrdinalIgnoreCase);
     }

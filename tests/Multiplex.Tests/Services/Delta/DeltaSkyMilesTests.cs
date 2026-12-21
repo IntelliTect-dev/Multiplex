@@ -134,7 +134,9 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         var fare = itinerary.GetProperty("fares")[0];
         Assert.Equal(30000, fare.GetProperty("miles").GetInt64());
         Assert.Equal("RegionalOrGlobal", fare.GetProperty("upgrade_certificates_by_flight")[0].GetProperty("status").GetString());
-        Assert.Contains("\"MILES\"", _app.Delta.Sent.Single().Body);
+        var search = _app.Delta.Sent.Last().Body;
+        Assert.Contains("\"MILES\"", search);
+        Assert.Contains("\"loyaltyProgramTierCode\":\"SM\"", search);
     }
 
     // The sign-in definition's own rules.
@@ -144,7 +146,8 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     {
         var account = DeltaSkyMilesSignInDefinition.Account("""{"smNumber":"9000000001","firstName":"Pat","lastName":"Doe","loggedIn":true}""");
 
-        Assert.Equal(new SiteAccount("delta-skymiles", "9000000001", [], "Pat Doe"), account with { Emails = [] });
+        Assert.NotNull(account);
+        Assert.Equal(("delta-skymiles", "9000000001", "Pat Doe"), (account.Site, account.AccountId, account.DisplayName));
         Assert.Null(DeltaSkyMilesSignInDefinition.Account("""{"loggedIn":false}"""));
         Assert.Null(DeltaSkyMilesSignInDefinition.Account("<html>"));
     }
@@ -165,6 +168,36 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         Assert.Equal("offer-api-prd.delta.com", DeltaSkyMilesSignInDefinition.TokenHost(null, "offer-api-prd.delta.com"));
         Assert.Null(DeltaSkyMilesSignInDefinition.TokenHost("other", "example.com"));
     }
+
+    [Fact]
+    public async Task The_members_tier_is_read_once_per_saved_session()
+    {
+        var leg = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } };
+
+        await _mcp.CallAsync("delta_skymiles_search_flights", new { flights = leg });
+        await _mcp.CallAsync("delta_skymiles_price_calendar", new { flights = leg });
+
+        Assert.Single(_app.Delta.Sent, s => s.Body == "{}");
+        Assert.Equal(3, _app.Delta.Sent.Count);
+    }
+
+    [Theory]
+    [InlineData(401, "", true)]
+    [InlineData(200, """{"loggedIn":false}""", true)]
+    [InlineData(200, """{"loggedIn":"false"}""", true)]
+    [InlineData(200, """{"smNumber":"9000000001","loggedIn":true}""", false)]
+    [InlineData(0, "", false)]
+    [InlineData(500, "", false)]
+    public void An_expired_session_on_Deltas_public_page_reads_as_signed_out(int status, string body, bool signedOut) =>
+        Assert.Equal(signedOut, DeltaSkyMilesSignInDefinition.DashboardSaysSignedOut((status, body)));
+
+    [Theory]
+    [InlineData("_abck", true)]
+    [InlineData("bm_sz", true)]
+    [InlineData("ak_bmsc", true)]
+    [InlineData("isin", false)]
+    public void Akamais_bot_manager_cookies_are_never_kept(string name, bool dropped) =>
+        Assert.Equal(dropped, DeltaSkyMilesSignInDefinition.IsBotManagerCookie(name));
 
     [Fact]
     public void Only_Deltas_signed_in_cookie_counts_as_signed_in()
