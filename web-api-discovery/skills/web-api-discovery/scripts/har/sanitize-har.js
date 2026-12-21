@@ -452,11 +452,15 @@ function createContext(policy, subs, salt) {
         // string and the body no longer parsed (#468). Any other escape (`\/`,
         // `\\`) is part of the value and is replaced with it -- unless the
         // backslash run it starts ends at a quote, so the escape level of a
-        // JSON string nested in a JSON string survives too. An opening quote
-        // (`"`, `'`, or the escaped `\"`) is kept and the value inside it is
-        // replaced: a quoted value used to slip past this pass (review of #468).
+        // JSON string nested in a JSON string survives too. A QUOTED value --
+        // opened by `"`, `'` or the escaped `\"` -- runs to the same quote,
+        // spaces and separators included, and is replaced inside its quotes: a
+        // quoted value used to slip past this pass, or keep its tail after the
+        // first space (review of #468). A backslash opens a value only together
+        // with a quote.
         formFieldRe: new RegExp(
-            `\\b(${alternation})=(\\\\?["']?)((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+)`, 'gi'),
+            `\\b(${alternation})=(?:(\\\\?["'])((?:(?!\\2)[^\\\\]|\\\\(?!\\\\*["'])[\\s\\S])+?)(?=\\2)` +
+            `|((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+))`, 'gi'),
         // Escape-aware: a value holding `\"` runs to the closing quote, not to
         // the escaped one, or the fake is spliced mid-string (#280 review).
         jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
@@ -615,9 +619,10 @@ function fieldReplacement(name, value, ctx) {
 }
 
 function scrubKnownFields(s, ctx) {
-    let out = s.replace(ctx.formFieldRe, (m, name, open, val) => {
+    let out = s.replace(ctx.formFieldRe, (m, name, open, quoted, bare) => {
+        const val = open ? quoted : bare;
         if (alreadySubstituted(val, ctx)) return m;
-        return `${name}=${open}${substitute('field', name, val, ctx)}`;
+        return `${name}=${open || ''}${substitute('field', name, val, ctx)}`;
     });
     out = out.replace(ctx.jsonFieldRe, (m, pre, val, post) => {
         if (val === '' || alreadySubstituted(val, ctx)) return m;

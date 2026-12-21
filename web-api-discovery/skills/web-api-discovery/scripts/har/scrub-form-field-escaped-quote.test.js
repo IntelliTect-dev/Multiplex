@@ -112,6 +112,10 @@ const RAW = [
       pieces: ['Uv7Wx8Yz9'] },
     { label: 'a value opened by a single quote', text: `{"s":"x access_token='Bc1De2Fg3' y"}`,
       pieces: ['Bc1De2Fg3'] },
+    { label: 'a quoted value holding a space and a comma', text: String.raw`{"s":"a access_token=\"Op1 Qr2,St3\" z"}`,
+      pieces: ['Op1', 'Qr2', 'St3'], whole: true },
+    { label: 'a value that starts with an escaped slash', text: String.raw`{"s":"a&access_token=\/Uv4\/Wx5\"x"}`,
+      pieces: ['Uv4', 'Wx5'], whole: true },
     { label: 'JSON nested in a JSON string', text: String.raw`{"wrap":"{\"q\":\"x&access_token=Hi4Jk5Lm6\\\"tail\"}"}`,
       pieces: ['Hi4Jk5Lm6'], nested: true },
 ];
@@ -124,6 +128,10 @@ for (const c of RAW) {
         let parsed;
         assert.doesNotThrow(() => { parsed = JSON.parse(text); }, 'the scrubbed body no longer parses');
         for (const piece of c.pieces) assert.ok(!text.includes(piece), `a piece of the value survived: ${c.label}`);
+        if (c.whole) {
+            const m = /access_token=\\?"?([^"\\]*)/.exec(parsed.s);
+            assert.ok(m && FIELD_FAKE.test(m[1]), `the value is not one field fake: ${c.label}`);
+        }
         if (c.nested) assert.doesNotThrow(() => JSON.parse(parsed.wrap), 'the nested JSON no longer parses');
     });
 }
