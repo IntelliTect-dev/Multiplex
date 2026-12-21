@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Grammarly's client: its guest token and its checking WebSocket, with no ASP.NET Core, so Grammarly.Multiplex (the
+    MCP tools) and Grammarly.PowerShell (the module) share it (#473). The namespace stays the one the host has always used.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Web.Services.Grammarly</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Grammarly</AssemblyName>
+    <Description>Grammarly's own checker, as a guest or as a signed-in account, over its WebSocket.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Grammarly.Multiplex" />
+    <InternalsVisibleTo Include="Multiplex.Sites.Grammarly.PowerShell" />
+    <InternalsVisibleTo Include="Multiplex.Web" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <InternalsVisibleTo Include="Grammarly.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -105,6 +105,21 @@ Not yet proven live (needs a real sign-in): that the page's request for `/auth/v
 that `freews` accepts the start message as sent, which status it gives an ended session, and that Superhuman's sign-in page
 shows an address or password box (the signed-out signal).
 
+## PowerShell
+
+The client is its own library, `../Grammarly/` (assembly `Multiplex.Sites.Grammarly`, no ASP.NET Core), so the tools here and the PowerShell module in `../Grammarly.PowerShell/` share it (#473). The module is for PowerShell 7.6+ and checks as a guest: it has no Grammarly Pro sign-in yet.
+
+```powershell
+Import-Module ./Grammarly.psd1
+(Get-GrammarlySuggestion 'She dont like rain.').Corrections
+(Repair-GrammarlyText 'She dont like rain.').Text
+```
+
+| Command | Tool |
+|---|---|
+| `Get-GrammarlySuggestion` | `grammarly_check`; text can be piped in, one answer per text |
+| `Repair-GrammarlyText` | `grammarly_apply`: with `-Id`, those corrections without asking Grammarly again; without it, every correction (`all=true`) |
+
 ## Pacing and blocks
 
 Every check goes through one `SiteGate` for the whole host: one at a time, 1 to 2 seconds apart, at most 120 an hour
