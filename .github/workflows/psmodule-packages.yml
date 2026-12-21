@@ -2,7 +2,8 @@ name: psmodule-packages
 
 # Publishes the PowerShell modules this repository builds (services/<Service>/src/*.PowerShell) to GitHub
 # Packages under IntelliTect-dev (#470), so every machine can install and update them with PSResourceGet. A push
-# to main publishes each module its changes can change; a manual run publishes them all. The version is the
+# to main publishes each module changed since the last successful run of this workflow, so a cancelled or failed
+# run's changes go out with the next one; a manual run, or the first run, publishes them all. The version is the
 # manifest's <major>.<minor> plus this workflow's run number, so each publish is new (hosting-package.yml's rule).
 #
 # Reading the feed needs a token with read:packages, even though this repository is public: GitHub's NuGet
@@ -12,17 +13,23 @@ on:
     branches: [main]
     paths:
       - services/*/src/**
-      - src/**
+      - services/*/Directory.Build.props
+      - services/*/Directory.Build.targets
+      - services/*/Directory.Packages.props
+      - services/*/global.json
       - global.json
       - Directory.Build.props
       - Directory.Build.targets
       - Directory.Packages.props
+      - NuGet.config
+      - nuget.config
       - scripts/Multiplex.PSModules.psm1
       - scripts/Publish-MultiplexPSModules.ps1
       - .github/workflows/psmodule-packages.yml
   workflow_dispatch:
 
 permissions:
+  actions: read     # to find the last successful run
   contents: read
   packages: write
 
@@ -49,19 +56,26 @@ jobs:
         shell: pwsh
         run: '$PSVersionTable.PSVersion; if ($PSVersionTable.PSVersion -lt [version]"7.6") { throw "pwsh 7.6 or later is needed" }'
 
-      # A push publishes the modules its commits can change; the diff needs the commit before the push, which a
-      # shallow checkout lacks. A manual run, or a push with no earlier commit, publishes every module.
+      # The base is the commit the last successful run of this workflow published; a shallow checkout lacks it,
+      # so it is fetched. With no such run, or one that cannot be fetched (history rewritten), every module goes.
       - name: Pack and publish
         shell: pwsh
         env:
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+          GH_TOKEN: ${{ github.token }}
           NUGET_API_KEY: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $publish = @{ BuildNumber = ${{ github.run_number }}; ApiKey = $env:NUGET_API_KEY }
-          if ($env:BEFORE -and $env:BEFORE -notmatch '^0+$') {
-            git fetch --no-tags --depth=1 origin $env:BEFORE
-            if ($LASTEXITCODE -ne 0) { throw "Could not fetch $env:BEFORE." }
-            $publish.ChangedPath = @(git diff --name-only $env:BEFORE HEAD)
-            if ($LASTEXITCODE -ne 0) { throw "Could not diff $env:BEFORE..HEAD." }
+          if ('${{ github.event_name }}' -eq 'push') {
+            $base = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/psmodule-packages.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not list the earlier runs of this workflow.' }
+            if (-not $base) { Write-Information 'No earlier successful run: publishing every module.' -InformationAction Continue }
+            else {
+              git fetch --no-tags --depth=1 origin $base
+              if ($LASTEXITCODE -ne 0) { Write-Information "Could not fetch $base, the last published commit: publishing every module." -InformationAction Continue }
+              else {
+                $publish.ChangedPath = @(git diff --no-renames --name-only $base HEAD)
+                if ($LASTEXITCODE -ne 0) { throw "Could not diff $base..HEAD." }
+              }
+            }
           }
           ./scripts/Publish-MultiplexPSModules.ps1 @publish

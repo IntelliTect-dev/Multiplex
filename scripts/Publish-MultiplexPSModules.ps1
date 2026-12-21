@@ -54,27 +54,29 @@ if ($modules.Count -eq 0) { throw "No PowerShell modules found under $(Join-Path
 if ($PSBoundParameters.ContainsKey('ChangedPath')) {
     $modules = @($modules | Where-Object { Test-MultiplexPSModuleChanged -Service $_.Service -ChangedPath $ChangedPath })
 }
-if ($modules.Count -eq 0) { Write-Host 'No module changed; nothing to pack.'; return }
+if ($modules.Count -eq 0) { Write-Information 'No module changed; nothing to pack.' -InformationAction Continue; return }
 
 if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 foreach ($module in $modules) {
     $folder = Join-Path $staging $module.Name
-    Write-Host "== $($module.Name) ($($module.Service))"
+    Write-Information "== $($module.Name) ($($module.Service))" -InformationAction Continue
     dotnet publish $module.Project -c $Configuration -o $folder --nologo
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $($module.Name) (exit $LASTEXITCODE)." }
 
     $manifest = Join-Path $folder (Split-Path -Leaf $module.Manifest)
     if (-not (Test-Path -LiteralPath $manifest)) { throw "dotnet publish left no $(Split-Path -Leaf $manifest) in $folder; copy it to the output." }
     $version = Get-MultiplexPSModuleVersion -ManifestVersion (Import-PowerShellDataFile -LiteralPath $manifest).ModuleVersion -BuildNumber $BuildNumber
-    Update-PSModuleManifest -Path $manifest -ModuleVersion $version
+    # Only the ModuleVersion line changes, so the staged manifest keeps its comments and layout.
+    $stamped = Set-MultiplexPSModuleVersion -Manifest (Get-Content -Raw -LiteralPath $manifest) -Version $version
+    Set-Content -LiteralPath $manifest -Value $stamped -NoNewline -Encoding utf8
 
     Compress-PSResource -Path $folder -DestinationPath $out
     $package = Join-Path $out "$($module.Name).$version.nupkg"
     if (-not (Test-Path -LiteralPath $package)) { throw "Compress-PSResource left no $(Split-Path -Leaf $package) in $out." }
     Set-NupkgRepository -Path $package -Url $repositoryUrl
-    Write-Host "Packed $(Split-Path -Leaf $package)"
+    Write-Information "Packed $(Split-Path -Leaf $package)" -InformationAction Continue
 
     if ($ApiKey) {
         dotnet nuget push $package --source $source --api-key $ApiKey --skip-duplicate

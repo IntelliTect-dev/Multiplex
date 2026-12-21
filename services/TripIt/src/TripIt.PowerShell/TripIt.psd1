@@ -3,7 +3,7 @@
     ModuleVersion       = '0.4.0'
     GUID                = 'd7e1a0a6-9b4a-4b1b-9a30-5d6e3c2c1d2e'
     Author              = 'Mark Michaelis'
-    CompanyName         = 'TripItEx'
+    CompanyName         = 'IntelliTect'
     Copyright           = '(c) Mark Michaelis. All rights reserved.'
     Description         = 'PowerShell cmdlets for the TripIt web SPA backend (TripItEx).'
     PowerShellVersion   = '7.6'
@@ -45,7 +45,7 @@
     PrivateData = @{
         PSData = @{
             Tags         = @('TripIt', 'Travel', 'API')
-            ProjectUri   = 'https://github.com/MarkMichaelis/TripItEx'
+            ProjectUri   = 'https://github.com/IntelliTect-dev/Multiplex/tree/main/services/TripIt'
         }
     }
 }
