@@ -9,6 +9,9 @@ namespace Multiplex.Web.Services.Amazon;
 /// <summary>The Amazon service's own <see cref="SiteGate"/>: one for the whole host.</summary>
 public sealed record AmazonGate(SiteGate Gate);
 
+/// <summary>An input the client refuses before any request: the caller's mistake, said in words the caller can act on.</summary>
+public sealed class AmazonInputException(string message) : ArgumentException(message);
+
 /// <summary>A product's main picture, as fetched.</summary>
 public sealed record AmazonImage(byte[] Data, string MimeType);
 
@@ -71,7 +74,7 @@ public sealed partial class AmazonClient
     private static partial Regex AsinInPath();
 
     /// <summary>The ASIN in <paramref name="product"/>: an ASIN itself, or an Amazon product link.</summary>
-    /// <exception cref="ArgumentException">It is neither; no request is made.</exception>
+    /// <exception cref="AmazonInputException">It is neither; no request is made.</exception>
     public static string ParseAsin(string? product)
     {
         var text = product?.Trim() ?? "";
@@ -84,7 +87,7 @@ public sealed partial class AmazonClient
         {
             return match.Groups[1].Value.ToUpperInvariant();
         }
-        throw new ArgumentException(
+        throw new AmazonInputException(
             $"'{Shorten(text)}' is not an Amazon product. Give a 10-character ASIN such as B088NRLMPV, or a www.amazon.com product link.");
     }
 

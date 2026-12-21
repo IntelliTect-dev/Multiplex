@@ -68,34 +68,34 @@ internal static partial class AmazonSearch
     /// <summary>Whether <paramref name="code"/> is one the <c>filters</c> input accepts.</summary>
     public static bool IsFilterCode(string code) => FilterCode().IsMatch(code);
 
-    /// <exception cref="ArgumentException">An input is out of range; no request is made.</exception>
+    /// <exception cref="AmazonInputException">An input is out of range; no request is made.</exception>
     public static AmazonSearchPlan Plan(AmazonSearchRequest request)
     {
         var query = request.Query?.Trim() ?? "";
-        if (query.Length is 0 or > 200) throw new ArgumentException("query must be 1 to 200 characters.");
-        if (!Enum.IsDefined(request.Sort)) throw new ArgumentException("sort must be relevance, price or rating.");
-        if (request.Pages is < 1 or > MaxPages) throw new ArgumentException($"pages must be 1 to {MaxPages}.");
+        if (query.Length is 0 or > 200) throw new AmazonInputException("query must be 1 to 200 characters.");
+        if (!Enum.IsDefined(request.Sort)) throw new AmazonInputException("sort must be relevance, price or rating.");
+        if (request.Pages is < 1 or > MaxPages) throw new AmazonInputException($"pages must be 1 to {MaxPages}.");
         if (request.StartPage is < 1 or > AmazonSearchPlan.LastPage)
-            throw new ArgumentException($"startPage must be 1 to {AmazonSearchPlan.LastPage}.");
+            throw new AmazonInputException($"startPage must be 1 to {AmazonSearchPlan.LastPage}.");
         if (request.MinPrice is < 0 or > 100_000 || request.MaxPrice is < 0 or > 100_000)
-            throw new ArgumentException("minPrice and maxPrice must be between 0 and 100,000 US dollars.");
-        if (request.MinPrice > request.MaxPrice) throw new ArgumentException("minPrice is above maxPrice.");
+            throw new AmazonInputException("minPrice and maxPrice must be between 0 and 100,000 US dollars.");
+        if (request.MinPrice > request.MaxPrice) throw new AmazonInputException("minPrice is above maxPrice.");
         if (request.MinRating is < RatingFloor or > 5)
-            throw new ArgumentException("minRating must be 3 to 5: nothing rated below 3 stars is ever returned.");
-        if (request.MinRatingsCount < 0) throw new ArgumentException("minRatingsCount cannot be negative.");
+            throw new AmazonInputException("minRating must be 3 to 5: nothing rated below 3 stars is ever returned.");
+        if (request.MinRatingsCount < 0) throw new AmazonInputException("minRatingsCount cannot be negative.");
 
         var filters = request.Filters ?? [];
-        if (filters.Count > MaxFilters) throw new ArgumentException($"filters takes at most {MaxFilters} codes.");
+        if (filters.Count > MaxFilters) throw new AmazonInputException($"filters takes at most {MaxFilters} codes.");
         var groups = new HashSet<string>(StringComparer.Ordinal);
         foreach (var code in filters)
         {
             if (code is null || !FilterCode().IsMatch(code))
-                throw new ArgumentException($"'{code}' is not a filter code. Use a code from availableFilters, such as p_123:3271.");
+                throw new AmazonInputException($"'{code}' is not a filter code. Use a code from availableFilters, such as p_123:3271.");
             var group = code[..code.IndexOf(':')];
             if (group is "p_36" or "p_72")
-                throw new ArgumentException($"'{code}' is set with minPrice, maxPrice or minRating, not in filters.");
+                throw new AmazonInputException($"'{code}' is set with minPrice, maxPrice or minRating, not in filters.");
             if (!groups.Add(group))
-                throw new ArgumentException($"filters has two codes from the group {group}. Amazon takes one per group; run one search per value.");
+                throw new AmazonInputException($"filters has two codes from the group {group}. Amazon takes one per group; run one search per value.");
         }
 
         var minRating = request.MinRating ?? (request.Sort == AmazonSort.Price ? 4 : RatingFloor);
