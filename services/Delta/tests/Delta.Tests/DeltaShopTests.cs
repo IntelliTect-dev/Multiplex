@@ -232,14 +232,25 @@ public sealed class DeltaShopTests
     }
 
     [Fact]
-    public async Task A_refused_token_on_a_host_whose_own_token_was_never_captured_is_not_called_a_signed_out_session()
+    public async Task A_host_refusing_a_token_it_never_minted_while_the_account_pages_take_it_is_not_called_signed_out()
     {
         var noShopToken = Session with { Tokens = new Dictionary<string, string> { ["www.delta.com"] = "www-token" } };
-        using var client = new DeltaSkyMilesClient(new HttpClient(new Answering(HttpStatusCode.Unauthorized, "{}")));
+        var handler = new ByHost { [DeltaSession.ShopHost] = (HttpStatusCode.Unauthorized, "{}"), ["www.delta.com"] = (HttpStatusCode.OK, AccountAnswer) };
+        using var client = new DeltaSkyMilesClient(new HttpClient(handler));
 
         var ex = await Assert.ThrowsAsync<DeltaServiceException>(() => client.SearchFlightsAsync(noShopToken, RoundTrip()));
 
-        Assert.Contains("captured no token of its own", ex.Message);
+        Assert.Contains("signing in again will not change this", ex.Message);
+    }
+
+    [Fact]
+    public async Task A_host_refusing_a_token_it_never_minted_after_the_sign_in_ended_means_sign_in_again()
+    {
+        var noShopToken = Session with { Tokens = new Dictionary<string, string> { ["www.delta.com"] = "www-token" } };
+        var handler = new ByHost { [DeltaSession.ShopHost] = (HttpStatusCode.Unauthorized, "{}"), ["www.delta.com"] = (HttpStatusCode.Unauthorized, "{}") };
+        using var client = new DeltaSkyMilesClient(new HttpClient(handler));
+
+        await Assert.ThrowsAsync<DeltaSignedOutException>(() => client.SearchFlightsAsync(noShopToken, RoundTrip()));
     }
 
     [Fact]
@@ -338,6 +349,22 @@ public sealed class DeltaShopTests
          "medallionMemberDesc":"Gold Medallion","MQMBalance":"0","millionMiler":true,"enrollmentDate":"2001-01-01",
          "usrProvdPrefHomeArptCd":"SEA","cobrandCardtypeDescList":"Example Card","isSkyClubMember":"N","loggedIn":true}
         """;
+
+    /// <summary>Answers each host with its own status and body.</summary>
+    private sealed class ByHost : HttpMessageHandler, System.Collections.IEnumerable
+    {
+        private readonly Dictionary<string, (HttpStatusCode, string)> _answers = new(StringComparer.OrdinalIgnoreCase);
+
+        public (HttpStatusCode, string) this[string host] { set => _answers[host] = value; }
+
+        public System.Collections.IEnumerator GetEnumerator() => _answers.GetEnumerator();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var (status, body) = _answers[request.RequestUri!.Host];
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
 
     /// <summary>Answers every request with one status and body, and keeps what was sent.</summary>
     private sealed class Answering(HttpStatusCode status, string body) : HttpMessageHandler
