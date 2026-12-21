@@ -751,7 +751,9 @@
         "external",
         "gds",
         "host",
-        "current"
+        "current",
+        "link",
+        "deeplink"
       ]
     }
   },

@@ -329,6 +329,24 @@ const LEAK_PATTERNS = [
  * value could fall into.
  */
 const BOOKING_REFERENCE_VALUE = /^(?=[A-Z0-9]*[A-Z])(?!\d+E\d+$)[A-Z0-9]{5,8}$/;
+/**
+ * A key path with every segment that could be a value masked as `<key>`.
+ * A key can be data -- a map keyed by locator, `byLocator.QZXWVB.ref` -- and
+ * the place of the evidence against points, by definition, at a non-booking
+ * location where the scrub left the value in place (#468 review). A segment
+ * that passes a field rule's value check prints as `<key>`; array positions
+ * and ordinary lower-case names are kept.
+ */
+function maskDataKeys(keyPath) {
+    if (typeof keyPath !== 'string' || keyPath === '') return null;
+    return keyPath.split('.').map((seg) => {
+        const m = /^([^[]*)(\[.*)?$/.exec(seg);
+        const name = m ? m[1] : seg;
+        const rest = m && m[2] ? m[2] : '';
+        return FIELD_LEAK_RULES.some((rule) => rule.valueOk(name)) ? `<key>${rest}` : seg;
+    }).join('.');
+}
+
 const FIELD_LEAK_RULES = [
     {
         name: 'booking-reference',
@@ -769,7 +787,10 @@ function describeLeak(leak) {
     // A contradicted finding that still blocks carries its reason on the line:
     // the scrub left the value in place on purpose, and only the operator can
     // say which it is (#195).
-    if (leak.contradicted && !leak.waived && leak.setting !== 'off') parts.push(`-- ${CONTRADICTED_WHY}`);
+    if (leak.contradicted && !leak.waived && leak.setting !== 'off') {
+        if (leak.againstAt) parts.push(`(evidence against at entry ${leak.againstEntry} ${leak.againstAt})`);
+        parts.push(`-- ${CONTRADICTED_WHY}`);
+    }
     return parts.join(' ');
 }
 
@@ -1209,7 +1230,7 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) 
         // NON-booking key is evidence AGAINST, handed to `against`.
         const verdict = fieldRuleVerdict(() => capturedFieldName(p, keyPath), s, policy);
         if (verdict && verdict.leak) push(verdict.leak, p, null, null);
-        else if (verdict && verdict.against && against) against(verdict.against);
+        else if (verdict && verdict.against && against) against(verdict.against, p);
         if (s.length < STRUCTURAL_LIMITS.minScalarChars) return;
         for (const l of findLeaks(s, policy)) {
             const key = `${l.kind}:${l.fingerprint}`;
@@ -1581,12 +1602,19 @@ function createLeakCollector(policy) {
     // `kind:fingerprint` of every contradictable value seen whole under a
     // non-booking key (#195). Applied at the END, because the evidence against
     // may arrive in an entry after the finding -- order must not decide.
-    const contradicted = new Set();
-    const noteAgainst = (key) => contradicted.add(key);
+    // key -> the place of the FIRST evidence against: entry and key path,
+    // never a value, so the operator can settle the finding without reading
+    // the capture (#468).
+    const contradicted = new Map();
+    let currentEntry = null;
+    const noteAgainst = (key, keyPath) => {
+        if (!contradicted.has(key)) contradicted.set(key, { entryIndex: currentEntry, keyPath: maskDataKeys(keyPath) });
+    };
     // The harvest key test, compiled once (#197); null when the policy lists none.
     const harvestKey = harPolicy.harvestKeyTest(policy);
     function addEntry(entry, entryIndex) {
         if (!entry || typeof entry !== 'object') return;
+        currentEntry = entryIndex;
         const push = (leak, keyPath, enclosing, field) => {
             const key = `${leak.kind}:${leak.fingerprint}`;
             const identifierField = isIdentifierShaped(leak, field, policy);
@@ -1631,9 +1659,11 @@ function createLeakCollector(policy) {
         }
     }
     function results() {
-        return [...grouped.values()].map((leak) => (contradicted.has(`${leak.kind}:${leak.fingerprint}`)
-            ? Object.assign(leak, { contradicted: true })
-            : leak));
+        return [...grouped.values()].map((leak) => {
+            const at = contradicted.get(`${leak.kind}:${leak.fingerprint}`);
+            if (!at) return leak;
+            return Object.assign(leak, { contradicted: true, againstEntry: at.entryIndex, againstAt: at.keyPath });
+        });
     }
     return { addEntry, results };
 }

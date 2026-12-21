@@ -88,7 +88,7 @@ function code(length, style) {
 const BOOKING_FIELDS = [
     'recordLocatorId', 'recordLocator', 'record_locator', 'confirmationNumber', 'confirmationCode',
     'pnr', 'PNR', 'pnrCode', 'pnrNbr', 'bookingReference', 'booking-reference', 'bookingRef',
-    'reservationCode',
+    'reservationCode', 'deepLinkRecordLocator',
 ];
 const STYLES = ['mixed', 'letters', 'digitFirst'];
 const LENGTHS = [6, 5, 8, 6, 7, 6];
