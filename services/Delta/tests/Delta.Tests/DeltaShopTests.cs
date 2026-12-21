@@ -201,6 +201,7 @@ public sealed class DeltaShopTests
         var account = await client.GetAccountAsync(Session);
 
         Assert.Equal("Bearer www-token", handler.Sent.Single().Headers["Authorization"]);
+        Assert.Equal("w=1", handler.Sent.Single().Headers["Cookie"]);
         Assert.Equal("9000000001", account.Number);
         Assert.Equal(123456, account.MilesBalance);
         Assert.Equal("Gold Medallion", account.Medallion);
@@ -235,14 +236,17 @@ public sealed class DeltaShopTests
         var back = DeltaSession.FromJson(Session.ToJson())!;
 
         Assert.Equal(Session.AccountId, back.AccountId);
-        Assert.Equal(Session.Cookie, back.Cookie);
+        Assert.Equal("a=1; b=2", back.CookieFor("offer-api-prd.delta.com"));
+        Assert.Equal("w=1", back.CookieFor("other.delta.com"));
         Assert.Equal("shop-token", back.TokenFor("offer-api-prd.delta.com"));
         Assert.Equal("www-token", back.TokenFor("unknown.delta.com"));
         Assert.Null(DeltaSession.FromJson("{"));
-        Assert.Null(DeltaSession.FromJson("""{"accountId":"","cookie":"x"}"""));
+        Assert.Null(DeltaSession.FromJson("""{"accountId":"","cookies":{"www.delta.com":"x"}}"""));
+        Assert.Null(DeltaSession.FromJson("""{"accountId":"1","cookies":{}}"""));
     }
 
-    private static readonly DeltaSession Session = new("9000000001", "a=1; b=2",
+    private static readonly DeltaSession Session = new("9000000001",
+        new Dictionary<string, string> { ["www.delta.com"] = "w=1", ["offer-api-prd.delta.com"] = "a=1; b=2" },
         new Dictionary<string, string> { ["www.delta.com"] = "www-token", ["offer-api-prd.delta.com"] = "shop-token" },
         new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero));
 

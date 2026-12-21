@@ -114,6 +114,9 @@ public static class DeltaDocs
     public const string Flights =
         "The flights, in order: each with origin, destination (three-letter airport codes) and date (yyyy-MM-dd). One " +
         "for one way; two, the second returning to the first's origin, for a round trip; up to six for multi-city.";
+    public const string SearchOrigin = "Where the flight leaves from: a three-letter airport code such as SEA.";
+    public const string SearchDestination = "Where the flight goes: a three-letter airport code such as ICN.";
+    public const string SearchDate = "The day the flight leaves, yyyy-MM-dd.";
     public const string PriceInMiles = "Price in SkyMiles (award fares) instead of cash. False by default.";
     public const string Adults = "How many adults, 1 to 9. 1 by default.";
     public const string Brand =

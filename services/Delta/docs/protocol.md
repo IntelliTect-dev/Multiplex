@@ -176,3 +176,22 @@ browser. Signed in, the page also uses:
 - `POST /profilebff/customer/validateAccount` with `{ffProgramCode, ffNumber, firstName, lastName}`.
 
 None of these is needed to request a reimbursement.
+
+## Flight shopping and the SkyMiles account (#343)
+
+Recorded 2026-12-20 (scrubbed references only; no recorded value is copied here).
+
+- Flight search, price calendar and flexible dates are one GraphQL call:
+  `POST https://offer-api-prd.delta.com/prd/rm-offer-gql`, `gqlSearchOffers(offerSearchCriteria)`, with the headers
+  `airline: DL`, `applicationid: XF`, `channelid: DCOM`, `x-app-type: dcom-shop` and `x-app-route` set to `search`,
+  `calendar` or `dates`. The three query texts are kept as Delta's pages send them (`src/Delta/Shop/*.graphql`).
+- The SkyMiles account: `POST https://www.delta.com/login/login/getDashBrdData` with `{}`. Delta's page worker
+  (`/skymiles/login-sw.js`) adds the bearer token to it.
+- Sign-in is PingFederate at `signin.delta.com` (`/as/authorization.oauth2?response_mode=pi.flow`, then
+  `/as/token.oauth2`), guarded by PingOne Protect, which needs Delta's own page script. Each client id mints its own
+  token: `deltacom` for www.delta.com, `xz3hnwb67dvpC42ysjma8ulR` for the shopping API (minted on the search-results
+  and flexible-dates pages). Delta ends the session after about 30 minutes.
+- Probed 2026-12-21 from a server over plain HTTPS with this client's User-Agent and no browser cookies: the
+  reimbursement form's calls and the brand catalogue answer 200; the flight search answers HTTP 444 "Access Denied"
+  (Akamai), with or without Origin and Referer. Whether a signed-in session's cookies and token get a search through
+  is the first sign-in's test.
