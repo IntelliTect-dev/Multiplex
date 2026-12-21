@@ -45,7 +45,7 @@ Without them, the connect page and every tool say Trakt is not set up.
 
 ## PowerShell
 
-The `Trakt` module runs the same reads from PowerShell 7.5 or later, as objects
+The `Trakt` module runs the same reads from PowerShell 7.6 or later (it runs on .NET 10), as objects
 on the pipeline. It uses the same client and the same queries as the tools.
 
 ```powershell

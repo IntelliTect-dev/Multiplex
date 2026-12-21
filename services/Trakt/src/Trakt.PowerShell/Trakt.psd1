@@ -6,7 +6,7 @@
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
     Description            = 'Reads a Trakt account from PowerShell over Trakt''s public API v2: what the person watched and rated, their favorites, watchlist and lists, what to watch next, and Trakt''s catalogue. Changes nothing on Trakt.'
-    PowerShellVersion      = '7.5'
+    PowerShellVersion      = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     FormatsToProcess       = @('Trakt.Format.ps1xml')
