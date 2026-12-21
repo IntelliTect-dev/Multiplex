@@ -18,7 +18,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ClientId</maml:name>
           <maml:description>
-            <maml:para>The Trakt API app's client ID. Without it, the Trakt__ClientId environment variable.</maml:para>
+            <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -28,7 +28,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ClientSecret</maml:name>
           <maml:description>
-            <maml:para>The Trakt API app's client secret. Without it, the Trakt__ClientSecret environment variable.</maml:para>
+            <maml:para>The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
           </maml:description>
           <command:parameterValue required="true">SecureString</command:parameterValue>
           <dev:type>
@@ -41,7 +41,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ClientId</maml:name>
         <maml:description>
-          <maml:para>The Trakt API app's client ID. Without it, the Trakt__ClientId environment variable.</maml:para>
+          <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -51,7 +51,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ClientSecret</maml:name>
         <maml:description>
-          <maml:para>The Trakt API app's client secret. Without it, the Trakt__ClientSecret environment variable.</maml:para>
+          <maml:para>The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
         </maml:description>
         <command:parameterValue required="true">SecureString</command:parameterValue>
         <dev:type>
@@ -280,7 +280,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -362,7 +362,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -657,7 +657,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
           <maml:name>Id</maml:name>
           <maml:description>
-            <maml:para>The list's id or slug, as trakt_get_lists shows it.</maml:para>
+            <maml:para>The list's id or slug, as Get-TraktList shows it.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -677,7 +677,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -700,7 +700,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
         <maml:name>Id</maml:name>
         <maml:description>
-          <maml:para>The list's id or slug, as trakt_get_lists shows it.</maml:para>
+          <maml:para>The list's id or slug, as Get-TraktList shows it.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -720,7 +720,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -783,7 +783,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -793,7 +793,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Source</maml:name>
           <maml:description>
-            <maml:para>Where to pick from: watchlist (default), or a list id or slug from trakt_get_lists.</maml:para>
+            <maml:para>Where to pick from: watchlist (default), or a list id or slug from Get-TraktList.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -826,7 +826,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -836,7 +836,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Source</maml:name>
         <maml:description>
-          <maml:para>Where to pick from: watchlist (default), or a list id or slug from trakt_get_lists.</maml:para>
+          <maml:para>Where to pick from: watchlist (default), or a list id or slug from Get-TraktList.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -909,7 +909,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -952,7 +952,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -1015,7 +1015,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -1048,7 +1048,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -1108,7 +1108,7 @@
             <maml:name>System.String</maml:name>
           </dev:type>
         </command:parameter>
-        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
           <maml:name>Type</maml:name>
           <maml:description>
             <maml:para>movies or shows.</maml:para>
@@ -1141,7 +1141,7 @@
           <maml:name>System.String</maml:name>
         </dev:type>
       </command:parameter>
-      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+      <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
         <maml:name>Type</maml:name>
         <maml:description>
           <maml:para>movies or shows.</maml:para>
@@ -1207,7 +1207,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -1250,7 +1250,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -1323,7 +1323,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>Genre</maml:name>
           <maml:description>
-            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+            <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -1356,7 +1356,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>Genre</maml:name>
         <maml:description>
-          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).</maml:para>
+          <maml:para>Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>

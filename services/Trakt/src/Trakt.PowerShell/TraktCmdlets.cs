@@ -36,13 +36,15 @@ public abstract class TraktCmdlet : PSCmdlet
     internal static TraktClientOptions? Options { get; set; }
 
     /// <summary>Forgets the client, so the next command makes one for the current API app.</summary>
-    internal static void ResetClient() => s_client = null;
+    internal static void ResetClient() => Interlocked.Exchange(ref s_client, null)?.Dispose();
 
     protected static TraktClient Client => s_client ??= ClientFactory(Options ?? FromEnvironment(null, null));
 
     protected CancellationToken Cancellation => _stopping.Token;
 
     protected override void StopProcessing() => _stopping.Cancel();
+
+    protected override void EndProcessing() => _stopping.Dispose();
 
     /// <summary>The API app from the arguments, or else from the environment.</summary>
     internal static TraktClientOptions FromEnvironment(string? clientId, string? clientSecret) => new()
@@ -71,6 +73,7 @@ public abstract class TraktCmdlet : PSCmdlet
     /// <summary>A read of the signed-in person's account: the session, renewed first when it is about to expire.</summary>
     protected T? RunSignedIn<T>(Func<TraktSession, CancellationToken, Task<T>> call, object? target) where T : class
     {
+        HadError = false;
         var session = Run(CurrentSessionAsync, target);
         if (session is null)
         {
@@ -159,8 +162,11 @@ public sealed class ConnectTraktCommand : TraktCmdlet
 
     protected override void ProcessRecord()
     {
-        // The API app given here, else the one an earlier Connect-Trakt was given, else the environment's.
-        var options = FromEnvironment(ClientId ?? Options?.ClientId, ClientSecret is null ? Options?.ClientSecret : Plain(ClientSecret));
+        // The API app given here (with the environment for a half left out), else the one an earlier Connect-Trakt was
+        // given, else the environment's. A half given here never pairs with the other half of an earlier app.
+        var options = ClientId is not null || ClientSecret is not null
+            ? FromEnvironment(ClientId, ClientSecret is null ? null : Plain(ClientSecret))
+            : Options ?? FromEnvironment(null, null);
         if (!options.IsConfigured)
         {
             ThrowTerminatingError(new ErrorRecord(new InvalidOperationException("No Trakt API app."), "Trakt.NotConfigured", ErrorCategory.InvalidArgument, null)
@@ -185,7 +191,18 @@ public sealed class ConnectTraktCommand : TraktCmdlet
             while (Time.GetUtcNow() < code.ExpiresAt)
             {
                 await Delay(code.Interval, ct).ConfigureAwait(false);
-                switch (await Client.PollDeviceAsync(code.DeviceCode, ct).ConfigureAwait(false))
+                TraktDevicePoll poll;
+                try
+                {
+                    poll = await Client.PollDeviceAsync(code.DeviceCode, ct).ConfigureAwait(false);
+                }
+                catch (TraktException e) when (e.Kind == TraktFailureKind.Blocked)
+                {
+                    // Trakt down for a moment, or the network: the code still works, so keep waiting for the approval.
+                    // No WriteVerbose here: this runs off the pipeline thread, where PowerShell refuses writes.
+                    continue;
+                }
+                switch (poll)
                 {
                     case TraktDevicePoll.Approved approved:
                         await Sessions.SaveAsync(approved.Session.ToJson(), CancellationToken.None).ConfigureAwait(false);
@@ -259,7 +276,7 @@ public sealed class GetTraktWatchedCommand : TraktCmdlet
     [ValidateSet("movies", "shows", "all")]
     public string Type { get; set; } = "movies";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.WatchedSort)]
@@ -290,7 +307,7 @@ public sealed class GetTraktRatingCommand : TraktCmdlet
     [ValidateRange(1, 10)]
     public int? MinRating { get; set; }
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.Limit)]
@@ -344,7 +361,7 @@ public sealed class GetTraktWatchlistCommand : TraktCmdlet
     [ValidateSet("movies", "shows", "all")]
     public string Type { get; set; } = "all";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.Limit)]
@@ -374,14 +391,14 @@ public sealed class GetTraktListCommand : TraktCmdlet
 [Description(Docs.GetListItemCommand)]
 public sealed class GetTraktListItemCommand : TraktCmdlet
 {
-    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.ListId)]
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.ListIdCommand)]
     public string Id { get; set; } = "";
 
     [Parameter(HelpMessage = Docs.Type)]
     [ValidateSet("movies", "shows", "all")]
     public string Type { get; set; } = "all";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.Limit)]
@@ -404,10 +421,10 @@ public sealed class GetTraktNextToWatchCommand : TraktCmdlet
     [ValidateSet("movies", "shows", "all")]
     public string Type { get; set; } = "movies";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
-    [Parameter(HelpMessage = Docs.Source)]
+    [Parameter(HelpMessage = Docs.SourceCommand)]
     public string Source { get; set; } = "watchlist";
 
     [Parameter(HelpMessage = Docs.Limit)]
@@ -435,7 +452,7 @@ public sealed class GetTraktCatalogCommand : TraktCmdlet
     [ValidateSet("movies", "shows")]
     public string Type { get; set; } = "movies";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.Years)]
@@ -474,7 +491,7 @@ public sealed class GetTraktRecommendationCommand : TraktCmdlet
     [ValidateSet("movies", "shows")]
     public string Type { get; set; } = "movies";
 
-    [Parameter(HelpMessage = Docs.Genre)]
+    [Parameter(HelpMessage = Docs.GenreCommand)]
     public string? Genre { get; set; }
 
     [Parameter(HelpMessage = Docs.Limit)]
@@ -519,8 +536,8 @@ public sealed class GetTraktTitleCommand : TraktCmdlet
     [Alias("Slug")]
     public string Id { get; set; } = "";
 
-    [Parameter(HelpMessage = Docs.TypeOne)]
-    [ValidateSet("movies", "shows")]
+    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [ValidateSet("movies", "shows", "movie", "show")]
     public string Type { get; set; } = "movies";
 
     [Parameter(HelpMessage = Docs.Related)]

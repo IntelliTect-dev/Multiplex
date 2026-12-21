@@ -66,9 +66,15 @@ public static class TraktDocs
 
     public const string DisconnectCommand = "Forgets the Trakt session this PowerShell process holds. Nothing changes on Trakt.";
 
-    public const string ClientId = "The Trakt API app's client ID. Without it, the Trakt__ClientId environment variable.";
+    public const string ClientId = "The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.";
 
-    public const string ClientSecret = "The Trakt API app's client secret. Without it, the Trakt__ClientSecret environment variable.";
+    public const string ClientSecret = "The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.";
+
+    public const string GenreCommand = "Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).";
+
+    public const string ListIdCommand = "The list's id or slug, as Get-TraktList shows it.";
+
+    public const string SourceCommand = "Where to pick from: watchlist (default), or a list id or slug from Get-TraktList.";
 
     public const string GetWatchedCommand =
         "Lists what the signed-in person has watched on Trakt: each movie or show with play count, when they last watched it, their own rating (1 to 10) when they gave one, Trakt's community rating (0 to 10) and genres. Filter by genre; sort by last_watched (default), plays, my_rating or community_rating.";

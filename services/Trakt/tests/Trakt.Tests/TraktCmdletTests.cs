@@ -180,9 +180,10 @@ public sealed class TraktCmdletTests : IDisposable
     {
         SignedIn();
 
-        var (hidden, _, _) = Run("Get-TraktCatalog popular");
-        var (all, _, _) = Run("Get-TraktCatalog popular -IncludeWatched");
+        var (hidden, hiddenErrors, _) = Run("Get-TraktCatalog popular");
+        var (all, allErrors, _) = Run("Get-TraktCatalog popular -IncludeWatched");
 
+        NoErrors([.. hiddenErrors, .. allErrors]);
         Assert.Equal(["Die Hard"], hidden.Select(o => ((TraktTitle)o.BaseObject).Title));
         Assert.Equal(["Heat", "Die Hard"], all.Select(o => ((TraktTitle)o.BaseObject).Title));
     }
@@ -211,6 +212,63 @@ public sealed class TraktCmdletTests : IDisposable
     }
 
     [Fact]
+    public void A_piped_show_is_read_as_a_show()
+    {
+        var (output, errors, _) = Run("[pscustomobject]@{ Slug = 'some-show'; Type = 'show' } | Get-TraktTitle -Related 0");
+
+        NoErrors(errors);
+        Assert.Equal("Some Show", Assert.IsType<TraktTitleDetail>(Assert.Single(output).BaseObject).Title.Title);
+    }
+
+    [Fact]
+    public void A_failed_look_at_the_sign_in_keeps_waiting_for_the_approval()
+    {
+        TraktCmdlet.Delay = (_, _) =>
+        {
+            _site.DeviceTokenStatus = ++_looks == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK;
+            return Task.CompletedTask;
+        };
+
+        var (output, errors, _) = Run("Connect-Trakt");
+
+        NoErrors(errors);
+        Assert.IsType<TraktSignedIn>(Assert.Single(output).BaseObject);
+        Assert.Equal(2, _looks);
+    }
+
+    [Fact]
+    public void A_code_nobody_approves_ends_when_it_expires()
+    {
+        TraktCmdlet.Delay = (wait, _) =>
+        {
+            _time.Advance(wait);
+            _looks++;
+            return Task.CompletedTask;
+        };
+
+        var (output, errors, _) = Run("Connect-Trakt");
+
+        Assert.Empty(output);
+        Assert.Contains("expired", Assert.Single(errors).ErrorDetails.Message);
+        Assert.Equal(600 / 5, _looks);
+        Assert.Null(Held);
+    }
+
+    [Fact]
+    public void A_failed_renewal_while_the_token_still_works_goes_on_with_it()
+    {
+        SignedIn(_time.GetUtcNow().AddHours(2));
+        _site.RefreshAccepted = false;
+        _site.RefreshStatus = HttpStatusCode.ServiceUnavailable;
+
+        var (output, errors, _) = Run("Get-TraktAccount");
+
+        NoErrors(errors);
+        Assert.Single(output);
+        Assert.Equal(FakeTrakt.AccessToken, Held?.AccessToken);
+    }
+
+    [Fact]
     public void Disconnect_forgets_the_session()
     {
         SignedIn();
@@ -232,7 +290,13 @@ public sealed class TraktCmdletTests : IDisposable
     public void Every_command_has_a_description_every_parameter_help_and_the_manifest_exports_them_all()
     {
         var commands = MamlHelp.Commands(typeof(TraktCmdlet).Assembly).ToList();
-        var (output, _, _) = Run("(Get-Command -Module Multiplex.Sites.Trakt.PowerShell).Name");
+        var manifestPath = Path.Combine(Path.GetDirectoryName(typeof(TraktCmdlet).Assembly.Location)!, "Trakt.psd1");
+        var state = System.Management.Automation.Runspaces.InitialSessionState.CreateDefault2();
+        state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;
+        using var ps = PS.Create(state);
+        ps.AddScript($"Import-Module '{manifestPath}' -PassThru | Out-Null; (Get-Command -Module Trakt).Name");
+        var output = ps.Invoke().ToList();
+        NoErrors(ps.Streams.Error.ToList());
 
         Assert.Equal(commands.Count, output.Count);
         Assert.All(commands, c => Assert.False(string.IsNullOrWhiteSpace(

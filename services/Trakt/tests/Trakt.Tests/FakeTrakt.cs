@@ -32,6 +32,9 @@ public sealed class FakeTrakt : HttpMessageHandler
     /// <summary>What <c>oauth/token</c> answers when it refuses: Trakt's OAuth error code.</summary>
     public string RefreshError { get; set; } = "invalid_grant";
 
+    /// <summary>The status <c>oauth/token</c> refuses with.</summary>
+    public HttpStatusCode RefreshStatus { get; set; } = HttpStatusCode.BadRequest;
+
     private int _refreshUsed;
 
     /// <summary>Runs when <c>oauth/token</c> is called, e.g. to cancel the caller mid-renewal.</summary>
@@ -60,7 +63,7 @@ public sealed class FakeTrakt : HttpMessageHandler
         if (bare == "oauth/token")
             return RefreshAccepted && body.Contains(RefreshToken, StringComparison.Ordinal) && Interlocked.Exchange(ref _refreshUsed, 1) == 0
                 ? Ok(new { access_token = NewAccessToken, refresh_token = NewRefreshToken, expires_in = 604800, created_at = 1_900_000_000 })
-                : Status(HttpStatusCode.BadRequest, new { error = RefreshError });
+                : Status(RefreshStatus, new { error = RefreshError });
 
         // Everything else needs a token the fake still accepts; catalogue reads need only the API key.
         var userData = bare.StartsWith("sync/", StringComparison.Ordinal) || bare.StartsWith("users/", StringComparison.Ordinal)
@@ -100,6 +103,7 @@ public sealed class FakeTrakt : HttpMessageHandler
             "recommendations/movies" => Ok(new object[] { Movie(7, "Thief", 1981, 7.3, "crime", "drama"), Movie(8, "Speed", 1994, 7.0, "action") }),
             "search/movie,show" => Ok(new object[] { new { type = "movie", score = 100.0, movie = Movie(1, "Heat", 1995, 8.3, "action") } }),
             "movies/heat-1995" => Ok(Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama")),
+            "shows/some-show" => Ok(Show(10, "Some Show", 2019, 8.8, "drama")),
             "movies/heat-1995/related" => Ok(new object[] { Movie(4, "Ronin", 1998, 7.2, "action", "crime") }),
             _ => Status(HttpStatusCode.NotFound),
         };
