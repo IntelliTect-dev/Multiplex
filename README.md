@@ -261,9 +261,10 @@ built-in provider, each installed one and each one removed.
 ## PowerShell modules
 
 Four services also ship a PowerShell module: Delta, GoogleFlights, Pushover and
-TripIt. Each needs PowerShell 7.6 or later. On a push to `main` that changes a
-module's sources, [`psmodule-packages.yml`](.github/workflows/psmodule-packages.yml)
-publishes it to the `IntelliTect-dev` GitHub Packages feed, versioned
+TripIt. Each needs PowerShell 7.6 or later. On a push to `main`,
+[`psmodule-packages.yml`](.github/workflows/psmodule-packages.yml) publishes each
+module whose sources or build settings changed since its last successful run to
+the `IntelliTect-dev` GitHub Packages feed, versioned
 `<major>.<minor>.<run number>` from its manifest. CI packs every module on each
 pull request without publishing.
 
