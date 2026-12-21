@@ -425,7 +425,9 @@ function checkBase64RequestBodies(entries, { policy, literals }, report, advise)
 
     for (const leak of harShapes.findLeaksInHar(view, policy)) {
         const d = decoded[leak.entryIndex];
-        const message = `${harShapes.describeLeak(Object.assign({}, leak, { entryIndex: d.index }))} (${inside(d)})`;
+        const against = leak.againstEntry != null && decoded[leak.againstEntry]
+            ? { againstEntry: decoded[leak.againstEntry].index } : {};
+        const message = `${harShapes.describeLeak(Object.assign({}, leak, { entryIndex: d.index }, against))} (${inside(d)})`;
         if (blocks(leak)) report(message);
         else advise(`not blocking ${message}`);
     }
