@@ -35,6 +35,7 @@
     <Project Path="services/Pushover/tests/Pushover.Tests/Pushover.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Trakt/">
+    <Project Path="services/Trakt/src/Trakt.PowerShell/Trakt.PowerShell.csproj" />
     <Project Path="services/Trakt/src/Trakt/Trakt.csproj" />
     <Project Path="services/Trakt/tests/Trakt.Tests/Trakt.Tests.csproj" />
   </Folder>
@@ -48,6 +49,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <Project Path="src/Multiplex.PowerShell/Multiplex.PowerShell.csproj" />
     <Project Path="src/Multiplex.Secrets/Multiplex.Secrets.csproj" />
     <Project Path="src/Multiplex.Server/Multiplex.Server.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />

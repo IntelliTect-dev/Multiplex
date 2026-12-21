@@ -1,0 +1,243 @@
+using System.Management.Automation;
+using System.Net;
+using Microsoft.Extensions.Time.Testing;
+using Multiplex.PowerShell;
+using Multiplex.Sites.Trakt.PowerShell;
+using PS = System.Management.Automation.PowerShell;
+
+namespace Multiplex.Sites.Trakt.Tests;
+
+/// <summary>The commands share one process-wide client and session holder, so they run one at a time.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class CmdletCollection
+{
+    public const string Name = "Trakt cmdlets";
+}
+
+/// <summary>
+/// The PowerShell commands (#473), run in-process against the stand-in api.trakt.tv: the same client and the same
+/// queries as the MCP tools, with the session in a holder the test can read.
+/// </summary>
+[Collection(CmdletCollection.Name)]
+public sealed class TraktCmdletTests : IDisposable
+{
+    private readonly FakeTrakt _site = new();
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+    private readonly InMemorySessionHolder _sessions = new();
+    private int _looks;
+
+    public TraktCmdletTests()
+    {
+        TraktCmdlet.ClientFactory = options => new TraktClient(_site.Client(), options, FakeTrakt.BaseAddress, _time);
+        TraktCmdlet.Options = FakeTrakt.Options();
+        TraktCmdlet.ResetClient();
+        TraktCmdlet.Sessions = _sessions;
+        TraktCmdlet.Time = _time;
+        // The person approves on Trakt after the second look.
+        TraktCmdlet.Delay = (_, _) =>
+        {
+            if (++_looks == 2) _site.DeviceTokenStatus = HttpStatusCode.OK;
+            return Task.CompletedTask;
+        };
+    }
+
+    public void Dispose()
+    {
+        TraktCmdlet.Options = null;
+        TraktCmdlet.ResetClient();
+        TraktCmdlet.Sessions = new InMemorySessionHolder();
+    }
+
+    private static (List<PSObject> Output, List<ErrorRecord> Errors, List<InformationRecord> Information) Run(string script)
+    {
+        using var ps = PS.Create();
+        ps.AddScript($"Import-Module '{typeof(TraktCmdlet).Assembly.Location}'\n" + script);
+        var output = ps.Invoke().ToList();
+        return (output, ps.Streams.Error.ToList(), ps.Streams.Information.ToList());
+    }
+
+    private static void NoErrors(List<ErrorRecord> errors) =>
+        Assert.True(errors.Count == 0, string.Join("\n", errors.Select(e => $"{e.FullyQualifiedErrorId}: {e.ErrorDetails?.Message ?? e.Exception.Message}")));
+
+    private void SignedIn(DateTimeOffset? expires = null, string access = FakeTrakt.AccessToken) =>
+        _sessions.SaveAsync(new TraktSession(access, FakeTrakt.RefreshToken, expires ?? _time.GetUtcNow().AddDays(6), "uuid-mark", "mark", "Mark").ToJson(),
+            CancellationToken.None).GetAwaiter().GetResult();
+
+    private TraktSession? Held => TraktSession.FromJson(_sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult());
+
+    [Fact]
+    public void Connect_shows_the_code_waits_for_approval_and_returns_who_without_a_token()
+    {
+        var (output, errors, information) = Run("Connect-Trakt");
+
+        NoErrors(errors);
+        var said = Assert.Single(information).MessageData.ToString()!;
+        Assert.Contains(FakeTrakt.UserCode, said);
+        Assert.Contains("https://trakt.tv/activate", said);
+        var who = Assert.IsType<TraktSignedIn>(Assert.Single(output).BaseObject);
+        Assert.Equal("mark", who.Username);
+        Assert.Equal("uuid-mark", who.AccountId);
+        Assert.Equal(FakeTrakt.AccessToken, Held?.AccessToken);
+        Assert.Equal(2, _looks);
+    }
+
+    [Fact]
+    public void A_denied_sign_in_says_so_and_holds_no_session()
+    {
+        TraktCmdlet.Delay = (_, _) =>
+        {
+            _site.DeviceTokenStatus = (HttpStatusCode)418;
+            return Task.CompletedTask;
+        };
+
+        var (output, errors, _) = Run("Connect-Trakt");
+
+        Assert.Empty(output);
+        NoErrors(errors.Where(e => !(e.ErrorDetails?.Message ?? "").Contains("denied")).ToList());
+        Assert.Single(errors);
+        Assert.Null(Held);
+    }
+
+    [Fact]
+    public void Connect_without_an_api_app_fails_at_once_naming_what_to_pass_and_sends_nothing()
+    {
+        TraktCmdlet.Options = null;
+        Assert.Null(Environment.GetEnvironmentVariable(TraktCmdlet.ClientIdVariable));
+
+        var (_, errors, _) = Run("try { Connect-Trakt } catch { Write-Error -ErrorRecord $_ }");
+
+        var message = Assert.Single(errors).ErrorDetails.Message;
+        Assert.Contains("-ClientId", message);
+        Assert.Contains(TraktCmdlet.ClientIdVariable, message);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
+    public void Account_commands_before_Connect_say_to_run_it_and_send_nothing()
+    {
+        var (output, errors, _) = Run("Get-TraktWatched");
+
+        Assert.Empty(output);
+        Assert.Contains("Run Connect-Trakt first", Assert.Single(errors).ErrorDetails.Message);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
+    public void Watched_sorted_by_own_rating_carries_the_persons_rating_on_each_title()
+    {
+        SignedIn();
+
+        var (output, errors, _) = Run("Get-TraktWatched -Sort my_rating");
+
+        NoErrors(errors);
+        var titles = output.Select(o => Assert.IsType<TraktTitle>(o.BaseObject)).ToList();
+        Assert.Equal(["Heat", "Airplane!"], titles.Select(t => t.Title));
+        Assert.Equal([10, 4], titles.Select(t => t.MyRating));
+    }
+
+    [Fact]
+    public void A_session_about_to_expire_is_renewed_and_the_new_tokens_kept_before_the_call()
+    {
+        SignedIn(_time.GetUtcNow().AddHours(2));
+
+        var (output, errors, _) = Run("Get-TraktAccount");
+
+        NoErrors(errors);
+        Assert.Equal("mark", Assert.IsType<TraktAccount>(Assert.Single(output).BaseObject).Username);
+        Assert.Equal(FakeTrakt.NewAccessToken, Held?.AccessToken);
+        Assert.Equal(FakeTrakt.NewRefreshToken, Held?.RefreshToken);
+    }
+
+    [Fact]
+    public void An_ended_sign_in_is_forgotten_and_says_to_connect_again()
+    {
+        SignedIn(_time.GetUtcNow().AddHours(2));
+        _site.RefreshAccepted = false;
+        _time.Advance(TimeSpan.FromHours(3));
+
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        Assert.Contains("Run Connect-Trakt", Assert.Single(errors).ErrorDetails.Message);
+        Assert.Null(Held);
+    }
+
+    [Fact]
+    public void Next_to_watch_leaves_out_what_was_watched_and_says_why_each_pick()
+    {
+        SignedIn();
+
+        var (output, errors, _) = Run("Get-TraktNextToWatch");
+
+        NoErrors(errors);
+        var picks = output.Select(o => Assert.IsType<TraktPick>(o.BaseObject)).ToList();
+        Assert.DoesNotContain(picks, p => p.Title.Title == "Heat");
+        Assert.Contains(picks, p => p.Title.Title == "Ronin");
+        Assert.All(picks, p => Assert.False(string.IsNullOrWhiteSpace(p.Why)));
+    }
+
+    [Fact]
+    public void Catalog_hides_what_was_watched_unless_IncludeWatched_is_set()
+    {
+        SignedIn();
+
+        var (hidden, _, _) = Run("Get-TraktCatalog popular");
+        var (all, _, _) = Run("Get-TraktCatalog popular -IncludeWatched");
+
+        Assert.Equal(["Die Hard"], hidden.Select(o => ((TraktTitle)o.BaseObject).Title));
+        Assert.Equal(["Heat", "Die Hard"], all.Select(o => ((TraktTitle)o.BaseObject).Title));
+    }
+
+    [Fact]
+    public void Lists_pipe_into_their_items()
+    {
+        SignedIn();
+
+        var (output, errors, _) = Run("Get-TraktList | Get-TraktListItem -Type movies");
+
+        NoErrors(errors);
+        Assert.Equal("Notting Hill", ((TraktTitle)Assert.Single(output).BaseObject).Title);
+    }
+
+    [Fact]
+    public void Catalogue_reads_need_no_sign_in_and_pipe_into_the_full_title()
+    {
+        var (output, errors, _) = Run("Find-TraktTitle heat | Get-TraktTitle -Related 1");
+
+        NoErrors(errors);
+        var detail = Assert.IsType<TraktTitleDetail>(Assert.Single(output).BaseObject);
+        Assert.Equal("Heat", detail.Title.Title);
+        Assert.Equal("Ronin", Assert.Single(detail.Related).Title);
+        Assert.All(_site.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public void Disconnect_forgets_the_session()
+    {
+        SignedIn();
+
+        Run("Disconnect-Trakt");
+
+        Assert.Null(Held);
+    }
+
+    [Fact]
+    public void Committed_help_is_what_the_module_generates()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Trakt.PowerShell", "en-US", TraktHelp.FileName);
+        Assert.True(File.Exists(path), $"Generate the help first: {path}");
+        Assert.Equal(TraktHelp.Generate(), File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Every_command_has_a_description_every_parameter_help_and_the_manifest_exports_them_all()
+    {
+        var commands = MamlHelp.Commands(typeof(TraktCmdlet).Assembly).ToList();
+        var (output, _, _) = Run("(Get-Command -Module Multiplex.Sites.Trakt.PowerShell).Name");
+
+        Assert.Equal(commands.Count, output.Count);
+        Assert.All(commands, c => Assert.False(string.IsNullOrWhiteSpace(
+            ((System.ComponentModel.DescriptionAttribute?)Attribute.GetCustomAttribute(c, typeof(System.ComponentModel.DescriptionAttribute)))?.Description)));
+        var manifest = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Trakt.PowerShell", "Trakt.psd1"));
+        Assert.All(output, name => Assert.Contains($"'{name}'", manifest));
+    }
+}
