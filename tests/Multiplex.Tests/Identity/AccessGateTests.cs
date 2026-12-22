@@ -325,8 +325,10 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         var response = await _app.Client().SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains($"resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource{path}\"",
+        var slug = path.Split('/', StringSplitOptions.RemoveEmptyEntries)[0];
+        Assert.Equal($"Bearer resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource{path}\", scope=\"{slug}\"",
             response.Headers.WwwAuthenticate.ToString());
+        Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         var page = await response.Content.ReadAsStringAsync();
         Assert.Contains("connector address", page);
@@ -338,16 +340,20 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
     [InlineData("text/event-stream", null)]
     [InlineData("text/html", "empty")]
     [InlineData("text/html", "iframe")]
-    public async Task A_service_address_fetched_by_a_client_still_gets_an_empty_challenge(string accept, string? destination)
+    [InlineData("*/*", null)]
+    [InlineData("text/html", null, "HEAD")]
+    public async Task A_service_address_fetched_by_a_client_still_gets_an_empty_challenge(string accept, string? destination, string method = "GET")
     {
-        using var request = Request(HttpMethod.Get, "/tripit/mcp", "X-Forwarded-For", "203.0.113.7");
+        using var request = Request(new HttpMethod(method), "/tripit/mcp", "X-Forwarded-For", "203.0.113.7");
         request.Headers.Accept.ParseAdd(accept);
         if (destination is not null) request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", destination);
 
         var response = await _app.Client().SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains("resource_metadata=", response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("Bearer resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource/tripit/mcp\", scope=\"tripit\"",
+            response.Headers.WwwAuthenticate.ToString());
+        Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal("", await response.Content.ReadAsStringAsync());
     }
 
