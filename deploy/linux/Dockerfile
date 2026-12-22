@@ -5,8 +5,8 @@
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
 # Google Chrome for the sign-in browsers (the packaged Chrome; PuppeteerSharp's download is never
-# used), and a virtual display for the TripIt browser, which runs with a window because TripIt
-# refuses headless Chrome. REFRESH changes once a day, so a rebuild picks up a new Chrome at most daily.
+# used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta SkyMiles), because those sites
+# refuse headless Chrome. REFRESH changes once a day, so a rebuild picks up a new Chrome at most daily.
 ARG REFRESH=unset
 RUN echo "packages as of ${REFRESH}" \
  && apt-get update \
