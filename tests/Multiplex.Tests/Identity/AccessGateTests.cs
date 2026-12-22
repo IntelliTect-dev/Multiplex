@@ -305,6 +305,76 @@ public sealed class AccessGateTests : IClassFixture<MicrosoftTestApp>
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    private static HttpRequestMessage BrowserOpen(string path, string? destination = "document")
+    {
+        var request = Request(HttpMethod.Get, path, "X-Forwarded-For", "203.0.113.7", "dakar.tailaca68e.ts.net");
+        request.Headers.Accept.ParseAdd("text/html");
+        request.Headers.Accept.ParseAdd("application/xhtml+xml");
+        if (destination is not null) request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", destination);
+        return request;
+    }
+
+    [Theory]
+    [InlineData("/tripit/mcp", "document")]
+    [InlineData("/amazon/mcp", "document")]
+    [InlineData("/tripit/mcp", null)]
+    public async Task A_service_address_opened_in_a_browser_explains_how_to_add_it_and_still_challenges(string path, string? destination)
+    {
+        using var request = BrowserOpen(path, destination);
+
+        var response = await _app.Client().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains($"resource_metadata=\"https://mcp.example.test/.well-known/oauth-protected-resource{path}\"",
+            response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        var page = await response.Content.ReadAsStringAsync();
+        Assert.Contains("connector address", page);
+        Assert.Contains("Add custom connector", page);
+        Assert.Contains($"https://mcp.example.test{path}", page);
+    }
+
+    [Theory]
+    [InlineData("text/event-stream", null)]
+    [InlineData("text/html", "empty")]
+    [InlineData("text/html", "iframe")]
+    public async Task A_service_address_fetched_by_a_client_still_gets_an_empty_challenge(string accept, string? destination)
+    {
+        using var request = Request(HttpMethod.Get, "/tripit/mcp", "X-Forwarded-For", "203.0.113.7");
+        request.Headers.Accept.ParseAdd(accept);
+        if (destination is not null) request.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", destination);
+
+        var response = await _app.Client().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("resource_metadata=", response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_service_call_without_a_token_gets_an_empty_challenge()
+    {
+        using var request = Initialize("/tripit/mcp", "X-Forwarded-For", "203.0.113.7");
+
+        var response = await _app.Client().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_browser_presenting_a_bad_token_gets_no_help_page()
+    {
+        using var request = BrowserOpen("/tripit/mcp");
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer not-a-token");
+
+        var response = await _app.Client().SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("invalid_token", response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("", await response.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public void Every_service_requires_sign_in_and_only_amazon_and_google_flights_act_for_no_one()
     {

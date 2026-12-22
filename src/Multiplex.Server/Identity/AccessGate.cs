@@ -90,6 +90,7 @@ public sealed partial class AccessGate(
         {
             if (presented) LogInvalidToken(logger, endpoint.Slug);
             Challenge(context.Response, endpoint, presented);
+            if (!presented && IsBrowserPageLoad(context.Request)) await WriteConnectorHelpAsync(context, endpoint);
             return;
         }
 
@@ -157,6 +158,26 @@ public sealed partial class AccessGate(
         }
         AuthorizeRequestLog.Write(logger, query, name, outcome);
     }
+
+    /// <summary>
+    /// A person opened a service address as a web page (a browser loading a document that accepts HTML). The 401 and
+    /// its challenge stay exactly as an MCP client gets them; the body only explains that the address is a connector and
+    /// how to add it, instead of the browser's own "This page isn't working".
+    /// </summary>
+    private static bool IsBrowserPageLoad(HttpRequest request)
+    {
+        if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)) return false;
+        var destination = request.Headers["Sec-Fetch-Dest"].ToString();
+        if (destination.Length > 0 && !destination.Equals("document", StringComparison.OrdinalIgnoreCase)) return false;
+        return request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Task WriteConnectorHelpAsync(HttpContext context, AuthenticatedEndpoint endpoint) =>
+        ConnectEndpoints.WriteHtmlAsync(context, StatusCodes.Status401Unauthorized, nonce => ConnectHtml.Message(nonce,
+            "This is a connector address",
+            $"{endpoint.Title} is a Multiplex connector. Its address, {endpoint.Resource}, works inside an AI app such as Claude, "
+            + "not as a web page. To add it in Claude, go to Settings, then Connectors, then Add custom connector, and paste "
+            + "this address. Then choose Connect to sign in."));
 
     /// <summary>The transport-level 401 that makes Claude and ChatGPT start connecting.</summary>
     internal static void Challenge(HttpResponse response, AuthenticatedEndpoint endpoint, bool tokenPresented)
