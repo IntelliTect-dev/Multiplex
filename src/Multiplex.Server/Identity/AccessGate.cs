@@ -166,7 +166,7 @@ public sealed partial class AccessGate(
     /// </summary>
     private static bool IsBrowserPageLoad(HttpRequest request)
     {
-        if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)) return false;
+        if (!HttpMethods.IsGet(request.Method)) return false;
         var destination = request.Headers["Sec-Fetch-Dest"].ToString();
         if (destination.Length > 0 && !destination.Equals("document", StringComparison.OrdinalIgnoreCase)) return false;
         return request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
