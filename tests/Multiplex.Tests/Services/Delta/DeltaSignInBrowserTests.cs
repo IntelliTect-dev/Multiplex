@@ -9,7 +9,7 @@ namespace Multiplex.Tests.Services.Delta;
 public sealed class DeltaSignInBrowserTests
 {
     [Theory]
-    [InlineData("delta-skymiles")]
+    [InlineData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.SkyMilesSlug)]
     [InlineData("tripit")]
     [InlineData("linkedin")]
     public void The_shipped_settings_give_the_site_a_windowed_browser(string site)
