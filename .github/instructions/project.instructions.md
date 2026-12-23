@@ -87,7 +87,7 @@ with the catalog of services, is `spec/product.md`.
 
 | Layer | Technology |
 |---|---|
-| Language/Runtime | C# / .NET 10 |
+| Language/Runtime | C# / .NET 11 for the server and its tests; .NET 10 for the PowerShell modules, the libraries they load and the published packages (`Multiplex.Server` is built for both), because PowerShell 7.6 and providers in other repositories run on it (#508) |
 | Web framework | ASP.NET Core, Razor Pages |
 | MCP | `ModelContextProtocol.AspNetCore` |
 | Browser automation | PuppeteerSharp (Chromium) |

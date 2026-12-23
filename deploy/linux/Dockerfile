@@ -2,7 +2,7 @@
 # server on the deploying PC into ./app, uploads this folder, and builds the image on the server, so
 # the server needs only Docker. The deploy-image workflow builds the same image in GitHub Actions
 # after every green ci run on main, and the host's auto-deploy runs it (#328). x64 only: Google Chrome is built for x64 only on Linux.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 
 # Google Chrome for the sign-in browsers (the packaged Chrome; PuppeteerSharp's download is never
 # used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta, Delta SkyMiles

@@ -40,7 +40,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
 
       # The tests read the session from a file, as on the owner's PC. The secret goes to the file through the
       # environment, never on a command line, and the file is readable by the runner's user only.

@@ -35,7 +35,9 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: |  # 10 runs the tests of the libraries and PowerShell modules that stay on it (#508)
+            10.0.x
+            11.0.x
 
       # Fails the job if the image ever stops shipping Chrome there, rather than
       # letting the browser tests skip.
@@ -54,6 +56,22 @@ jobs:
 
       - name: Test
         run: dotnet test Multiplex.slnx --no-build
+
+      # A push to main deploys this image to the live server (deploy-image.yml), so a base image that no longer
+      # installs or starts Chrome, or a server that does not start on it, shows here first (#508). Published and
+      # run as deploy-image.yml and compose.yaml do.
+      - name: Build the Linux image and check that the server and Chrome start in it
+        run: |
+          dotnet publish src/Multiplex.Web/Multiplex.Web.csproj -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o deploy/linux/app --nologo
+          docker build --pull -t multiplex-server:ci deploy/linux
+          docker run -d --name multiplex-ci --init --shm-size 1g --security-opt seccomp=deploy/linux/chrome-seccomp.json -e Multiplex__PublicBaseUrl=https://multiplex.example.ts.net multiplex-server:ci
+          for _ in $(seq 30); do
+            docker exec multiplex-ci curl -fsS -m 5 http://localhost:5190/healthz && healthy=1 && break
+            sleep 2
+          done
+          [ -n "$healthy" ] || { docker logs multiplex-ci; echo "::error::The server did not answer /healthz in its image."; exit 1; }
+          docker exec multiplex-ci dotnet --list-runtimes
+          docker exec multiplex-ci sh /check-chrome.sh
 
       # The Linux host's auto-deploy job (#328) replaces itself from every image it deploys, so a broken
       # one on main would stop the next deploy: its behavior tests run here, with fake docker and cosign.
