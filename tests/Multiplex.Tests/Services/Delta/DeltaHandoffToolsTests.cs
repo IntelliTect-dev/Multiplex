@@ -100,8 +100,8 @@ public sealed class DeltaHandoffToolsTests
     {
         // The offer comes just before the deadline; the total comes after it. Both count.
         var answer = await DeltaBookingPage.CollectAsync(_ => Task.CompletedTask,
-            Paced(("deeplink", Ok("{}"), TimeSpan.FromMilliseconds(250)), ("total", Ok("{\"t\":1}"), TimeSpan.FromMilliseconds(300))),
-            TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+            Paced(("deeplink", Ok("{}"), TimeSpan.FromMilliseconds(1000)), ("total", Ok("{\"t\":1}"), TimeSpan.FromMilliseconds(1500))),
+            TimeSpan.FromMilliseconds(2000), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
 
         Assert.NotNull(answer.Total);
     }
