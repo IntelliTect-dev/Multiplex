@@ -258,7 +258,8 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                 step.Now = "switching to nonstop flights";
                 const string nonstop = "[aria-label=\"Show only Non Stop\"]";
                 var state = await EvalAsync(page, SwitchScript(nonstop), ct).ConfigureAwait(false);
-                if (state == "none") throw new DeltaPageException("Delta's page has no Non Stop switch just now; search again without nonstop_only.");
+                if (state is not ("on" or "off"))
+                    throw new DeltaPageException("Delta's page has no Non Stop switch just now; search again without nonstop_only.");
                 if (state == "off")
                 {
                     await EvalAsync(page, ClickScript(nonstop), ct).ConfigureAwait(false);
@@ -353,8 +354,9 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     private static async Task CheckAsync(IPage page, string id, bool on, CancellationToken ct)
     {
         var result = await EvalAsync(page, $"(() => {{ const c = document.getElementById({Js(id)}); if (!c) return 'none'; if (c.checked !== {(on ? "true" : "false")}) c.click(); return c.checked === {(on ? "true" : "false")} ? 'ok' : 'stuck'; }})()", ct).ConfigureAwait(false);
-        if (result != "ok")
-            throw new DeltaPageException($"Delta's form changed: its \"{id}\" choice could not be set. Nothing was searched.");
+        // A box the page does not show is off: that is only a problem when the search needs it on.
+        if (result == "ok" || (result == "none" && !on)) return;
+        throw new DeltaPageException($"Delta's form changed: its \"{id}\" choice could not be set. Nothing was searched.");
     }
 
     /// <summary>Whether a switch reads as on: <c>aria-checked</c>, <c>aria-pressed</c> or a check box inside it.</summary>
