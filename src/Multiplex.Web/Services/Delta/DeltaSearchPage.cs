@@ -469,7 +469,17 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                     Add(seen.Route, null);
                     return;
                 }
-                Add(seen.Route, new DeltaPageAnswer(await e.Response.TextAsync().ConfigureAwait(false), seen.AsMember, e.Response.Status));
+                string body;
+                try
+                {
+                    body = await e.Response.TextAsync().ConfigureAwait(false);
+                }
+                catch (Exception) when ((int)e.Response.Status >= 400)
+                {
+                    // A failed answer still counts, so the page reports the failure rather than waiting out its deadline.
+                    body = "";
+                }
+                Add(seen.Route, new DeltaPageAnswer(body, seen.AsMember, e.Response.Status));
             }
             catch (Exception)
             {

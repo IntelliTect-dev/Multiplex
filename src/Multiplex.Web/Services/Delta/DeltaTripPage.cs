@@ -79,9 +79,16 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
         catch (JsonException)
         {
         }
-        throw new DeltaPageException(
-            $"Delta's trip service failed (HTTP {(int)answer.Status}), so the trip could not be read. Try again later; nothing was changed.");
+        throw new DeltaPageException(Failure((int)answer.Status, list));
     }
+
+    /// <summary>What a failed trip-service answer means to the person, by its status and the page it came from.</summary>
+    internal static string Failure(int status, bool list) => (status, list) switch
+    {
+        (401, true) => "Delta has signed you out, so it did not list your trips (HTTP 401). Reconnect the Delta SkyMiles connector, then try again.",
+        (_, true) => $"Delta's trip service failed (HTTP {status}), so your trips could not be listed. Try again later; nothing was changed.",
+        _ => $"Delta's trip service failed (HTTP {status}), so the trip could not be read. Try again later; nothing was changed.",
+    };
 
     private static bool Failed(DeltaPageAnswer answer) => (int)answer.Status >= 400;
 
