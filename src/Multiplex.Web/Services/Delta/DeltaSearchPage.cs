@@ -34,6 +34,12 @@ public sealed class DeltaPageException(string message) : Exception(message)
 {
     /// <summary>Delta's bot shield refused the search (HTTP 444, or its page's error SFAF052_444): searches pause (#509).</summary>
     public bool ShieldRefused { get; init; }
+
+    /// <summary>
+    /// The page turn keeps this message and adds its pause to it, instead of replacing it: a refused cancel call must
+    /// still say that Delta may have cancelled (#518).
+    /// </summary>
+    public bool KeepMessage { get; init; }
 }
 
 /// <summary>Runs a Delta search the way a person does: in Delta's own page, in the server's browser.</summary>

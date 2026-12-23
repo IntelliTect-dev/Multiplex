@@ -142,6 +142,12 @@ Recorded 2026-12-20, signed in: two cancel previews and one cancel. Paths and na
    recordLocator, orderID, refundOption, `fopRefunds[]` (amount, formOfPayment), `passengerReceipts[]`
    (cancelAuthCode, refundDate) and email.
 
+Checked against the verified reference of the recorded cancel: the cancel call carries no `Authorization` header (the
+page sends only its cookies and the usual browser headers, with `content-type` and `accept`); its body has exactly the
+15 top-level keys above (no `refundable`); `tripList` equals the preview's; each accountable document carries the
+preview's seven fields; `originalPaxCount` equals the number of passengers. The server never guesses a missing value:
+when one is absent from the preview, it sends nothing.
+
 The tools read step 1 from Delta's own page. The cancel tool sends step 2 from that page only with the preview's
 one-time token, and only when the fresh preview still matches it (order, option, amounts). Tests replay invented
 data; no test sends step 2 to delta.com.

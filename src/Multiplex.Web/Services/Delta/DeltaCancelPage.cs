@@ -31,6 +31,13 @@ public sealed class DeltaCancelPage(SiteBrowserManager browsers, ILogger<DeltaCa
     /// <summary>How long Delta's cancel page may take to show its preview.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
 
+    /// <summary>How long Delta may take to answer the cancel call once it is sent.</summary>
+    public static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>What every failure after the cancel call was sent says: Delta may or may not have cancelled.</summary>
+    public static string Uncertain(string what) =>
+        $"{what} Delta may or may not have cancelled the booking. Check it on delta.com (My Trips) before doing anything else; do not cancel again.";
+
     private const string Route = "orders";
 
     /// <summary>Delta's own cancel call, sent from Delta's page with its session, as its Confirm Cancellation button sends it.</summary>
@@ -71,28 +78,67 @@ public sealed class DeltaCancelPage(SiteBrowserManager browsers, ILogger<DeltaCa
 
     public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
         DeltaPageProfile profile, CancellationToken ct) =>
-        RunAsync(confirmation, firstName, lastName, profile, async (page, preview, token) =>
+        RunAsync(confirmation, firstName, lastName, profile, (page, preview, token) =>
+            SendApprovedAsync(preview, approve, (body, t) => page.EvaluateFunctionAsync<string>(SendCancel, Cancel.AbsoluteUri, body).WaitAsync(t),
+                SendTimeout, log, token), ct);
+
+    /// <summary>
+    /// Approves the fresh preview, builds the cancel body from it, and only then sends it. A failure before the send
+    /// cancels nothing; every failure after it says Delta may or may not have cancelled.
+    /// </summary>
+    internal static async Task<DeltaPageAnswer> SendApprovedAsync(DeltaPageAnswer preview, Func<JsonElement, string> approve,
+        Func<string, CancellationToken, Task<string>> send, TimeSpan sendTimeout, ILogger log, CancellationToken ct)
+    {
+        string body;
+        using (var doc = JsonDocument.Parse(preview.Json))
         {
-            string body;
-            using (var doc = JsonDocument.Parse(preview.Json))
+            var option = approve(doc.RootElement);
+            body = DeltaCancel.Request(doc.RootElement, option).ToJsonString();
+        }
+        log.LogWarning("Sending Delta's cancel call for an approved booking.");
+        string sent;
+        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            deadline.CancelAfter(sendTimeout);
+            try
             {
-                var option = approve(doc.RootElement);
-                body = DeltaCancel.Request(doc.RootElement, option).ToJsonString();
+                sent = await send(body, deadline.Token).ConfigureAwait(false);
             }
-            log.LogWarning("Sending Delta's cancel call for an approved booking.");
-            var sent = await page.EvaluateFunctionAsync<string>(SendCancel, Cancel.AbsoluteUri, body).WaitAsync(token).ConfigureAwait(false);
-            return Answered(sent, preview.AsMember);
-        }, ct);
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new DeltaPageException(Uncertain($"Delta did not answer the cancel call within {sendTimeout.TotalSeconds:0} seconds."));
+            }
+            catch (OperationCanceledException)
+            {
+                throw new DeltaPageException(Uncertain("The call was stopped after the cancel was sent to Delta."));
+            }
+            catch (PuppeteerException)
+            {
+                throw new DeltaPageException(Uncertain("The server's browser lost Delta's page while the cancel call was under way."));
+            }
+        }
+        return Answered(sent, preview.AsMember);
+    }
 
     /// <summary>Delta's answer to the cancel call, as the page's script reported it.</summary>
     internal static DeltaPageAnswer Answered(string sent, bool asMember)
     {
-        using var doc = JsonDocument.Parse(sent);
-        var status = doc.RootElement.GetProperty("status").GetInt32();
-        if (status is 444 or 403)
-            throw new DeltaPageException("Delta's bot shield refused the cancel call. Check the booking on delta.com: Delta may not have cancelled it.")
-                { ShieldRefused = true };
-        return new DeltaPageAnswer(doc.RootElement.GetProperty("text").GetString() ?? "", asMember, (HttpStatusCode)status);
+        int status;
+        string text;
+        try
+        {
+            using var doc = JsonDocument.Parse(sent);
+            status = doc.RootElement.GetProperty("status").GetInt32();
+            text = doc.RootElement.GetProperty("text").GetString() ?? "";
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new DeltaPageException(Uncertain("The server could not read Delta's answer to the cancel call."));
+        }
+        // Only 444 is the shield's own code; a 403 here may be an authorization refusal and starts no pause.
+        if (status == 444)
+            throw new DeltaPageException(Uncertain("Delta's bot shield refused the cancel call.")) { ShieldRefused = true, KeepMessage = true };
+        return new DeltaPageAnswer(text, asMember, (HttpStatusCode)status);
     }
 
     private async Task<DeltaPageAnswer> RunAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile,

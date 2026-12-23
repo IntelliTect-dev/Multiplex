@@ -69,6 +69,18 @@ public class DeltaCancelTests
         Assert.NotEqual(before, DeltaCancel.Fingerprint(Parse(CancelFixtures.Orders.Replace("ORDER-0001", "ORDER-0002")), "ECREDIT"));
     }
 
+    [Theory]
+    [InlineData("\"riskFreeCancellation\":true,", "riskFreeCancellation")]
+    [InlineData("\"orderId\":\"ORDER-0001\",", "orderId")]
+    public void A_value_missing_from_the_preview_is_never_guessed(string removed, string named) =>
+        Assert.Contains(named, Assert.Throws<DeltaCancelException>(() =>
+            DeltaCancel.Request(Parse(CancelFixtures.Orders.Replace(removed, "", StringComparison.Ordinal)), "ECREDIT")).Message);
+
+    [Fact]
+    public void The_fingerprint_changes_when_the_card_changes() =>
+        Assert.NotEqual(DeltaCancel.Fingerprint(Parse(CancelFixtures.Orders), "REFUND_TO_OFOP"),
+            DeltaCancel.Fingerprint(Parse(CancelFixtures.Orders.Replace("\"lastFourDigits\":\"0000\"", "\"lastFourDigits\":\"1111\"", StringComparison.Ordinal)), "REFUND_TO_OFOP"));
+
     [Fact]
     public void Deltas_cancel_answer_says_where_the_refund_went()
     {

@@ -72,7 +72,8 @@ public static class DeltaDocs
         "(5 minutes). Nothing is cancelled. Show the preview to the person before any cancel.";
 
     public const string SkyMilesCancelTrip =
-        "CANCELS a Delta booking for real, through Delta's own cancel call. Call it ONLY after the person has seen " +
+        "Beta: built from recordings and replay tests, not yet proven live. CANCELS a Delta booking for real, through " +
+        "Delta's own cancel call. Call it ONLY after the person has seen " +
         "delta_skymiles_preview_cancel's preview and said yes in the chat to one refund option. Needs that option's " +
         "confirm_token from the preview (valid 5 minutes, usable once). It reopens Delta's cancel page first and sends " +
         "nothing if the booking, the option or any amount has changed since the preview. Never call it on your own " +

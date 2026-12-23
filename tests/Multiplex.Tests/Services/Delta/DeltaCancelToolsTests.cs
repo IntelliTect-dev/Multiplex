@@ -71,7 +71,8 @@ public class DeltaCancelToolsTests
 
         var e = await Assert.ThrowsAsync<McpException>(() => CancelAsync("REFUND_TO_OFOP", TokenFor(preview, "ECREDIT")));
 
-        Assert.Contains("different request", e.Message, StringComparison.Ordinal);
+        Assert.Contains("does not match", e.Message, StringComparison.Ordinal);
+        Assert.Contains("delta_skymiles_preview_cancel", e.Message, StringComparison.Ordinal);
         Assert.Empty(_page.Sent);
     }
 
@@ -191,7 +192,119 @@ public class DeltaCancelToolsTests
         var e = Assert.Throws<DeltaPageException>(() => DeltaCancelPage.Answered("""{"status":444,"text":""}""", true));
 
         Assert.True(e.ShieldRefused);
-        Assert.Contains("may not have cancelled", e.Message, StringComparison.Ordinal);
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refused_cancel_call_keeps_its_warning_through_the_shield_pause()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var pause = new DeltaShieldPause(clock);
+        var guarded = new ShieldGuardedCancelPage(new RefusedCancelPage(), new DeltaPageTurn(pause, clock));
+
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => guarded.CancelAsync("ZZZ999", "A", "S", _ => "ECREDIT", Profile, default));
+
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+        Assert.Contains("opens no Delta page until", e.Message, StringComparison.Ordinal);
+        Assert.NotNull(pause.Until);
+    }
+
+    [Fact]
+    public void A_403_on_the_cancel_call_starts_no_pause() =>
+        Assert.Equal(HttpStatusCode.Forbidden, DeltaCancelPage.Answered("""{"status":403,"text":"{}"}""", true).Status);
+
+    [Fact]
+    public async Task A_preview_that_is_not_approved_sends_nothing()
+    {
+        var sent = 0;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+            _ => throw new InvalidOperationException("no"), (_, _) => { sent++; return Task.FromResult(""); }, TimeSpan.FromSeconds(5), Log, default));
+
+        Assert.Equal(0, sent);
+    }
+
+    [Fact]
+    public async Task The_approved_body_is_sent_and_deltas_answer_returned()
+    {
+        string? body = null;
+
+        var answer = await DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), _ => "ECREDIT",
+            (b, _) => { body = b; return Task.FromResult(JsonSerializer.Serialize(new { status = 200, text = CancelFixtures.Cancelled })); },
+            TimeSpan.FromSeconds(5), Log, default);
+
+        Assert.Equal("ECREDIT", JsonDocument.Parse(body!).RootElement.GetProperty("optionType").GetString());
+        Assert.Equal(CancelFixtures.Cancelled, answer.Json);
+    }
+
+    [Fact]
+    public async Task A_browser_failure_during_the_send_says_delta_may_have_cancelled()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+            _ => "ECREDIT", (_, _) => throw new PuppeteerSharp.EvaluationFailedException("fetch failed"), TimeSpan.FromSeconds(5), Log, default));
+
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_send_delta_never_answers_times_out_and_says_delta_may_have_cancelled()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+            _ => "ECREDIT", async (_, t) => { await Task.Delay(Timeout.Infinite, t); return ""; }, TimeSpan.FromMilliseconds(100), Log, default));
+
+        Assert.Contains("did not answer", e.Message, StringComparison.Ordinal);
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<html>sign in</html>", 200)]
+    [InlineData("""{"status":"x"}""", 200)]
+    [InlineData("<html>\"errors\"</html>", 502)]
+    [InlineData("", 200)]
+    public void An_answer_to_the_cancel_call_that_is_not_deltas_says_it_may_have_cancelled(string json, int status)
+    {
+        var e = Assert.Throws<McpException>(() => DeltaCancelAnswers.Interpret(new DeltaPageAnswer(json, true, (HttpStatusCode)status)));
+
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Deltas_own_error_on_the_cancel_call_says_it_did_not_cancel() =>
+        Assert.Contains("Delta did not cancel the booking: Too late", Assert.Throws<McpException>(() =>
+            DeltaCancelAnswers.Interpret(new DeltaPageAnswer("""{"errors":[{"message":"Too late."}]}""", true, HttpStatusCode.BadRequest))).Message);
+
+    [Fact]
+    public async Task A_token_for_another_booking_cancels_nothing()
+    {
+        var token = TokenFor(await PreviewAsync(), "ECREDIT");
+
+        await Assert.ThrowsAsync<McpException>(() =>
+            DeltaCancelAnswers.CancelAsync(_page, _tokens, "me", "AAA111", "Alex", "Sample", "ECREDIT", token, Profile, default));
+
+        Assert.Empty(_page.Sent);
+    }
+
+    [Fact]
+    public async Task A_token_for_another_name_cancels_nothing()
+    {
+        var token = TokenFor(await PreviewAsync(), "ECREDIT");
+
+        await Assert.ThrowsAsync<McpException>(() =>
+            DeltaCancelAnswers.CancelAsync(_page, _tokens, "me", "ZZZ999", "Jamie", "Sample", "ECREDIT", token, Profile, default));
+
+        Assert.Empty(_page.Sent);
+    }
+
+    private static readonly Microsoft.Extensions.Logging.ILogger Log = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    private sealed class RefusedCancelPage : IDeltaCancelPage
+    {
+        public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+            DeltaPageProfile profile, CancellationToken ct) => Task.FromResult(DeltaCancelPage.Answered("""{"status":444,"text":""}""", true));
     }
 
     /// <summary>A cancel page with invented data. "Sends" a cancel only after approve accepts the fresh preview.</summary>
