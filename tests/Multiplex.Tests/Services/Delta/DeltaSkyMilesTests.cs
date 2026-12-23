@@ -50,14 +50,19 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     }
 
     [Fact]
-    public async Task The_address_lists_the_read_tools_only()
+    public async Task The_address_lists_the_tools_and_only_the_cancel_is_destructive()
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["delta_skymiles_flexible_dates", "delta_skymiles_get_account", "delta_skymiles_get_trip", "delta_skymiles_list_trips",
-                "delta_skymiles_prepare_booking", "delta_skymiles_price_calendar", "delta_skymiles_search_flights"],
+        Assert.Equal(["delta_skymiles_cancel_trip", "delta_skymiles_flexible_dates", "delta_skymiles_get_account", "delta_skymiles_get_trip",
+                "delta_skymiles_list_trips", "delta_skymiles_prepare_booking", "delta_skymiles_preview_cancel", "delta_skymiles_price_calendar",
+                "delta_skymiles_search_flights"],
             tools.Select(t => t.GetProperty("name").GetString()).Order());
-        Assert.All(tools, t => Assert.True(t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()));
+        Assert.Equal(["delta_skymiles_cancel_trip"], tools
+            .Where(t => !t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean())
+            .Select(t => t.GetProperty("name").GetString()));
+        Assert.True(tools.Single(t => t.GetProperty("name").GetString() == "delta_skymiles_cancel_trip")
+            .GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
     }
 
     [Fact]
@@ -150,6 +155,25 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         Assert.False(isError, answer);
         Assert.Equal(412.30m, JsonDocument.Parse(answer).RootElement.GetProperty("price").GetProperty("total").GetDecimal());
         Assert.Equal(new DeltaPageProfile(TestPeople.OwnerOf(), Member), Assert.Single(_app.Booking.Calls).Profile);
+        Assert.Empty(_app.Delta.Sent);
+    }
+
+    [Fact]
+    public async Task A_cancel_preview_then_its_token_cancels_on_the_persons_saved_profile()
+    {
+        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_preview_cancel",
+            new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample" });
+        Assert.False(isError, answer);
+        var token = JsonDocument.Parse(answer).RootElement.GetProperty("refund_options")[0].GetProperty("confirm_token").GetString();
+        Assert.Empty(_app.Cancel.Sent);
+
+        (isError, answer) = await _mcp.CallAsync("delta_skymiles_cancel_trip",
+            new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample", refund_option = "ECREDIT", confirm_token = token });
+
+        Assert.False(isError, answer);
+        Assert.True(JsonDocument.Parse(answer).RootElement.GetProperty("cancelled").GetBoolean());
+        Assert.Single(_app.Cancel.Sent);
+        Assert.Equal(new DeltaPageProfile(TestPeople.OwnerOf(), Member), _app.Cancel.Profile);
         Assert.Empty(_app.Delta.Sent);
     }
 
@@ -261,6 +285,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         public DeltaBrowserSearchTests.FakeSearchPage Page { get; private set; } = new();
         public DeltaTripToolsTests.FakeTripPage Trips { get; private set; } = new();
         public DeltaHandoffToolsTests.FakeBookingPage Booking { get; private set; } = new();
+        public RecordingCancelPage Cancel { get; private set; } = new();
         public MemoryStore Store { get; } = new();
         public ScriptedRefresher Refresher { get; } = new();
 
@@ -270,6 +295,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
             Page = new DeltaBrowserSearchTests.FakeSearchPage();
             Trips = new DeltaTripToolsTests.FakeTripPage();
             Booking = new DeltaHandoffToolsTests.FakeBookingPage();
+            Cancel = new RecordingCancelPage();
             Store.Clear();
             Refresher.Next = () => null;
             Refresher.Calls = 0;
@@ -292,6 +318,8 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
                 services.AddSingleton<IDeltaTripPage>(new ForwardTripPage(this));
                 services.RemoveAll<IDeltaBookingPage>();
                 services.AddSingleton<IDeltaBookingPage>(new ForwardBookingPage(this));
+                services.RemoveAll<IDeltaCancelPage>();
+                services.AddSingleton<IDeltaCancelPage>(new ForwardCancelPage(this));
             });
         }
 
@@ -311,6 +339,36 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         {
             public Task<DeltaHandoffAnswer> PrepareAsync(Multiplex.Sites.Delta.Booking.HandoffLink link, DeltaPageProfile profile, CancellationToken ct) =>
                 app.Booking.PrepareAsync(link, profile, ct);
+        }
+
+        private sealed class ForwardCancelPage(App app) : IDeltaCancelPage
+        {
+            public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct) =>
+                app.Cancel.PreviewAsync(confirmation, firstName, lastName, profile, ct);
+
+            public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+                DeltaPageProfile profile, CancellationToken ct) => app.Cancel.CancelAsync(confirmation, firstName, lastName, approve, profile, ct);
+        }
+
+        /// <summary>The fake cancel page, also noting the profile it was opened on.</summary>
+        public sealed class RecordingCancelPage : IDeltaCancelPage
+        {
+            private readonly DeltaCancelToolsTests.FakeCancelPage _inner = new();
+            public List<string> Sent => _inner.Sent;
+            public DeltaPageProfile? Profile { get; private set; }
+
+            public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct)
+            {
+                Profile = profile;
+                return _inner.PreviewAsync(confirmation, firstName, lastName, profile, ct);
+            }
+
+            public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+                DeltaPageProfile profile, CancellationToken ct)
+            {
+                Profile = profile;
+                return _inner.CancelAsync(confirmation, firstName, lastName, approve, profile, ct);
+            }
         }
 
         private sealed class ForwardTripPage(App app) : IDeltaTripPage

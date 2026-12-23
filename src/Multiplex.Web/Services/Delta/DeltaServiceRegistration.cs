@@ -44,6 +44,11 @@ public static class DeltaServiceRegistration
                 ? new DeltaBookingPage(browsers, sp.GetRequiredService<ILogger<DeltaBookingPage>>())
                 : new NoDeltaBookingPage(),
             sp.GetRequiredService<DeltaPageTurn>()));
+        services.TryAddSingleton<IDeltaCancelPage>(sp => new ShieldGuardedCancelPage(
+            sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
+                ? new DeltaCancelPage(browsers, sp.GetRequiredService<ILogger<DeltaCancelPage>>())
+                : new NoDeltaCancelPage(),
+            sp.GetRequiredService<DeltaPageTurn>()));
         return services;
     }
 }

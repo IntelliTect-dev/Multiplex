@@ -123,6 +123,29 @@ The tool `delta_skymiles_prepare_booking` opens a checked link (rebuilt from the
 page on the person's saved profile, reads steps 2 and 3 and clicks nothing. It shares the one-page-at-a-time turn and
 the shield pause with the trip pages.
 
+## Trip cancel (#518)
+
+Recorded 2026-12-20, signed in: two cancel previews and one cancel. Paths and names only.
+
+1. Delta's cancel page `www.delta.com/cancel-trip?firstname=&lastname=&recordlocator=` posts
+   `POST /newtripcancel/orders` with `{firstName, lastName, mockResponse:false, recordLocator}`. The answer holds:
+   - `orderInfo`: orderId, refundTransactionId, recordLocator, refundable, riskFreeCancellation,
+     noRefundCancelEligible, isMixedCompEligible, itineraryType, orderBookingType, emailAddress.
+   - `passengerList[]`: names, passengerId, `accountableDocumentList[]` (document number, base fare, taxInfos, refundable).
+   - `refundOptionList[]`: optionType (`ECREDIT`, `REFUND_TO_OFOP`), selected, `flightRefundList[]` with refundType
+     ("Delta eCredit", "Credit Card"), `currencyPrice`, `refundFee`, ecreditExpDate and formOfPayment
+     (fopDesc, lastFourDigits).
+   - `totalRefundSummary.totalRefundAmount.currencyPrice` and `tripList[]` (trips with `flightSegmentLegInfoList[]`).
+2. "Confirm Cancellation" posts `POST /newtripcancel/cancel`. Its body is built from that preview: the orderInfo
+   fields above, the chosen `optionType`, `passengerDocuments[]` (each passenger with `accountableDocuments[]`),
+   `tripList` as given, `originalPaxCount`, `paymentReferenceId: null`, `mockResponse: false`. The answer holds
+   recordLocator, orderID, refundOption, `fopRefunds[]` (amount, formOfPayment), `passengerReceipts[]`
+   (cancelAuthCode, refundDate) and email.
+
+The tools read step 1 from Delta's own page. The cancel tool sends step 2 from that page only with the preview's
+one-time token, and only when the fresh preview still matches it (order, option, amounts). Tests replay invented
+data; no test sends step 2 to delta.com.
+
 ## Receipts
 
 Expenses are 1 to 10, with one receipt file each. Upload happens before the submit.
