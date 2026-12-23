@@ -356,7 +356,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     /// <summary>Opens <paramref name="url"/>; throws a shield refusal when Delta's bot shield answers instead of the page.</summary>
     internal static async Task OpenAsync(IPage page, Uri url, CancellationToken ct)
     {
-        var opened = await page.GoToAsync(url.ToString(), WaitUntilNavigation.DOMContentLoaded).WaitAsync(ct).ConfigureAwait(false);
+        var opened = await page.GoToAsync(url.AbsoluteUri, WaitUntilNavigation.DOMContentLoaded).WaitAsync(ct).ConfigureAwait(false);
         if (opened is { Status: (HttpStatusCode)444 or HttpStatusCode.Forbidden } || await TitleAsync(page) == "Access Denied")
             throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true };
     }

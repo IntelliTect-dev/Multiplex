@@ -100,7 +100,7 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
     [Description(Docs.SkyMilesListTrips)]
     public Task<string> ListTrips(CancellationToken ct = default) => DeltaTripAnswers.ListAsync(tripPage, Profile(), ct);
 
-    [McpServerTool(Name = "delta_skymiles_prepare_booking", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [McpServerTool(Name = "delta_skymiles_prepare_booking", ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = true)]
     [Description(Docs.SkyMilesPrepareBooking)]
     public Task<string> PrepareBooking([Description(Docs.DeltaLink)] string delta_link, CancellationToken ct = default) =>
         DeltaHandoffAnswers.PrepareAsync(bookingPage, delta_link, Profile(), ct);

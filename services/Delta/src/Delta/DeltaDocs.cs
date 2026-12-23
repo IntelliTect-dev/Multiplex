@@ -58,7 +58,7 @@ public static class DeltaDocs
         "flight (number, operating airline, times, booking class, brand, aircraft), the fare basis, whether the fare is " +
         "refundable or changeable, seats left at this price, the total with base fare and taxes, any change from the " +
         "price Google showed, and the link for the person to open in their own browser to choose seats and pay. " +
-        "Nothing is bought, held or changed. Takes about a minute, and needs Delta to still have the person signed in.";
+        "Nothing is bought, paid or changed; like any visit to the link, Delta's page starts a shopping cart. Takes about a minute, and needs Delta to still have the person signed in.";
 
     public const string DeltaLink =
         "The delta.com address that Google Flights' \"Book with Delta\" button opens, starting " +

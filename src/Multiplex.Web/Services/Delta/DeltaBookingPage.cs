@@ -59,39 +59,59 @@ public sealed class DeltaBookingPage(SiteBrowserManager browsers, ILogger<DeltaB
     public async Task<DeltaHandoffAnswer> PrepareAsync(HandoffLink link, DeltaPageProfile profile, CancellationToken ct) =>
         await new DeltaBrowser(browsers).RunAsync(profile, "prepare a booking", async (page, token) =>
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(Timeout);
             var answers = new DeltaSearchPage.Answers(log, Read);
             page.Response += answers.OnResponse;
             try
             {
-                await DeltaSearchPage.OpenAsync(page, link.Address, deadline.Token).ConfigureAwait(false);
-                var offer = Checked((await DeltaSearchPage.AnswerAsync(page, answers, [OfferRoute], deadline.Token).ConfigureAwait(false)).Answer);
-                DeltaPageAnswer? total = null;
-                using var totalWait = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-                totalWait.CancelAfter(TotalWait);
-                try
-                {
-                    var next = (await DeltaSearchPage.AnswerAsync(page, answers, [TotalRoute], totalWait.Token).ConfigureAwait(false)).Answer;
-                    total = (int)next.Status < 400 ? next : null;
-                }
-                catch (OperationCanceledException) when (!deadline.IsCancellationRequested)
-                {
-                    log.LogInformation("Delta's trip summary gave no trip total in time; the offer's own price stands.");
-                }
-                log.LogInformation("Delta's page priced a hand-off link ({As}).", offer.AsMember ? "signed in" : "as a guest");
-                return new DeltaHandoffAnswer(offer, total);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            {
-                log.LogWarning("Delta's hand-off page timed out.");
-                throw new DeltaPageException("Delta's page did not price the link within a minute and a half; try a fresh link from Google Flights.");
+                var answer = await CollectAsync(
+                    open: t => DeltaSearchPage.OpenAsync(page, link.Address, t),
+                    next: async (route, t) => (await DeltaSearchPage.AnswerAsync(page, answers, [route], t).ConfigureAwait(false)).Answer,
+                    Timeout, TotalWait, log, token).ConfigureAwait(false);
+                log.LogInformation("Delta's page priced a hand-off link ({As}).", answer.Offer.AsMember ? "signed in" : "as a guest");
+                return answer;
             }
             finally
             {
                 page.Response -= answers.OnResponse;
             }
         }, ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Opens the page and collects Delta's offer within <paramref name="timeout"/>, then its trip total within
+    /// <paramref name="totalWait"/> more. A missing or failed total leaves the offer's own price; a late offer still counts
+    /// while the total is awaited.
+    /// </summary>
+    internal static async Task<DeltaHandoffAnswer> CollectAsync(Func<CancellationToken, Task> open, Func<string, CancellationToken, Task<DeltaPageAnswer>> next,
+        TimeSpan timeout, TimeSpan totalWait, ILogger log, CancellationToken ct)
+    {
+        DeltaPageAnswer offer;
+        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            deadline.CancelAfter(timeout);
+            try
+            {
+                await open(deadline.Token).ConfigureAwait(false);
+                offer = Checked(await next(OfferRoute, deadline.Token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning("Delta's hand-off page timed out.");
+                throw new DeltaPageException("Delta's page did not price the link within a minute and a half; try a fresh link from Google Flights.");
+            }
+        }
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(totalWait);
+        try
+        {
+            var total = await next(TotalRoute, wait.Token).ConfigureAwait(false);
+            return new DeltaHandoffAnswer(offer, (int)total.Status < 400 ? total : null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log.LogInformation("Delta's trip summary gave no trip total in time; the offer's own price stands.");
+            return new DeltaHandoffAnswer(offer, null);
+        }
+    }
 }
 
 /// <summary>Keeps hand-offs inside the server-wide shield pause and the one-page-at-a-time turn.</summary>

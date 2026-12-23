@@ -17,7 +17,7 @@ public static class DeltaHandoffAnswers
     };
 
     public const string Finish =
-        "Nothing was booked. Open the link in your own browser, signed in to Delta, to choose seats and pay. " +
+        "Nothing was booked or paid; Delta's page started a shopping cart, as it does for anyone who opens the link. Open the link in your own browser, signed in to Delta, to choose seats and pay. " +
         "Seat maps, upgrades and the payment page come after Delta's trip summary.";
 
     public static async Task<string> PrepareAsync(IDeltaBookingPage page, string deltaLink, DeltaPageProfile profile, CancellationToken ct)
@@ -27,9 +27,9 @@ public static class DeltaHandoffAnswers
         {
             link = DeltaHandoff.Link(deltaLink);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (e is ArgumentException or FormatException or OverflowException)
         {
-            throw new McpException(e.Message);
+            throw new McpException(e is ArgumentException ? e.Message : DeltaHandoff.NotALink);
         }
         try
         {
@@ -74,10 +74,11 @@ public static class DeltaHandoffAnswers
                     taxes_and_fees = offer.Taxes?.Amount,
                     passengers = link.Passengers,
                 },
-                price_changed = price is not null && price.Amount != link.Price
+                // Google's price is compared only where it is surely the same thing: one passenger, one currency.
+                price_changed = price is not null && link.Passengers == 1 && price.Currency == link.Currency && price.Amount != link.Price
                     ? $"Google Flights showed {link.Price:0.00} {link.Currency}; Delta now asks {price.Amount:0.00} {price.Currency}."
                     : null,
-                link = link.Address.ToString(),
+                link = link.Address.AbsoluteUri,
                 note = Finish,
             }, Json);
         }

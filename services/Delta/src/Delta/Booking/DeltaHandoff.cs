@@ -44,30 +44,30 @@ public static partial class DeltaHandoff
     private static readonly (string Name, Regex Form, bool Required)[] Parameters =
     [
         ("cabin", CabinForm(), true),
-        ("paxCount", new Regex("^[1-9]$"), true),
-        ("price", new Regex(@"^\d{1,6}(\.\d{1,2})?$"), true),
-        ("tripType", new Regex("^[A-Za-z]{1,20}$"), true),
-        ("exitCountry", new Regex("^[A-Z]{2}$"), false),
-        ("currencyCd", new Regex("^[A-Z]{3}$"), true),
-        ("fareBasis", new Regex("^[A-Z0-9]{1,15}(:[A-Z0-9]{1,15}){0,7}$"), true),
-        ("vendorRedirectFlag", new Regex("^(true|false)$"), false),
-        ("vendorID", new Regex("^[A-Za-z]{1,20}$"), false),
+        ("paxCount", new Regex(@"^[1-9]\z"), true),
+        ("price", new Regex(@"^[0-9]{1,6}(\.[0-9]{1,2})?\z"), true),
+        ("tripType", new Regex(@"^[A-Za-z]{1,20}\z"), true),
+        ("exitCountry", new Regex(@"^[A-Z]{2}\z"), false),
+        ("currencyCd", new Regex(@"^[A-Z]{3}\z"), true),
+        ("fareBasis", new Regex(@"^[A-Z0-9]{1,15}(:[A-Z0-9]{1,15}){0,7}\z"), true),
+        ("vendorRedirectFlag", new Regex(@"^(true|false)\z"), false),
+        ("vendorID", new Regex(@"^[A-Za-z]{1,20}\z"), false),
     ];
 
-    [GeneratedRegex("^[A-Z0-9]{1,4}$")]
+    [GeneratedRegex(@"^[A-Z0-9]{1,4}\z")]
     private static partial Regex CabinForm();
 
-    [GeneratedRegex(@"^(?<trip>\d):(?<class>[A-Z]):(?<from>[A-Z]{3}):(?<to>[A-Z]{3}):(?<carrier>[A-Z0-9]{2}):(?<flight>\d{1,4}):(?<mon>[A-Z]{3}):(?<day>\d{2}):(?<year>\d{4}):(?<hour>\d{2}[AP])$")]
+    [GeneratedRegex(@"^(?<trip>[0-9]):(?<class>[A-Z]):(?<from>[A-Z]{3}):(?<to>[A-Z]{3}):(?<carrier>[A-Z0-9]{2}):(?<flight>[0-9]{1,4}):(?<mon>[A-Z]{3}):(?<day>[0-9]{2}):(?<year>[0-9]{4}):(?<hour>[0-9]{2}[AP])\z")]
     private static partial Regex SegmentForm();
 
-    [GeneratedRegex("^[A-Za-z0-9-]{1,64}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex CampaignForm();
 
     /// <summary>Checks a "Book with Delta" link and rebuilds it from its known parameters; throws <see cref="ArgumentException"/> otherwise.</summary>
     public static HandoffLink Link(string? link)
     {
         if (!Uri.TryCreate(link?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps
-            || !uri.Host.Equals(Host, StringComparison.OrdinalIgnoreCase)
+            || !uri.Host.Equals(Host, StringComparison.OrdinalIgnoreCase) || uri.UserInfo.Length > 0 || !uri.IsDefaultPort
             || uri.AbsolutePath.TrimEnd('/').ToLowerInvariant() is not ("/flight-search/search" or "/flightsearch/search"))
             throw new ArgumentException(NotALink);
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
@@ -83,8 +83,9 @@ public static partial class DeltaHandoff
             if (!form.IsMatch(value)) throw new ArgumentException($"The link's {name} is not in Delta's form. {NotALink}");
             kept.Add(new(name, value));
         }
-        if (!int.TryParse(query["numOfSegments"], out var count) || count is < 1 or > 8)
+        if (query["numOfSegments"] is not { Length: 1 } segmentCount || segmentCount[0] is < '1' or > '8')
             throw new ArgumentException($"The link has no flights. {NotALink}");
+        var count = segmentCount[0] - '0';
         var segments = new List<HandoffSegment>();
         for (var i = 0; i < count; i++)
         {
