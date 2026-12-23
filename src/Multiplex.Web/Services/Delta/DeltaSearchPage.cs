@@ -162,12 +162,17 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         }
         else
         {
-            dir = Path.Combine(browsers.Paths.DataPath, "delta-browser", "temp-" + Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(browsers.Paths.DataPath, "delta-browser");
+            GoogleFlights.GoogleFlightsServiceRegistration.SweepLeftovers(browsers, root);
+            dir = Path.Combine(root, "temp-" + Guid.NewGuid().ToString("N"));
         }
         var temporary = accountLock is null;
         try
         {
             var site = temporary ? DeltaServiceRegistration.Slug : DeltaServiceRegistration.SkyMilesSlug;
+            // Delta refuses a headless Chrome, and running one would hide what the browser is: never, whatever the settings say.
+            if (browsers.IsHeadless(site))
+                throw new DeltaPageException("This server runs Delta's browser without a window, so it cannot search Delta. Nothing was sent to Delta.");
             var browser = await browsers.LaunchAsync(site, dir, ct).ConfigureAwait(false);
             try
             {
@@ -251,8 +256,14 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             {
                 // The page's own Non Stop switch asks Delta again, for nonstop flights only.
                 step.Now = "switching to nonstop flights";
-                await EvalAsync(page, ClickScript("[aria-label=\"Show only Non Stop\"]"), ct).ConfigureAwait(false);
-                answer = (await answers.NextAsync([RouteOf(view)], ct).ConfigureAwait(false)).Answer;
+                const string nonstop = "[aria-label=\"Show only Non Stop\"]";
+                var state = await EvalAsync(page, SwitchScript(nonstop), ct).ConfigureAwait(false);
+                if (state == "none") throw new DeltaPageException("Delta's page has no Non Stop switch just now; search again without nonstop_only.");
+                if (state == "off")
+                {
+                    await EvalAsync(page, ClickScript(nonstop), ct).ConfigureAwait(false);
+                    answer = (await answers.NextAsync([RouteOf(view)], ct).ConfigureAwait(false)).Answer;
+                }
             }
             return answer;
         }
@@ -282,8 +293,8 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         await EvalAsync(page, ButtonByTextScript("Done"), ct).ConfigureAwait(false);
         await Task.Delay(StepPause, ct).ConfigureAwait(false);
 
-        if (plan.Passengers != 1)
-            await PickAsync(page, "[aria-label^=\"Passenger Count\"]", plan.Passengers.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+        // Always set, never assumed: a saved profile's page may remember the last search's choices.
+        await PickAsync(page, "[aria-label^=\"Passenger Count\"]", PassengerChoices(plan.Passengers), ct).ConfigureAwait(false);
         await CheckAsync(page, "shopWithMiles", plan.ShopWithMiles, ct).ConfigureAwait(false);
         await CheckAsync(page, "flexibleDate", plan.FlexibleDates, ct).ConfigureAwait(false);
         await CheckAsync(page, "basicFaresField", plan.IncludeBasic, ct).ConfigureAwait(false);
@@ -314,22 +325,43 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     /// <summary>The airport search boxes Delta's route picker shows.</summary>
     private const string VisibleSearchBox = "[...document.querySelectorAll('input[id^=\"predictive_search_\"]')].filter(x => x.offsetParent !== null)";
 
-    /// <summary>Opens a select box and chooses the option whose text is <paramref name="option"/>, unless it is chosen already.</summary>
-    private static async Task PickAsync(IPage page, string box, string option, CancellationToken ct)
+    /// <summary>The texts Delta's passenger box may show for <paramref name="count"/>: "2", "2 Passengers", "1 Passenger".</summary>
+    internal static string[] PassengerChoices(int count)
+    {
+        var n = count.ToString(CultureInfo.InvariantCulture);
+        return [n, n + (count == 1 ? " Passenger" : " Passengers")];
+    }
+
+    private static Task PickAsync(IPage page, string box, string option, CancellationToken ct) => PickAsync(page, box, [option], ct);
+
+    /// <summary>Opens a select box and chooses the option whose text is one of <paramref name="options"/>, unless it is chosen already.</summary>
+    private static async Task PickAsync(IPage page, string box, IReadOnlyList<string> options, CancellationToken ct)
     {
         var current = await EvalAsync(page, $"(() => {{ const b = document.querySelector({Js(box)}); return b ? (b.getAttribute('aria-label') || '') : ''; }})()", ct).ConfigureAwait(false);
-        if (current.EndsWith(", " + option, StringComparison.Ordinal)) return;
+        if (options.Any(o => current.EndsWith(", " + o, StringComparison.Ordinal))) return;
         await EvalAsync(page, ClickScript(box), ct).ConfigureAwait(false);
         for (var i = 0; i < 10; i++)
         {
             await Task.Delay(StepPause, ct).ConfigureAwait(false);
-            if (await EvalAsync(page, OptionScript(option, startsWith: false), ct).ConfigureAwait(false) == "clicked") return;
+            foreach (var option in options)
+                if (await EvalAsync(page, OptionScript(option, startsWith: false), ct).ConfigureAwait(false) == "clicked") return;
         }
-        throw new DeltaPageException($"Delta's form has no \"{option}\" choice just now.");
+        throw new DeltaPageException($"Delta's form has no \"{options[0]}\" choice just now. Nothing was searched.");
     }
 
-    private static Task<string> CheckAsync(IPage page, string id, bool on, CancellationToken ct) =>
-        EvalAsync(page, $"(() => {{ const c = document.getElementById({Js(id)}); if (!c) return 'none'; if (c.checked !== {(on ? "true" : "false")}) c.click(); return 'ok'; }})()", ct);
+    /// <summary>Sets one of the form's check boxes; a box the page no longer has stops the search, so no choice is lost silently.</summary>
+    private static async Task CheckAsync(IPage page, string id, bool on, CancellationToken ct)
+    {
+        var result = await EvalAsync(page, $"(() => {{ const c = document.getElementById({Js(id)}); if (!c) return 'none'; if (c.checked !== {(on ? "true" : "false")}) c.click(); return c.checked === {(on ? "true" : "false")} ? 'ok' : 'stuck'; }})()", ct).ConfigureAwait(false);
+        if (result != "ok")
+            throw new DeltaPageException($"Delta's form changed: its \"{id}\" choice could not be set. Nothing was searched.");
+    }
+
+    /// <summary>Whether a switch reads as on: <c>aria-checked</c>, <c>aria-pressed</c> or a check box inside it.</summary>
+    internal static string SwitchScript(string selector) =>
+        $"(() => {{ const e = [...document.querySelectorAll({Js(selector)})].find(x => x.offsetParent !== null); if (!e) return 'none'; " +
+        "const i = e.querySelector('input'); " +
+        "return (e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-pressed') === 'true' || (i && i.checked)) ? 'on' : 'off'; })()";
 
     private static string Js(string text) => JsonSerializer.Serialize(text);
 
@@ -400,20 +432,31 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             try
             {
                 var request = e.Response.Request;
-                if (!IsSearchCall(e.Response.Url, request.Method.ToString())) return;
-                var route = request.Headers?.FirstOrDefault(h => h.Key.Equals("x-app-route", StringComparison.OrdinalIgnoreCase)).Value ?? "";
-                log?.LogInformation("Delta answered its page's {Route} search with HTTP {Status}.", route, (int)e.Response.Status);
-                if (e.Response.Status is (HttpStatusCode)444 or HttpStatusCode.Forbidden)
+                if (Read(e.Response.Url, request.Method.ToString(), e.Response.Status, request.Headers) is not { } seen) return;
+                log?.LogInformation("Delta answered its page's {Route} search with HTTP {Status}.", seen.Route, (int)e.Response.Status);
+                if (seen.Refused)
                 {
-                    Add(route, null);
+                    Add(seen.Route, null);
                     return;
                 }
-                Add(route, new DeltaPageAnswer(await e.Response.TextAsync().ConfigureAwait(false), SentAsMember(request.Headers)));
+                Add(seen.Route, new DeltaPageAnswer(await e.Response.TextAsync().ConfigureAwait(false), seen.AsMember));
             }
             catch (Exception)
             {
                 // The body was gone (the page moved on): a later answer may still come, until the deadline.
             }
+        }
+
+        /// <summary>
+        /// What one response in the page is: null when it is not Delta's search call; else its route (the page's
+        /// <c>x-app-route</c>), whether the bot shield refused it (444 or 403), and whether the page sent it signed in.
+        /// </summary>
+        internal static (string Route, bool Refused, bool AsMember)? Read(string url, string method, HttpStatusCode status,
+            IEnumerable<KeyValuePair<string, string>>? headers)
+        {
+            if (!IsSearchCall(url, method)) return null;
+            var route = headers?.FirstOrDefault(h => h.Key.Equals("x-app-route", StringComparison.OrdinalIgnoreCase)).Value ?? "";
+            return (route, status is (HttpStatusCode)444 or HttpStatusCode.Forbidden, SentAsMember(headers));
         }
 
         /// <summary>One of Delta's answers; null when the bot shield refused the call.</summary>
