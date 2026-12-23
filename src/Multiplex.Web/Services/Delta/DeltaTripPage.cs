@@ -59,21 +59,31 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
             ? (Route, status is (HttpStatusCode)444 or HttpStatusCode.Forbidden, DeltaSearchPage.SentAsMember(headers))
             : null;
 
-    /// <summary>Whether an answer is the one the page was opened for: the member's list, or a booking.</summary>
-    internal static bool IsWanted(string json, bool list)
+    /// <summary>
+    /// Whether an answer is the one the page was opened for: the member's list, or a booking. Delta's error list ends
+    /// the wait either way, so its message reaches the person. Any other failed answer (HTTP 4xx or 5xx) ends the wait
+    /// with its status, rather than waiting out the deadline and blaming the name or number (#514).
+    /// </summary>
+    internal static bool IsWanted(DeltaPageAnswer answer, bool list)
     {
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            // Delta's error answer ends the wait either way, so its message reaches the person.
-            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("errors", out _)
-                   || DeltaTrips.IsList(doc.RootElement) == list;
+            using var doc = JsonDocument.Parse(answer.Json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("errors", out _)) return true;
+            if (!Failed(answer)) return DeltaTrips.IsList(doc.RootElement) == list;
         }
-        catch (JsonException)
+        catch (JsonException) when (!Failed(answer))
         {
             return false;
         }
+        catch (JsonException)
+        {
+        }
+        throw new DeltaPageException(
+            $"Delta's trip service failed (HTTP {(int)answer.Status}), so the trip could not be read. Try again later; nothing was changed.");
     }
+
+    private static bool Failed(DeltaPageAnswer answer) => (int)answer.Status >= 400;
 
     private async Task<DeltaPageAnswer> RunAsync(DeltaPageProfile? profile, Uri address, bool list, string timedOut, CancellationToken ct)
     {
@@ -92,7 +102,7 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
                     while (true)
                     {
                         var (_, next) = await DeltaSearchPage.AnswerAsync(page, answers, [Route], deadline.Token).ConfigureAwait(false);
-                        if (IsWanted(next.Json, list)) return next;
+                        if (IsWanted(next, list)) return next;
                     }
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)

@@ -165,9 +165,26 @@ public sealed class DeltaTripToolsTests : IDisposable
         Assert.Contains("Nothing was sent to Delta", search.Message);
     }
 
+    [Theory]
+    [InlineData(500, "Internal Server Error")]
+    [InlineData(400, "<html>bad request</html>")]
+    public void A_failed_trip_service_answer_ends_the_wait_with_its_status(int status, string body)
+    {
+        var failed = Assert.Throws<DeltaPageException>(() =>
+            DeltaTripPage.IsWanted(new DeltaPageAnswer(body, false, (System.Net.HttpStatusCode)status), list: false));
+        Assert.Contains($"HTTP {status}", failed.Message);
+        Assert.DoesNotContain("confirmation number", failed.Message);
+        Assert.False(failed.ShieldRefused);
+    }
+
+    [Fact]
+    public void Deltas_error_list_on_a_failed_status_still_reaches_the_person() =>
+        Assert.True(DeltaTripPage.IsWanted(
+            new DeltaPageAnswer("""{"errors":[{"code":"NGTMYTR404","message":"not found"}]}""", false, System.Net.HttpStatusCode.NotFound), list: false));
+
     [Fact]
     public void Deltas_error_answer_ends_the_wait_in_either_page() =>
-        Assert.True(DeltaTripPage.IsWanted("""{"errors":[{"code":"NGTMYTR400","message":"bad"}]}""", list: true));
+        Assert.True(DeltaTripPage.IsWanted(new DeltaPageAnswer("""{"errors":[{"code":"NGTMYTR400","message":"bad"}]}""", false), list: true));
 
     [Theory]
     [InlineData("https://mytrips-api.delta.com/v1/mytrips/travelreservations", "POST", 201, false)]
@@ -191,10 +208,10 @@ public sealed class DeltaTripToolsTests : IDisposable
     {
         const string list = """{"travelReservationRequest":{"using":"LOYALTYNUM"},"travelReservations":[]}""";
 
-        Assert.True(DeltaTripPage.IsWanted(list, list: true));
-        Assert.False(DeltaTripPage.IsWanted(list, list: false));
-        Assert.True(DeltaTripPage.IsWanted(FakeTripPage.Booking, list: false));
-        Assert.False(DeltaTripPage.IsWanted("not json", list: false));
+        Assert.True(DeltaTripPage.IsWanted(new DeltaPageAnswer(list, true), list: true));
+        Assert.False(DeltaTripPage.IsWanted(new DeltaPageAnswer(list, true), list: false));
+        Assert.True(DeltaTripPage.IsWanted(new DeltaPageAnswer(FakeTripPage.Booking, false), list: false));
+        Assert.False(DeltaTripPage.IsWanted(new DeltaPageAnswer("not json", false), list: false));
     }
 
     [Fact]

@@ -24,7 +24,7 @@ public enum DeltaPageView
 /// <summary>Delta's answer to its own page, as the browser received it.</summary>
 /// <param name="Json">The answer's body: Delta's GraphQL JSON. Never logged.</param>
 /// <param name="AsMember">Whether Delta's page sent the search signed in (a bearer token), not as a guest.</param>
-public sealed record DeltaPageAnswer(string Json, bool AsMember);
+public sealed record DeltaPageAnswer(string Json, bool AsMember, HttpStatusCode Status = HttpStatusCode.OK);
 
 /// <summary>A person's saved Delta SkyMiles browser profile, so a signed-in page searches as the member.</summary>
 public sealed record DeltaPageProfile(string Owner, string AccountId);
@@ -469,7 +469,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                     Add(seen.Route, null);
                     return;
                 }
-                Add(seen.Route, new DeltaPageAnswer(await e.Response.TextAsync().ConfigureAwait(false), seen.AsMember));
+                Add(seen.Route, new DeltaPageAnswer(await e.Response.TextAsync().ConfigureAwait(false), seen.AsMember, e.Response.Status));
             }
             catch (Exception)
             {
