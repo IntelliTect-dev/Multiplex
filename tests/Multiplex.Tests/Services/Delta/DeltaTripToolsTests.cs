@@ -168,6 +168,8 @@ public sealed class DeltaTripToolsTests : IDisposable
     [Theory]
     [InlineData(500, "Internal Server Error")]
     [InlineData(400, "<html>bad request</html>")]
+    [InlineData(502, """{"message":"Bad gateway"}""")]
+    [InlineData(500, "")]
     public void A_failed_trip_service_answer_ends_the_wait_with_its_status(int status, string body)
     {
         var failed = Assert.Throws<DeltaPageException>(() =>
@@ -175,6 +177,18 @@ public sealed class DeltaTripToolsTests : IDisposable
         Assert.Contains($"HTTP {status}", failed.Message);
         Assert.DoesNotContain("confirmation number", failed.Message);
         Assert.False(failed.ShieldRefused);
+    }
+
+    [Fact]
+    public void A_signed_out_list_says_to_reconnect_and_a_failed_list_does_not_speak_of_one_trip()
+    {
+        var signedOut = Assert.Throws<DeltaPageException>(() =>
+            DeltaTripPage.IsWanted(new DeltaPageAnswer("""{"message":"Unauthorized"}""", true, System.Net.HttpStatusCode.Unauthorized), list: true));
+        var failed = Assert.Throws<DeltaPageException>(() =>
+            DeltaTripPage.IsWanted(new DeltaPageAnswer("", true, System.Net.HttpStatusCode.InternalServerError), list: true));
+
+        Assert.Contains("Reconnect the Delta SkyMiles connector", signedOut.Message);
+        Assert.Contains("your trips could not be listed", failed.Message);
     }
 
     [Fact]
