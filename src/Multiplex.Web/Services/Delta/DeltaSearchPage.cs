@@ -424,7 +424,20 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     /// </summary>
     private static Task<(string Route, DeltaPageAnswer Answer)> AnswerAsync(IPage page, Answers answers, IReadOnlyCollection<string> routes,
         CancellationToken ct) =>
-        NextOrRefusedAsync(answers, routes, token => EvalAsync(page, "document.body ? document.body.innerText : ''", token), ErrorPoll, ct);
+        NextOrRefusedAsync(answers, routes, token => PageTextAsync(page, token), ErrorPoll, ct);
+
+    /// <summary>The page's text; empty while the page is between documents (Delta's page moves on after Find Flights).</summary>
+    private static async Task<string> PageTextAsync(IPage page, CancellationToken ct)
+    {
+        try
+        {
+            return await EvalAsync(page, "document.body ? document.body.innerText : ''", ct).ConfigureAwait(false);
+        }
+        catch (PuppeteerException)
+        {
+            return "";
+        }
+    }
 
     internal static readonly TimeSpan ErrorPoll = TimeSpan.FromSeconds(3);
 
