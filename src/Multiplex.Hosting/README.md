@@ -31,6 +31,11 @@ public static class ExampleTools
 }
 ```
 
+A service whose tools act on several sites at once names them in `UsesSites` (since 1.5), such as
+`UsesSites = ["polarsteps", "facebook"]` with `NeedsSiteAccount = false`. Each must be served by some provider.
+Connecting the service asks the person to sign in to each site first, on that site's own page. The tools read those
+sessions through `IUsedSiteSessions`, which gives only the calling person's accounts, and only on the declared sites.
+
 A provider that reads a website's pages over plain HTTP also finds the shared pieces here: `SiteGate`
 (one request in flight, spacing and daily caps), `RobotsRules`, `CircuitBreaker`, the site errors
 (`SiteBlockedException`, ...), the robot-check hand-over contract (`ISiteHandOver`), `IMultiplexAddress` (this
@@ -44,6 +49,7 @@ Multiplex refuses to start with a provider that breaks a rule, and says which an
   Multiplex, and no newer one;
 - its tools serve only slugs it declares, and every tool name starts with its slug and an underscore;
 - no slug is served by two providers;
-- a service that acts on a site account names its sign-in definition; every service names its website and icon.
+- a service that acts on a site account names its sign-in definition; every service names its website and icon;
+- every site a service uses (`UsesSites`) is served and has a sign-in of its own.
 
 The package is published to GitHub Packages (`https://nuget.pkg.github.com/IntelliTect-dev/index.json`).

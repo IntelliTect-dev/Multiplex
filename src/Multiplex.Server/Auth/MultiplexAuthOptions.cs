@@ -53,7 +53,8 @@ public sealed class AuthenticatedEndpointOptions
 
     /// <summary>One <see cref="MultiplexAuthBuilder.RequireAuthFor"/> call, as given.</summary>
     internal sealed record Registration(
-        string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl, ServiceStage Stage, string? Warning);
+        string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl, ServiceStage Stage, string? Warning,
+        bool UsesOtherSites = false);
 }
 
 /// <summary>Fixed protocol lifetimes (not configurable: clients depend on them being short).</summary>

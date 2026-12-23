@@ -18,6 +18,14 @@ public sealed record MultiplexService(string Slug, string DisplayName, string We
     /// </summary>
     public Type? SignIn { get; init; }
 
+    /// <summary>
+    /// The slugs of other served services whose sign-ins this one uses (#367), for a service whose tools act on several
+    /// sites at once for one person. Connecting it needs a sign-in to each of them, made on that site's own connect page,
+    /// and its tools read those sessions through <see cref="IUsedSiteSessions"/>. Such a service has no site account of its
+    /// own, so <see cref="NeedsSiteAccount"/> is false, but it does act for a person: every call needs a token. Since 1.5.
+    /// </summary>
+    public IReadOnlyList<string> UsesSites { get; init; } = [];
+
     /// <summary><see cref="ServiceStage.Beta"/> until it has proved itself; Beta warns everyone who connects it.</summary>
     public ServiceStage Stage { get; init; } = ServiceStage.Production;
 

@@ -89,6 +89,16 @@ public sealed class ProviderCheckTests : IDisposable
     }
 
     [Fact]
+    public void A_used_site_that_no_provider_serves_is_refused()
+    {
+        var composite = Installed(Service("both") with { UsesSites = ["polarsteps"] });
+
+        Assert.Equal(["service 'both' uses the site 'polarsteps', which no service serves"], ProviderCatalog.UsedSiteProblemsOf([composite]));
+        Assert.Empty(ProviderCatalog.UsedSiteProblemsOf(
+            [composite, Installed(Service("polarsteps") with { NeedsSiteAccount = true, SignIn = typeof(ExampleSignIn) })]));
+    }
+
+    [Fact]
     public void A_tool_name_another_provider_already_uses_is_refused()
     {
         // Google Flights' built-in tools have no slug prefix, so an installed "search" may legally name one "search_flights".

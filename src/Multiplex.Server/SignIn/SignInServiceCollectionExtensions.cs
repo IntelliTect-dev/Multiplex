@@ -36,6 +36,8 @@ public static class SignInServiceCollectionExtensions
         services.TryAddSingleton<LiveSignInRegistry>();
         services.TryAddSingleton<SiteSessionRefresher>();
         services.TryAddSingleton<ISiteSessionRefresher>(sp => sp.GetRequiredService<SiteSessionRefresher>());
+        // What a service that uses other services' sign-ins may read of them (#367).
+        services.TryAddSingleton<IUsedSiteSessions, UsedSiteSessions>();
         // First: a renamed service's sign-ins move to its new slug before anything else reads the folders (#371).
         services.AddHostedService<SiteDataMover>();
         // Then a grouped site's own profiles move into its sign-in group's shared folder (#439), before the sweeps look.
