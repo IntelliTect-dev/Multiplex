@@ -4,12 +4,14 @@ namespace Multiplex.Tests.Services.Delta;
 
 /// <summary>
 /// Delta's bot shield answers a headless Chrome ("HeadlessChrome" in its user agent) with "Access Denied", as TripIt and
-/// LinkedIn refuse it too. The shipped settings must give the Delta SkyMiles sign-in a windowed Chrome (issue #343).
+/// LinkedIn refuse it too. The shipped settings must give the Delta SkyMiles sign-in (issue #343) and Delta's guest
+/// search page (#496) a windowed Chrome.
 /// </summary>
 public sealed class DeltaSignInBrowserTests
 {
     [Theory]
     [InlineData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.SkyMilesSlug)]
+    [InlineData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.Slug)]
     [InlineData("tripit")]
     [InlineData("linkedin")]
     public void The_shipped_settings_give_the_site_a_windowed_browser(string site)

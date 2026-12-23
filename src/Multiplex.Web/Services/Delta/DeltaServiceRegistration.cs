@@ -23,6 +23,10 @@ public static class DeltaServiceRegistration
         services.TryAddSingleton(sp => new DeltaClient(new DeltaClientOptions { Clock = sp.GetRequiredService<TimeProvider>() }));
         services.TryAddSingleton<Multiplex.Sites.Delta.SkyMiles.DeltaSkyMilesClient>(_ => new());
         services.TryAddSingleton<DeltaSkyMilesSessions>();
+        // Delta's search runs in its own page in the server's browser (#496); a host without site browsers cannot search.
+        services.TryAddSingleton<IDeltaSearchPage>(sp => sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
+            ? new DeltaSearchPage(browsers, sp.GetRequiredService<ILogger<DeltaSearchPage>>())
+            : new NoDeltaSearchPage());
         return services;
     }
 }

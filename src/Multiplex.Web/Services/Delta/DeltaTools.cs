@@ -15,12 +15,13 @@ namespace Multiplex.Web.Services.Delta;
 /// Delta at <c>/delta/mcp</c>: thin wrappers over the Delta library, which the PowerShell commands share. The library
 /// reads the arguments (<see cref="ReimbursementInput"/>), builds the preview (<see cref="ReimbursementPreview"/>),
 /// words the errors (<see cref="DeltaFailure"/>) and describes the tools (<see cref="DeltaDocs"/>); this class maps
-/// arguments in and JSON out, and runs the confirm step. No Delta sign-in: the reimbursement form works without one.
+/// arguments in and JSON out, and runs the confirm step. No Delta sign-in: the reimbursement form works without one, and
+/// the flight searches run as a guest in Delta's own page in the server's browser (<see cref="DeltaSearch"/>, #496).
 /// <c>delta_request_reimbursement</c> files a real claim, so it takes the confirm step (<see cref="ConfirmTokens"/>).
 /// </summary>
 [McpServerToolType]
 [McpEndpoint(DeltaServiceRegistration.Slug)]
-public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, IHttpContextAccessor httpContext)
+public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, IHttpContextAccessor httpContext, IDeltaSearchPage searchPage)
 {
     internal const string RequestTool = "delta_request_reimbursement";
 
@@ -31,6 +32,43 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter() },
     };
+
+    [McpServerTool(Name = "delta_search_flights", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.SearchFlights)]
+    public Task<string> SearchFlights(
+        [Description(Docs.Flights)] SearchLegInput[] flights,
+        [Description(Docs.PriceInMiles)] bool price_in_miles = false,
+        [Description(Docs.Adults)] int adults = 1,
+        [Description(Docs.Brand)] string brand = "MAIN",
+        [Description(Docs.IncludeBasic)] bool include_basic = false,
+        [Description(Docs.RefundableOnly)] bool refundable_only = false,
+        [Description(Docs.NonstopOnly)] bool nonstop_only = false,
+        [Description(Docs.ResultsPage)] int page = 1,
+        CancellationToken ct = default) =>
+        DeltaSearch.FlightsAsync(searchPage,
+            DeltaSearch.Build(flights, price_in_miles, adults, brand, include_basic, refundable_only, nonstop_only, page), profile: null, ct);
+
+    [McpServerTool(Name = "delta_price_calendar", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.PriceCalendar)]
+    public Task<string> PriceCalendar(
+        [Description(Docs.Flights)] SearchLegInput[] flights,
+        [Description(Docs.PriceInMiles)] bool price_in_miles = false,
+        [Description(Docs.Brand)] string brand = "MAIN",
+        [Description(Docs.IncludeBasic)] bool include_basic = false,
+        [Description(Docs.NonstopOnly)] bool nonstop_only = false,
+        CancellationToken ct = default) =>
+        DeltaSearch.CalendarAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), profile: null, ct);
+
+    [McpServerTool(Name = "delta_flexible_dates", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.FlexibleDates)]
+    public Task<string> FlexibleDates(
+        [Description(Docs.Flights)] SearchLegInput[] flights,
+        [Description(Docs.PriceInMiles)] bool price_in_miles = false,
+        [Description(Docs.Brand)] string brand = "MAIN",
+        [Description(Docs.IncludeBasic)] bool include_basic = false,
+        [Description(Docs.NonstopOnly)] bool nonstop_only = false,
+        CancellationToken ct = default) =>
+        DeltaSearch.FlexibleDatesAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), profile: null, ct);
 
     [McpServerTool(Name = "delta_find_trip", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.FindTrip)]
