@@ -1,7 +1,11 @@
 using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Multiplex.Server.Auth;
 using Multiplex.Server.Auth.Store;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Identity;
@@ -35,11 +39,13 @@ public sealed class ConnectionStateTests : IDisposable
 
     private async Task CallBadlyAsync(OAuthDriver.Tokens tokens) => Assert.True(await CallAsync(tokens, "echo_fail"));
 
+    private async Task<string> RowHtmlAsync(string email = TestPeople.Owner) =>
+        Regex.Match(await (await _app.SignedInClientAsync(email)).GetStringAsync("/"), $"(?s)<li data-service=\"{Slug}\">(.*?)</li>").Groups[1].Value;
+
     /// <summary>The service row on the home page: its status text and its Claude button.</summary>
     private async Task<(string Status, string Button, string Href)> RowAsync(string email = TestPeople.Owner)
     {
-        var html = await (await _app.SignedInClientAsync(email)).GetStringAsync("/");
-        var row = Regex.Match(html, $"(?s)<li data-service=\"{Slug}\">(.*?)</li>").Groups[1].Value;
+        var row = await RowHtmlAsync(email);
         var status = Regex.Match(row, "(?s)<span[^>]*data-connections[^>]*>(.*?)</span>").Groups[1].Value;
         var button = Regex.Match(row, "(?s)<a [^>]*href=\"([^\"]*)\"[^>]*data-agent=\"Claude\"[^>]*>(.*?)</a>");
         return (WebUtility.HtmlDecode(status.Trim()), button.Groups[2].Value, WebUtility.HtmlDecode(button.Groups[1].Value));
@@ -159,15 +165,108 @@ public sealed class ConnectionStateTests : IDisposable
     }
 
     [Fact]
-    public async Task An_ended_connection_is_forgotten_after_ninety_days()
+    public async Task A_sign_in_that_lapses_from_disuse_is_shown_for_ninety_days_and_then_forgotten()
     {
-        await ConnectAsync();
-        await _claude.Revoker.RevokeAccountAsync(await _claude.OwnerAsync(), Slug, "acct-1", CancellationToken.None);
+        await CallWellAsync(await ConnectAsync());
 
+        _app.Clock.Advance(TimeSpan.FromDays(90)); // How long the sign-in lasts unused.
+        Assert.Equal("Sign in again: Claude", (await RowAsync()).Status);
         _app.Clock.Advance(TimeSpan.FromDays(89));
         Assert.Equal("Sign in again: Claude", (await RowAsync()).Status);
         _app.Clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal("Not added", (await RowAsync()).Status);
+        // The next write drops it from the store too.
+        Assert.Equal(0, await _app.Services.GetRequiredService<IAuthStore>()
+            .WriteAsync(s => StoreWrite.Unchanged(s.Connections.Count), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task An_agent_that_gives_up_its_sign_in_takes_its_older_ended_ones_along()
+    {
+        await ConnectAsync();
+        await _claude.Revoker.RevokeAccountAsync(await _claude.OwnerAsync(), Slug, "acct-1", CancellationToken.None);
+        // The same agent, registered as another client, as one that registers anew for each connector does.
+        await _app.Services.GetRequiredService<IAuthStore>().WriteAsync(s =>
+        {
+            var (key, old) = s.Connections.Single();
+            s.Connections.Remove(key);
+            s.Connections[AgentConnectionRecord.KeyOf(old.Owner, old.Site, "older")] = old with { ClientId = "older" };
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+        var tokens = await ConnectAsync();
+
+        await _claude.Http.PostAsync("/oauth/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["token"] = tokens.RefreshToken,
+            ["client_id"] = tokens.ClientId,
+        }));
+
+        Assert.Equal("Not added", (await RowAsync()).Status);
+    }
+
+    [Fact]
+    public async Task A_connected_row_can_still_add_the_service_again()
+    {
+        const string hiddenLink = "<a class=\"add-again\" hidden";
+        Assert.Equal(2, Regex.Count(await RowHtmlAsync(), hiddenLink));
+
+        await ConnectAsync();
+
+        var link = Regex.Match(await RowHtmlAsync(), "<a class=\"add-again\"[^>]*data-add-again=\"Claude\"[^>]*>").Value;
+        Assert.Contains("modal=add-custom-connector", link);
+        Assert.DoesNotContain("hidden", link);
+        Assert.Equal(1, Regex.Count(await RowHtmlAsync(), hiddenLink));
+    }
+
+    [Fact]
+    public async Task A_note_that_cannot_be_saved_never_fails_the_call()
+    {
+        var notes = new AgentCallNotes(new BrokenStore(), _app.Clock, NullLogger<AgentCallNotes>.Instance);
+
+        await notes.NoteAsync(Caller(), succeeded: true);
+    }
+
+    [Fact]
+    public async Task Parallel_calls_are_noted_once()
+    {
+        using var store = new CountingStore(_app.Clock);
+        await store.WriteAsync(s =>
+        {
+            s.Grants["g"] = new GrantRecord("g", "c", Slug, null, Resource, "", _app.Clock.GetUtcNow(), "o", "Claude");
+            s.RefreshTokens["r"] = new RefreshTokenRecord("g", "c", _app.Clock.GetUtcNow().AddDays(1));
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+        var notes = new AgentCallNotes(store, _app.Clock, NullLogger<AgentCallNotes>.Instance);
+        var held = new TaskCompletionSource();
+        store.Hold = held.Task;
+        var holding = store.WriteAsync(_ => StoreWrite.Changed(0), CancellationToken.None);
+        // All ask whether to note before any does.
+        var calls = Enumerable.Range(0, 8).Select(_ => notes.NoteAsync(Caller(), succeeded: true)).ToList();
+        held.SetResult();
+        await Task.WhenAll([holding, .. calls]);
+
+        Assert.Equal(3, store.Saves); // The grant, the write that held the store, and one note.
+    }
+
+    private static ClaimsPrincipal Caller() => new(new ClaimsIdentity(
+        [new Claim(SiteClaims.Owner, "o"), new Claim(SiteClaims.Site, Slug), new Claim(SiteClaims.ClientId, "c")]));
+
+    private sealed class BrokenStore : IAuthStore
+    {
+        public Task<T> ReadAsync<T>(Func<AuthState, T> read, CancellationToken ct) => Task.FromException<T>(new CryptographicException("no key"));
+        public Task<T> WriteAsync<T>(Func<AuthState, StoreWrite<T>> write, CancellationToken ct) => Task.FromException<T>(new CryptographicException("no key"));
+    }
+
+    private sealed class CountingStore(TimeProvider time) : AuthStoreBase(time)
+    {
+        public int Saves { get; private set; }
+        public Task Hold { get; set; } = Task.CompletedTask;
+        protected override Task<AuthState> LoadAsync(CancellationToken ct) => Task.FromResult(new AuthState());
+        protected override async Task SaveAsync(AuthState state, CancellationToken ct)
+        {
+            Saves++;
+            await Hold;
+        }
     }
 
     [Fact]

@@ -28,15 +28,16 @@ public sealed partial class AgentCallNotes(IAuthStore store, TimeProvider time, 
                 var grant = s.Grants.Values.FirstOrDefault(g => g.Owner == owner && g.ClientId == clientId
                                                                 && string.Equals(g.Site, site, StringComparison.OrdinalIgnoreCase));
                 if (grant is null) return StoreWrite.Unchanged(0);
-                var known = s.Connections.GetValueOrDefault(key)
-                            ?? new AgentConnectionRecord(owner, grant.Site, clientId, now, s.NameOf(grant));
+                // Asked again: a parallel call may have noted the same since.
+                if (!Tells(s.Connections.GetValueOrDefault(key), succeeded, now)) return StoreWrite.Unchanged(0);
+                var known = s.Connections.GetValueOrDefault(key) ?? s.Remember(grant, owner, now);
                 s.Connections[key] = succeeded
                     ? known with { LastSeenAt = now, LastSuccessAt = now }
                     : known with { LastSeenAt = now, LastFailureAt = now };
                 return StoreWrite.Changed(0);
             }, CancellationToken.None);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception ex) // Whatever went wrong: the tool has already done its work, and an error would make the agent repeat it.
         {
             LogNotSaved(logger, site, ex.GetType().Name);
         }

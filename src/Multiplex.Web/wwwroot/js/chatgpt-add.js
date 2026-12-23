@@ -101,8 +101,14 @@ async function waitUntilConnected(slug) {
 
 async function poll(slug) {
   const deadline = Date.now() + pollFor;
+  const before = connections.isConnected(slug, 'ChatGPT');
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollEvery));
+    // Multiplex saw the sign-in finish first (connections.js), so ChatGPT need not be asked.
+    if (!before && connections.isConnected(slug, 'ChatGPT')) {
+      markConnected(slug);
+      return;
+    }
     let body;
     try {
       const response = await fetch(`${base}/${encodeURIComponent(slug)}`, { credentials: 'same-origin' });

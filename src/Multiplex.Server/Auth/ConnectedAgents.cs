@@ -29,7 +29,7 @@ public sealed class ConnectedAgents(IAuthStore store, TimeProvider time)
                 .Select(g => (g.Site, Name: NameOf(s.NameOf(g), g.ClientId), Live: true,
                     Known: s.Connections.GetValueOrDefault(AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId))));
             var remembered = s.Connections.Values
-                .Where(c => string.Equals(c.Owner, owner, StringComparison.Ordinal) && c.LastSeenAt + AuthLifetimes.EndedConnection > now)
+                .Where(c => string.Equals(c.Owner, owner, StringComparison.Ordinal) && !c.IsForgotten(now))
                 .Select(c => (c.Site, Name: NameOf(c.ClientName, c.ClientId), Live: false, Known: (AgentConnectionRecord?)c));
             return live.Concat(remembered)
                 .GroupBy(a => a.Site, StringComparer.OrdinalIgnoreCase)

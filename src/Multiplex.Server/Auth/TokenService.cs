@@ -171,8 +171,7 @@ public sealed partial class TokenService(
             if (s.RefreshTokens.TryGetValue(hash, out var r) && (clientId is null || r.ClientId == clientId))
             {
                 // The agent was disconnected on purpose, so it is not remembered as one that must sign in again (#506).
-                if (s.Grants.GetValueOrDefault(r.GrantId) is { Owner: { } owner } g)
-                    s.Connections.Remove(AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId));
+                if (s.Grants.GetValueOrDefault(r.GrantId) is { Owner: { } owner } g) s.ForgetConnection(g, owner, time.GetUtcNow());
                 s.RevokeGrant(r.GrantId);
                 return StoreWrite.Changed<string?>(r.ClientId);
             }
