@@ -61,7 +61,7 @@ internal sealed class RefusalGate(TimeSpan initial, TimeSpan max, TimeProvider t
     public void Restore(DateTimeOffset until, int inARow)
     {
         lock (_lock)
-            (_until, _inARow) = (until, Math.Max(0, inARow));
+            (_until, _inARow) = (until, Math.Clamp(inARow, 0, 32));
     }
 
     public void Answered()
