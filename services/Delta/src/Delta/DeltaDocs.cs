@@ -6,10 +6,19 @@ namespace Multiplex.Sites.Delta;
 /// </summary>
 public static class DeltaDocs
 {
+    // Which connector answers a flight question is the owner's decision (#492); GoogleFlightsDocs and TripItDocs say the same.
+    private const string FlexibleDatesRouting =
+        " For prices in miles, or Delta alone, use this first. For cash fares, use the Google Flights connector's " +
+        "get_date_grid or get_price_graph first when it is connected and they are available, because they cover every " +
+        "airline; when they are not available, use this and say that it covers Delta only.";
+
     public const string FindTrip =
         "Finds a Delta booking by its confirmation number and a passenger's name, as Delta's reimbursement form does, " +
         "and lists its flights (date, airports, flight number, ticket numbers). Use it to fill in the flight for " +
-        "delta_request_reimbursement. Needs no Delta sign-in. An empty list means Delta found no such booking.";
+        "delta_request_reimbursement. Needs no Delta sign-in. An empty list means Delta found no such booking. " +
+        "When the person asks about a trip by its confirmation number, check TripIt too when it is connected " +
+        "(tripit_get_upcoming_itinerary lists confirmation numbers). For a Delta itinerary Delta's details win; tell the " +
+        "person about every difference between the two.";
 
     public const string FormOptions =
         "What Delta's reimbursement form accepts: expense types, currencies, the most expenses per request, file " +
@@ -103,14 +112,17 @@ public static class DeltaDocs
         "(award fares, with taxes in cash). Basic Economy and refundable-only are off unless asked. For each itinerary " +
         "it lists the flights and the fare in each cabin brand (Main, Comfort, First, Premium Select, Delta One) with " +
         "seats left, booking classes, refundability and whether a Global or Regional Upgrade Certificate can be used, " +
-        "per trip and per flight. Read-only.";
+        "per trip and per flight. Read-only: it buys nothing. Use it for prices in miles, award seats, upgrade " +
+        "certificates (GUC or RUC) and searches of Delta alone; for cash fares and to compare airlines, use the Google " +
+        "Flights connector's search_flights when it is connected. A Delta flight is bought from Delta itself (delta.com).";
     public const string PriceCalendar =
         "Delta's price calendar: the lowest fare for each day over about five weeks around the search's dates, in cash " +
-        "or miles, as delta.com shows it. Use it to find the cheapest day, or award availability across days. Read-only.";
+        "or miles, as delta.com shows it. Use it to find the cheapest day, or award availability across days. Read-only." +
+        FlexibleDatesRouting;
     public const string FlexibleDates =
         "Delta's \"My dates are flexible\" grid: each outbound day within 1 to 3 days of the first flight's date against " +
         "each return day around the second's, with the lowest fare of each pair, in cash or miles. One-way and round " +
-        "trips only. Read-only.";
+        "trips only. Read-only." + FlexibleDatesRouting;
     public const string Flights =
         "The flights, in order: each with origin, destination (three-letter airport codes) and date (yyyy-MM-dd). One " +
         "for one way; two, the second returning to the first's origin, for a round trip; up to six for multi-city.";

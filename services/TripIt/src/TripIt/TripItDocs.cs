@@ -26,6 +26,12 @@ public static class TripItDocs
         "By default only the signed-in person's own trips: those they travel on. -Traveler All adds trips the account " +
         "only plans, edits or follows for someone else (such as a family member's); -Traveler Others lists only those.";
 
+    // Which connector answers a flight question is the owner's decision (#492); GoogleFlightsDocs and DeltaDocs say the same.
+    private const string ConfirmationNumberRouting =
+        " When the person asks about a trip by its confirmation number, look for it here and, for a Delta booking, also ask " +
+        "the Delta connector's delta_find_trip when it is connected. For a Delta itinerary Delta's details win; tell the " +
+        "person about every difference between the two.";
+
     // ── Trips ────────────────────────────────────────────────────────────────
 
     public const string ListTrips =
@@ -40,7 +46,8 @@ public static class TripItDocs
         "Finds trips whose name, location, description or start date contains the text (case-insensitive), in upcoming " +
         "and, by default, past trips. Examples: 'Auckland', 'VSLive', '2025-06'. " + WhoseTrips + " Returns the query, a " +
         "count and the trip summaries (as tripit_list_trips gives them) with their uuids; count 0 means no trip " +
-        "matched for that traveler choice: pass traveler='all' if the trip may be someone else's. Read-only. Pass a " +
+        "matched for that traveler choice: pass traveler='all' if the trip may be someone else's. It does not search " +
+        "confirmation numbers: those are in tripit_get_upcoming_itinerary and tripit_get_trip. Read-only. Pass a " +
         "uuid to tripit_get_trip.";
 
     public const string GetTrip =
@@ -49,7 +56,8 @@ public static class TripItDocs
         "parking and directions, with confirmation numbers and local times with time zones, and who the trip is shared " +
         "with (participants, each with a profile_ref). Each itinerary line has an object_uuid (and a segment_uuid for a " +
         "leg) for tripit_get_object, tripit_update_plan, tripit_move_plan and the delete tools. Read-only. Get the uuid " +
-        "from tripit_list_trips or tripit_search_trips; for every upcoming trip at once, use tripit_get_upcoming_itinerary.";
+        "from tripit_list_trips or tripit_search_trips; for every upcoming trip at once, use tripit_get_upcoming_itinerary." +
+        ConfirmationNumberRouting;
 
     public const string GetUpcomingItinerary =
         "Returns every upcoming trip with its full chronological itinerary (flights with seats and status, hotels, cars " +
@@ -58,7 +66,8 @@ public static class TripItDocs
         "A trip they travel on can still hold someone else's booking (see tripit_find_misfiled_plans). It covers the " +
         "first 100 upcoming trips. withinDays keeps only trips starting soon. Returns {trips: [...]}; an empty list " +
         "means no upcoming trip matches for that traveler choice. Read-only. For one trip use tripit_get_trip; for " +
-        "the list without itineraries use tripit_list_trips.";
+        "the list without itineraries use tripit_list_trips. Use it first for the status of a flight on the person's own " +
+        "trips." + ConfirmationNumberRouting;
 
     // ── Travel objects ───────────────────────────────────────────────────────
 
@@ -105,7 +114,9 @@ public static class TripItDocs
     public const string LookupFlight =
         "Looks up a scheduled flight by airline code, flight number and date: its origin and destination airports and " +
         "local departure and arrival times (found: true), or found: false with a message when TripIt has no schedule. " + "tripit_add_flight does this itself for a leg given without a route. " +
-        "Read-only.";
+        "Read-only. It gives the schedule, not live status. For the status of a flight on the person's own trips, use " +
+        "tripit_get_upcoming_itinerary; for any other Delta flight, ask Delta: a Delta connector's flight status tool when " +
+        "it has one, else delta.com.";
 
     public const string DescribePlanFields =
         "Lists the fields TripIt accepts for a plan type, including the nested shapes for dates, addresses, agency and " +
