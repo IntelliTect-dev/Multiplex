@@ -37,6 +37,12 @@ body {
   cursor: pointer;
 }
 
+.add-again {
+  color: #666;
+  font-size: 0.85em;
+  margin-right: 0.75rem;
+}
+
 .muted {
   color: #666;
 }

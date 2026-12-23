@@ -56,8 +56,11 @@ else
                 <a class="button" href="@chatGpt.Href" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-agent="@chatGpt.Agent" data-state="@chatGpt.State" data-add-page="@chatGpt.AddPage" data-own-page="@chatGpt.OwnPage" data-copy="@service.Resource" data-chatgpt-slug="@service.Slug">@chatGpt.Text</a>
                 <button type="button" aria-describedby="@nameId" data-copy="@service.Resource">Copy address</button>
             </span>
-            @* Add to ChatGPT's outcome for this service (#316): Connected, a step to take, or why it fell back. *@
+            @* Multiplex cannot see a connector removed at the agent, so a row that is not "Not added" can still add it (#506). *@
+            <a class="add-again" hidden="@(claude.State == "add")" href="@claude.AddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-add-again="@claude.Agent">Removed from Claude? Add it again</a>
+            <a class="add-again" hidden="@(chatGpt.State == "add")" href="@chatGpt.AddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-add-again="@chatGpt.Agent" data-copy="@service.Resource" data-chatgpt-slug="@service.Slug">Removed from ChatGPT? Add it again</a>
             <span class="claude-status" role="status" data-claude-status="@service.Slug"></span>
+            @* Add to ChatGPT's outcome for this service (#316): Connected, a step to take, or why it fell back. *@
             <span class="chatgpt-status" role="status" data-chatgpt-status="@service.Slug"></span>
         </li>
     }

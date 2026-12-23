@@ -44,8 +44,30 @@ public sealed class AuthState
     {
         if (grant.Owner is not { } owner) return;
         var key = AgentConnectionRecord.KeyOf(owner, grant.Site, grant.ClientId);
-        var fresh = new AgentConnectionRecord(owner, grant.Site, grant.ClientId, now);
-        Connections[key] = signedIn || !Connections.TryGetValue(key, out var known) ? fresh with { ClientName = NameOf(grant) } : known with { LastSeenAt = now };
+        var fresh = Remember(grant, owner, now);
+        Connections[key] = signedIn || !Connections.TryGetValue(key, out var known) ? fresh : known with { LastSeenAt = now, EndsAt = fresh.EndsAt };
+    }
+
+    /// <summary>What to remember of <paramref name="grant"/>'s agent when nothing is known of its calls.</summary>
+    public AgentConnectionRecord Remember(GrantRecord grant, string owner, DateTimeOffset now) =>
+        new(owner, grant.Site, grant.ClientId, now, NameOf(grant),
+            EndsAt: RefreshTokens.Values.Where(t => t.GrantId == grant.Id && !t.Used).Max(t => (DateTimeOffset?)t.ExpiresAt));
+
+    /// <summary>
+    /// Forgets the agent of <paramref name="grant"/>, which was disconnected on purpose, and its earlier ended connections
+    /// to the same service under the same name: an agent may register as a new client each time it is added.
+    /// </summary>
+    public void ForgetConnection(GrantRecord grant, string owner, DateTimeOffset now)
+    {
+        var name = NameOf(grant);
+        var live = Grants.Values.Where(g => g.Owner == owner && IsLive(g, now))
+            .Select(g => AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId)).ToHashSet(StringComparer.Ordinal);
+        Connections.Remove(AgentConnectionRecord.KeyOf(owner, grant.Site, grant.ClientId));
+        foreach (var key in Connections.Where(c => c.Value.Owner == owner && name is not null
+                         && string.Equals(c.Value.Site, grant.Site, StringComparison.OrdinalIgnoreCase)
+                         && string.Equals(c.Value.ClientName, name, StringComparison.OrdinalIgnoreCase) && !live.Contains(c.Key))
+                     .Select(c => c.Key).ToList())
+            Connections.Remove(key);
     }
 
     /// <summary>
@@ -92,7 +114,7 @@ public sealed class AuthState
 
         var connected = Grants.Values.Where(g => g.Owner is not null)
             .Select(g => AgentConnectionRecord.KeyOf(g.Owner!, g.Site, g.ClientId)).ToHashSet(StringComparer.Ordinal);
-        foreach (var key in Connections.Where(c => c.Value.LastSeenAt + AuthLifetimes.EndedConnection <= now && !connected.Contains(c.Key))
+        foreach (var key in Connections.Where(c => c.Value.IsForgotten(now) && !connected.Contains(c.Key))
                      .Select(c => c.Key).ToList())
             Connections.Remove(key);
 
@@ -198,6 +220,7 @@ public sealed record GrantRecord(
 /// <param name="LastSeenAt">When tokens were last issued to it or it last called a tool.</param>
 /// <param name="LastSuccessAt">Its last tool call that succeeded since it signed in; null when none was seen.</param>
 /// <param name="LastFailureAt">Its last tool call that failed since it signed in; null when none was seen.</param>
+/// <param name="EndsAt">When its sign-in runs out by itself, unless it is renewed or revoked first.</param>
 public sealed record AgentConnectionRecord(
     string Owner,
     string Site,
@@ -205,8 +228,15 @@ public sealed record AgentConnectionRecord(
     DateTimeOffset LastSeenAt,
     string? ClientName = null,
     DateTimeOffset? LastSuccessAt = null,
-    DateTimeOffset? LastFailureAt = null)
+    DateTimeOffset? LastFailureAt = null,
+    DateTimeOffset? EndsAt = null)
 {
+    /// <summary>
+    /// Whether it ended too long ago to show. Counted from when its sign-in would have run out, so one that lapses from
+    /// disuse is still shown as needing a sign-in.
+    /// </summary>
+    public bool IsForgotten(DateTimeOffset now) => (EndsAt > LastSeenAt ? EndsAt.Value : LastSeenAt) + AuthLifetimes.EndedConnection <= now;
+
     public static string KeyOf(string owner, string site, string clientId) => $"{owner}\n{site.ToLowerInvariant()}\n{clientId}";
 }
 

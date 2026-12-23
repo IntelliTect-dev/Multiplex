@@ -30,6 +30,8 @@ const connections = (() => {
     const state = !agent ? 'add' : agent.connected ? 'connected' : 'ended';
     if (button.dataset.state === state) return;
     button.dataset.state = state;
+    const again = button.closest('[data-service]').querySelector(`[data-add-again="${CSS.escape(name)}"]`);
+    if (again) again.hidden = state === 'add';
     button.textContent = { add: `Add to ${name}`, connected: `Manage in ${name}`, ended: `Reconnect in ${name}` }[state];
     button.href = state === 'add' ? button.dataset.addPage : button.dataset.ownPage;
   }
@@ -61,7 +63,14 @@ const connections = (() => {
     show(slug, agents);
   }
 
-  async function refresh() {
+  // One ask at a time, shared by all who want it, so an older answer never replaces a newer one.
+  let asking = null;
+  function refresh() {
+    asking ??= ask().finally(() => { asking = null; });
+    return asking;
+  }
+
+  async function ask() {
     if (!signedIn) return;
     let services;
     try {
@@ -85,13 +94,13 @@ const connections = (() => {
   const isConnected = (slug, name) => agentsOn(slug).some((a) => isNamed(name)(a) && a.connected);
 
   // Follows one sign-in until Multiplex has it. Only Claude's note is written here; chatgpt-add.js writes ChatGPT's.
-  async function follow(slug, name) {
+  async function follow(slug, name, adding) {
     const key = `${slug} ${name}`;
     if (!signedIn || following.has(key)) return;
     following.add(key);
     const note = name === 'Claude' ? rowOf(slug).querySelector('[data-claude-status]') : null;
     if (note) {
-      note.textContent = agentsOn(slug).some(isNamed(name))
+      note.textContent = !adding
         ? 'In Claude, open this connector and connect it again. This row updates by itself.'
         : 'In Claude, click Continue, then sign in. This row updates by itself.';
     }
@@ -107,8 +116,10 @@ const connections = (() => {
   document.addEventListener('click', (event) => {
     const button = event.target instanceof Element ? event.target.closest('[data-agent]') : null;
     if (button && button.dataset.state !== 'connected') {
-      follow(button.closest('[data-service]').dataset.service, button.dataset.agent);
+      follow(button.closest('[data-service]').dataset.service, button.dataset.agent, button.dataset.state === 'add');
     }
+    const again = event.target instanceof Element ? event.target.closest('[data-add-again]') : null;
+    if (again) follow(again.closest('[data-service]').dataset.service, again.dataset.addAgain, true);
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refresh().then(() => {

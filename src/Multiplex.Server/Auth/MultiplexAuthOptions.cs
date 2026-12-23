@@ -65,7 +65,7 @@ internal static class AuthLifetimes
     public static readonly TimeSpan AccessToken = TimeSpan.FromHours(1);
     public static readonly TimeSpan UnusedClient = TimeSpan.FromDays(90);
 
-    /// <summary>How long a connection whose sign-in ended is remembered, so the home page can ask for a new sign-in (#506).</summary>
+    /// <summary>How long a connection is remembered after its sign-in would have run out, so the home page can ask for a new sign-in (#506).</summary>
     public static readonly TimeSpan EndedConnection = TimeSpan.FromDays(90);
 
     /// <summary>A tool call that went like the one before is saved at most this often per connection, so busy agents don't rewrite the store.</summary>

@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Server.Auth.Store;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.SignIn;
 using Multiplex.Web.Agents;
@@ -223,5 +224,31 @@ public sealed class ChatGptAddBrowserTests
         Assert.Equal("Manage in Claude", await ClaudeButtonAsync(page));
         await page.WaitForFunctionAsync($"() => document.querySelector('[data-claude-status=\"{Slug}\"]').textContent === ''",
             new WaitForFunctionOptions { Timeout = 5_000, PollingInterval = 200 });
+    }
+
+    [ChromiumFact]
+    public async Task A_row_that_must_sign_in_again_changes_back_to_Connected_by_itself()
+    {
+        const string client = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt, (h, owner) => h.Get<IAuthStore>().WriteAsync(s =>
+        {
+            s.Connections[AgentConnectionRecord.KeyOf(owner, Slug, client)] = new AgentConnectionRecord(owner, Slug, client, TimeProvider.System.GetUtcNow(), "Claude");
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None));
+        await using var _ = host;
+        await using var __ = browser;
+        Assert.Equal("Reconnect in Claude", await ClaudeButtonAsync(page));
+
+        await page.ClickAsync($"[data-service=\"{Slug}\"] [data-agent=\"Claude\"]");
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-claude-status=\"{Slug}\"]').textContent.includes('connect it again')",
+            new WaitForFunctionOptions { Timeout = 5_000, PollingInterval = 200 });
+        await ConnectedAgentsTests.GrantAsync(host, TestPeople.OwnerOf(), Slug, "Claude", client);
+
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent === 'Connected: Claude'",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        Assert.Equal("Manage in Claude", await ClaudeButtonAsync(page));
     }
 }
