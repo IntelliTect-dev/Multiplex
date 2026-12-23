@@ -6,7 +6,8 @@
     Multiplex with it; it is not part of Multiplex.slnx on its own.
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- Built for both: installed providers may target the server's .NET or the one before it (#508). -->
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>

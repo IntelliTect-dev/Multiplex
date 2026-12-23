@@ -1,4 +1,4 @@
-#:package ModelContextProtocol@2.4.0
+#:package ModelContextProtocol@2.5.0
 #:property PublishAot=false
 // An independent MCP client for checking a Multiplex endpoint: the official C# MCP SDK does
 // discovery from the 401, dynamic client registration, PKCE, token exchange and every MCP

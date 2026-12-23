@@ -301,9 +301,9 @@ Describe 'Invoke-MultiplexLinuxProviderChange (the Linux server)' {
     }
 }
 
-Describe 'Invoke-MultiplexProviderCheck with the real server build' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net10.0' 'Multiplex.Web.dll'))) {
+Describe 'Invoke-MultiplexProviderCheck with the real server build' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net11.0' 'Multiplex.Web.dll'))) {
     BeforeAll {
-        $script:App = (Resolve-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net10.0')).Path
+        $script:App = (Resolve-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net11.0')).Path
     }
 
     It 'accepts the fake provider and lists it' {
@@ -319,9 +319,9 @@ Describe 'Invoke-MultiplexProviderCheck with the real server build' -Skip:(-not 
     }
 }
 
-Describe 'Invoke-MultiplexProviderCommand on this PC, with the real server build' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net10.0' 'Multiplex.Web.dll'))) {
+Describe 'Invoke-MultiplexProviderCommand on this PC, with the real server build' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net11.0' 'Multiplex.Web.dll'))) {
     BeforeAll {
-        $script:Build = (Resolve-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net10.0')).Path
+        $script:Build = (Resolve-Path (Join-Path $PSScriptRoot '..' 'tests' 'Multiplex.Tests' 'bin' 'Debug' 'net11.0')).Path
         # An install whose app folder is the test build, and which has no scheduled task to restart.
         $script:Root = Join-Path $TestDrive 'install'
         New-Item -ItemType Directory -Path $Root | Out-Null

@@ -69,13 +69,15 @@ public class AmazonSearchPlanTests
         Assert.Single(url.Split("rh=").Skip(1));
     }
 
+    // Prices are written as text because the tool reads decimals: 9.995 as a double is just below 9.995, and .NET 11 keeps that (#508).
     [Theory]
-    [InlineData(15.0, null, "p_36:1500-")]
-    [InlineData(null, 10.0, "p_36:-1000")]
-    [InlineData(9.995, 20.0, "p_36:1000-2000")]
-    public void OnePriceBoundAlone_AndCents_AreWrittenAmazonsWay(double? min, double? max, string code)
+    [InlineData("15", null, "p_36:1500-")]
+    [InlineData(null, "10", "p_36:-1000")]
+    [InlineData("9.995", "20", "p_36:1000-2000")]
+    public void OnePriceBoundAlone_AndCents_AreWrittenAmazonsWay(string? min, string? max, string code)
     {
-        var url = Url(new AmazonSearchRequest("cable", MinPrice: (decimal?)min, MaxPrice: (decimal?)max));
+        static decimal? Dollars(string? text) => text is null ? null : decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        var url = Url(new AmazonSearchRequest("cable", MinPrice: Dollars(min), MaxPrice: Dollars(max)));
 
         Assert.EndsWith("&rh=" + code, url);
     }

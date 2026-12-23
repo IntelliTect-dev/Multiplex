@@ -40,7 +40,8 @@ covers its tools and details. The health check is at `/healthz`.
 
 ## Quick Start
 
-Requires the .NET 10 SDK.
+Requires the .NET 11 SDK. The tests also need the .NET 10 runtime: the PowerShell modules and
+the libraries they load stay on .NET 10, which PowerShell 7.6 runs on.
 
 ```powershell
 git clone https://github.com/IntelliTect-dev/Multiplex.git

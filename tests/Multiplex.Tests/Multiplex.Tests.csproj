@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -9,13 +9,13 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
-    <!-- Pinned (#365): 10.0.16 pulls Microsoft.Extensions 11.0.0 and fails restore with NU1605. --><PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <!-- Parses service source to keep AI-facing descriptions in each service's Docs class (#305). -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <!-- Hosts a real PowerShell runspace in the test process, so a front-end test runs the commands as a session does (#232). -->
-    <PackageReference Include="System.Management.Automation" Version="7.6.10" />
+    <PackageReference Include="System.Management.Automation" Version="7.7.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -46,7 +46,8 @@
     <!-- The Google test account's local sign-in (#335), tested against the stub login site. -->
     <ProjectReference Include="..\Multiplex.GoogleTestSignIn\Multiplex.GoogleTestSignIn.csproj" />
     <!-- Installed providers under test (#186): built first, never referenced; their output is copied below. -->
-    <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=net10.0" />
+    <ProjectReference Include="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=net11.0" />
     <ProjectReference Include="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" ReferenceOutputAssembly="false" />
     <!-- Delta's PowerShell module, run in pwsh to show both Delta front ends agree (#235); its output is copied below. -->
     <ProjectReference Include="..\..\services\Delta\src\Delta.PowerShell\Delta.PowerShell.csproj" ReferenceOutputAssembly="false" Private="false" />
@@ -54,7 +55,7 @@
 
   <!--
     Each provider's build output becomes one provider folder, as Add-MultiplexProvider.ps1 would install it:
-    test-providers/good/fake and test-providers/bad/bad. A test points Multiplex:Providers:Path at one of them.
+    test-providers/good/fake (net10.0), test-providers/net11/fake (net11.0) and test-providers/bad/bad. A test points Multiplex:Providers:Path at one of them.
   -->
   <ItemGroup>
     <!-- A real assembly built against ModelContextProtocol.Core 1.x, for the version rule's end-to-end test. -->
@@ -62,8 +63,11 @@
   </ItemGroup>
 
   <Target Name="CopyTestProviders" AfterTargets="Build">
-    <MSBuild Projects="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" Targets="GetTargetPath">
+    <MSBuild Projects="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" Targets="GetTargetPath" Properties="TargetFramework=net10.0">
       <Output TaskParameter="TargetOutputs" PropertyName="_FakeProviderDll" />
+    </MSBuild>
+    <MSBuild Projects="..\Multiplex.FakeProvider\Multiplex.FakeProvider.csproj" Targets="GetTargetPath" Properties="TargetFramework=net11.0">
+      <Output TaskParameter="TargetOutputs" PropertyName="_FakeNet11ProviderDll" />
     </MSBuild>
     <MSBuild Projects="..\Multiplex.BadProvider\Multiplex.BadProvider.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" PropertyName="_BadProviderDll" />
@@ -73,10 +77,12 @@
     </MSBuild>
     <ItemGroup>
       <_FakeProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_FakeProviderDll)))/**/*" />
+      <_FakeNet11ProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_FakeNet11ProviderDll)))/**/*" />
       <_BadProviderFile Include="$([System.IO.Path]::GetDirectoryName($(_BadProviderDll)))/**/*" />
       <_DeltaModuleFile Include="$([System.IO.Path]::GetDirectoryName($(_DeltaModuleDll)))/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(_FakeProviderFile)" DestinationFiles="@(_FakeProviderFile->'$(OutDir)test-providers/good/fake/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_FakeNet11ProviderFile)" DestinationFiles="@(_FakeNet11ProviderFile->'$(OutDir)test-providers/net11/fake/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_BadProviderFile)" DestinationFiles="@(_BadProviderFile->'$(OutDir)test-providers/bad/bad/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_DeltaModuleFile)" DestinationFiles="@(_DeltaModuleFile->'$(OutDir)powershell/Delta/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(NuGetPackageRoot)modelcontextprotocol/1.2.0/lib/net10.0/ModelContextProtocol.dll" DestinationFolder="$(OutDir)test-providers/old/old-mcp" SkipUnchangedFiles="true" />

@@ -134,7 +134,7 @@ public sealed class ProviderStartupTests : IDisposable
         var message = Messages(StartupFailure(Path.Combine(AppContext.BaseDirectory, "test-providers", "old")));
 
         Assert.Contains("'old-mcp'", message);
-        Assert.Contains("it was built for ModelContextProtocol.Core 1.x, and this Multiplex has 2.4.0.0", message);
+        Assert.Contains("it was built for ModelContextProtocol.Core 1.x, and this Multiplex has 2.5.0.0", message);
         Assert.Contains("it does not reference Multiplex.Hosting", message);
     }
 
