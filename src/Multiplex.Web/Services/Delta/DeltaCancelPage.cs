@@ -116,6 +116,12 @@ public sealed class DeltaCancelPage(SiteBrowserManager browsers, ILogger<DeltaCa
             {
                 throw new DeltaPageException(Uncertain("The server's browser lost Delta's page while the cancel call was under way."));
             }
+            catch (Exception e) when (e is not DeltaPageException)
+            {
+                // Every failure once the send began leaves the booking uncertain.
+                log.LogWarning(e, "The cancel call failed after it was sent.");
+                throw new DeltaPageException(Uncertain("The cancel call failed after it was sent to Delta."));
+            }
         }
         return Answered(sent, preview.AsMember);
     }

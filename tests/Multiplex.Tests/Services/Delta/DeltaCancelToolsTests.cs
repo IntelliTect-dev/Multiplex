@@ -247,6 +247,15 @@ public class DeltaCancelToolsTests
     }
 
     [Fact]
+    public async Task Any_other_failure_during_the_send_says_delta_may_have_cancelled()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+            _ => "ECREDIT", (_, _) => throw new IOException("socket closed"), TimeSpan.FromSeconds(5), Log, default));
+
+        Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_send_delta_never_answers_times_out_and_says_delta_may_have_cancelled()
     {
         var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
