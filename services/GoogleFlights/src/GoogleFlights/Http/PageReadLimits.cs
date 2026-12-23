@@ -24,7 +24,12 @@ internal sealed class PageReadLimits
         Interval = options.CalendarPageInterval;
         _gate = new RefusalGate(options.CalendarRefusalCooldown, options.MaxCalendarRefusalCooldown, time);
         if (Load() is not { } saved)
+        {
+            // A file that cannot be read may hold a pause: wait one interval rather than open the page at once.
+            if (_file is not null && File.Exists(_file))
+                _nextReadAt = time.GetUtcNow() + Interval;
             return;
+        }
         // A damaged time must not stop the views for good.
         var now = time.GetUtcNow();
         _gate.Restore(Earlier(saved.PausedUntil, now + options.MaxCalendarRefusalCooldown), saved.RefusalsInARow);

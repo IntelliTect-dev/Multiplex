@@ -46,7 +46,7 @@ public static class GoogleFlightsDocs
     private const string BrowserNote =
         " Google shows this view only through its search page's own script, so the Multiplex server opens that page in its " +
         "own Chrome, at most once every 15 minutes for both views together: ask for the one view that answers the question. verify within " +
-        "those 15 minutes gives the kept answer, with from_cache and its time. " +
+        "those 15 minutes gives the kept answer for the same dates, with from_cache and its time. " +
         "If Google turns the browser away, the views stop for some hours. Then the answer says it is not available " +
         "(available: false) with the reason and the search page's link, where a person presses the view's button to see it. " +
         "The PowerShell commands open no browser and always say so, as an error. Not available never means no prices: " +

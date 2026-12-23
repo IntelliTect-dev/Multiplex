@@ -379,6 +379,20 @@ public sealed class CalendarPageTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unreadable_limits_file_holds_the_views_for_one_interval()
+    {
+        await File.WriteAllTextAsync(_limitsFile, "not json");
+        _page.Answer(K[0].ResponseText);
+        using var client = Client(interval: TimeSpan.FromMinutes(15));
+
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+        Assert.Empty(_page.Reads);
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        Assert.NotEmpty((await client.GetDateGridAsync(WholeGrid)).Prices);
+    }
+
+    [Fact]
     public async Task While_no_read_can_be_made_a_view_already_read_is_given_even_to_verify()
     {
         _page.Answer(K[0].ResponseText);
