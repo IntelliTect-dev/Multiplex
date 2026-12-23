@@ -28,10 +28,9 @@ the protocol field maps, the references and the tests. Start with
   `prices` list, so "not available" cannot be read as "none found".
 - `GoogleFlightsServiceRegistration.cs`: one shared client for the whole
   server, so its cache, pacing and refusal cool-down cover every request. It
-  keeps a browser reader on the server's `SiteBrowserManager` (#464) for the
-  Date grid and Price graph, but sets none since #466: Google showed its bot
-  check to the server's browser, so both views answer "not available" without
-  opening a browser.
+  sets a browser reader on the server's `SiteBrowserManager` (#464, #469) for the
+  Date grid and Price graph: Chrome with a window (`Multiplex:Sites:google-flights:Headless`
+  is false), a throwaway profile per read, and the client's own limits for browser reads.
   Settings come from the `GoogleFlights` section (`Currency`, `Region`,
   `CacheMinutes`).
 

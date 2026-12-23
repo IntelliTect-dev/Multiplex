@@ -301,7 +301,7 @@ public class GoogleFlightsToolTests : IDisposable
         var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
 
         AssertUnavailable(grid, "https://www.google.com/travel/flights/search?tfs=");
-        Assert.Contains("Flight search is not affected", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        Assert.Contains("did not pause flight search", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
         var flights = await CallAsync(_app.Mcp(), "search_flights", new { origin = "SEA", destination = "DEN", departure_date = "2026-12-15" });
         Assert.NotEqual(0, flights.GetProperty("flights").GetArrayLength());
         Assert.Single(_app.Google.SentInnerRequests);

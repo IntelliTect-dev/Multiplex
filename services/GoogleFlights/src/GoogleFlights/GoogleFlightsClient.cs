@@ -245,8 +245,8 @@ public sealed class GoogleFlightsClient : IDisposable
         if (_options.CalendarPage is not { } reader)
         {
             return Task.FromException<PriceCalendar>(new GoogleFlightsUnavailableException(
-                $"The {name} is not available here: Google Flights shows it only through its page's own script, and Multiplex " +
-                $"does not open that page in a browser (Google showed its bot check to automated reads, #466). " +
+                $"The {name} is not available here: Google Flights shows it only through its page's own script, and " +
+                $"no browser is set up here to open that page. " +
                 $"To see it, open this search page and press \"{name}\" above the results: {url} " +
                 $"Or search the dates that matter one at a time.", url));
         }

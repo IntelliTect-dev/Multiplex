@@ -58,8 +58,8 @@ public sealed class CalendarProfileSweepTests : IDisposable
     }
 }
 
-/// <summary>#466: the server sets no calendar reader, so the views answer "not available" without opening a browser.</summary>
-public sealed class CalendarReaderOffTests : IDisposable
+/// <summary>#469: the server reads the Date grid and Price graph in its own Chrome, with a window.</summary>
+public sealed class CalendarReaderTests : IDisposable
 {
     private readonly string _dataPath = Path.Combine(Path.GetTempPath(), "multiplex-reader-off-" + Guid.NewGuid().ToString("N"));
 
@@ -69,10 +69,10 @@ public sealed class CalendarReaderOffTests : IDisposable
     }
 
     [Fact]
-    public async Task The_servers_client_answers_not_available_without_opening_a_browser()
+    public async Task The_servers_client_reads_the_views_in_the_servers_browser()
     {
-        // A browser is registered but cannot start (its program does not exist): had the server set a reader, the read
-        // would try to start it and fail with "the browser could not read". Nothing here can reach Google.
+        // The registered browser cannot start (its program does not exist), so a read that tries it says so. Nothing here
+        // can reach Google.
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Multiplex:DataPath"] = _dataPath,
@@ -97,7 +97,7 @@ public sealed class CalendarReaderOffTests : IDisposable
                 ReturnTo = today.AddDays(39),
             }));
 
-        Assert.Contains("does not open that page in a browser", e.Message, StringComparison.Ordinal);
-        Assert.False(Directory.Exists(Path.Combine(_dataPath, "google-flights-browser")));
+        Assert.Contains("the browser could not read", e.Message, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_dataPath, "google-flights-browser")));
     }
 }

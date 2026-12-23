@@ -208,12 +208,13 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
         });
 
     /// <summary>
-    /// How a person compares nearby dates for a round trip (#466): Google's own page, which this service does not read.
+    /// How to compare nearby dates for a round trip: the two views, or Google's own page when they are not available (#469).
     /// No link opens the Date grid or Price graph directly (none was ever recorded), so the person presses its button.
     /// </summary>
     internal const string CompareDates =
-        "To compare nearby dates, give the person google_flights_url and tell them to press \"Date grid\" (prices for each " +
-        "departure date by each return date) or \"Price graph\" (a price for each departure date) above the results.";
+        "To compare nearby dates, call get_date_grid (prices for each departure date by each return date) or get_price_graph " +
+        "(a price for each departure date). If they are not available, give the person google_flights_url and tell them to " +
+        "press \"Date grid\" or \"Price graph\" above the results.";
 
     private static string Flights(FlightListing listing)
     {

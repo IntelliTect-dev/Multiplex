@@ -5,8 +5,9 @@
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
 # Google Chrome for the sign-in browsers (the packaged Chrome; PuppeteerSharp's download is never
-# used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta and Delta SkyMiles), because those sites
-# refuse headless Chrome. ffmpeg is for installed providers: codi converts videos for Instagram with it.
+# used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta, Delta SkyMiles
+# and the Google Flights date views), because those sites refuse headless Chrome. ffmpeg is for installed
+# providers: codi converts videos for Instagram with it.
 # REFRESH changes once a day, so a rebuild picks up a new Chrome at most daily.
 ARG REFRESH=unset
 RUN echo "packages as of ${REFRESH}" \
