@@ -29,7 +29,8 @@ public sealed partial class FlightRoutingTests
     [InlineData("search_flights", "cash fares and to compare airlines", "delta_skymiles_search_flights")]
     [InlineData("delta_skymiles_search_flights", "miles, award seats, upgrade certificates (GUC or RUC)", "search_flights")]
     [InlineData("search_flights", "or else the Delta connector's", "delta_search_flights")]
-    [InlineData("delta_search_flights", "miles, award seats, upgrade certificates (GUC or RUC)", "search_flights")]
+    [InlineData("delta_search_flights", "prices in miles, award seats and searches of Delta alone", "search_flights")]
+    [InlineData("delta_search_flights", "certificate status reads None", "Delta SkyMiles connector")]
     // Flexible dates: Google first when it is available, else Delta.
     [InlineData("get_date_grid", "When this view is not available", "delta_skymiles_flexible_dates")]
     [InlineData("get_price_graph", "When this view is not available", "delta_skymiles_price_calendar")]

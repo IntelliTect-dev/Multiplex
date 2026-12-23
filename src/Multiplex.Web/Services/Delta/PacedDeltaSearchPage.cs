@@ -19,6 +19,7 @@ public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider cl
     private readonly SemaphoreSlim _turn = new(1, 1);
     private readonly Queue<DateTimeOffset> _recent = new();
     private DateTimeOffset? _coolUntil;
+    private DateTimeOffset? _lastEnded;
 
     public async Task<DeltaPageAnswer> ReadAsync(FlightSearch search, DeltaPageView view, DeltaPageProfile? profile, CancellationToken ct)
     {
@@ -34,19 +35,28 @@ public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider cl
                 throw new DeltaPageException(
                     $"Delta limits rapid searches, so this server runs at most {MaxPerWindow} Delta searches in {Window.TotalMinutes:0} minutes. " +
                     $"The next may run at {Utc(_recent.Peek() + Window)}. Nothing was sent to Delta. Search fewer dates: the price calendar covers about five weeks in one search.");
-            if (_recent.Count > 0 && now - _recent.Last() < MinimumGap)
-                await Task.Delay(MinimumGap - (now - _recent.Last()), clock, ct).ConfigureAwait(false);
+            // The gap runs from the end of the last search, so Delta sees a real pause between them.
+            if (_lastEnded is { } ended && now - ended < MinimumGap)
+                await Task.Delay(MinimumGap - (now - ended), clock, ct).ConfigureAwait(false);
 
             _recent.Enqueue(clock.GetUtcNow());
             try
             {
-                return await inner.ReadAsync(search, view, profile, ct).ConfigureAwait(false);
+                var answer = await inner.ReadAsync(search, view, profile, ct).ConfigureAwait(false);
+                _lastEnded = clock.GetUtcNow();
+                return answer;
+            }
+            catch (Exception e) when (e is not DeltaPageException { ShieldRefused: true })
+            {
+                _lastEnded = clock.GetUtcNow();
+                throw;
             }
             catch (DeltaPageException e) when (e.ShieldRefused)
             {
+                _lastEnded = clock.GetUtcNow();
                 _coolUntil = clock.GetUtcNow() + CoolDown;
                 throw new DeltaPageException(
-                    $"Delta refused the search (its limit on rapid searches, error SFAF052_444). This server sends Delta no more searches until {Utc(_coolUntil.Value)}. " +
+                    $"Delta's bot shield refused the search (its limit on rapid searches; its page calls this error SFAF052_444). This server sends Delta no more searches until {Utc(_coolUntil.Value)}. " +
                     "Do not retry before then.") { ShieldRefused = true };
             }
         }
@@ -60,7 +70,7 @@ public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider cl
     {
         if (_coolUntil is { } until && clock.GetUtcNow() < until)
             throw new DeltaPageException(
-                $"Delta refused a search a short while ago (its limit on rapid searches, error SFAF052_444). This server sends Delta no searches until {Utc(until)}. " +
+                $"Delta's bot shield refused a search a short while ago (its limit on rapid searches; its page calls this error SFAF052_444). This server sends Delta no searches until {Utc(until)}. " +
                 "Nothing was sent to Delta.") { ShieldRefused = true };
     }
 

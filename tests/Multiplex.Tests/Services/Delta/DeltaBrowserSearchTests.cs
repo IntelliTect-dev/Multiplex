@@ -249,6 +249,37 @@ public sealed class DeltaBrowserSearchTests : IDisposable
 
         Assert.Equal(("search", "{\"s\":1}", true), (search.Route, search.Answer.Json, search.Answer.AsMember));
         Assert.Contains("bot shield", refused.Message);
+        Assert.True(refused.ShieldRefused);
+        Assert.False(new DeltaPageException("Delta's page does not know the airport XYZ.").ShieldRefused);
+    }
+
+    [Fact]
+    public async Task Waiting_for_an_answer_stops_when_Deltas_page_shows_its_rapid_search_error()
+    {
+        var answers = new DeltaSearchPage.Answers();
+        var reads = 0;
+
+        var refused = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaSearchPage.NextOrRefusedAsync(answers, ["search"],
+            _ => Task.FromResult(++reads < 3 ? "Searching..." : "Something went wrong. #SFAF052_444"), TimeSpan.FromMilliseconds(10),
+            CancellationToken.None));
+
+        Assert.True(refused.ShieldRefused);
+        Assert.Equal(3, reads);
+    }
+
+    [Fact]
+    public async Task Waiting_for_an_answer_returns_it_when_it_comes_after_a_page_check()
+    {
+        var answers = new DeltaSearchPage.Answers();
+        var reads = 0;
+
+        var result = await DeltaSearchPage.NextOrRefusedAsync(answers, ["search"], _ =>
+        {
+            if (++reads == 2) answers.Add("search", new DeltaPageAnswer("{}", false));
+            return Task.FromResult("Searching...");
+        }, TimeSpan.FromMilliseconds(10), CancellationToken.None);
+
+        Assert.Equal("search", result.Route);
     }
 
     [Theory]
