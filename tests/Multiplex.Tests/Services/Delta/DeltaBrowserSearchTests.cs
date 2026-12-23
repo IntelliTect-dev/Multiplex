@@ -220,6 +220,26 @@ public sealed class DeltaBrowserSearchTests : IDisposable
         Assert.Contains("bot shield", refused.Message);
     }
 
+    [Theory]
+    [InlineData(444, true)]
+    [InlineData(403, true)]
+    [InlineData(200, false)]
+    public void A_response_in_the_page_is_read_for_its_route_refusal_and_sign_in(int status, bool refused)
+    {
+        var seen = DeltaSearchPage.Answers.Read("https://offer-api-prd.delta.com/prd/rm-offer-gql", "POST", (System.Net.HttpStatusCode)status,
+            [new("X-App-Route", "calendar"), new("authorization", "Bearer t")]);
+
+        Assert.Equal(("calendar", refused, true), seen);
+        Assert.Null(DeltaSearchPage.Answers.Read("https://www.delta.com/flightsearch/book-a-flight", "GET", System.Net.HttpStatusCode.OK, null));
+    }
+
+    [Fact]
+    public void Passengers_are_chosen_by_either_text_Deltas_box_may_show()
+    {
+        Assert.Equal(["1", "1 Passenger"], DeltaSearchPage.PassengerChoices(1));
+        Assert.Equal(["3", "3 Passengers"], DeltaSearchPage.PassengerChoices(3));
+    }
+
     /// <summary>A stand-in for Delta's page in the server's browser.</summary>
     public sealed class FakeSearchPage : IDeltaSearchPage
     {

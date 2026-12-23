@@ -13,12 +13,14 @@ public static class GoogleFlightsDocs
     private const string SearchRouting =
         "Use it for cash fares and to compare airlines. For prices in miles, award seats, upgrade certificates (GUC or " +
         "RUC) or a search of Delta alone, use the Delta SkyMiles connector's delta_skymiles_search_flights instead, when " +
-        "it is connected. Basic Economy is left out unless the person asks for it. ";
+        "it is connected, or else the Delta connector's delta_search_flights (no sign-in). Basic Economy is left out " +
+        "unless the person asks for it. ";
 
     private const string FlexibleDatesFallback =
-        " When this view is not available and the Delta SkyMiles connector is connected, delta_skymiles_flexible_dates " +
-        "(up to 3 days either way) and delta_skymiles_price_calendar (about five weeks) give Delta's own fares; say that " +
-        "they cover Delta only. For prices in miles, use those two first.";
+        " When this view is not available, Delta's own fares come from the Delta SkyMiles connector's " +
+        "delta_skymiles_flexible_dates (3 days either way) and delta_skymiles_price_calendar (about five weeks) when it " +
+        "is connected, or else the Delta connector's delta_flexible_dates and delta_price_calendar (no sign-in); say " +
+        "that they cover Delta only. For prices in miles, use those first.";
 
     public const string SearchFlights =
         "Searches Google Flights for one-way or round-trip flights and lists the options for the first leg, with prices, " +
