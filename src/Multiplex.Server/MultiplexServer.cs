@@ -59,7 +59,9 @@ public static class MultiplexServerExtensions
             {
                 options.Stateless = true;
                 options.ConfigureSessionOptions = McpEndpointRouting.ConfigureForEndpoint;
-            });
+            })
+            // The home page shows whether each connected agent's calls work (#506).
+            .WithRequestFilters(filters => filters.AddCallToolFilter(McpEndpointRouting.NoteCall));
 
         var served = new ServedServices();
         services.AddSingleton(served);

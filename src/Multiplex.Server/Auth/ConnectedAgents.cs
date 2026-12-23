@@ -3,30 +3,56 @@ using Multiplex.Server.Auth.Store;
 namespace Multiplex.Server.Auth;
 
 /// <summary>
-/// Which agents a person has connected to each service (#398): the still-valid sign-ins (grants) this server issued
-/// to them, named by client. Read-only, from the store alone: no agent and no client document is asked. A grant counts
-/// while it can still act (<see cref="AuthState.IsLive"/>); a revoked grant is gone from the store. Never returns tokens.
+/// One agent on one service for one person (#506). <paramref name="Connected"/> is whether it holds a sign-in that can
+/// still act; false means it had one and must sign in again. The times are its last tool calls since it signed in.
+/// </summary>
+public sealed record AgentConnection(string Name, bool Connected, DateTimeOffset? LastSuccessAt = null, DateTimeOffset? LastFailureAt = null);
+
+/// <summary>
+/// The agents a person connected to each service (#398, #506), from this server's own records: the sign-ins (grants) it
+/// issued and what it remembers of each connection. Read-only: no agent and no client document is asked. Never returns tokens.
 /// </summary>
 public sealed class ConnectedAgents(IAuthStore store, TimeProvider time)
 {
-    /// <summary>For each service slug the person has a valid grant on, the client names, each once, sorted.</summary>
-    public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ForPersonAsync(string owner, CancellationToken ct)
+    /// <summary>
+    /// For each service slug the person connected an agent to, those agents, each name once, sorted. An agent is
+    /// connected while any grant under its name can act (<see cref="AuthState.IsLive"/>).
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, IReadOnlyList<AgentConnection>>> ForPersonAsync(string owner, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(owner);
         var now = time.GetUtcNow();
-        return store.ReadAsync<IReadOnlyDictionary<string, IReadOnlyList<string>>>(s => s.Grants.Values
-            .Where(g => string.Equals(g.Owner, owner, StringComparison.Ordinal) && s.IsLive(g, now))
-            .GroupBy(g => g.Site, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                group => group.Key,
-                group => (IReadOnlyList<string>)[.. group.Select(g => NameOf(s, g)).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Order(StringComparer.OrdinalIgnoreCase)],
-                StringComparer.OrdinalIgnoreCase), ct);
+        return store.ReadAsync<IReadOnlyDictionary<string, IReadOnlyList<AgentConnection>>>(s =>
+        {
+            var live = s.Grants.Values
+                .Where(g => string.Equals(g.Owner, owner, StringComparison.Ordinal) && s.IsLive(g, now))
+                .Select(g => (g.Site, Name: NameOf(s.NameOf(g), g.ClientId), Live: true,
+                    Known: s.Connections.GetValueOrDefault(AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId))));
+            var remembered = s.Connections.Values
+                .Where(c => string.Equals(c.Owner, owner, StringComparison.Ordinal) && c.LastSeenAt + AuthLifetimes.EndedConnection > now)
+                .Select(c => (c.Site, Name: NameOf(c.ClientName, c.ClientId), Live: false, Known: (AgentConnectionRecord?)c));
+            return live.Concat(remembered)
+                .GroupBy(a => a.Site, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    site => site.Key,
+                    site => (IReadOnlyList<AgentConnection>)[.. site
+                        .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(agent => agent.Key, StringComparer.OrdinalIgnoreCase)
+                        .Select(Of)],
+                    StringComparer.OrdinalIgnoreCase);
+        }, ct);
     }
 
-    /// <summary>The name kept on the grant; else the registered client's name; else the host of its metadata document.</summary>
-    private static string NameOf(AuthState state, GrantRecord grant) =>
-        Clients.OAuthClient.DisplayNameOr(grant.ClientName,
-            Clients.OAuthClient.DisplayNameOr(state.Clients.GetValueOrDefault(grant.ClientId)?.ClientName,
-                Uri.TryCreate(grant.ClientId, UriKind.Absolute, out var uri) ? uri.Host : "An unnamed client"));
+    private static AgentConnection Of(IGrouping<string, (string Site, string Name, bool Live, AgentConnectionRecord? Known)> agent)
+    {
+        // Only a connection that can act says how calls go: an ended one's calls went through a sign-in that is over.
+        var live = agent.Where(a => a.Live).ToList();
+        return live.Count == 0
+            ? new AgentConnection(agent.Key, Connected: false)
+            : new AgentConnection(live[0].Name, Connected: true, live.Max(a => a.Known?.LastSuccessAt), live.Max(a => a.Known?.LastFailureAt));
+    }
+
+    /// <summary>The kept name; else the host of the client's metadata document.</summary>
+    private static string NameOf(string? name, string clientId) =>
+        Clients.OAuthClient.DisplayNameOr(name, Uri.TryCreate(clientId, UriKind.Absolute, out var uri) ? uri.Host : "An unnamed client");
 }

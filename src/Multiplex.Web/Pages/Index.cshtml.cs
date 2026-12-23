@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Multiplex.Server.Auth;
+using Multiplex.Web.Agents;
 
 namespace Multiplex.Web.Pages;
 
@@ -7,22 +8,22 @@ namespace Multiplex.Web.Pages;
 /// The home page: each service's MCP address, with a way to add it to Claude or ChatGPT from the browser,
 /// on a phone or a laptop alike (#114). A connector added on the account also appears in the phone apps.
 /// </summary>
-public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected) : PageModel
+public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected, TimeProvider time) : PageModel
 {
     /// <summary>
-    /// For the signed-in person, the agents connected to each service, by slug (#398): their still-valid Multiplex
-    /// sign-ins, named by client. Null when nobody is signed in (the page opened on the host itself), so no status shows.
+    /// For the signed-in person, the agents they connected to each service, by slug (#398), with whether each still is
+    /// and how its last call went (#506). Null when nobody is signed in (the page opened on the host itself), so no status shows.
     /// </summary>
-    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Connections { get; private set; }
+    public IReadOnlyDictionary<string, IReadOnlyList<AgentStatus>>? Connections { get; private set; }
 
     public async Task OnGetAsync(CancellationToken ct)
     {
         if (Multiplex.Server.Identity.MultiplexIdentity.PersonOf(User) is { } person)
-            Connections = await connected.ForPersonAsync(person.Owner, ct);
+            Connections = await ConnectionStatusEndpoint.ForPersonAsync(connected, person.Owner, time.GetUtcNow(), ct);
     }
 
-    /// <summary>The agents connected to <paramref name="service"/>, or none.</summary>
-    public IReadOnlyList<string> AgentsOn(AuthenticatedEndpoint service) =>
+    /// <summary>The agents the person connected to <paramref name="service"/>, or none.</summary>
+    public IReadOnlyList<AgentStatus> AgentsOn(AuthenticatedEndpoint service) =>
         Connections?.GetValueOrDefault(service.Slug) ?? [];
 
     /// <summary>
@@ -31,7 +32,27 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
     /// </summary>
     public const string ChatGptAddPage = "https://chatgpt.com/plugins";
 
-    private const string ClaudeConnectorsPage = "https://claude.ai/customize/connectors";
+    /// <summary>
+    /// The row's button for <paramref name="agent"/>: it adds the service, or, once the agent has it, manages or
+    /// reconnects it on the agent's own page (#506). Claude refuses an address it already has, so its add dialog is no use then.
+    /// </summary>
+    public AgentButton ButtonFor(AuthenticatedEndpoint service, string agent)
+    {
+        var addPage = agent == Claude ? ClaudeAddLink(service) : ChatGptAddPage;
+        var ownPage = agent == Claude ? ClaudeConnectorsPage : ChatGptAddPage;
+        return AgentsOn(service).FirstOrDefault(a => string.Equals(a.Name, agent, StringComparison.OrdinalIgnoreCase)) switch
+        {
+            null => new(agent, "add", $"Add to {agent}", addPage, addPage, ownPage),
+            { Connected: true } => new(agent, "connected", $"Manage in {agent}", ownPage, addPage, ownPage),
+            _ => new(agent, "ended", $"Reconnect in {agent}", ownPage, addPage, ownPage),
+        };
+    }
+
+    public const string Claude = "Claude";
+    public const string ChatGpt = "ChatGPT";
+
+    /// <summary>Claude's list of the person's connectors, where one is managed or connected again.</summary>
+    public const string ClaudeConnectorsPage = "https://claude.ai/customize/connectors";
 
     /// <summary>Every service, with its full public address, in registration order.</summary>
     public IReadOnlyList<AuthenticatedEndpoint> Services => endpoints.All;
@@ -43,3 +64,6 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
     public static string ClaudeAddLink(AuthenticatedEndpoint service) =>
         $"{ClaudeConnectorsPage}?modal=add-custom-connector&connectorName={Uri.EscapeDataString(ConnectorName(service))}&connectorUrl={Uri.EscapeDataString(service.Resource)}";
 }
+
+/// <summary>An agent's button on a service row. connections.js switches it between <paramref name="AddPage"/> and <paramref name="OwnPage"/> as the row's state changes.</summary>
+public sealed record AgentButton(string Agent, string State, string Text, string Href, string AddPage, string OwnPage);

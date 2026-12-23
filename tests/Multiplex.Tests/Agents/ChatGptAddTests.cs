@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Server.Auth.Store;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.SignIn;
 using Multiplex.Web.Agents;
@@ -99,6 +100,30 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         Assert.Equal("data:image/png;base64," + Convert.ToBase64String(icon), create.GetProperty("logo_url").GetString());
         Assert.Equal("asdk_app_new", _chatGpt.BodyOf("POST", "/backend-api/aip/connectors/links/oauth").GetProperty("connector_id").GetString());
         Assert.All(_chatGpt.Requests, r => Assert.Equal("Bearer token-abc", r.Authorization));
+    }
+
+    [Fact]
+    public async Task A_connector_ChatGPT_calls_connected_is_signed_in_again_when_its_sign_in_here_has_ended()
+    {
+        // ChatGPT reports a connector as connected until it next calls it; Multiplex knows its sign-in is over (#506).
+        _chatGpt
+            .On("GET", "/backend-api/ps/plugins/list", PluginListWith("asdk_app_1"))
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[{"connector_id":"asdk_app_1","auth_status":"ACTIVE"}]}""")
+            .On("POST", "/backend-api/aip/connectors/links/oauth", JsonSerializer.Serialize(new { redirect_url = AuthorizeUrl("?state=s") }));
+        var client = await SignedInAsync();
+        await _host.Get<IAuthStore>().WriteAsync(s =>
+        {
+            const string chatGpt = "https://chatgpt.com/oauth/client.json";
+            var ended = new AgentConnectionRecord(TestPeople.OwnerOf(), Slug, chatGpt, DateTimeOffset.UtcNow, "ChatGPT");
+            s.Connections[AgentConnectionRecord.KeyOf(ended.Owner, Slug, chatGpt)] = ended;
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+
+        var status = JsonDocument.Parse(await client.Http.GetStringAsync($"{ChatGptConnectorEndpoints.Base}/{Slug}")).RootElement;
+        var (_, body) = await AddAsync(client);
+
+        Assert.False(status.GetProperty("connected").GetBoolean());
+        Assert.Equal(AuthorizeUrl("?state=s"), body.GetProperty("authorizeUrl").GetString());
     }
 
     [Fact]

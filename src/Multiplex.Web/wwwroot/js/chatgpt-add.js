@@ -31,7 +31,7 @@ function connectionsOf(slug) {
 // it (owner's N56). A list that names an agent stays. Any other outcome shows the list again.
 function showAddedNotSignedIn(slug, text) {
   const list = connectionsOf(slug);
-  if (list && (list.dataset.connections || '[]') === '[]') list.hidden = true;
+  if (list && connections.agentsOn(slug).length === 0) list.hidden = true;
   show(slug, text);
 }
 
@@ -50,14 +50,7 @@ function markConnected(slug) {
     return;
   }
   list.hidden = false;
-  let agents = [];
-  try { agents = JSON.parse(list.dataset.connections || '[]'); } catch { agents = []; }
-  if (!agents.some((a) => a.toLowerCase() === 'chatgpt')) {
-    agents.push('ChatGPT');
-    agents.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-    list.dataset.connections = JSON.stringify(agents);
-    list.textContent = `Connected: ${agents.join(', ')}`;
-  }
+  connections.addReported(slug, 'ChatGPT');
   show(slug, '');
 }
 
@@ -133,7 +126,8 @@ async function poll(slug) {
 
 document.addEventListener('click', async (event) => {
   const link = event.target instanceof Element ? event.target.closest('a[data-chatgpt-slug]') : null;
-  if (!link || !ready) return;
+  // A connected service's button opens ChatGPT's page to manage it (#506); there is nothing to add.
+  if (!link || !ready || link.dataset.state === 'connected') return;
   const slug = link.dataset.chatgptSlug;
   if (busy.has(slug)) {
     event.preventDefault();
