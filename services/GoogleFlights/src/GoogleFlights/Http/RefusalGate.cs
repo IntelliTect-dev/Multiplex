@@ -51,6 +51,19 @@ internal sealed class RefusalGate(TimeSpan initial, TimeSpan max, TimeProvider t
         }
     }
 
+    /// <summary>When the last cool-down ends or ended, and the refusals in a row, for <see cref="Restore"/>.</summary>
+    public (DateTimeOffset Until, int InARow) Snapshot()
+    {
+        lock (_lock)
+            return (_until, _inARow);
+    }
+
+    public void Restore(DateTimeOffset until, int inARow)
+    {
+        lock (_lock)
+            (_until, _inARow) = (until, Math.Max(0, inARow));
+    }
+
     public void Answered()
     {
         lock (_lock)

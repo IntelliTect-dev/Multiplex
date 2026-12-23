@@ -47,6 +47,7 @@ public static class GoogleFlightsServiceRegistration
                 // The Date grid and Price graph in the server's Chrome, with a window (#469; owner, 2026-12-23: "Chrome is
                 // fine for Google Grid"). The client limits these reads and pauses them on a refusal, apart from search.
                 CalendarPage = sp.GetService<SiteBrowserManager>() is { } browsers ? CalendarPage(browsers) : null,
+                CalendarLimitsFile = sp.GetService<SiteBrowserManager>() is { } b ? Path.Combine(ProfileRoot(b), "limits.json") : null,
             }, sp.GetRequiredService<TimeProvider>());
         });
         services.TryAddSingleton(sp => new GoogleFlightsOperations(sp.GetRequiredService<GoogleFlightsClient>()));
@@ -55,6 +56,9 @@ public static class GoogleFlightsServiceRegistration
 
     /// <summary>The site slug the server's browser settings are read under (<c>Multiplex:Sites:google-flights:Headless</c>).</summary>
     internal const string Site = "google-flights";
+
+    /// <summary>The throwaway profiles, and the file that keeps the browser reads' limits across restarts.</summary>
+    private static string ProfileRoot(SiteBrowserManager browsers) => Path.Combine(browsers.Paths.DataPath, "google-flights-browser");
 
     /// <summary>
     /// Deletes profiles an earlier read could not delete (Chrome's helpers held files past the discard wait). The sign-in
@@ -94,7 +98,7 @@ public static class GoogleFlightsServiceRegistration
     /// </summary>
     internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(async ct =>
     {
-        var root = Path.Combine(browsers.Paths.DataPath, "google-flights-browser");
+        var root = ProfileRoot(browsers);
         SweepLeftovers(browsers, root);
         var profile = Path.Combine(root, "temp-" + Guid.NewGuid().ToString("N"));
         IPuppeteerBrowser browser;
