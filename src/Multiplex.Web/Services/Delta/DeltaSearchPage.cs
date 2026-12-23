@@ -155,47 +155,10 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     private async Task<DeltaPageAnswer> RunAsync(DeltaFormPlan plan, DeltaPageView view, DeltaPageProfile? profile, Step step,
         CancellationToken ct)
     {
-        IDisposable? accountLock = null;
-        var saved = profile is null ? null : browsers.Paths.AccountProfile(profile.Owner, DeltaServiceRegistration.SkyMilesSlug, profile.AccountId);
-        string dir;
-        if (saved is not null && Directory.Exists(saved))
-        {
-            // The account's saved profile, as the session refresher uses it: one Chrome at a time on it.
-            accountLock = await browsers.LockAccountAsync(profile!.Owner, DeltaServiceRegistration.SkyMilesSlug, profile.AccountId, ct).ConfigureAwait(false);
-            dir = saved;
-        }
-        else
-        {
-            var root = Path.Combine(browsers.Paths.DataPath, "delta-browser");
-            GoogleFlights.GoogleFlightsServiceRegistration.SweepLeftovers(browsers, root);
-            dir = Path.Combine(root, "temp-" + Guid.NewGuid().ToString("N"));
-        }
-        var temporary = accountLock is null;
-        try
-        {
-            var site = temporary ? DeltaServiceRegistration.Slug : DeltaServiceRegistration.SkyMilesSlug;
-            // Delta refuses a headless Chrome, and running one would hide what the browser is: never, whatever the settings say.
-            if (browsers.IsHeadless(site))
-                throw new DeltaPageException("This server runs Delta's browser without a window, so it cannot search Delta. Nothing was sent to Delta.");
-            var browser = await browsers.LaunchAsync(site, dir, ct).ConfigureAwait(false);
-            try
-            {
-                var page = await browser.NewPageAsync().WaitAsync(ct).ConfigureAwait(false);
-                await page.SetViewportAsync(Viewport).WaitAsync(ct).ConfigureAwait(false);
-                var answer = await SearchAsync(page, plan, view, step, ct).ConfigureAwait(false);
-                log.LogInformation("Delta's page answered a {View} search ({As}).", view, answer.AsMember ? "signed in" : "as a guest");
-                return answer;
-            }
-            finally
-            {
-                await browsers.CloseAsync(browser).ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            if (temporary) await browsers.DiscardProfileAsync(dir).ConfigureAwait(false);
-            accountLock?.Dispose();
-        }
+        var answer = await new DeltaBrowser(browsers).RunAsync(profile, "search", (page, token) => SearchAsync(page, plan, view, step, token), ct)
+            .ConfigureAwait(false);
+        log.LogInformation("Delta's page answered a {View} search ({As}).", view, answer.AsMember ? "signed in" : "as a guest");
+        return answer;
     }
 
     /// <summary>Delta's search call, the one its pages make (<c>POST offer-api-prd.delta.com/prd/rm-offer-gql</c>).</summary>
@@ -225,9 +188,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         try
         {
             step.Now = "opening Delta's Book a Flight page";
-            var opened = await page.GoToAsync(BookAFlight.ToString(), WaitUntilNavigation.DOMContentLoaded).WaitAsync(ct).ConfigureAwait(false);
-            if (opened is { Status: (HttpStatusCode)444 or HttpStatusCode.Forbidden } || await TitleAsync(page) == "Access Denied")
-                throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true };
+            await OpenAsync(page, BookAFlight, ct).ConfigureAwait(false);
             await WaitForAsync(page, "!!document.getElementById('findFilghtsCta')", ct).ConfigureAwait(false);
             step.Now = "filling in Delta's form";
             await FillAsync(page, plan, ct).ConfigureAwait(false);
@@ -392,7 +353,15 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         + "const n = days.find(b => /^Next month/.test(b.getAttribute('aria-label') || '')); "
         + "if (!n || /unavailable/.test(n.getAttribute('aria-label') || '')) return 'no-next'; n.click(); return 'next'; })()";
 
-    private static async Task<string> EvalAsync(IPage page, string script, CancellationToken ct)
+    /// <summary>Opens <paramref name="url"/>; throws a shield refusal when Delta's bot shield answers instead of the page.</summary>
+    internal static async Task OpenAsync(IPage page, Uri url, CancellationToken ct)
+    {
+        var opened = await page.GoToAsync(url.ToString(), WaitUntilNavigation.DOMContentLoaded).WaitAsync(ct).ConfigureAwait(false);
+        if (opened is { Status: (HttpStatusCode)444 or HttpStatusCode.Forbidden } || await TitleAsync(page) == "Access Denied")
+            throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true };
+    }
+
+    internal static async Task<string> EvalAsync(IPage page, string script, CancellationToken ct)
     {
         try
         {
@@ -422,7 +391,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     /// The next of Delta's answers for <paramref name="routes"/>, reading the page's text every
     /// <see cref="ErrorPoll"/> while it waits: Delta may show its rapid-search error without answering the call (#509).
     /// </summary>
-    private static Task<(string Route, DeltaPageAnswer Answer)> AnswerAsync(IPage page, Answers answers, IReadOnlyCollection<string> routes,
+    internal static Task<(string Route, DeltaPageAnswer Answer)> AnswerAsync(IPage page, Answers answers, IReadOnlyCollection<string> routes,
         CancellationToken ct) =>
         NextOrRefusedAsync(answers, routes, token => PageTextAsync(page, token), ErrorPoll, ct);
 
@@ -467,7 +436,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     internal static bool ShowsRapidSearchError(string? pageText) =>
         pageText is not null && pageText.Contains(RapidSearchError, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task WaitForAsync(IPage page, string condition, CancellationToken ct)
+    internal static async Task WaitForAsync(IPage page, string condition, CancellationToken ct)
     {
         for (var i = 0; i < 60; i++)
         {
@@ -480,8 +449,12 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     }
 
     /// <summary>Delta's answers to its page's search calls, in the order they arrive, with their route.</summary>
-    internal sealed class Answers(ILogger? log = null)
+    internal sealed class Answers(ILogger? log = null, Answers.Classifier? read = null)
     {
+        /// <summary>What one response in the page is, or null when it is not a call the page waits for.</summary>
+        internal delegate (string Route, bool Refused, bool AsMember)? Classifier(string url, string method, HttpStatusCode status,
+            IEnumerable<KeyValuePair<string, string>>? headers);
+
         private readonly Channel<(string Route, DeltaPageAnswer? Answer)> _queue = Channel.CreateUnbounded<(string, DeltaPageAnswer?)>();
 
         public async void OnResponse(object? sender, ResponseCreatedEventArgs e)
@@ -489,8 +462,8 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             try
             {
                 var request = e.Response.Request;
-                if (Read(e.Response.Url, request.Method.ToString(), e.Response.Status, request.Headers) is not { } seen) return;
-                log?.LogInformation("Delta answered its page's {Route} search with HTTP {Status}.", seen.Route, (int)e.Response.Status);
+                if ((read ?? Read)(e.Response.Url, request.Method.ToString(), e.Response.Status, request.Headers) is not { } seen) return;
+                log?.LogInformation("Delta answered its page's {Route} call with HTTP {Status}.", seen.Route, (int)e.Response.Status);
                 if (seen.Refused)
                 {
                     Add(seen.Route, null);
@@ -527,7 +500,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                 var (route, answer) = await _queue.Reader.ReadAsync(ct).ConfigureAwait(false);
                 if (!routes.Contains(route)) continue;
                 return answer is null
-                    ? throw new DeltaPageException("Delta's bot shield refused the search in the server's browser just now; try again later.") { ShieldRefused = true }
+                    ? throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true }
                     : (route, answer);
             }
         }

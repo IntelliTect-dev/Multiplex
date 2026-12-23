@@ -22,7 +22,7 @@ namespace Multiplex.Web.Services.Delta;
 [McpServerToolType]
 [McpEndpoint(DeltaServiceRegistration.SkyMilesSlug)]
 public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMilesSessions sessions, IDeltaSearchPage searchPage,
-    IHttpContextAccessor http, IServiceProvider services)
+    IDeltaTripPage tripPage, IHttpContextAccessor http, IServiceProvider services)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -86,6 +86,19 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
         [Description(Docs.NonstopOnly)] bool nonstop_only = false,
         CancellationToken ct = default) =>
         DeltaSearch.FlexibleDatesAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), Profile(), ct);
+
+    [McpServerTool(Name = "delta_skymiles_get_trip", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.SkyMilesGetTrip)]
+    public Task<string> GetTrip(
+        [Description(Docs.ConfirmationNumber)] string confirmation_number,
+        [Description(Docs.FirstName)] string first_name,
+        [Description(Docs.LastName)] string last_name,
+        CancellationToken ct = default) =>
+        DeltaTripAnswers.TripAsync(tripPage, confirmation_number, first_name, last_name, Profile(), ct);
+
+    [McpServerTool(Name = "delta_skymiles_list_trips", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.SkyMilesListTrips)]
+    public Task<string> ListTrips(CancellationToken ct = default) => DeltaTripAnswers.ListAsync(tripPage, Profile(), ct);
 
     /// <summary>The signed-in person's saved Delta browser profile, for the search page.</summary>
     private DeltaPageProfile Profile() =>

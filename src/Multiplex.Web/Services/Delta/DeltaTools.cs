@@ -21,7 +21,8 @@ namespace Multiplex.Web.Services.Delta;
 /// </summary>
 [McpServerToolType]
 [McpEndpoint(DeltaServiceRegistration.Slug)]
-public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, IHttpContextAccessor httpContext, IDeltaSearchPage searchPage)
+public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, IHttpContextAccessor httpContext, IDeltaSearchPage searchPage,
+    IDeltaTripPage tripPage)
 {
     internal const string RequestTool = "delta_request_reimbursement";
 
@@ -99,6 +100,15 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
                 }),
             });
         });
+
+    [McpServerTool(Name = "delta_get_trip", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.GetTrip)]
+    public Task<string> GetTrip(
+        [Description(Docs.ConfirmationNumber)] string confirmation_number,
+        [Description(Docs.FirstName)] string first_name,
+        [Description(Docs.LastName)] string last_name,
+        CancellationToken ct = default) =>
+        DeltaTripAnswers.TripAsync(tripPage, confirmation_number, first_name, last_name, profile: null, ct);
 
     [McpServerTool(Name = "delta_reimbursement_form_options", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.FormOptions)]
