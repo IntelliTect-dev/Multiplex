@@ -62,10 +62,24 @@ public sealed class GoogleFlightsClientOptions
 
     /// <summary>
     /// Reads the search page's own Date grid and Price graph in a browser (#464). Without one, those calls answer that
-    /// they are not available, with the page's link, and send nothing. The reads share the client's pacing and its
-    /// refusal cool-down.
+    /// they are not available, with the page's link, and send nothing. The reads share the client's pacing and are not
+    /// made during its refusal cool-down; their own limits are below, and never hold back a search.
     /// </summary>
     public IGoogleFlightsCalendarPage? CalendarPage { get; set; }
+
+    /// <summary>
+    /// The least time between two browser reads of Google's page (#469). Measured on 2026-12-23: a read 30 seconds after an
+    /// answered one was refused, and Google then checked the whole network, plain searches included.
+    /// </summary>
+    public TimeSpan CalendarPageInterval { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How long browser reads stop after one meets a bot check or a refusal; it doubles with each in a row, up to
+    /// <see cref="MaxCalendarRefusalCooldown"/>. Only browser reads stop: search has its own cool-down.
+    /// </summary>
+    public TimeSpan CalendarRefusalCooldown { get; set; } = TimeSpan.FromHours(6);
+
+    public TimeSpan MaxCalendarRefusalCooldown { get; set; } = TimeSpan.FromHours(24);
 
     /// <summary>
     /// The User-Agent the client sends: Chrome's form, followed by this project's name and link in the conventional

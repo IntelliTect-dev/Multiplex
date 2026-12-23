@@ -27,9 +27,10 @@ public static class GoogleFlightsDocs
         "times, stops, layovers and airlines. " + SearchRouting + "A round trip's prices are for the whole trip. Each option has a selection: " +
         "pass a round trip's outbound choice to get_return_flights (Get-FlightReturn). Multi-city trips are not available: " +
         "Google loads them only through its page's own script; search each leg as one way instead (one-way prices). " +
-        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport). To compare nearby " +
-        "dates, a person opens the search's google_flights_url (GoogleFlightsUrl) and presses \"Date grid\" or \"Price " +
-        "graph\" above the results." + VerifyNote;
+        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport). For flexible " +
+        "dates on a round trip, use get_date_grid (Get-FlightDateGrid) or get_price_graph (Get-FlightPriceGraph) first, " +
+        "then search the dates chosen. When those are not available, a person opens google_flights_url (GoogleFlightsUrl) " +
+        "and presses \"Date grid\" or \"Price graph\" above the results." + VerifyNote;
 
     public const string GetReturnFlights =
         "Lists a round trip's return flights after its outbound is chosen, with round-trip prices. Pass the selection of " +
@@ -43,13 +44,15 @@ public static class GoogleFlightsDocs
         "(delta.com), not through this link; every other airline's flight is bought through the link.";
 
     private const string BrowserNote =
-        " Not available at present: Google shows this view only through its search page's own script, and it showed its " +
-        "bot check to automated reads, so the service does not open that page. The answer says it is not available " +
-        "(available: false; an error in PowerShell) with the search page's link, where a person presses the view's button to " +
-        "see it. Not available never means no prices. Search the dates that matter one at a time with search_flights " +
-        "(Find-Flight) instead.";
+        " Google shows this view only through its search page's own script, so the Multiplex server opens that page in its " +
+        "own Chrome, at most once every 15 minutes for both views together: ask for the one view that answers the question. " +
+        "If Google turns the browser away, the views stop for some hours. Then the answer says it is not available " +
+        "(available: false) with the reason and the search page's link, where a person presses the view's button to see it. " +
+        "The PowerShell commands open no browser and always say so, as an error. Not available never means no prices: " +
+        "search the dates that matter one at a time with search_flights (Find-Flight) instead.";
 
     public const string GetDateGrid =
+        "The first choice for a round trip with flexible dates a few days either way. " +
         "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +
         "up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a " +
         "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight)." +
@@ -57,6 +60,7 @@ public static class GoogleFlightsDocs
         BrowserNote + VerifyNote;
 
     public const string GetPriceGraph =
+        "The first choice for the cheapest dates across some weeks. " +
         "Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows " +
         "them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a " +
         "date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask " +

@@ -27,6 +27,11 @@ internal sealed class GoogleFlightsTransport : IDisposable
 
     private readonly HttpClient _http;
     private readonly RefusalGate _gate;
+    /// <summary>The browser reads' own cool-down (#469): their trouble stops them alone, never search.</summary>
+    private readonly RefusalGate _pageGate;
+    private readonly TimeSpan _pageInterval;
+    private readonly Lock _pageLock = new();
+    private DateTimeOffset _nextPageAt = DateTimeOffset.MinValue;
     private readonly TimeProvider _time;
     private readonly RateLimiter? _ownedLimiter;
     private readonly RateLimiter _limiter;
@@ -39,6 +44,8 @@ internal sealed class GoogleFlightsTransport : IDisposable
         _interval = options.RequestInterval;
         _totalTimeout = options.TotalTimeout;
         _gate = new RefusalGate(options.RefusalCooldown, options.MaxRefusalCooldown, time);
+        _pageGate = new RefusalGate(options.CalendarRefusalCooldown, options.MaxCalendarRefusalCooldown, time);
+        _pageInterval = options.CalendarPageInterval;
 
         var limiter = options.RateLimiter;
         if (limiter is null)
@@ -126,15 +133,16 @@ internal sealed class GoogleFlightsTransport : IDisposable
 
     /// <summary>
     /// A price view read from Google Flights' own search page, in a browser (#464): never a request of the client's own.
-    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down. Whatever the browser
-    /// meets (a bot check, a refusal, an error answer, a failure) is reported for that read alone and never starts or
-    /// ends the cool-down that the client's own requests share (#466).
+    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down. A bot check, a refusal
+    /// or an error answer in the browser stops browser reads for hours, and at most one read is made per interval (#469);
+    /// neither ever starts or ends the cool-down that the client's own requests share (#466).
     /// </summary>
     /// <exception cref="GoogleFlightsUnavailableException">The page did not show the view this time.</exception>
     public async Task<RpcFrames> CalendarPageAsync(IGoogleFlightsCalendarPage page, Uri pageUrl, CalendarView view, CancellationToken ct)
     {
         _gate.ThrowIfCoolingDown();
         var name = CalendarPageSigns.ButtonText(view);
+        ThrowIfPagePaused(name, pageUrl);
         CalendarPageResult result;
         using (var turn = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
@@ -154,6 +162,7 @@ internal sealed class GoogleFlightsTransport : IDisposable
                     throw Paced();
                 // The wait for a turn may have outlasted a refusal that came in meanwhile.
                 _gate.ThrowIfCoolingDown();
+                TakePageTurn(name, pageUrl);
                 // The read's own deadline starts once it has its turn, so waiting in line does not use it up.
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(_totalTimeout);
@@ -175,26 +184,32 @@ internal sealed class GoogleFlightsTransport : IDisposable
             }
         }
 
-        // A browser's bot check, refusal or failure is reported for this read alone. It never starts the cool-down that
-        // the plain-HTTPS search shares (#466): on 2026-12-20 one Price graph bot check on xr12 stopped every flight
-        // search for an hour. Nor does a browser answer end a cool-down that search started.
+        // A browser's bot check or refusal stops browser reads only. It never starts the cool-down that the plain-HTTPS
+        // search shares (#466): on 2026-12-20 one Price graph bot check on xr12 stopped every flight search for an hour.
+        // Nor does a browser answer end a cool-down that search started.
         switch (result.Outcome)
         {
             case CalendarPageOutcome.Challenged:
+                _pageGate.Refused();
                 throw new GoogleFlightsUnavailableException(
                     $"The {name} is not available right now: Google Flights sent the browser to a bot check when it opened the {name}. " +
-                    $"Nobody clears it. Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+                    $"Nobody clears it. {SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
             case CalendarPageOutcome.Refused:
+                _pageGate.Refused();
                 throw new GoogleFlightsUnavailableException(
                     $"The {name} is not available right now: Google Flights refused the page's {name} (HTTP 429 or 403, or its \"unsupported browser\" page). " +
-                    $"Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+                    $"{SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
             case CalendarPageOutcome.Answered when result.Body is { } body:
                 if (!ResponseFrames.TryParse(body, out var frames))
                     throw new GoogleFlightsFormatException($"Google's answer to the page's {name} was not in its usual framed format.");
                 if (frames.Errors.Count > 0 && frames.Payloads.Count == 0)
+                {
+                    _pageGate.Refused();
                     throw new GoogleFlightsUnavailableException(
                         $"The {name} is not available right now: Google Flights answered the page's {name} with an error (gRPC {frames.Errors[0].Code}). " +
-                        $"Flight search is not affected. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+                        $"{SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+                }
+                _pageGate.Answered();
                 return frames;
             default:
                 throw new GoogleFlightsUnavailableException(
@@ -202,6 +217,36 @@ internal sealed class GoogleFlightsTransport : IDisposable
                     $"Try again in a few minutes, or open the search page and its {name}: {pageUrl}", pageUrl);
         }
     }
+
+    /// <summary>Said with every browser trouble. Google may still check this network's searches: that is Google's, not ours.</summary>
+    private const string SearchGoesOn = "The service stops these browser reads for some hours; it did not pause flight search.";
+
+    /// <exception cref="GoogleFlightsUnavailableException">Browser reads are paused after a refusal, or one was made too recently.</exception>
+    private void ThrowIfPagePaused(string name, Uri pageUrl)
+    {
+        if (_pageGate.CoolingDownUntil is { } until)
+            throw new GoogleFlightsUnavailableException(
+                $"The {name} is not available right now: Google Flights turned away an earlier browser read, so the service opens no Date grid or " +
+                $"Price graph before {until:u}. It did not pause flight search. Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+        lock (_pageLock)
+            if (_time.GetUtcNow() < _nextPageAt)
+                throw TooSoon(name, pageUrl);
+    }
+
+    /// <summary>Takes the one browser read of this interval, checked and taken together so two calls cannot both have it.</summary>
+    private void TakePageTurn(string name, Uri pageUrl)
+    {
+        lock (_pageLock)
+        {
+            ThrowIfPagePaused(name, pageUrl);
+            _nextPageAt = _time.GetUtcNow() + _pageInterval;
+        }
+    }
+
+    private GoogleFlightsUnavailableException TooSoon(string name, Uri pageUrl) => new(
+        $"The {name} is not available right now: the service opens Google's Date grid or Price graph at most once every " +
+        $"{_pageInterval.TotalMinutes:0} minutes, because Google turns away quicker reads. Ask again after {_nextPageAt:u}, " +
+        $"or open the search page and its {name} yourself: {pageUrl}", pageUrl);
 
     private GoogleFlightsThrottledException Paced() => new(
         "Too many Google Flights requests are already waiting their turn; the client paces itself to avoid a block. Try again shortly.",

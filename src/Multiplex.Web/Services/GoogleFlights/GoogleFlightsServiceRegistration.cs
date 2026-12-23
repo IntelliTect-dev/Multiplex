@@ -44,10 +44,9 @@ public static class GoogleFlightsServiceRegistration
                 Currency = o.Currency,
                 Region = o.Region,
                 CacheDuration = TimeSpan.FromMinutes(o.CacheMinutes),
-                // No calendar reader (#466): on 2026-12-20 Google showed xr12's browser its bot check and did not show
-                // the Date grid, so the views answer "not available" without opening a browser. CalendarPage(browsers)
-                // below is the reader to set here again if Google's page ever answers an automated read.
-                CalendarPage = null,
+                // The Date grid and Price graph in the server's Chrome, with a window (#469; owner, 2026-12-23: "Chrome is
+                // fine for Google Grid"). The client limits these reads and pauses them on a refusal, apart from search.
+                CalendarPage = sp.GetService<SiteBrowserManager>() is { } browsers ? CalendarPage(browsers) : null,
             }, sp.GetRequiredService<TimeProvider>());
         });
         services.TryAddSingleton(sp => new GoogleFlightsOperations(sp.GetRequiredService<GoogleFlightsClient>()));

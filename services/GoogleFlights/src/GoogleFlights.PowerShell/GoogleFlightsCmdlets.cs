@@ -13,9 +13,8 @@ namespace Multiplex.Sites.GoogleFlights.PowerShell;
 public abstract class GoogleFlightsCmdlet : PSCmdlet
 {
     private static readonly Lazy<GoogleFlightsClient> SharedClient = new(() => new GoogleFlightsClient(
-        // No calendar reader (#466): Google shows its bot check to automated reads of the Date grid and Price graph,
-        // so the commands answer "not available" without opening a browser. LocalCalendarPage is the reader to set
-        // here again if Google's page ever answers an automated read.
+        // No calendar reader: the owner approved the server's Chrome for the Date grid and Price graph (#469), not a
+        // window on this computer, so the commands answer "not available". LocalCalendarPage is the reader to set here.
         new GoogleFlightsClientOptions()));
     private readonly CancellationTokenSource _stopping = new();
 

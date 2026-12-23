@@ -11,13 +11,13 @@ with a token the page's own script computes for each request (#101). So what
 the page loads only through its script is **not available** here: booking
 options and multi-city trips. Those calls send nothing and answer with the
 Google Flights link to open instead (`docs/protocol.md` section 2). The page's
-own **Date grid** and **Price graph** are read from Google's own page in a
-headless browser (#464; owner's decision 2026-12-20, browser for those two
-views only). They are **off at present** (#466): Google showed its bot check to
-automated reads, so they answer "not available" without opening a browser.
-Each answer gives the Google Flights search link, where a person presses "Date
-grid" or "Price graph" above the results; a round-trip `search_flights` answer
-carries the same hint in `compare_dates`. The MCP tools
+own **Date grid** and **Price graph** are read from Google's own page in the
+Multiplex server's Chrome (#464, #469; owner's decision, browser for those two
+views only): at most one read per 15 minutes, and none for hours after Google
+turns one away (`NOTES.md`). The PowerShell commands open no browser and answer
+"not available". Each such answer gives the Google Flights search link, where a
+person presses "Date grid" or "Price graph" above the results; a round-trip
+`search_flights` answer points to the views in `compare_dates`. The MCP tools
 `get_booking_options`, `get_date_grid` and `get_price_graph` give
 that as a normal answer, `available: false` with a reason, the link and the
 next step, never as a tool error or an empty list (#140); the client raises

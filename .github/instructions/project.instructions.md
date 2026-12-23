@@ -213,12 +213,11 @@ Then:
   or "Continue as", then at most once a day on a query, or at most once an hour when asked (`googlemaps_refresh_lists`),
   never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Google Flights:
   the Date grid and Price graph only, approved by the owner 2026-12-20 (#464, N92 option 1)**: Google's own search page,
-  in a headless browser on a throwaway profile (the server's browser, or the PowerShell module's local Chrome or
-  Edge), makes its own calendar request when its "Date grid" or "Price graph" button is pressed, and the service reads
+  in the server's Chrome, with a window, on a throwaway profile, makes its own calendar request when its "Date grid" or "Price graph" button is pressed, and the service reads
   that answer; no sign-in. Flight search, return flights and airport lookup stay plain HTTPS, and the service never
-  sends the calendar requests itself or computes Google's BotGuard token. Off since #466 (2026-12-20): Google showed its
-  bot check to the first live read on xr12, so no calendar reader is set and a browser's bot check never starts the
-  flight-search cool-down. **Facebook and Instagram are not approved
+  sends the calendar requests itself or computes Google's BotGuard token. On in
+  the server since #469 (owner, 2026-12-23), at most one read per 15 minutes and none for hours after a refusal; a
+  browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Facebook and Instagram are not approved
   yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The

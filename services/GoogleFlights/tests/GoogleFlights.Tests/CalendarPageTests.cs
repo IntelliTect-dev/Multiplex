@@ -19,8 +19,8 @@ public class CalendarPageTests
     private readonly FakeGoogle _google = new();
     private readonly FakePage _page = new();
 
-    private GoogleFlightsClient Client(IGoogleFlightsCalendarPage? page = null) =>
-        new(new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0, CalendarPage = page ?? _page }, _time, _google);
+    private GoogleFlightsClient Client(IGoogleFlightsCalendarPage? page = null, TimeSpan? interval = null) =>
+        new(new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0, CalendarPage = page ?? _page, CalendarPageInterval = interval ?? TimeSpan.Zero }, _time, _google);
 
     private static FlightSearchRequest SeaDen => FlightSearchRequest.RoundTrip("SEA", "DEN", Dec15, Dec22);
 
@@ -236,7 +236,7 @@ public class CalendarPageTests
 
         var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
 
-        Assert.Contains("Flight search is not affected", e.Message, StringComparison.Ordinal);
+        Assert.Contains("did not pause flight search", e.Message, StringComparison.Ordinal);
         Assert.Equal(PageOf(SeaDen), e.GoogleFlightsUrl);
         await client.SearchAsync(SeaDen);
         Assert.Single(_google.Sent);
@@ -252,18 +252,83 @@ public class CalendarPageTests
         _ => CalendarPageResult.Answered(")]}'\n\n[[\"wrb.fr\",null,null,null,null,[7]]]\n"),
     };
 
-    [Fact]
-    public async Task A_bot_check_in_the_browser_does_not_stop_the_next_read_either()
+    /// <summary>
+    /// #469: on 2026-12-23 the first browser read on xr12 was answered, the next one 30 s later was refused, the third met
+    /// the bot check, and then Google checked the network's plain searches too. So trouble in the browser stops browser
+    /// reads for hours, and only them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BrowserTroubles))]
+    public async Task Trouble_in_the_browser_stops_browser_reads_for_six_hours(string trouble)
     {
-        _page.Answer(CalendarPageResult.Challenged).Answer(K[0].ResponseText);
+        _page.Answer(Trouble(trouble)).Answer(K[0].ResponseText);
         using var client = Client();
-
         await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
-        var grid = await client.GetDateGridAsync(WholeGrid, verify: true);
 
-        Assert.NotEmpty(grid.Prices);
+        _time.Advance(TimeSpan.FromHours(6) - TimeSpan.FromSeconds(1));
+        var paused = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
+        Assert.Single(_page.Reads);
+        Assert.Equal(PageOf(SeaDen), paused.GoogleFlightsUrl);
+        Assert.Contains("2026-11-21 00:00", paused.Message, StringComparison.Ordinal);
+        Assert.Contains("did not pause flight search", paused.Message, StringComparison.Ordinal);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.NotEmpty((await client.GetDateGridAsync(WholeGrid)).Prices);
+    }
+
+    [Fact]
+    public async Task A_second_refusal_in_a_row_doubles_the_browser_pause()
+    {
+        _page.Answer(CalendarPageResult.Challenged).Answer(CalendarPageResult.Refused);
+        using var client = Client();
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+        _time.Advance(TimeSpan.FromHours(6));
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
+        _time.Advance(TimeSpan.FromHours(11));
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
         Assert.Equal(2, _page.Reads.Count);
     }
+
+    [Fact]
+    public async Task The_browser_opens_Googles_page_once_per_interval_and_says_when_it_may_again()
+    {
+        _page.Answer(K[0].ResponseText).Answer(K[1].ResponseText);
+        using var client = Client(interval: TimeSpan.FromMinutes(15));
+        var graph = new CalendarRequest(SeaDen, Dec15.AddDays(-5), Dec15);
+        await client.GetDateGridAsync(WholeGrid);
+
+        _time.Advance(TimeSpan.FromMinutes(14));
+        var early = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetPriceGraphAsync(graph));
+
+        Assert.Single(_page.Reads);
+        Assert.Contains("2026-11-20 18:15", early.Message, StringComparison.Ordinal);
+        Assert.NotNull(early.GoogleFlightsUrl);
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.NotEmpty((await client.GetPriceGraphAsync(graph)).Prices);
+    }
+
+    [Fact]
+    public async Task Two_reads_asked_for_at_once_open_the_page_once()
+    {
+        var page = new WaitingPage(K[0].ResponseText);
+        using var client = Client(page, TimeSpan.FromMinutes(15));
+
+        var first = client.GetDateGridAsync(WholeGrid);
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
+            client.GetPriceGraphAsync(new CalendarRequest(SeaDen, Dec15, Dec22)));
+        page.Go();
+
+        Assert.NotEmpty((await first).Prices);
+        Assert.Equal(1, page.Reads);
+    }
+
+    [Fact]
+    public void By_default_the_browser_waits_between_reads() =>
+        Assert.True(new GoogleFlightsClientOptions().CalendarPageInterval >= TimeSpan.FromMinutes(15));
 
     [Fact]
     public async Task A_browser_that_fails_is_not_available_never_no_prices()
@@ -287,6 +352,7 @@ public class CalendarPageTests
             RequestInterval = TimeSpan.FromHours(1),
             MaxRetries = 0,
             CalendarPage = _page,
+            CalendarPageInterval = TimeSpan.Zero,
         }, _time, _google);
 
         await client.GetDateGridAsync(WholeGrid);
@@ -331,6 +397,22 @@ public class CalendarPageTests
         {
             Reads.Add((searchPage, view));
             return Task.FromResult(_answers.Count > 0 ? _answers.Dequeue() : throw new InvalidOperationException("No answer queued."));
+        }
+    }
+
+    private sealed class WaitingPage(string body) : IGoogleFlightsCalendarPage
+    {
+        private readonly TaskCompletionSource _go = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Reads { get; private set; }
+
+        public void Go() => _go.SetResult();
+
+        public async Task<CalendarPageResult> ReadAsync(Uri searchPage, CalendarView view, CancellationToken ct)
+        {
+            Reads++;
+            await _go.Task.WaitAsync(ct);
+            return CalendarPageResult.Answered(body);
         }
     }
 

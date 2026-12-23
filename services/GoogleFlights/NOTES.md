@@ -39,30 +39,41 @@ trips (the page carries no flights, H4). Those calls send nothing and raise
 `GoogleFlightsUnavailableException` with the Google Flights link for a person
 to open.
 
-**Off at present (#466).** On 2026-12-20, the first live use on xr12 got no
-Date grid, and Google sent the server's browser to its bot check when it opened
-the Price graph. That check started the client's cool-down, and every flight
-search was refused for an hour. Since #466 the server and the PowerShell module
-set no calendar reader, so both views answer "not available" without opening a
-browser. A browser's bot check, refusal or failure is now reported for that read
-alone and never starts the cool-down that plain-HTTPS search shares. The reader
-below is kept, tested against a fake page, for the day Google's page answers an
-automated read; setting it again is an owner decision. Do not retry the real
-page from DAKAR or xr12 to find out.
+**On again, in a Chrome with a window (#469).** On 2026-12-20 a headless Chrome
+on xr12 got no Date grid and then a bot check, and that check stopped every
+flight search for an hour (#466). The owner approved the server's Chrome for
+the grid on 2026-12-23 ("Chrome is fine for Google Grid"). It is the real
+Chrome on the virtual display, with its own user agent; nothing hides what it
+is, and a bot check ends the read.
+
+What was measured on xr12, 2026-12-23, each read on a fresh profile:
+
+- 00:27 UTC, Date grid SEA-DEN: 49 prices, in 3 seconds.
+- 30 seconds later, Price graph: gRPC 13, although the page sent its token.
+- About 2 minutes later, Price graph alone: `/sgsync`, and the page's own
+  `GetShoppingResults` was then refused too.
+- Right after that, the live server's plain-HTTPS search met `/sgsync`.
+
+So Google judges the **network**, and quick browser reads can cost flight
+search as well. The client therefore has limits for browser reads alone: at
+most one read per 15 minutes, both views together, and after a bot check, a
+refusal or an error answer, none for 6 hours (doubling, up to 24). They never
+start search's cool-down. They cannot stop Google from checking searches too:
+never read the real page in a loop, and never lower these limits without a
+measurement. The PowerShell module opens no browser: the approval is for the
+server's Chrome, not a window on a person's screen.
 
 **Date grid and Price graph: Google's own page, in a browser (#464).** Owner's
 decision (Mark, 2026-12-20, N92 option 1): browser use is approved for
 Google Flights, use case "Date grid and Price graph only". Google answers
 `GetCalendarGrid` and `GetCalendarGraph` only with the page's BotGuard token
 (section 2 of `docs/protocol.md`), so the client never sends them. An
-`IGoogleFlightsCalendarPage` opens the round-trip search page in a headless
-browser on a throwaway profile, presses the page's own "Date grid" or "Price
+`IGoogleFlightsCalendarPage` opens the round-trip search page in a Chrome
+on a throwaway profile, presses the page's own "Date grid" or "Price
 graph" button, and returns the answer Google's page got; `ResponseParser.Calendar`
-reads it as before. The server uses its `SiteBrowserManager`; the PowerShell
-module uses this computer's Chrome or Edge. Without a browser the views stay
-not available, with the link. The reads take the client's pacing and its
-refusal cool-down: a bot check in the browser, or a refusal of the page's own
-request, cools the whole client down. A page that does not show the view in
+reads it as before. The server uses its `SiteBrowserManager`. Without a browser the views stay
+not available, with the link. The reads take the client's pacing, wait out its
+refusal cool-down, and have their own limits (above). A page that does not show the view in
 time is "not available right now", never "no prices".
 
 - The page's grid is three days either side of the search's dates (K), so the

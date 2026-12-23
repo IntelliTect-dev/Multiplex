@@ -14,6 +14,7 @@ public sealed class DeltaSignInBrowserTests
     [InlineData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.Slug)]
     [InlineData("tripit")]
     [InlineData("linkedin")]
+    [InlineData(Multiplex.Web.Services.GoogleFlights.GoogleFlightsServiceRegistration.Site)]
     public void The_shipped_settings_give_the_site_a_windowed_browser(string site)
     {
         using var settings = JsonDocument.Parse(File.ReadAllText(ShippedSettings()));
