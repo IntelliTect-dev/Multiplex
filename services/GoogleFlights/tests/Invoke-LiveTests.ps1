@@ -8,7 +8,7 @@
     client on this connection for hours, for everyone on it (issue #101), so do not run this in a loop.
 
     Stages, each only after the one before passed:
-      1. Prerequisites: git, the .NET 10 SDK, Pester 5 or later.
+      1. Prerequisites: git, the .NET 10 SDK or later, Pester 5 or later.
       2. Build, then every offline test (no requests to Google): the client's, all of Multiplex's (the branch
          carries main's sign-in rules, which Google Flights must pass), and the PowerShell module's.
       3. One live search (1 request). If Google refuses it, stop: this connection is refused.
@@ -55,7 +55,7 @@ function Show-Captures {
 
 Step 'Prerequisites' {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'git is not installed.' }
-    if (-not ((dotnet --list-sdks) -match '^10\.')) { throw 'The .NET 10 SDK is not installed.' }
+    if (-not ((dotnet --list-sdks) -match '^1\d\.')) { throw 'No .NET SDK 10 or later is installed.' }
     if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.0')) { throw 'Pester 5 or later is not installed (Install-Module Pester).' }
     Write-Host "repository: $root (branch $(git -C $root branch --show-current))"
     $global:LASTEXITCODE = 0
