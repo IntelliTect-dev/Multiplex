@@ -121,7 +121,9 @@ public sealed record ItineraryTrip(
 
 /// <summary>A fare for an itinerary in one cabin brand.</summary>
 /// <param name="OfferId">Delta's id for this fare: the one a booking step selects.</param>
-/// <param name="Brand">The brand id, such as MAIN, DCP, FIRST, DPPS or D1 (Delta's variants, such as CD1, are kept).</param>
+/// <param name="Brand">The brand id, such as MAIN, DCP, FIRST, DPPS or D1, as the search's brand input names it: Delta's
+/// tier ids (CMAIN, EMAIN, CD1) read as their brand, with the tier in <paramref name="Tier"/>. Other ids are kept.</param>
+/// <param name="Tier">Delta's fare tier of the brand, "Classic" or "Extra", when Delta names one.</param>
 /// <param name="FareClasses">The booking class of each leg, in leg order.</param>
 /// <param name="SeatsLeft">Seats left at this fare, when Delta says.</param>
 /// <param name="LegUpgradeCertificates">Per leg, in leg order: what Delta says about upgrade certificates.</param>
@@ -134,7 +136,8 @@ public sealed record FareOffer(
     bool SoldOut,
     int? SeatsLeft,
     IReadOnlyList<string> FareClasses,
-    IReadOnlyList<UpgradeCertificate> LegUpgradeCertificates);
+    IReadOnlyList<UpgradeCertificate> LegUpgradeCertificates,
+    string? Tier = null);
 
 /// <summary>One itinerary with its fares in each brand Delta offers for it.</summary>
 /// <param name="UpgradeCertificates">Trip-level upgrade-certificate status, per brand.</param>

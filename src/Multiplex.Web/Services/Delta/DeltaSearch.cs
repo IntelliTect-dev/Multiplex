@@ -86,6 +86,7 @@ public static class DeltaSearch
                     {
                         brand = f.Brand,
                         brand_name = DeltaShop.BrandNames.TryGetValue(f.Brand, out var n) ? n : null,
+                        fare_tier = f.Tier,
                         price = f.Price.ToString(),
                         cash = f.Price.Cash,
                         currency = f.Price.Currency,

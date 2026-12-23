@@ -343,7 +343,8 @@ public static class DeltaShop
             Bool(offer, "soldOut") == true || Bool(props, "soldOut") == true || Bool(props, "unavailableForSale") == true,
             seats,
             classes,
-            certificates);
+            certificates,
+            BrandTier(Str(props, "dominantSegmentBrandId")));
     }
 
     private static JsonElement? FirstFareInformation(JsonElement offer)
@@ -399,8 +400,9 @@ public static class DeltaShop
             : "USD";
 
     /// <summary>
-    /// Delta's duration: <c>hourCnt</c> and <c>minuteCnt</c> hold the whole elapsed time (58 hours seen); <c>dayCnt</c> is
-    /// the change of date from departure to arrival (1 for an overnight flight), not more time (#500).
+    /// Delta's duration in a search answer's trips and legs: <c>hourCnt</c> and <c>minuteCnt</c> hold the whole elapsed
+    /// time (58 hours seen); <c>dayCnt</c> is the change of date from departure to arrival (1 for an overnight flight), not
+    /// more time (#500). (A booked trip's <c>originalTrips</c> total counts days as time; it is not read here.)
     /// </summary>
     private static int? Minutes(JsonElement? duration) =>
         duration is { ValueKind: JsonValueKind.Object } d && (Int(d, "hourCnt") is not null || Int(d, "minuteCnt") is not null)
@@ -408,13 +410,31 @@ public static class DeltaShop
             : null;
 
     /// <summary>
-    /// A brand id as the search's brand input names it: a miles search answers CMAIN, CDCP, CFIRST for MAIN, DCP, FIRST
-    /// (#500). Any other id is kept as Delta sent it.
+    /// Delta's fare tiers of a brand, by id, as its answers name them: "Main Classic" (CMAIN), "Main Extra" (EMAIN),
+    /// "Delta One Classic" (CD1). Each is the brand the search's brand input names (MAIN, D1) plus its tier (#500).
     /// </summary>
-    public static string? BrandId(string? id) =>
-        id is { Length: > 1 } && (id[0] is 'C' or 'c') && !BrandNames.ContainsKey(id) && BrandNames.ContainsKey(id[1..])
-            ? id[1..].ToUpperInvariant()
-            : id;
+    public static readonly IReadOnlyDictionary<string, (string Brand, string Tier)> BrandTiers =
+        new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["CMAIN"] = ("MAIN", "Classic"),
+            ["EMAIN"] = ("MAIN", "Extra"),
+            ["CDCP"] = ("DCP", "Classic"),
+            ["EDCP"] = ("DCP", "Extra"),
+            ["CFIRST"] = ("FIRST", "Classic"),
+            ["EFIRST"] = ("FIRST", "Extra"),
+            ["CDPPS"] = ("DPPS", "Classic"),
+            ["CDPS"] = ("DPPS", "Classic"),
+            ["EDPPS"] = ("DPPS", "Extra"),
+            ["EDPS"] = ("DPPS", "Extra"),
+            ["CD1"] = ("D1", "Classic"),
+            ["ED1"] = ("D1", "Extra"),
+        };
+
+    /// <summary>A brand id as the search's brand input names it (CMAIN reads MAIN); any other id is kept as Delta sent it.</summary>
+    public static string? BrandId(string? id) => id is not null && BrandTiers.TryGetValue(id, out var t) ? t.Brand : id;
+
+    /// <summary>The fare tier a brand id names ("Classic", "Extra"), or null for a plain brand or an id not known.</summary>
+    public static string? BrandTier(string? id) => id is not null && BrandTiers.TryGetValue(id, out var t) ? t.Tier : null;
 
     /// <summary>Delta writes calendar dates as <c>2027-1-03</c>: month without its leading zero.</summary>
     private static bool TryDate(string text, out DateOnly date) =>
