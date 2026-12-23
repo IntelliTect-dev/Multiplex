@@ -16,7 +16,7 @@ namespace Multiplex.Sites.GoogleFlights.Browser;
 public sealed class BrowserCalendarPage(Func<CancellationToken, Task<OpenBrowser>> launch) : IGoogleFlightsCalendarPage
 {
     /// <summary>A desktop window: the page's grid and graph buttons are in its desktop layout.</summary>
-    internal static readonly ViewPortOptions Viewport = new() { Width = 1366, Height = 900 };
+    public static readonly ViewPortOptions Viewport = new() { Width = 1366, Height = 900 };
 
     /// <summary>How long to wait for the page to draw its button and ask for the view.</summary>
     public TimeSpan ButtonTimeout { get; init; } = TimeSpan.FromSeconds(30);
