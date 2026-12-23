@@ -25,7 +25,7 @@ The server needs its own Trakt API app:
 3. Put its client ID and secret in the server's environment as
    `Trakt__ClientId` and `Trakt__ClientSecret`. On a Linux server deployed
    with `Deploy-MultiplexLinux.ps1`, add both lines to `~/multiplex/identity.env`
-   (mode 0600, which the deploy never writes), then run
+   (a file the deploy never writes; keep it mode 0600), then run
    `docker compose -p multiplex up -d --force-recreate` in `~/multiplex`.
 
 Without them, the connect page and every tool say Trakt is not set up.
