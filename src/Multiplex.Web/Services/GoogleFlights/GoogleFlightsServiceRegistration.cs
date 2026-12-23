@@ -96,7 +96,13 @@ public static class GoogleFlightsServiceRegistration
     /// use for Google Flights, Date grid and Price graph only). No sign-in and no saved profile: each read gets a fresh
     /// throwaway profile inside the data folder, deleted when the browser closes (a leftover is only browser cache).
     /// </summary>
-    internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(async ct =>
+    internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(ct => OpenBrowserAsync(browsers, ct));
+
+    /// <summary>
+    /// The browser for one read. No one signs in, so its pages are left as Chrome makes them: the sign-in browsers' change
+    /// to the pages' credential functions is the likely reason Google refused the first live read (#469).
+    /// </summary>
+    internal static async Task<OpenBrowser> OpenBrowserAsync(SiteBrowserManager browsers, CancellationToken ct)
     {
         var root = ProfileRoot(browsers);
         SweepLeftovers(browsers, root);
@@ -104,7 +110,7 @@ public static class GoogleFlightsServiceRegistration
         IPuppeteerBrowser browser;
         try
         {
-            browser = await browsers.LaunchAsync(Site, profile, ct).ConfigureAwait(false);
+            browser = await browsers.LaunchWithoutSignInAsync(Site, profile, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -116,5 +122,5 @@ public static class GoogleFlightsServiceRegistration
             await browsers.CloseAsync(browser).ConfigureAwait(false);
             await browsers.DiscardProfileAsync(profile).ConfigureAwait(false);
         });
-    });
+    }
 }

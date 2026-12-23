@@ -57,8 +57,21 @@ public sealed class SiteBrowserManager(
     public bool IsHeadless(string site) =>
         config.GetValue<bool?>($"Multiplex:Sites:{site}:Headless") ?? options.Value.Headless;
 
-    /// <summary>Launches a browser on <paramref name="profileDir"/>, which must be inside the data folder.</summary>
-    public async Task<IBrowser> LaunchAsync(string site, string profileDir, CancellationToken ct)
+    /// <summary>
+    /// Launches a sign-in browser on <paramref name="profileDir"/>, which must be inside the data folder. Its pages have
+    /// passkeys switched off (<see cref="DisablePasskeysScript"/>).
+    /// </summary>
+    public Task<IBrowser> LaunchAsync(string site, string profileDir, CancellationToken ct) =>
+        LaunchAsync(site, profileDir, passkeysOff: true, ct);
+
+    /// <summary>
+    /// Launches a browser no one signs in with, on <paramref name="profileDir"/>, which must be inside the data folder. Its
+    /// pages are exactly as Chrome makes them: nothing is changed in them (#469).
+    /// </summary>
+    public Task<IBrowser> LaunchWithoutSignInAsync(string site, string profileDir, CancellationToken ct) =>
+        LaunchAsync(site, profileDir, passkeysOff: false, ct);
+
+    private async Task<IBrowser> LaunchAsync(string site, string profileDir, bool passkeysOff, CancellationToken ct)
     {
         var dir = paths.EnsureInsideDataPath(profileDir);
         Directory.CreateDirectory(dir);
@@ -81,8 +94,11 @@ public sealed class SiteBrowserManager(
         });
         try
         {
-            browser.TargetCreated += (_, e) => _ = DisablePasskeysAsync(e.Target);
-            foreach (var page in await browser.PagesAsync()) await DisablePasskeysAsync(page);
+            if (passkeysOff)
+            {
+                browser.TargetCreated += (_, e) => _ = DisablePasskeysAsync(e.Target);
+                foreach (var page in await browser.PagesAsync()) await DisablePasskeysAsync(page);
+            }
         }
         catch
         {
