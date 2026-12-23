@@ -99,16 +99,22 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     }
 
     [Fact]
-    public async Task A_search_Delta_bot_shield_refuses_says_so_and_changes_nothing()
+    public async Task A_search_runs_in_Deltas_page_on_the_persons_saved_profile_and_says_member_pricing()
     {
-        _app.Delta.BlockSearch = true;
+        _app.Page.Answer = _ => new DeltaPageAnswer(DeltaBrowserSearchTests.FakeSearchPage.SearchAnswer, AsMember: true);
 
         var (isError, answer) = await _mcp.CallAsync("delta_skymiles_search_flights",
-            new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } } });
+            new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } }, price_in_miles = true });
 
-        Assert.True(isError);
-        Assert.Contains("bot shield", answer);
-        Assert.Equal(0, _app.Refresher.Calls);
+        Assert.False(isError, answer);
+        var result = JsonDocument.Parse(answer).RootElement;
+        Assert.Equal("member", result.GetProperty("priced_as").GetString());
+        var fare = result.GetProperty("itineraries")[0].GetProperty("fares")[0];
+        Assert.Equal(30000, fare.GetProperty("miles").GetInt64());
+        Assert.Equal("RegionalOrGlobal", fare.GetProperty("upgrade_certificates_by_flight")[0].GetProperty("status").GetString());
+        var call = Assert.Single(_app.Page.Calls);
+        Assert.Equal(new DeltaPageProfile(TestPeople.OwnerOf(), Member), call.Profile);
+        Assert.Empty(_app.Delta.Sent);
     }
 
     [Fact]
@@ -119,24 +125,25 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
 
         Assert.True(isError);
         Assert.Contains("yyyy-MM-dd", answer);
+        Assert.Empty(_app.Page.Calls);
         Assert.Empty(_app.Delta.Sent);
     }
 
     [Fact]
-    public async Task A_search_returns_flights_and_fares_with_upgrade_certificate_status()
+    public async Task The_calendar_and_flexible_dates_also_search_on_the_persons_profile()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_search_flights",
-            new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } }, price_in_miles = true });
+        var leg = new[] { new { origin = "SEA", destination = "JFK", date = "2027-01-10" } };
+        _app.Page.Answer = view => new DeltaPageAnswer(view == DeltaPageView.PriceCalendar
+            ? DeltaBrowserSearchTests.FakeSearchPage.CalendarAnswer : DeltaBrowserSearchTests.FakeSearchPage.FlexAnswer, AsMember: false);
 
-        Assert.False(isError, answer);
-        var itinerary = JsonDocument.Parse(answer).RootElement.GetProperty("itineraries")[0];
-        Assert.Equal("DL100", itinerary.GetProperty("trips")[0].GetProperty("flights")[0].GetProperty("flight").GetString());
-        var fare = itinerary.GetProperty("fares")[0];
-        Assert.Equal(30000, fare.GetProperty("miles").GetInt64());
-        Assert.Equal("RegionalOrGlobal", fare.GetProperty("upgrade_certificates_by_flight")[0].GetProperty("status").GetString());
-        var search = _app.Delta.Sent.Last().Body;
-        Assert.Contains("\"MILES\"", search);
-        Assert.Contains("\"loyaltyProgramTierCode\":\"SM\"", search);
+        var (calendarError, calendar) = await _mcp.CallAsync("delta_skymiles_price_calendar", new { flights = leg });
+        var (datesError, dates) = await _mcp.CallAsync("delta_skymiles_flexible_dates", new { flights = leg });
+
+        Assert.False(calendarError, calendar);
+        Assert.False(datesError, dates);
+        Assert.Equal("guest", JsonDocument.Parse(calendar).RootElement.GetProperty("priced_as").GetString());
+        Assert.Equal([DeltaPageView.PriceCalendar, DeltaPageView.FlexibleDates], _app.Page.Calls.Select(c => c.View));
+        Assert.All(_app.Page.Calls, c => Assert.Equal(Member, c.Profile?.AccountId));
     }
 
     // The sign-in definition's own rules.
@@ -167,18 +174,6 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         Assert.Equal("offer-api-prd.delta.com", DeltaSkyMilesSignInDefinition.TokenHost("xz3hnwb67dvpC42ysjma8ulR", null));
         Assert.Equal("offer-api-prd.delta.com", DeltaSkyMilesSignInDefinition.TokenHost(null, "offer-api-prd.delta.com"));
         Assert.Null(DeltaSkyMilesSignInDefinition.TokenHost("other", "example.com"));
-    }
-
-    [Fact]
-    public async Task The_members_tier_is_read_once_per_saved_session()
-    {
-        var leg = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } };
-
-        await _mcp.CallAsync("delta_skymiles_search_flights", new { flights = leg });
-        await _mcp.CallAsync("delta_skymiles_price_calendar", new { flights = leg });
-
-        Assert.Single(_app.Delta.Sent, s => s.Body == "{}");
-        Assert.Equal(3, _app.Delta.Sent.Count);
     }
 
     [Theory]
@@ -227,12 +222,14 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         private readonly ConcurrentDictionary<string, Task<string>> _tokens = new();
 
         public FakeDeltaSite Delta { get; private set; } = new();
+        public DeltaBrowserSearchTests.FakeSearchPage Page { get; private set; } = new();
         public MemoryStore Store { get; } = new();
         public ScriptedRefresher Refresher { get; } = new();
 
         public void Reset()
         {
             Delta = new FakeDeltaSite();
+            Page = new DeltaBrowserSearchTests.FakeSearchPage();
             Store.Clear();
             Refresher.Next = () => null;
             Refresher.Calls = 0;
@@ -249,6 +246,8 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
                 services.AddSingleton<ISiteSessionRefresher>(Refresher);
                 services.RemoveAll<DeltaSkyMilesClient>();
                 services.AddSingleton(new DeltaSkyMilesClient(new HttpClient(new Forward(this))));
+                services.RemoveAll<IDeltaSearchPage>();
+                services.AddSingleton<IDeltaSearchPage>(new ForwardPage(this));
             });
         }
 
@@ -258,6 +257,12 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
                     (await new OAuthDriver(this).ConnectAsync(OAuthDriver.Account(a, "delta-skymiles"), BaseUrl + "/delta-skymiles/mcp", "delta-skymiles")).AccessToken),
                 "/delta-skymiles/mcp");
 
+        private sealed class ForwardPage(App app) : IDeltaSearchPage
+        {
+            public Task<DeltaPageAnswer> ReadAsync(Multiplex.Sites.Delta.Shop.FlightSearch search, DeltaPageView view, DeltaPageProfile? profile,
+                CancellationToken ct) => app.Page.ReadAsync(search, view, profile, ct);
+        }
+
         private sealed class Forward(App app) : HttpMessageHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
@@ -265,12 +270,11 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         }
     }
 
-    /// <summary>A stand-in for delta.com's account call and flight search, in the shapes recorded 2026-12-20.</summary>
+    /// <summary>A stand-in for delta.com's account call, in the shape recorded 2026-12-20.</summary>
     public sealed class FakeDeltaSite : HttpMessageHandler
     {
         public List<(string Authorization, string Cookie, string Body)> Sent { get; } = [];
         public HashSet<string> RefusedTokens { get; } = [];
-        public bool BlockSearch { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -280,8 +284,6 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
             Sent.Add((auth, cookie, body));
             if (RefusedTokens.Contains(auth.Replace("Bearer ", "", StringComparison.Ordinal)))
                 return Answer(HttpStatusCode.Unauthorized, "{}");
-            if (request.RequestUri!.Host == "offer-api-prd.delta.com")
-                return BlockSearch ? Answer((HttpStatusCode)444, "<html>Access Denied</html>") : Answer(HttpStatusCode.OK, SearchAnswer);
             var number = cookie.Split("; ").FirstOrDefault(p => p.StartsWith("acct=", StringComparison.Ordinal))?[5..] ?? "0";
             return Answer(HttpStatusCode.OK,
                 $$"""{"smNumber":"{{number}}","firstName":"Pat","lastName":"Doe","smBalance":"54321","membershipLevel":"SM","medallionMemberDesc":"Silver Medallion","loggedIn":true}""");
@@ -289,16 +291,6 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
 
         private static HttpResponseMessage Answer(HttpStatusCode status, string json) =>
             new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-
-        private const string SearchAnswer = """
-            {"data":{"gqlSearchOffers":{"offerResponseId":"r","gqlOffersSets":[{
-              "trips":[{"originAirportCode":"SEA","destinationAirportCode":"JFK","scheduledDepartureLocalTs":"2027-02-17T08:00","scheduledArrivalLocalTs":"2027-02-17T16:30","stopCnt":0,
-                "flightSegment":[{"originAirportCode":"SEA","destinationAirportCode":"JFK","marketingCarrier":{"carrierCode":"DL","carrierNum":"100"},"operatingCarrier":{"carrierCode":"DL"}}]}],
-              "offers":[{"offerId":"o1","additionalOfferProperties":{"offered":true,"dominantSegmentBrandId":"MAIN"},
-                "offerItems":[{"retailItems":[{"retailItemMetaData":{"fareInformation":[{"brandByFlightLegs":[{"brandId":"MAIN","cosCode":"X",
-                  "globalUpgradeCertificateLegStatus":[{"upgradeAvailableStatusProductId":"UCF"}]}],
-                  "farePrice":[{"totalFarePrice":{"currencyEquivalentPrice":{"formattedCurrencyAmt":"5.60"},"milesEquivalentPrice":{"mileCnt":30000}}}]}]}}]}]}]}]}}}
-            """;
     }
 
     public sealed class MemoryStore : ISiteSessionStore

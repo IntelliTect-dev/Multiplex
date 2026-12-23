@@ -106,26 +106,41 @@ public static class DeltaDocs
         "The signed-in person's Delta SkyMiles account: SkyMiles number, name, miles balance, Medallion status and " +
         "tier code, Medallion qualifying miles, Million Miler, member since, home airport, co-brand cards and Sky Club " +
         "membership. Read-only.";
-    public const string SearchFlights =
-        "Searches Delta flights as delta.com does, signed in as the person: one way (one flight), round trip (two " +
-        "flights, the second back to the first's origin) or multi-city (up to six). Prices in cash or in SkyMiles " +
-        "(award fares, with taxes in cash). Basic Economy and refundable-only are off unless asked. For each itinerary " +
-        "it lists the flights and the fare in each cabin brand (Main, Comfort, First, Premium Select, Delta One) with " +
-        "seats left, booking classes, refundability and whether a Global or Regional Upgrade Certificate can be used, " +
-        "per trip and per flight. Read-only: it buys nothing. Use it for prices in miles, award seats, upgrade " +
-        "certificates (GUC or RUC) and searches of Delta alone; for cash fares and to compare airlines, use the Google " +
-        "Flights connector's search_flights when it is connected. A Delta flight is bought from Delta itself (delta.com).";
-    public const string PriceCalendar =
-        "Delta's price calendar: the lowest fare for each day over about five weeks around the search's dates, in cash " +
-        "or miles, as delta.com shows it. Use it to find the cheapest day, or award availability across days. Read-only." +
-        FlexibleDatesRouting;
-    public const string FlexibleDates =
-        "Delta's \"My dates are flexible\" grid: each outbound day within 1 to 3 days of the first flight's date against " +
-        "each return day around the second's, with the lowest fare of each pair, in cash or miles. One-way and round " +
-        "trips only. Read-only." + FlexibleDatesRouting;
+    // Flight search, on both connectors (#496): Delta's own page, in the server's browser.
+    private const string InDeltasPage =
+        " It runs in Delta's own Book a Flight page in the server's browser, as a person would, so it takes about a " +
+        "minute. One-way and round trips only (not multi-city yet). Read-only.";
+    private const string Search =
+        "Searches Delta flights as delta.com does: one way (one flight) or round trip (two " +
+        "flights, the second back to the first's origin). Prices in cash or in SkyMiles (award fares, with taxes in " +
+        "cash). Basic Economy and refundable-only are off unless asked. For each itinerary it lists the flights and the " +
+        "fare in each cabin brand (Main, Comfort, First, Premium Select, Delta One) with seats left, booking classes, " +
+        "refundability and whether a Global or Regional Upgrade Certificate can be used, where Delta shows it." + InDeltasPage +
+        " Use it for prices in miles, award seats, upgrade certificates (GUC or RUC) and searches of Delta alone; for cash " +
+        "fares and to compare airlines, use the Google Flights connector's search_flights when it is connected. A Delta " +
+        "flight is bought from Delta itself (delta.com).";
+    private const string Calendar =
+        "Delta's price calendar: the lowest fare for each day over about five weeks around the " +
+        "search's dates, in cash or miles, as delta.com shows it. Use it to find the cheapest day, or award availability " +
+        "across days." + InDeltasPage + FlexibleDatesRouting;
+    private const string Flexible =
+        "Delta's \"My dates are flexible\" grid: each outbound day within 3 days of the first " +
+        "flight's date against each return day around the second's, with the lowest fare of each pair, in cash or miles." +
+        InDeltasPage + FlexibleDatesRouting;
+    private const string AsTheMember =
+        " It searches in the person's saved Delta browser profile: while Delta still has them signed in (about 30 " +
+        "minutes after they connect), Delta prices as the member, with Medallion pricing and upgrade-certificate data; " +
+        "after that, as a guest. The answer's priced_as says which.";
+    private const string AsAGuest = " It needs no Delta sign-in: Delta prices as for a guest.";
+    public const string SearchFlights = Search + AsAGuest;
+    public const string PriceCalendar = Calendar + AsAGuest;
+    public const string FlexibleDates = Flexible + AsAGuest;
+    public const string SkyMilesSearchFlights = Search + AsTheMember;
+    public const string SkyMilesPriceCalendar = Calendar + AsTheMember;
+    public const string SkyMilesFlexibleDates = Flexible + AsTheMember;
     public const string Flights =
         "The flights, in order: each with origin, destination (three-letter airport codes) and date (yyyy-MM-dd). One " +
-        "for one way; two, the second returning to the first's origin, for a round trip; up to six for multi-city.";
+        "for one way; two, the second returning to the first's origin, for a round trip.";
     public const string SearchOrigin = "Where the flight leaves from: a three-letter airport code such as SEA.";
     public const string SearchDestination = "Where the flight goes: a three-letter airport code such as ICN.";
     public const string SearchDate = "The day the flight leaves, yyyy-MM-dd.";
@@ -137,6 +152,5 @@ public static class DeltaDocs
     public const string IncludeBasic = "Also show Basic Economy fares. False by default.";
     public const string RefundableOnly = "Only refundable fares. False by default.";
     public const string NonstopOnly = "Only nonstop flights. False by default.";
-    public const string ResultsPage = "The page of results, from 1. 1 by default.";
-    public const string FlexDays = "How many days before and after each date to cover, 1 to 3. 3 by default.";
+    public const string ResultsPage = "The page of results. Only 1, the first page, for now. 1 by default.";
 }

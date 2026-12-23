@@ -46,13 +46,13 @@ public sealed class DeltaProvider : IMultiplexProvider
             {
                 NeedsSiteAccount = false,
                 Stage = ServiceStage.Beta,
-                Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test.",
+                Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test. Flight searches run in Delta's own page in the server's browser and take about a minute.",
             },
             new(DeltaServiceRegistration.SkyMilesSlug, DeltaServiceRegistration.SkyMilesDisplayName, "https://www.delta.com/")
             {
                 SignIn = typeof(DeltaSkyMilesSignInDefinition),
                 Stage = ServiceStage.Beta,
-                Warning = "Unproven against delta.com: Delta's bot shield may refuse searches made outside a browser, and Delta ends a sign-in after about 30 minutes.",
+                Warning = "Searches run in Delta's own page in the server's browser and take about a minute. Delta ends a sign-in after about 30 minutes; after that, searches price as a guest.",
             },
         ];
 
