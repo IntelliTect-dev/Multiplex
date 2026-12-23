@@ -30,7 +30,11 @@ public sealed record DeltaPageAnswer(string Json, bool AsMember);
 public sealed record DeltaPageProfile(string Owner, string AccountId);
 
 /// <summary>A search Delta's page could not run, worded for the person.</summary>
-public sealed class DeltaPageException(string message) : Exception(message);
+public sealed class DeltaPageException(string message) : Exception(message)
+{
+    /// <summary>Delta's bot shield refused the search (HTTP 444, or its page's error SFAF052_444): searches pause (#509).</summary>
+    public bool ShieldRefused { get; init; }
+}
 
 /// <summary>Runs a Delta search the way a person does: in Delta's own page, in the server's browser.</summary>
 public interface IDeltaSearchPage
@@ -223,7 +227,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             step.Now = "opening Delta's Book a Flight page";
             var opened = await page.GoToAsync(BookAFlight.ToString(), WaitUntilNavigation.DOMContentLoaded).WaitAsync(ct).ConfigureAwait(false);
             if (opened is { Status: (HttpStatusCode)444 or HttpStatusCode.Forbidden } || await TitleAsync(page) == "Access Denied")
-                throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.");
+                throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true };
             await WaitForAsync(page, "!!document.getElementById('findFilghtsCta')", ct).ConfigureAwait(false);
             step.Now = "filling in Delta's form";
             await FillAsync(page, plan, ct).ConfigureAwait(false);
@@ -414,11 +418,20 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         }
     }
 
+    /// <summary>The error Delta's page shows when it stops answering rapid searches (#509).</summary>
+    internal const string RapidSearchError = "SFAF052_444";
+
+    /// <summary>Whether the page's text is Delta's refusal of rapid searches.</summary>
+    internal static bool ShowsRapidSearchError(string? pageText) =>
+        pageText is not null && pageText.Contains(RapidSearchError, StringComparison.OrdinalIgnoreCase);
+
     private static async Task WaitForAsync(IPage page, string condition, CancellationToken ct)
     {
         for (var i = 0; i < 60; i++)
         {
             if (await EvalAsync(page, condition, ct).ConfigureAwait(false) is "True" or "true") return;
+            if (ShowsRapidSearchError(await EvalAsync(page, "document.body ? document.body.innerText : ''", ct).ConfigureAwait(false)))
+                throw new DeltaPageException($"Delta's page shows its error {RapidSearchError}: it refuses rapid searches.") { ShieldRefused = true };
             await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
         }
         throw new DeltaPageException("Delta's page did not finish loading; try again in a few minutes.");
@@ -472,7 +485,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                 var (route, answer) = await _queue.Reader.ReadAsync(ct).ConfigureAwait(false);
                 if (!routes.Contains(route)) continue;
                 return answer is null
-                    ? throw new DeltaPageException("Delta's bot shield refused the search in the server's browser just now; try again later.")
+                    ? throw new DeltaPageException("Delta's bot shield refused the search in the server's browser just now; try again later.") { ShieldRefused = true }
                     : (route, answer);
             }
         }

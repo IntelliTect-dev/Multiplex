@@ -47,6 +47,11 @@ public static class DeltaSearch
         return search;
     }
 
+    /// <summary>Delta shows upgrade-certificate offers only to a signed-in member: a guest answer says None (#509).</summary>
+    internal const string GuestNote =
+        "Priced as a guest: upgrade-certificate (GUC/RUC) status needs a Delta sign-in, so every certificate here reads " +
+        "None, even where a signed-in member would see an offer. Use the Delta SkyMiles connector, signed in, to check them.";
+
     public static Task<string> FlightsAsync(IDeltaSearchPage page, FlightSearch search, DeltaPageProfile? profile, CancellationToken ct) =>
         RunAsync(page, search, DeltaPageView.Search, profile, (root, member) =>
         {
@@ -56,6 +61,7 @@ public static class DeltaSearch
             return new
             {
                 priced_as = PricedAs(member),
+                note = member ? null : GuestNote,
                 trip = r.Kind,
                 priced_in = r.PriceIn,
                 page = r.Page,

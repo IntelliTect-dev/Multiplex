@@ -198,3 +198,11 @@ Recorded 2026-12-20 (scrubbed references only). No personal value is copied here
 - The signed-in connector never keeps or replays Akamai Bot Manager's cookies (`_abck`, `bm_*`, `ak_bmsc`): they are
   the browser's pass through the shield. A 444, or a 403 that is the shield's HTML page, is reported as a block and
   starts no renewal.
+- **Rapid-search limit (2026-12-23, #509).** In a real signed-in browser, Delta answered about ten rapid searches,
+  then its page showed error `#SFAF052_444` and stopped answering searches. The server therefore paces every Delta
+  search (search, price calendar, flexible dates, every person): at least 30 seconds apart and at most 6 in any 10
+  minutes. After a 444 or `SFAF052_444`, it sends Delta no search for 30 minutes and never retries.
+- **Upgrade certificates need a sign-in (2026-12-23, #509).** Signed in, a sweep of SEA-ICN for May 2027 showed GUC
+  offers on every day checked (for example Delta One with a GUC on a Premium Select fare). The same searches as a
+  guest show no certificate offer anywhere: `globalUpgradeCertificateLegStatus` and its regional twin come back
+  empty. Certificate status is meaningful only in an answer priced for a signed-in member.
