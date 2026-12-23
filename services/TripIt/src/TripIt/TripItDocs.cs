@@ -28,8 +28,8 @@ public static class TripItDocs
 
     // Which connector answers a flight question is the owner's decision (#492); GoogleFlightsDocs and DeltaDocs say the same.
     private const string ConfirmationNumberRouting =
-        " When the person asks about a trip by its confirmation number, look for it here and, for a Delta booking, also ask " +
-        "the Delta connector's delta_find_trip when it is connected. For a Delta itinerary Delta's details win; tell the " +
+        " When the person asks about a trip by its confirmation number, look for it in tripit_get_upcoming_itinerary " +
+        "(upcoming trips) or the trip's tripit_get_trip and, for a Delta booking, also ask the Delta connector's delta_find_trip when it is connected. For a Delta itinerary Delta's details win; tell the " +
         "person about every difference between the two.";
 
     // ── Trips ────────────────────────────────────────────────────────────────
@@ -115,8 +115,8 @@ public static class TripItDocs
         "Looks up a scheduled flight by airline code, flight number and date: its origin and destination airports and " +
         "local departure and arrival times (found: true), or found: false with a message when TripIt has no schedule. " + "tripit_add_flight does this itself for a leg given without a route. " +
         "Read-only. It gives the schedule, not live status. For the status of a flight on the person's own trips, use " +
-        "tripit_get_upcoming_itinerary; for any other Delta flight, ask Delta: a Delta connector's flight status tool when " +
-        "it has one, else delta.com.";
+        "tripit_get_upcoming_itinerary; for any other Delta flight, ask Delta: send the person to delta.com, " +
+        "because no connector reads Delta's flight status yet.";
 
     public const string DescribePlanFields =
         "Lists the fields TripIt accepts for a plan type, including the nested shapes for dates, addresses, agency and " +

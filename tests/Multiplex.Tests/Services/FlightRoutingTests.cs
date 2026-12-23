@@ -35,13 +35,19 @@ public sealed partial class FlightRoutingTests
     [InlineData("delta_skymiles_price_calendar", "first when it is connected and they are available", "get_price_graph")]
     // Booking: a Delta flight on Delta, the others through the link.
     [InlineData("get_booking_options", "A Delta flight is bought from Delta itself", "delta.com")]
+    [InlineData("get_booking_options", "every other airline's flight is bought through the link", "delta.com")]
+    [InlineData("delta_skymiles_search_flights", "A Delta flight is bought from Delta itself", "delta.com")]
     // Flight status: TripIt for the person's own trips, Delta for any other Delta flight.
-    [InlineData("tripit_get_upcoming_itinerary", "status of a flight on the person's own trips", "first")]
+    [InlineData("tripit_get_upcoming_itinerary", "status of a flight on the person's own trips", "Use it first for")]
     [InlineData("tripit_lookup_flight", "any other Delta flight, ask Delta", "tripit_get_upcoming_itinerary")]
+    [InlineData("tripit_search_trips", "does not search confirmation numbers", "tripit_get_upcoming_itinerary")]
     // A trip by confirmation number: both, Delta wins, differences are told.
     [InlineData("tripit_get_upcoming_itinerary", "every difference", "delta_find_trip")]
     [InlineData("tripit_get_trip", "every difference", "delta_find_trip")]
     [InlineData("delta_find_trip", "every difference", "tripit_get_upcoming_itinerary")]
+    [InlineData("tripit_get_upcoming_itinerary", "For a Delta itinerary Delta's details win", "delta_find_trip")]
+    [InlineData("tripit_get_trip", "For a Delta itinerary Delta's details win", "delta_find_trip")]
+    [InlineData("delta_find_trip", "For a Delta itinerary Delta's details win", "tripit_get_upcoming_itinerary")]
     public void A_description_states_its_rule_and_names_where_else_to_go(string tool, string rule, string other)
     {
         Assert.Contains(rule, Tools[tool], StringComparison.Ordinal);
