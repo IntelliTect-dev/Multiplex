@@ -50,6 +50,6 @@ Multiplex refuses to start with a provider that breaks a rule, and says which an
 - its tools serve only slugs it declares, and every tool name starts with its slug and an underscore;
 - no slug is served by two providers;
 - a service that acts on a site account names its sign-in definition; every service names its website and icon;
-- every site a service uses (`UsesSites`) is served and has a sign-in of its own.
+- every site a service uses (`UsesSites`) is served and has a sign-in of its own. So removing a built-in service that another one uses stops startup too.
 
 The package is published to GitHub Packages (`https://nuget.pkg.github.com/IntelliTect-dev/index.json`).

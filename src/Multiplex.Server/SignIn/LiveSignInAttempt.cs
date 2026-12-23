@@ -174,10 +174,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     /// <summary>True when a new attempt for the same pending authorization may replace this one.</summary>
     /// <remarks>
     /// When the sign-in returns to another service's connect page, the authorization outlives it: the person may cancel
-    /// or finish it there and then sign in to the same site again.
+    /// or finish it there and then sign in to the same site again, also when the page closed before it could return.
     /// </remarks>
     public bool CanBeReplaced => State is AttemptState.TimedOut or AttemptState.Failed
-        || (ReturnTo is not null && State is (AttemptState.Cancelled or AttemptState.Completed));
+        || (ReturnTo is not null && State is (AttemptState.Cancelled or AttemptState.Ready or AttemptState.Completed));
 
     /// <summary>The page being mirrored; for tests and diagnostics.</summary>
     internal IPage? ActivePage => _activePage;
@@ -294,7 +294,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
         Account = account;
         _services.Logger.LogInformation("Stored the {Site} session for account {AccountId}.", Slug, account.AccountId);
-        await EndAsync(AttemptState.Ready, $"Signed in to {Definition.DisplayName}. Returning you to the app…", DonePath);
+        await EndAsync(AttemptState.Ready, $"Signed in to {Definition.DisplayName}. Returning you to {(ReturnTo is null ? "the app" : "the connection")}…", DonePath);
     }
 
     /// <summary>
