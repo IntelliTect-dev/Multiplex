@@ -160,9 +160,10 @@ public static class ConnectHtml
             : """<p class="muted">You can allow the connection once you are signed in to every site above. If this link expires first, connect again from the app: the sign-ins you made are kept.</p>""";
         return Page(nonce, $"Connect to {pending.ServiceName}", $"""
             <h1>Connect {E(pending.ClientName)} to {E(pending.ServiceName)}</h1>
-            <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>. It acts on your accounts on these sites:</p>
+            <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>.</p>
             {ReturnsTo(pending)}
             {StageWarning(stageNotice)}
+            <p>{E(pending.ServiceName)} acts on your accounts on these sites:</p>
             {rows}
             {allow}
             {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}

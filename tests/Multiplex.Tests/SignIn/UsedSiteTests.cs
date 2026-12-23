@@ -200,6 +200,20 @@ public sealed class UsedSiteTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, shown.StatusCode);
     }
 
+    [Fact]
+    public async Task Allow_on_a_used_site_issues_no_code()
+    {
+        await SeedAsync(Account(First));
+        await SeedAsync(Account(Second));
+        var client = await ConnectingAsync();
+        var (_, page) = await client.GetAsync("/connect/both?p=p1");
+
+        var (allowed, _) = await client.PostAsync("/connect/stub/allow?p=p1", page);
+
+        Assert.Equal(HttpStatusCode.BadRequest, allowed.StatusCode);
+        Assert.Empty(_host.Completer.Completed);
+    }
+
     // ---------------------------------------------------------------- what its tools may read
 
     [Fact]
@@ -326,6 +340,9 @@ public sealed class UsedSiteLiveTests
         await mirrorAgain.WaitForStatusAsync("live", TimeSpan.FromSeconds(60));
         await LiveMirrorTests.SignInAsync(second, mirrorAgain, StubLoginSite.Email, StubLoginSite.Password);
         var next = (await mirrorAgain.WaitForStatusAsync("ready", TimeSpan.FromSeconds(60))).GetProperty("next").GetString()!;
+        // The page may close before it gets there: the site can still be signed in to again.
+        Assert.True(second.CanBeReplaced);
+
         var (done, _) = await client.GetAsync(next);
 
         // Signed in, but the client gets nothing yet: the person goes back to the service and allows it there.
@@ -349,9 +366,16 @@ public sealed class UsedSiteLiveTests
             await mirror.WaitForStatusAsync("live", TimeSpan.FromSeconds(60));
 
         var (other, _) = await client.StartSignInAsync("p1", SignInTestHost.GroupSlug);
+        var second = LiveMirrorTests.Attempt(host, other);
 
         Assert.StartsWith("/connect/stub-two/live?a=", other.Headers.Location!.OriginalString);
         Assert.Equal(AttemptState.Cancelled, first.State);
         Assert.Empty(host.Completer.Failed);
+
+        // Cancel on the service's own page ends the connection, and the sign-in still running for it.
+        var (_, page) = await client.GetAsync("/connect/both?p=p1");
+        var (cancelled, _) = await client.PostAsync("/connect/both/cancel?p=p1", page);
+        Assert.Contains("error=access_denied", cancelled.Headers.Location!.AbsoluteUri);
+        Assert.Equal(AttemptState.Cancelled, second.State);
     }
 }
