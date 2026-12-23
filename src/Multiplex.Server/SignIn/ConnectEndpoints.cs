@@ -10,7 +10,10 @@ namespace Multiplex.Server.SignIn;
 /// person, and only they may go on with it. For a service that acts on a site account: "Continue as" one of
 /// that person's own saved accounts, re-checked before it is used (#259), or a live sign-in to the site; then
 /// back to the client with a code bound to that account. Another person's saved accounts are never offered
-/// or accepted (#52). For a service that uses no site account: one "Allow" and back to the client.
+/// or accepted (#52). For a service that uses no site account: one "Allow" and back to the client. For a service
+/// that uses other services' sites (<see cref="MultiplexService.UsesSites"/>, #367): its page lists those sites, each
+/// signed in to on that site's own connect page, reached with the same pending authorization and returning here; its
+/// "Allow" needs a session on every one.
 /// </summary>
 public static class ConnectEndpoints
 {
@@ -35,7 +38,13 @@ public static class ConnectEndpoints
         if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
         // A Beta service warns here, before the one button that goes on (#172). Every later page of the connection
         // (the live sign-in, a check that the person is human) is reached only through this one.
-        var notice = context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+        var notice = StageNoticeOf(context, pending, site);
+        if (site is null && UsedBy(context, pending) is { Count: > 0 })
+        {
+            var used = await UsedSitesAsync(context, pending, person.Owner);
+            await WriteHtmlAsync(context, 200, nonce => ConnectHtml.UsedSites(nonce, pending, person.Email, Token(context), used, notice));
+            return;
+        }
         var saved = site is null ? [] : await SavedAccountsAsync(context.RequestServices, person.Owner, site, context.RequestAborted);
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
@@ -61,7 +70,7 @@ public static class ConnectEndpoints
             SeeOther(context, $"/connect/{site.Slug}?p={Uri.EscapeDataString(pending.Id)}");
             return;
         }
-        await StartLiveAsync(context, site, pending.Id, person.Owner);
+        await StartLiveAsync(context, site, pending, person.Owner);
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/form?p=
@@ -87,7 +96,7 @@ public static class ConnectEndpoints
         var antiforgeryField = services.GetRequiredService<IAntiforgery>().GetTokens(context).FormFieldName;
         var values = posted.Where(f => f.Key != antiforgeryField)
             .ToDictionary(f => f.Key, f => f.Value.ToString(), StringComparer.Ordinal);
-        var notice = services.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+        var notice = StageNoticeOf(context, pending, site);
 
         SiteFormSignInResult result;
         try
@@ -112,19 +121,9 @@ public static class ConnectEndpoints
                 }
                 await services.GetRequiredService<SiteSessionStore>().SetAsync(person.Owner, site.Slug, signedIn.Account.AccountId, signedIn.SnapshotJson, ct);
                 await services.GetRequiredService<SiteAccountIndex>().UpsertAsync(person.Owner, signedIn.Account, ct);
-                Uri redirect;
-                try
-                {
-                    redirect = await services.GetRequiredService<IAuthorizationCompleter>().CompleteAsync(pending.Id, person.Owner, signedIn.Account, ct);
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
-                {
-                    Logger(context).LogWarning("Could not complete the connection to {Site}: {Error}", slug, ex.GetType().Name);
-                    await LinkExpiredAsync(context);
-                    return;
-                }
+                if (await FinishAsync(context, pending, person, site, signedIn.Account) is not { } redirect) return;
                 Logger(context).LogInformation("Connect for {Site} completed after a form sign-in.", site.Slug);
-                SeeOther(context, redirect.AbsoluteUri);
+                SeeOther(context, redirect);
                 return;
             case SiteFormSignInResult.NeedsMore more:
                 await ShowFormAsync(context, form, pending, person, more.Fields, more.Message, values, notice);
@@ -135,8 +134,9 @@ public static class ConnectEndpoints
         }
     }
 
-    private static string? StageNoticeOf(HttpContext context, PendingAuthorization pending) =>
-        context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(pending.Site)?.StageNotice;
+    /// <summary>The Beta warning of the service whose page is shown: the site's own, also when another service uses it.</summary>
+    private static string? StageNoticeOf(HttpContext context, PendingAuthorization pending, ISiteSignInDefinition? site) =>
+        context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(site?.Slug ?? pending.Site)?.StageNotice;
 
     private static async Task ShowFormAsync(HttpContext context, ISiteFormSignIn form, PendingAuthorization pending, Identity.MultiplexPerson person,
         IReadOnlyList<SiteFormField> fields, string message, IReadOnlyDictionary<string, string> values, string? notice)
@@ -190,10 +190,10 @@ public static class ConnectEndpoints
             if (site is ISiteFormSignIn unconfirmedForm)
             {
                 await ShowFormAsync(context, unconfirmedForm, pending, person, unconfirmedForm.Fields,
-                    $"Could not confirm your saved {site.DisplayName} session just now. Please sign in.", new Dictionary<string, string>(), StageNoticeOf(context, pending));
+                    $"Could not confirm your saved {site.DisplayName} session just now. Please sign in.", new Dictionary<string, string>(), StageNoticeOf(context, pending, site));
                 return;
             }
-            await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.NotConfirmed);
+            await StartLiveAsync(context, site, pending, person.Owner, LiveNotice.NotConfirmed);
             return;
         }
 
@@ -202,29 +202,19 @@ public static class ConnectEndpoints
             if (site is ISiteFormSignIn signedOutForm)
             {
                 await ShowFormAsync(context, signedOutForm, pending, person, signedOutForm.Fields,
-                    $"Your saved {site.DisplayName} session has ended. Please sign in again.", new Dictionary<string, string>(), StageNoticeOf(context, pending));
+                    $"Your saved {site.DisplayName} session has ended. Please sign in again.", new Dictionary<string, string>(), StageNoticeOf(context, pending, site));
                 return;
             }
-            await StartLiveAsync(context, site, pending.Id, person.Owner, LiveNotice.SignedOut);
+            await StartLiveAsync(context, site, pending, person.Owner, LiveNotice.SignedOut);
             return;
         }
 
-        Uri redirect;
-        try
-        {
-            redirect = await services.GetRequiredService<IAuthorizationCompleter>().CompleteAsync(pending.Id, person.Owner, account, ct);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
-        {
-            logger.LogWarning("Could not complete the connection to {Site}: {Error}", slug, ex.GetType().Name);
-            await LinkExpiredAsync(context);
-            return;
-        }
+        if (await FinishAsync(context, pending, person, site, account) is not { } redirect) return;
         // A live sign-in started earlier for this connection ("different account", then Back) is no longer needed.
         if (services.GetRequiredService<LiveSignInRegistry>().FindForPending(pending.Id) is { } running)
             await running.CancelAsync(null);
         logger.LogInformation("Connect for {Site} completed with a saved session.", site.Slug);
-        SeeOther(context, redirect.AbsoluteUri);
+        SeeOther(context, redirect);
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/allow?p=
@@ -241,20 +231,40 @@ public static class ConnectEndpoints
             return;
         }
 
-        Uri redirect;
+        // A service that uses other sites (#367) is of no use without them, so each needs its sign-in first.
+        var missing = (await UsedSitesAsync(context, pending, person.Owner)).Where(u => u.Accounts.Count == 0).Select(u => u.DisplayName).ToList();
+        if (missing.Count > 0)
+        {
+            await WriteHtmlAsync(context, 400, nonce => ConnectHtml.Message(nonce, "Sign in first",
+                $"Connecting {pending.ServiceName} needs a sign-in to {string.Join(", ", missing)}.", ConnectPathOf(pending), "Back"));
+            return;
+        }
+
+        if (await FinishAsync(context, pending, person, site: null, account: null) is not { } redirect) return;
+        Logger(context).LogInformation("Connect for {Site} completed after consent.", pending.Site);
+        SeeOther(context, redirect);
+    }
+
+    /// <summary>
+    /// Where the person goes once signed in to <paramref name="site"/> (or, with none, once they allowed the service):
+    /// back to the client with a code, or, when the site is one another service uses, back to that service's connect page
+    /// with the authorization still open. Writes the page and returns null when the authorization is over.
+    /// </summary>
+    private static async Task<string?> FinishAsync(HttpContext context, PendingAuthorization pending, Identity.MultiplexPerson person,
+        ISiteSignInDefinition? site, SiteAccount? account)
+    {
+        if (ReturnToOf(pending, site) is { } back) return back;
         try
         {
-            redirect = await context.RequestServices.GetRequiredService<IAuthorizationCompleter>()
-                .CompleteAsync(pending.Id, person.Owner, account: null, context.RequestAborted);
+            return LocationOf(await context.RequestServices.GetRequiredService<IAuthorizationCompleter>()
+                .CompleteAsync(pending.Id, person.Owner, account, context.RequestAborted));
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
-            Logger(context).LogWarning("Could not complete the connection to {Site}: {Error}", slug, ex.GetType().Name);
+            Logger(context).LogWarning("Could not complete the connection to {Site}: {Error}", pending.Site, ex.GetType().Name);
             await LinkExpiredAsync(context);
-            return;
+            return null;
         }
-        Logger(context).LogInformation("Connect for {Site} completed after consent.", pending.Site);
-        SeeOther(context, redirect.AbsoluteUri);
     }
 
     // ---------------------------------------------------------------- GET /connect/{slug}/live?a=  (page or WebSocket)
@@ -306,7 +316,7 @@ public static class ConnectEndpoints
             return;
         }
         Logger(context).LogInformation("Connect for {Site} completed after a live sign-in.", attempt.Slug);
-        context.Response.Redirect(redirect.AbsoluteUri);
+        context.Response.Redirect(LocationOf(redirect));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/cancel?a= | ?p=
@@ -343,11 +353,24 @@ public static class ConnectEndpoints
                     await running.CancelAsync(null);
                 redirect = await completer.FailAsync(p, "access_denied", "Sign-in cancelled", context.RequestAborted);
             }
+            else if (pending is not null && UsedBy(context, pending).Contains(slug, StringComparer.OrdinalIgnoreCase))
+            {
+                if (person?.Owner != pending.Owner)
+                {
+                    await NotYoursAsync(context);
+                    return;
+                }
+                // Only this site's sign-in is given up; the connection goes on at the service that uses it.
+                if (services.GetRequiredService<LiveSignInRegistry>().FindForPending(p) is { } running
+                    && string.Equals(running.Slug, slug, StringComparison.OrdinalIgnoreCase))
+                    await running.CancelAsync(null);
+                redirect = new Uri(ConnectPathOf(pending), UriKind.Relative);
+            }
         }
 
         if (redirect is not null)
         {
-            SeeOther(context, redirect.AbsoluteUri);
+            SeeOther(context, LocationOf(redirect));
             return;
         }
         await WriteHtmlAsync(context, 200, nonce => ConnectHtml.Message(nonce, "Cancelled", "Sign-in cancelled. You can close this page."));
@@ -358,6 +381,33 @@ public static class ConnectEndpoints
     /// <summary>The person signed in to Multiplex on this request, by their sign-in cookie (the access gate admits no one else here).</summary>
     private static Identity.MultiplexPerson? PersonOf(HttpContext context) => Identity.MultiplexIdentity.PersonOf(context.User);
 
+    private static string ConnectPathOf(PendingAuthorization pending) => $"/connect/{pending.Site}?p={Uri.EscapeDataString(pending.Id)}";
+
+    /// <summary>The connect page to go back to after a sign-in to <paramref name="site"/> that another service uses; null otherwise.</summary>
+    private static string? ReturnToOf(PendingAuthorization pending, ISiteSignInDefinition? site) =>
+        site is null || string.Equals(site.Slug, pending.Site, StringComparison.OrdinalIgnoreCase) ? null : ConnectPathOf(pending);
+
+    /// <summary>A redirect's Location: a client's absolute URL, or a page on this server.</summary>
+    internal static string LocationOf(Uri url) => url.IsAbsoluteUri ? url.AbsoluteUri : url.OriginalString;
+
+    /// <summary>The sites the service being connected uses (#367); none for most.</summary>
+    private static IReadOnlyList<string> UsedBy(HttpContext context, PendingAuthorization pending) =>
+        context.RequestServices.GetRequiredService<ServedServices>().Find(pending.Site)?.UsesSites ?? [];
+
+    /// <summary>Each site the service being connected uses, with the person's own accounts there that have a session.</summary>
+    private static async Task<IReadOnlyList<UsedSite>> UsedSitesAsync(HttpContext context, PendingAuthorization pending, string owner)
+    {
+        var services = context.RequestServices;
+        var used = new List<UsedSite>();
+        foreach (var slug in UsedBy(context, pending))
+        {
+            used.Add(new UsedSite(slug, services.GetRequiredService<ServedServices>().Find(slug)?.DisplayName ?? slug,
+                await UsedSiteSessions.WithSessionAsync(services.GetRequiredService<SiteSessionStore>(), services.GetRequiredService<SiteAccountIndex>(),
+                    owner, slug, context.RequestAborted)));
+        }
+        return used;
+    }
+
     /// <summary>Why a "Continue as" became a live sign-in, carried to the live page as <c>n=</c>.</summary>
     private static class LiveNotice
     {
@@ -365,12 +415,19 @@ public static class ConnectEndpoints
         public const string NotConfirmed = "not-confirmed";
     }
 
-    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, string pendingId, string owner, string? notice = null)
+    private static async Task StartLiveAsync(HttpContext context, ISiteSignInDefinition site, PendingAuthorization pending, string owner, string? notice = null)
     {
-        var attempt = context.RequestServices.GetRequiredService<LiveSignInRegistry>().StartOrResume(site, pendingId, owner);
+        var registry = context.RequestServices.GetRequiredService<LiveSignInRegistry>();
+        // One live browser per connection: a sign-in left running for another site the same service uses gives way (#367).
+        if (registry.FindForPending(pending.Id) is { HasEnded: false } other && other.Slug != site.Slug)
+        {
+            await other.CancelAsync(null);
+            await other.Completion;
+        }
+        var attempt = registry.StartOrResume(site, pending.Id, owner, ReturnToOf(pending, site));
         if (attempt is null)
         {
-            await WriteHtmlAsync(context, 503, nonce => ConnectHtml.Busy(nonce, site, pendingId, Token(context)));
+            await WriteHtmlAsync(context, 503, nonce => ConnectHtml.Busy(nonce, site, pending.Id, Token(context)));
             return;
         }
         SeeOther(context, $"/connect/{site.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}" + (notice is null ? "" : "&n=" + notice));
@@ -412,7 +469,8 @@ public static class ConnectEndpoints
 
     /// <summary>
     /// Finds the pending authorization, the site's sign-in (null for a service that uses no site account) and
-    /// the signed-in person, who must be the one that started it. On failure writes the page and returns null.
+    /// the signed-in person, who must be the one that started it. <paramref name="slug"/> is the service being connected,
+    /// or a site it uses (#367), whose own sign-in is then the one returned. On failure writes the page and returns null.
     /// </summary>
     private static async Task<(PendingAuthorization Pending, ISiteSignInDefinition? Site, Identity.MultiplexPerson Person)?> ResolveAsync(
         HttpContext context, string slug, string? pendingId)
@@ -439,7 +497,9 @@ public static class ConnectEndpoints
 
         var pending = await completer.FindAsync(pendingId, context.RequestAborted);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        if (pending is null || pending.ExpiresAt <= now || !string.Equals(pending.Site, slug, StringComparison.OrdinalIgnoreCase))
+        if (pending is null || pending.ExpiresAt <= now
+            || !(string.Equals(pending.Site, slug, StringComparison.OrdinalIgnoreCase)
+                 || UsedBy(context, pending).Contains(slug, StringComparer.OrdinalIgnoreCase)))
         {
             await LinkExpiredAsync(context);
             return null;
@@ -451,7 +511,7 @@ public static class ConnectEndpoints
         }
 
         var site = services.GetServices<ISiteSignInDefinition>()
-            .FirstOrDefault(d => string.Equals(d.Slug, pending.Site, StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(d => string.Equals(d.Slug, slug, StringComparison.OrdinalIgnoreCase));
         return (pending, site, person);
     }
 

@@ -119,8 +119,10 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private Task _run = Task.CompletedTask;
     private bool _profileKept;
 
-    internal LiveSignInAttempt(ISiteSignInDefinition definition, string pendingId, string owner, LiveSignInServices services)
+    internal LiveSignInAttempt(ISiteSignInDefinition definition, string pendingId, string owner, LiveSignInServices services,
+        string? returnTo = null)
     {
+        ReturnTo = returnTo;
         Definition = definition;
         PendingId = pendingId;
         Owner = SignInPaths.CheckOwner(owner);
@@ -152,6 +154,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
 
     public string StatusMessage { get; private set; }
 
+    /// <summary>
+    /// The page of this server the person goes back to when the sign-in ends, for a site that another service uses (#367):
+    /// that service's connect page, where the authorization goes on. Null when the sign-in itself ends the authorization.
+    /// </summary>
+    public string? ReturnTo { get; }
+
     /// <summary>Where to send the person after a cancellation (from <see cref="IAuthorizationCompleter.FailAsync"/>).</summary>
     public Uri? ReturnUrl { get; private set; }
 
@@ -164,7 +172,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     public bool HasEnded => State is not (AttemptState.Starting or AttemptState.Live or AttemptState.Checking);
 
     /// <summary>True when a new attempt for the same pending authorization may replace this one.</summary>
-    public bool CanBeReplaced => State is AttemptState.TimedOut or AttemptState.Failed;
+    /// <remarks>
+    /// When the sign-in returns to another service's connect page, the authorization outlives it: the person may cancel
+    /// or finish it there and then sign in to the same site again.
+    /// </remarks>
+    public bool CanBeReplaced => State is AttemptState.TimedOut or AttemptState.Failed
+        || (ReturnTo is not null && State is (AttemptState.Cancelled or AttemptState.Completed));
 
     /// <summary>The page being mirrored; for tests and diagnostics.</summary>
     internal IPage? ActivePage => _activePage;
@@ -285,7 +298,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     }
 
     /// <summary>
-    /// Issues the authorization code (once) and returns where to send the person. Called when
+    /// Issues the authorization code (once), unless <see cref="ReturnTo"/> is set, and returns where to send the person. Called when
     /// their browser arrives at the done URL, so the short-lived code is used straight away.
     /// </summary>
     public async Task<Uri?> CompleteAsync(IAuthorizationCompleter completer, CancellationToken ct)
@@ -295,7 +308,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         {
             if (State == AttemptState.Completed) return _completedUrl;
             if (State != AttemptState.Ready || Account is null) return null;
-            _completedUrl = await completer.CompleteAsync(PendingId, Owner, Account, ct);
+            _completedUrl = ReturnTo is { } back
+                ? new Uri(back, UriKind.Relative)
+                : await completer.CompleteAsync(PendingId, Owner, Account, ct);
             SetState(AttemptState.Completed, StatusMessage);
             return _completedUrl;
         }
@@ -312,7 +327,9 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
             return State is AttemptState.Cancelled ? ReturnUrl : null;
 
         try { await _lifetime.CancelAsync(); } catch (ObjectDisposedException) { }
-        if (completer is not null)
+        if (completer is not null && ReturnTo is { } back)
+            ReturnUrl = new Uri(back, UriKind.Relative);
+        else if (completer is not null)
             ReturnUrl = await completer.FailAsync(PendingId, "access_denied", "Sign-in cancelled", CancellationToken.None);
         await AfterEndAsync(AttemptState.Cancelled, null);
         return ReturnUrl;
@@ -1187,7 +1204,7 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
     private string? NextFor(AttemptState state) => state switch
     {
         AttemptState.Ready or AttemptState.Completed => DonePath,
-        AttemptState.Cancelled => ReturnUrl?.AbsoluteUri,
+        AttemptState.Cancelled => ReturnUrl is { } url ? ConnectEndpoints.LocationOf(url) : null,
         _ => null,
     };
 

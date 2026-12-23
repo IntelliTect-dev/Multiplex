@@ -14,6 +14,9 @@ public sealed record FormToken(string FieldName, string Value)
     private static string E(string s) => WebUtility.HtmlEncode(s);
 }
 
+/// <summary>A site that the service being connected uses (#367), and the person's accounts there that have a session.</summary>
+public sealed record UsedSite(string Slug, string DisplayName, IReadOnlyList<SiteAccount> Accounts);
+
 /// <summary>
 /// The connect pages' HTML. Self-contained (no CDNs, fonts or external files), phone-first,
 /// dark-mode aware; scripts and styles carry a per-response CSP nonce. Every dynamic value is
@@ -42,9 +45,7 @@ public static class ConnectHtml
             """;
         var signIn = savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account";
         return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
-            <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
-            {ReturnsTo(pending)}
+            {Asking(site, pending, personEmail)}
             {StageWarning(stageNotice)}
             {continueForm}
             <form method="post" action="/connect/{E(site.Slug)}/start?p={p}" data-busy="Opening {E(site.DisplayName)}…">
@@ -53,7 +54,7 @@ public static class ConnectHtml
             </form>
             <p class="muted">You sign in on {E(site.DisplayName)}'s own page, shown live here.</p>
             <p class="warning">What you type there, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it.</p>
-            {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
+            {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
 
@@ -91,9 +92,7 @@ public static class ConnectHtml
         }));
         var hint = site.SignInHint is { } h ? $"""<p class="hint muted">{E(h)}</p>""" : "";
         return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
-            <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
-            {ReturnsTo(pending)}
+            {Asking(site, pending, personEmail)}
             {StageWarning(stageNotice)}
             {continueForm}
             {(message is null ? "" : $"""<p class="notice" role="alert">{E(message)}</p>""")}
@@ -104,7 +103,7 @@ public static class ConnectHtml
             </form>
             <p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it, and keeps only {E(site.DisplayName)}'s session, encrypted, not your password.</p>
             {hint}
-            {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
+            {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
 
@@ -132,6 +131,61 @@ public static class ConnectHtml
             </form>
             {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
             """);
+
+    /// <summary>
+    /// For a service that uses other services' sites (#367): each site with the accounts the person is signed in to there,
+    /// and a link to that site's own connect page. Allowing the app comes only when every site has one.
+    /// </summary>
+    public static string UsedSites(string nonce, PendingAuthorization pending, string personEmail, FormToken token,
+        IReadOnlyList<UsedSite> sites, string? stageNotice = null)
+    {
+        var p = Uri.EscapeDataString(pending.Id);
+        var rows = string.Concat(sites.Select(s => s.Accounts.Count == 0
+            ? $"""
+               <h2>{E(s.DisplayName)}</h2>
+               <p>Not signed in yet.</p>
+               <a class="button" href="/connect/{E(s.Slug)}?p={p}">Sign in to {E(s.DisplayName)}</a>
+               """
+            : $"""
+               <h2>{E(s.DisplayName)}</h2>
+               <p>Signed in as <strong>{string.Join("</strong>, <strong>", s.Accounts.Select(a => E(Label(a, s.Accounts))))}</strong>. <a href="/connect/{E(s.Slug)}?p={p}">Sign in again or use another account</a></p>
+               """));
+        var allow = sites.All(s => s.Accounts.Count > 0)
+            ? $"""
+               <form method="post" action="/connect/{E(pending.Site)}/allow?p={p}">
+                 {token.Html}
+                 <button type="submit">Allow</button>
+               </form>
+               """
+            : """<p class="muted">You can allow the connection once you are signed in to every site above. If this link expires first, connect again from the app: the sign-ins you made are kept.</p>""";
+        return Page(nonce, $"Connect to {pending.ServiceName}", $"""
+            <h1>Connect {E(pending.ClientName)} to {E(pending.ServiceName)}</h1>
+            <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>. It acts on your accounts on these sites:</p>
+            {ReturnsTo(pending)}
+            {StageWarning(stageNotice)}
+            {rows}
+            {allow}
+            {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
+            """);
+    }
+
+    /// <summary>
+    /// What a site's sign-in page says first: who is asking, for whom. For a site another service uses (#367), that the
+    /// sign-in is for that service, and that the person comes back to it.
+    /// </summary>
+    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail) => IsUsed(site, pending)
+        ? $"""
+           <h1>Sign in to {E(site.DisplayName)} for {E(pending.ServiceName)}</h1>
+           <p><strong>{E(pending.ServiceName)}</strong>, which <strong>{E(pending.ClientName)}</strong> is connecting to, uses your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>. You come back to {E(pending.ServiceName)} afterwards.</p>
+           """
+        : $"""
+           <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
+           <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
+           {ReturnsTo(pending)}
+           """;
+
+    private static bool IsUsed(ISiteSignInDefinition site, PendingAuthorization pending) =>
+        !string.Equals(site.Slug, pending.Site, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A Beta service's warning (#172), shown above the button that goes on; nothing for a Production one.</summary>
     private static string StageWarning(string? notice) => notice is null ? "" : $"""<p class="warning beta">{E(notice)}</p>""";

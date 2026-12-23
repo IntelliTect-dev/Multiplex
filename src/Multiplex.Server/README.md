@@ -79,7 +79,7 @@ app.Run();
 - **Every other path,** the app's own pages included, needs a person signed in with Microsoft; a browser is sent to
   sign in.
 - **A request from the same machine is exempt** for pages, and for a service that acts for no one
-  (`NeedsSiteAccount = false`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
+  (`NeedsSiteAccount = false` and no `UsesSites`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
   header, a loopback `Host`, and no `Origin` other than a loopback one. That is what lets a person use Multiplex on
   their own PC without signing in. So **a reverse proxy or tunnel on the same machine must add `X-Forwarded-For`**:
   without it, every request it forwards looks local and gets in. Connecting a service, and calling one that acts on
@@ -87,6 +87,11 @@ app.Run();
 
 A tool reaches the person and account it acts for, and their session, through `Multiplex.Hosting`:
 `SiteClaims.AccountOf(user)`, `ISiteSessionStore` and `ISiteSessionRefresher`. `ConfirmTokens` is registered too.
+
+A service whose tools act on several sites names them in `UsesSites` (#367). Its connect page lists those sites, each
+signed in to on that site's own connect page, and offers "Allow" once every one has a session. Its tools read the
+calling person's accounts and sessions on the declared sites, and no others, through `IUsedSiteSessions`. Startup fails
+when a used site is not served or has no sign-in. Such a service acts for a person, so every call needs a token.
 
 Every capture the host stores (a live sign-in, "Continue as", a refresh) passes its kind (`SiteCaptureKind`: `SignIn`,
 `ContinueAs`, `Renewal`, `Requested`) to the site's `CaptureSnapshotAsync`, and is merged with the snapshot stored

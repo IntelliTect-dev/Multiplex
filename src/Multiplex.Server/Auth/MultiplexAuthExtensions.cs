@@ -33,8 +33,11 @@ public sealed partial class MultiplexAuthBuilder(IServiceCollection services)
     /// who connects it (#172); Production (the default) for one that is.</param>
     /// <param name="warning">A Beta service's own warning, one line said after "This service is in Beta and may have
     /// problems.", e.g. that the site may lock the account. Only a Beta service has one.</param>
+    /// <param name="usesOtherSites">True when its tools use the person's sign-ins to other services' sites
+    /// (<see cref="MultiplexService.UsesSites"/>): every call needs a token, even from this host.</param>
     public MultiplexAuthBuilder RequireAuthFor(string slug, string? displayName = null, bool needsSiteAccount = true, string? websiteUrl = null,
-        ServiceStage stage = ServiceStage.Production, string? warning = null)
+        ServiceStage stage = ServiceStage.Production, string? warning = null,
+        bool usesOtherSites = false)
     {
         if (!SlugPattern().IsMatch(slug))
         {
@@ -60,7 +63,7 @@ public sealed partial class MultiplexAuthBuilder(IServiceCollection services)
         {
             throw new ArgumentException("A warning is one line of plain text.", nameof(warning));
         }
-        var registration = new AuthenticatedEndpointOptions.Registration(slug, displayName ?? slug, needsSiteAccount, websiteUrl, stage, warning?.Trim());
+        var registration = new AuthenticatedEndpointOptions.Registration(slug, displayName ?? slug, needsSiteAccount, websiteUrl, stage, warning?.Trim(), usesOtherSites);
         Services.Configure<AuthenticatedEndpointOptions>(o => o.Endpoints.Add(registration));
         return this;
     }

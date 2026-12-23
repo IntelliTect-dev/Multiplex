@@ -76,7 +76,7 @@ public sealed partial class AccessGate(
     {
         var authorization = context.Request.Headers.Authorization;
         var presented = authorization.Count > 0;
-        if (!presented && !endpoint.NeedsSiteAccount && !RequestOrigin.IsFromOutsideThisPc(context))
+        if (!presented && !endpoint.ActsForPerson && !RequestOrigin.IsFromOutsideThisPc(context))
         {
             await next(context);
             return;

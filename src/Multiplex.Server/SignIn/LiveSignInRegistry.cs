@@ -25,9 +25,10 @@ public sealed class LiveSignInRegistry(
 
     /// <summary>
     /// Starts a live sign-in for <paramref name="pendingId"/>, or returns the one already running
-    /// for it. Returns null when every live browser slot is taken.
+    /// for it. Returns null when every live browser slot is taken. <paramref name="returnTo"/> is
+    /// <see cref="LiveSignInAttempt.ReturnTo"/>, for a site that another service uses.
     /// </summary>
-    public LiveSignInAttempt? StartOrResume(ISiteSignInDefinition definition, string pendingId, string owner)
+    public LiveSignInAttempt? StartOrResume(ISiteSignInDefinition definition, string pendingId, string owner, string? returnTo = null)
     {
         Sweep();
         lock (_startLock)
@@ -47,7 +48,7 @@ public sealed class LiveSignInRegistry(
             {
                 attempt = new LiveSignInAttempt(definition, pendingId, owner, new LiveSignInServices(
                     manager, store, index, options.Value,
-                    services.GetService<IAuthorizationCompleter>, time, logger));
+                    services.GetService<IAuthorizationCompleter>, time, logger), returnTo);
                 attempt.Start(slot);
             }
             catch
