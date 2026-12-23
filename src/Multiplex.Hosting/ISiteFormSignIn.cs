@@ -10,7 +10,7 @@ namespace Multiplex.Hosting;
 /// <remarks>
 /// It is an <see cref="ISiteSignInDefinition"/> so every service, check and registration that names a sign-in takes it
 /// unchanged; the browser members have defaults here and are never called for it. What the person types passes through
-/// this server on its way to the site, and the connect page says so next to the form.
+/// this server on its way to the site, and the connect page says so next to any form with fields (#504).
 /// </remarks>
 public interface ISiteFormSignIn : ISiteSignInDefinition
 {

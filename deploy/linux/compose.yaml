@@ -40,7 +40,8 @@ services:
       # Written by the deploy: the server's address.
       - multiplex.env
       # Written by the owner on the server, mode 0600, never by the deploy: the Microsoft sign-in's
-      # client ID and secret and the allowed emails (#80). Optional, so the server starts without it.
+      # client ID and secret and the allowed emails (#80), and other services' keys such as
+      # Trakt__ClientId and Trakt__ClientSecret. Optional, so the server starts without it.
       - path: identity.env
         required: false
     volumes:
