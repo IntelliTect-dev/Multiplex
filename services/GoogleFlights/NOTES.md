@@ -44,9 +44,9 @@ on xr12 got no Date grid and then a bot check, and that check stopped every
 flight search for an hour (#466). The owner approved the server's Chrome for
 the grid on 2026-12-23 ("Chrome is fine for Google Grid"). It is the real
 Chrome on the virtual display, with its own user agent, and a bot check ends
-the read. It starts as every Multiplex sign-in browser does (`SiteBrowserManager`):
-without Puppeteer's automation switches, so `navigator.webdriver` is off, and with
-passkeys turned off in its pages. Nothing was added for Google.
+the read. It starts as every Multiplex browser does (`SiteBrowserManager`):
+without Puppeteer's automation switches, so `navigator.webdriver` is off. Its
+pages are left as Chrome makes them. Nothing was added for Google.
 
 What was measured on xr12, 2026-12-23, each read on a fresh profile:
 
@@ -59,6 +59,11 @@ What was measured on xr12, 2026-12-23, each read on a fresh profile:
 - 02:50 UTC, Date grid: 49 prices, in 6 seconds. Search answered 3 minutes later.
 - 03:08 UTC, 17 minutes after the grid, Price graph: 53 prices, in 6 seconds.
   Search answered 3 minutes later.
+- 04:02 UTC, first read on the live server, Date grid: gRPC 13. Search answered
+  3 minutes later. The live server then switched passkeys off in the page, as the
+  sign-in browsers do, by replacing the page's credential functions; the
+  container the other reads used did not. That is the likely cause, not a proven
+  one. No one signs in here, so the reads no longer do it.
 
 So Google judges the **network**, and quick browser reads can cost flight
 search as well. The client therefore has limits for browser reads alone: at
