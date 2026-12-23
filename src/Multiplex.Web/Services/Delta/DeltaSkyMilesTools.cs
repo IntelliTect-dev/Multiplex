@@ -22,7 +22,7 @@ namespace Multiplex.Web.Services.Delta;
 [McpServerToolType]
 [McpEndpoint(DeltaServiceRegistration.SkyMilesSlug)]
 public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMilesSessions sessions, IDeltaSearchPage searchPage,
-    IDeltaTripPage tripPage, IHttpContextAccessor http, IServiceProvider services)
+    IDeltaTripPage tripPage, IDeltaBookingPage bookingPage, IHttpContextAccessor http, IServiceProvider services)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -99,6 +99,11 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
     [McpServerTool(Name = "delta_skymiles_list_trips", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.SkyMilesListTrips)]
     public Task<string> ListTrips(CancellationToken ct = default) => DeltaTripAnswers.ListAsync(tripPage, Profile(), ct);
+
+    [McpServerTool(Name = "delta_skymiles_prepare_booking", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.SkyMilesPrepareBooking)]
+    public Task<string> PrepareBooking([Description(Docs.DeltaLink)] string delta_link, CancellationToken ct = default) =>
+        DeltaHandoffAnswers.PrepareAsync(bookingPage, delta_link, Profile(), ct);
 
     /// <summary>The signed-in person's saved Delta browser profile, for the search page.</summary>
     private DeltaPageProfile Profile() =>

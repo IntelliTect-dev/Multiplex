@@ -52,6 +52,18 @@ public static class DeltaDocs
         "Never send the same request twice: if a result says Delta may have filed it, tell the person to check their " +
         "email for Delta's case number instead.";
 
+    public const string SkyMilesPrepareBooking =
+        "Prepares a Delta booking from a Google Flights \"Book with Delta\" link, without booking: opens the link in " +
+        "Delta's own page on the person's saved Delta browser profile and stops at Delta's trip summary. Returns each " +
+        "flight (number, operating airline, times, booking class, brand, aircraft), the fare basis, whether the fare is " +
+        "refundable or changeable, seats left at this price, the total with base fare and taxes, any change from the " +
+        "price Google showed, and the link for the person to open in their own browser to choose seats and pay. " +
+        "Nothing is bought, held or changed. Takes about a minute, and needs Delta to still have the person signed in.";
+
+    public const string DeltaLink =
+        "The delta.com address that Google Flights' \"Book with Delta\" button opens, starting " +
+        "https://www.delta.com/flight-search/search and listing each flight (itinSegment).";
+
     public const string ConfirmationNumber = "The six-character booking reference (confirmation number), such as ABC123.";
     public const string FirstName = "The passenger's first name, as on the booking.";
     public const string LastName = "The passenger's last name, as on the booking.";
