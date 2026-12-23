@@ -1,0 +1,147 @@
+using System.Net;
+using System.Text.Json;
+using Multiplex.Server.SignIn;
+using Multiplex.Sites.Delta.Cancel;
+using PuppeteerSharp;
+
+namespace Multiplex.Web.Services.Delta;
+
+/// <summary>
+/// Delta's trip cancel in its own page (#518): the preview its cancel page gets, and the cancel itself. The cancel runs
+/// only after <c>approve</c> accepts the fresh preview, and sends Delta's own cancel call from Delta's page.
+/// </summary>
+public interface IDeltaCancelPage
+{
+    /// <summary>Opens Delta's cancel page for the booking and returns its preview. Clicks nothing; cancels nothing.</summary>
+    Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct);
+
+    /// <summary>
+    /// Opens Delta's cancel page, hands its fresh preview to <paramref name="approve"/> (which returns the refund option to
+    /// use, or throws to stop with nothing sent), then sends Delta's cancel call built from that preview and returns Delta's answer.
+    /// </summary>
+    Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve, DeltaPageProfile profile,
+        CancellationToken ct);
+}
+
+public sealed class DeltaCancelPage(SiteBrowserManager browsers, ILogger<DeltaCancelPage> log) : IDeltaCancelPage
+{
+    public static readonly Uri Orders = new("https://www.delta.com/newtripcancel/orders");
+    public static readonly Uri Cancel = new("https://www.delta.com/newtripcancel/cancel");
+
+    /// <summary>How long Delta's cancel page may take to show its preview.</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
+
+    private const string Route = "orders";
+
+    /// <summary>Delta's own cancel call, sent from Delta's page with its session, as its Confirm Cancellation button sends it.</summary>
+    internal const string SendCancel = """
+        async (url, body) => {
+          const r = await fetch(url, { method: 'POST', credentials: 'include',
+            headers: { 'content-type': 'application/json', 'accept': 'application/json, text/plain, */*' }, body });
+          return JSON.stringify({ status: r.status, text: await r.text() });
+        }
+        """;
+
+    internal static (string Route, bool Refused, bool AsMember)? Read(string url, string method, HttpStatusCode status,
+        IEnumerable<KeyValuePair<string, string>>? headers) =>
+        method.Equals("POST", StringComparison.OrdinalIgnoreCase)
+        && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Host.Equals(Orders.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.AbsolutePath.Equals(Orders.AbsolutePath, StringComparison.OrdinalIgnoreCase)
+            ? (Route, status is (HttpStatusCode)444 or HttpStatusCode.Forbidden, DeltaSearchPage.SentAsMember(headers))
+            : null;
+
+    /// <summary>The preview, or a clear failure when Delta's cancel service failed without its own error list.</summary>
+    internal static DeltaPageAnswer Checked(DeltaPageAnswer answer)
+    {
+        if ((int)answer.Status < 400) return answer;
+        try
+        {
+            using var doc = JsonDocument.Parse(answer.Json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("errors", out _)) return answer;
+        }
+        catch (JsonException)
+        {
+        }
+        throw new DeltaPageException($"Delta's cancel service failed (HTTP {(int)answer.Status}). Nothing was cancelled; try again later.");
+    }
+
+    public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct) =>
+        RunAsync(confirmation, firstName, lastName, profile, (_, preview, _) => Task.FromResult(preview), ct);
+
+    public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+        DeltaPageProfile profile, CancellationToken ct) =>
+        RunAsync(confirmation, firstName, lastName, profile, async (page, preview, token) =>
+        {
+            string body;
+            using (var doc = JsonDocument.Parse(preview.Json))
+            {
+                var option = approve(doc.RootElement);
+                body = DeltaCancel.Request(doc.RootElement, option).ToJsonString();
+            }
+            log.LogWarning("Sending Delta's cancel call for an approved booking.");
+            var sent = await page.EvaluateFunctionAsync<string>(SendCancel, Cancel.AbsoluteUri, body).WaitAsync(token).ConfigureAwait(false);
+            return Answered(sent, preview.AsMember);
+        }, ct);
+
+    /// <summary>Delta's answer to the cancel call, as the page's script reported it.</summary>
+    internal static DeltaPageAnswer Answered(string sent, bool asMember)
+    {
+        using var doc = JsonDocument.Parse(sent);
+        var status = doc.RootElement.GetProperty("status").GetInt32();
+        if (status is 444 or 403)
+            throw new DeltaPageException("Delta's bot shield refused the cancel call. Check the booking on delta.com: Delta may not have cancelled it.")
+                { ShieldRefused = true };
+        return new DeltaPageAnswer(doc.RootElement.GetProperty("text").GetString() ?? "", asMember, (HttpStatusCode)status);
+    }
+
+    private async Task<DeltaPageAnswer> RunAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile,
+        Func<IPage, DeltaPageAnswer, CancellationToken, Task<DeltaPageAnswer>> then, CancellationToken ct) =>
+        await new DeltaBrowser(browsers).RunAsync(profile, "cancel trips", async (page, token) =>
+        {
+            var answers = new DeltaSearchPage.Answers(log, Read);
+            page.Response += answers.OnResponse;
+            DeltaPageAnswer preview;
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(Timeout);
+                try
+                {
+                    await DeltaSearchPage.OpenAsync(page, DeltaCancel.PageFor(confirmation, firstName, lastName), deadline.Token).ConfigureAwait(false);
+                    preview = Checked((await DeltaSearchPage.AnswerAsync(page, answers, [Route], deadline.Token).ConfigureAwait(false)).Answer);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    throw new DeltaPageException("Delta's cancel page did not show the booking within a minute and a half. Nothing was cancelled.");
+                }
+            }
+            finally
+            {
+                page.Response -= answers.OnResponse;
+            }
+            return await then(page, preview, token).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+}
+
+/// <summary>Keeps cancel pages inside the server-wide shield pause and the one-page-at-a-time turn.</summary>
+public sealed class ShieldGuardedCancelPage(IDeltaCancelPage inner, DeltaPageTurn turn) : IDeltaCancelPage
+{
+    public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct) =>
+        turn.RunAsync(() => inner.PreviewAsync(confirmation, firstName, lastName, profile, ct), ct);
+
+    public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+        DeltaPageProfile profile, CancellationToken ct) =>
+        turn.RunAsync(() => inner.CancelAsync(confirmation, firstName, lastName, approve, profile, ct), ct);
+}
+
+/// <summary>Stands in for <see cref="DeltaCancelPage"/> on a host that runs no site browsers.</summary>
+internal sealed class NoDeltaCancelPage : IDeltaCancelPage
+{
+    public Task<DeltaPageAnswer> PreviewAsync(string confirmation, string firstName, string lastName, DeltaPageProfile profile, CancellationToken ct) =>
+        throw new DeltaPageException("This server runs no browser, so it cannot open Delta's cancel page.");
+
+    public Task<DeltaPageAnswer> CancelAsync(string confirmation, string firstName, string lastName, Func<JsonElement, string> approve,
+        DeltaPageProfile profile, CancellationToken ct) =>
+        throw new DeltaPageException("This server runs no browser, so it cannot open Delta's cancel page. Nothing was cancelled.");
+}

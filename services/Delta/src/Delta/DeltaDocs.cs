@@ -64,6 +64,27 @@ public static class DeltaDocs
         "The delta.com address that Google Flights' \"Book with Delta\" button opens, starting " +
         "https://www.delta.com/flight-search/search and listing each flight (itinSegment).";
 
+    public const string SkyMilesPreviewCancel =
+        "Shows what cancelling a Delta booking would do, without cancelling: opens Delta's cancel page on the person's " +
+        "saved Delta browser profile and reads its preview. Returns the flights, the passengers, whether the fare is " +
+        "refundable or in the risk-free window, the total refund, and each refund option Delta offers (eCredit, or back " +
+        "to the card), with amounts, fees, eCredit expiry and where the money goes, each with a one-time confirm_token " +
+        "(5 minutes). Nothing is cancelled. Show the preview to the person before any cancel.";
+
+    public const string SkyMilesCancelTrip =
+        "CANCELS a Delta booking for real, through Delta's own cancel call. Call it ONLY after the person has seen " +
+        "delta_skymiles_preview_cancel's preview and said yes in the chat to one refund option. Needs that option's " +
+        "confirm_token from the preview (valid 5 minutes, usable once). It reopens Delta's cancel page first and sends " +
+        "nothing if the booking, the option or any amount has changed since the preview. Never call it on your own " +
+        "initiative, to test, or to retry a failed cancel: when a result says Delta may have cancelled, have the person " +
+        "check the booking on delta.com.";
+
+    public const string RefundOption =
+        "The refund option the person chose from the preview, such as ECREDIT or REFUND_TO_OFOP (back to the card).";
+
+    public const string CancelConfirmToken =
+        "The confirm_token the preview gave for the chosen refund option. Use it only after the person said yes in the chat.";
+
     public const string ConfirmationNumber = "The six-character booking reference (confirmation number), such as ABC123.";
     public const string FirstName = "The passenger's first name, as on the booking.";
     public const string LastName = "The passenger's last name, as on the booking.";

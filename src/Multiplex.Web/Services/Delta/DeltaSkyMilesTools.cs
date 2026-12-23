@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModelContextProtocol;
+using Multiplex.Hosting;
 using ModelContextProtocol.Server;
 using Multiplex.Server.Mcp;
 using Multiplex.Sites.Delta;
@@ -22,7 +23,8 @@ namespace Multiplex.Web.Services.Delta;
 [McpServerToolType]
 [McpEndpoint(DeltaServiceRegistration.SkyMilesSlug)]
 public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMilesSessions sessions, IDeltaSearchPage searchPage,
-    IDeltaTripPage tripPage, IDeltaBookingPage bookingPage, IHttpContextAccessor http, IServiceProvider services)
+    IDeltaTripPage tripPage, IDeltaBookingPage bookingPage, IDeltaCancelPage cancelPage, ConfirmTokens confirmTokens, IHttpContextAccessor http,
+    IServiceProvider services)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -104,6 +106,30 @@ public sealed class DeltaSkyMilesTools(DeltaSkyMilesClient client, DeltaSkyMiles
     [Description(Docs.SkyMilesPrepareBooking)]
     public Task<string> PrepareBooking([Description(Docs.DeltaLink)] string delta_link, CancellationToken ct = default) =>
         DeltaHandoffAnswers.PrepareAsync(bookingPage, delta_link, Profile(), ct);
+
+    [McpServerTool(Name = "delta_skymiles_preview_cancel", ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = true)]
+    [Description(Docs.SkyMilesPreviewCancel)]
+    public Task<string> PreviewCancel(
+        [Description(Docs.ConfirmationNumber)] string confirmation_number,
+        [Description(Docs.FirstName)] string first_name,
+        [Description(Docs.LastName)] string last_name,
+        CancellationToken ct = default) =>
+        DeltaCancelAnswers.PreviewAsync(cancelPage, confirmTokens, Caller(), confirmation_number, first_name, last_name, Profile(), ct);
+
+    [McpServerTool(Name = DeltaCancelAnswers.CancelTool, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
+    [Description(Docs.SkyMilesCancelTrip)]
+    public Task<string> CancelTrip(
+        [Description(Docs.ConfirmationNumber)] string confirmation_number,
+        [Description(Docs.FirstName)] string first_name,
+        [Description(Docs.LastName)] string last_name,
+        [Description(Docs.RefundOption)] string refund_option,
+        [Description(Docs.CancelConfirmToken)] string confirm_token,
+        CancellationToken ct = default) =>
+        DeltaCancelAnswers.CancelAsync(cancelPage, confirmTokens, Caller(), confirmation_number, first_name, last_name, refund_option, confirm_token,
+            Profile(), ct);
+
+    /// <summary>Whom a confirm token belongs to: the signed-in person and their Delta account.</summary>
+    private string Caller() => Profile() is var p ? $"{p.Owner}/{p.AccountId}" : "";
 
     /// <summary>The signed-in person's saved Delta browser profile, for the search page.</summary>
     private DeltaPageProfile Profile() =>
