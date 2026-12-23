@@ -47,6 +47,85 @@ public sealed class DeltaHandoffToolsTests
     }
 
     [Fact]
+    public async Task Googles_price_is_not_compared_for_several_passengers()
+    {
+        var page = new FakeBookingPage { Total = HandoffFixtures.Total.Replace("412.3", "824.6") };
+
+        using var answer = JsonDocument.Parse(await DeltaHandoffAnswers.PrepareAsync(page, HandoffFixtures.Link.Replace("paxCount=1", "paxCount=2"), Profile,
+            CancellationToken.None));
+
+        Assert.False(answer.RootElement.TryGetProperty("price_changed", out _));
+    }
+
+    [Fact]
+    public async Task The_page_returns_the_offer_and_trip_total_it_saw()
+    {
+        var answer = await DeltaBookingPage.CollectAsync(_ => Task.CompletedTask, Answers(("deeplink", Ok("{}")), ("total", Ok("{\"t\":1}"))),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        Assert.Equal("{\"t\":1}", answer.Total?.Json);
+    }
+
+    [Fact]
+    public async Task A_failed_trip_total_leaves_the_offers_own_price()
+    {
+        var answer = await DeltaBookingPage.CollectAsync(_ => Task.CompletedTask,
+            Answers(("deeplink", Ok("{}")), ("total", new DeltaPageAnswer("", true, HttpStatusCode.InternalServerError))),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        Assert.NotNull(answer.Offer);
+        Assert.Null(answer.Total);
+    }
+
+    [Fact]
+    public async Task A_trip_total_that_never_comes_leaves_the_offers_own_price()
+    {
+        var answer = await DeltaBookingPage.CollectAsync(_ => Task.CompletedTask, Answers(("deeplink", Ok("{}"))),
+            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        Assert.Null(answer.Total);
+    }
+
+    [Fact]
+    public async Task An_offer_that_never_comes_says_delta_did_not_price_the_link()
+    {
+        var failed = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaBookingPage.CollectAsync(_ => Task.CompletedTask, Never(),
+            TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None));
+
+        Assert.Contains("did not price the link", failed.Message);
+    }
+
+    [Fact]
+    public async Task An_offer_late_in_the_deadline_still_gets_its_trip_total_wait()
+    {
+        // The offer comes just before the deadline; the total comes after it. Both count.
+        var answer = await DeltaBookingPage.CollectAsync(_ => Task.CompletedTask,
+            Paced(("deeplink", Ok("{}"), TimeSpan.FromMilliseconds(250)), ("total", Ok("{\"t\":1}"), TimeSpan.FromMilliseconds(300))),
+            TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(5), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        Assert.NotNull(answer.Total);
+    }
+
+    private static DeltaPageAnswer Ok(string json) => new(json, true);
+
+    private static Func<string, CancellationToken, Task<DeltaPageAnswer>> Answers(params (string Route, DeltaPageAnswer Answer)[] answers) =>
+        Paced(answers.Select(a => (a.Route, a.Answer, TimeSpan.Zero)).ToArray());
+
+    private static Func<string, CancellationToken, Task<DeltaPageAnswer>> Never() => Paced();
+
+    private static Func<string, CancellationToken, Task<DeltaPageAnswer>> Paced(params (string Route, DeltaPageAnswer Answer, TimeSpan After)[] answers) =>
+        async (route, ct) =>
+        {
+            if (answers.FirstOrDefault(a => a.Route == route) is not { Answer: not null } found)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                throw new InvalidOperationException();
+            }
+            await Task.Delay(found.After, ct);
+            return found.Answer;
+        };
+
+    [Fact]
     public async Task A_bad_link_is_refused_before_any_page_opens()
     {
         var page = new FakeBookingPage();
