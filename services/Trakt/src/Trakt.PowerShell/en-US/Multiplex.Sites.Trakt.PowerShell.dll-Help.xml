@@ -10,7 +10,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID and secret, or set Trakt__ClientId and Trakt__ClientSecret in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.</maml:para>
+      <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID (and its secret, if Trakt issued one: a newer app that uses PKCE has none), or set Trakt__ClientId (and Trakt__ClientSecret) in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -28,7 +28,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ClientSecret</maml:name>
           <maml:description>
-            <maml:para>The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
+            <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
           </maml:description>
           <command:parameterValue required="true">SecureString</command:parameterValue>
           <dev:type>
@@ -51,7 +51,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ClientSecret</maml:name>
         <maml:description>
-          <maml:para>The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
+          <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
         </maml:description>
         <command:parameterValue required="true">SecureString</command:parameterValue>
         <dev:type>

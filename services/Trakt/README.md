@@ -22,9 +22,11 @@ The server needs its own Trakt API app:
 
 1. Sign in at <https://trakt.tv/oauth/applications/new>.
 2. Name it, and set the redirect URI to `urn:ietf:wg:oauth:2.0:oob`.
-3. Put its client ID and secret in the server's environment as
-   `Trakt__ClientId` and `Trakt__ClientSecret`. On a Linux server deployed
-   with `Deploy-MultiplexLinux.ps1`, add both lines to `~/multiplex/identity.env`
+3. Put its client ID in the server's environment as `Trakt__ClientId`. If
+   Trakt issued a client secret, add it as `Trakt__ClientSecret`. A newer
+   app that uses PKCE shows "Not issued" for the secret; it signs in with the
+   client ID alone. On a Linux server deployed
+   with `Deploy-MultiplexLinux.ps1`, add these lines to `~/multiplex/identity.env`
    (a file the deploy never writes; keep it mode 0600), then run
    `docker compose -p multiplex up -d --force-recreate` in `~/multiplex`.
 
@@ -60,7 +62,8 @@ Find-TraktTitle 'the matrix' | Get-TraktTitle -Related 5
 ```
 
 - `Connect-Trakt` needs a Trakt API app, as the server does. Pass its client
-  ID and secret, or set `Trakt__ClientId` and `Trakt__ClientSecret`.
+  ID (and secret, if Trakt issued one), or set `Trakt__ClientId` (and
+  `Trakt__ClientSecret`).
 - It shows a code to enter at <https://trakt.tv/activate>, then waits until the
   person approves it. No password passes through PowerShell.
 - The session lives only in the PowerShell process. The commands renew it

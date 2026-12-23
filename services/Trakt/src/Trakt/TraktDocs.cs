@@ -62,13 +62,13 @@ public static class TraktDocs
     // The PowerShell commands (#473): the same reads as the tools above, as objects on the pipeline.
 
     public const string ConnectCommand =
-        "Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID and secret, or set Trakt__ClientId and Trakt__ClientSecret in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.";
+        "Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID (and its secret, if Trakt issued one: a newer app that uses PKCE has none), or set Trakt__ClientId (and Trakt__ClientSecret) in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.";
 
     public const string DisconnectCommand = "Forgets the Trakt session this PowerShell process holds. Nothing changes on Trakt.";
 
     public const string ClientId = "The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.";
 
-    public const string ClientSecret = "The Trakt API app's client secret. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.";
+    public const string ClientSecret = "The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.";
 
     public const string GenreCommand = "Optional genre slug or name, for example action, romance or science-fiction (Get-TraktGenre lists them).";
 

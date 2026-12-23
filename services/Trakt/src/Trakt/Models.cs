@@ -19,13 +19,24 @@ public sealed class TraktClientOptions
     /// <summary>The Trakt API app's client ID (sent as <c>trakt-api-key</c>).</summary>
     public string? ClientId { get; set; }
 
-    /// <summary>The Trakt API app's client secret, used to finish a device sign-in and to renew a session.</summary>
+    /// <summary>
+    /// The Trakt API app's client secret, sent when a device sign-in finishes and when a session is renewed. Optional:
+    /// Trakt issues no secret to a newer app that uses PKCE, and such an app signs in with its client ID alone (#504).
+    /// </summary>
     public string? ClientSecret { get; set; }
 
     /// <summary>The redirect URI registered on the Trakt app; Trakt asks for it when a session is renewed.</summary>
     public string RedirectUri { get; set; } = "urn:ietf:wg:oauth:2.0:oob";
 
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId);
+
+    /// <summary>The client ID and, only when there is one, the secret: the fields Trakt's token endpoints take.</summary>
+    internal Dictionary<string, string> ClientFields()
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal) { ["client_id"] = ClientId! };
+        if (!string.IsNullOrWhiteSpace(ClientSecret)) fields["client_secret"] = ClientSecret;
+        return fields;
+    }
 }
 
 /// <summary>A movie or show, with Trakt's community rating (0 to 10) and genres, and, where the list gives them, the person's own facts about it.</summary>

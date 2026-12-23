@@ -46,7 +46,7 @@ public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns
     public async Task<SiteFormSignInResult> SignInAsync(IReadOnlyDictionary<string, string> values, CancellationToken ct)
     {
         if (!client.IsConfigured)
-            return new SiteFormSignInResult.Failed("Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID and secret.");
+            return new SiteFormSignInResult.Failed("Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID.");
         var key = Key();
         try
         {
