@@ -53,6 +53,26 @@ public sealed class DeltaBrowserSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task Fares_show_the_brand_as_asked_for_with_Deltas_tier_beside_it()
+    {
+        var classicAndExtra = FakeSearchPage.SearchAnswer
+            .Replace("\"offers\":[{\"offerId\":\"o1\"", "\"offers\":[{\"offerId\":\"o2\",\"additionalOfferProperties\":{\"offered\":true,\"dominantSegmentBrandId\":\"EMAIN\"},\"offerPricing\":[{\"totalAmt\":{\"currencyEquivalentPrice\":{\"formattedCurrencyAmt\":\"5.60\"},\"milesEquivalentPrice\":{\"mileCnt\":45000}}}]},{\"offerId\":\"o1\"")
+            .Replace("\"dominantSegmentBrandId\":\"MAIN\"", "\"dominantSegmentBrandId\":\"CMAIN\"")
+            .Replace("\"brandId\":\"MAIN\"", "\"brandId\":\"CMAIN\"");
+        _page.Answer = _ => new DeltaPageAnswer(classicAndExtra, AsMember: false);
+
+        var (isError, answer) = await _mcp.CallAsync("delta_search_flights", new { flights = SeaJfk, price_in_miles = true });
+
+        Assert.False(isError, answer);
+        var fares = JsonDocument.Parse(answer).RootElement.GetProperty("itineraries")[0].GetProperty("fares");
+        Assert.Equal([("MAIN", "Extra"), ("MAIN", "Classic")],
+            fares.EnumerateArray().Select(f => (f.GetProperty("brand").GetString(), f.GetProperty("fare_tier").GetString())));
+        var certificate = fares.EnumerateArray().Single(f => f.GetProperty("fare_tier").GetString() == "Classic")
+            .GetProperty("upgrade_certificates_by_flight")[0];
+        Assert.Equal(("MAIN", "Classic"), (certificate.GetProperty("brand").GetString(), certificate.GetProperty("fare_tier").GetString()));
+    }
+
+    [Fact]
     public async Task Nonstop_only_keeps_only_the_nonstop_itineraries()
     {
         _page.Answer = _ => new DeltaPageAnswer(FakeSearchPage.NonstopAndOneStop, AsMember: false);
