@@ -20,6 +20,23 @@ public static class DeltaDocs
         "(tripit_get_upcoming_itinerary lists confirmation numbers). For a Delta itinerary Delta's details win; tell the " +
         "person about every difference between the two.";
 
+    private const string Trip =
+        "Shows one Delta booking as Delta's My Trips page does: each flight with its flight number, operating airline, " +
+        "airports, scheduled local departure and arrival, through-flight stops, cabin, fare basis (its first letter is " +
+        "the booking class), aircraft, terminals and status; and each passenger's ticket numbers, seat on each flight " +
+        "and check-in status. Give the confirmation number and one passenger's first and last name as on the ticket. " +
+        "It opens Delta's trip page in the server's browser, as a person would, so it takes about a minute. Read-only: " +
+        "it changes nothing. found is false when Delta has no booking with that number and name. For the flights and " +
+        "ticket numbers alone (to file a reimbursement), delta_find_trip is quicker.";
+    public const string GetTrip = Trip + " Needs no Delta sign-in.";
+    public const string SkyMilesGetTrip = Trip + " Runs on the person's saved Delta browser profile.";
+    public const string SkyMilesListTrips =
+        "Lists the signed-in person's upcoming Delta trips, as Delta's My Trips page does: each trip's confirmation " +
+        "number, first departure airport and scheduled local departure. Use delta_skymiles_get_trip with a confirmation " +
+        "number for its flights, seats and tickets. Opens Delta's page on the person's saved Delta browser profile, so " +
+        "it takes about a minute, and needs Delta to still have them signed in (about 30 minutes after they connect). " +
+        "Read-only.";
+
     public const string FormOptions =
         "What Delta's reimbursement form accepts: expense types, currencies, the most expenses per request, file " +
         "types and sizes, and the state or province codes for a country. Read-only.";

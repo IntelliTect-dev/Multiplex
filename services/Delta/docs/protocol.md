@@ -79,6 +79,25 @@ needs the session. The answer is an array of trips:
 No match is still HTTP 200, but the body is an error list (probed live):
 `[{"errorList":[{"code":"CON40000","message":"No past and future trip found"}]}]`.
 
+## My Trips (#512)
+
+Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1/mytrips/travelreservations`
+(headers `appid: WEB`, `channelid: MyTrip`, a `transactionid` GUID). Seen in the 2026-12-20 recordings:
+
+- **Lookup by confirmation number.** Body `{using, confirmationNum, givenNames, surname}` (or `encryptedConfirmationNum`
+  when the page came from a link). It needs no sign-in: some lookups went with no `authorization` header at all. The
+  answer (HTTP 201) echoes the request as `travelReservationRequest` and lists `travelReservations[]`, each with
+  `reservation` (booking reference, trip type, ticketed, created), `trips[].segments[].legs[]` (flight, carriers, fare
+  basis, cabin, aircraft, times, terminals, status) and `passengers[]` (names, tickets, seats per leg, check-in). An
+  empty list means no such booking; a bad request answers HTTP 400 `{"errors":[{code, message}]}`.
+- **The member's list.** The upcoming-trips page, signed in, sends `using: LOYALTYNUM` with a bearer token; the
+  answer lists each booking's reference and first departure only. The page then looks each one up as above.
+- The trip details page takes the lookup in its address:
+  `https://www.delta.com/my-trips/trip-details?recordLocator=…&firstName=…&lastName=…`.
+- Probed 2026-12-23 from a workstation over plain HTTPS with made-up values: the first call reached the service (HTTP 400,
+  a validation error); the next three, seconds later, got Akamai's HTTP 444 "Access Denied". So the server reads
+  trips in Delta's own page in its browser, as it searches (#496), inside the same 30-minute pause after a refusal.
+
 ## Receipts
 
 Expenses are 1 to 10, with one receipt file each. Upload happens before the submit.

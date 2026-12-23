@@ -9,16 +9,17 @@ namespace Multiplex.Web.Services.Delta;
 /// run in any <see cref="Window"/>. A search past that cap is refused at once with the time the next may run. When
 /// Delta refuses a search, every Delta search is refused until <see cref="CoolDown"/> has passed: nothing retries.
 /// </summary>
-public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider clock) : IDeltaSearchPage
+public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider clock, DeltaShieldPause pause) : IDeltaSearchPage
 {
+    public PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider clock) : this(inner, clock, new DeltaShieldPause(clock)) { }
+
     public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(30);
     public const int MaxPerWindow = 6;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
-    public static readonly TimeSpan CoolDown = TimeSpan.FromMinutes(30);
+    public static readonly TimeSpan CoolDown = DeltaShieldPause.CoolDown;
 
     private readonly SemaphoreSlim _turn = new(1, 1);
     private readonly Queue<DateTimeOffset> _recent = new();
-    private DateTimeOffset? _coolUntil;
     private DateTimeOffset? _lastEnded;
 
     public async Task<DeltaPageAnswer> ReadAsync(FlightSearch search, DeltaPageView view, DeltaPageProfile? profile, CancellationToken ct)
@@ -54,9 +55,9 @@ public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider cl
             catch (DeltaPageException e) when (e.ShieldRefused)
             {
                 _lastEnded = clock.GetUtcNow();
-                _coolUntil = clock.GetUtcNow() + CoolDown;
+                var until = pause.Start();
                 throw new DeltaPageException(
-                    $"Delta's bot shield refused the search (its limit on rapid searches; its page calls this error SFAF052_444). This server sends Delta no more searches until {Utc(_coolUntil.Value)}. " +
+                    $"Delta's bot shield refused the search (its limit on rapid searches; its page calls this error SFAF052_444). This server sends Delta no more searches until {Utc(until)}. " +
                     "Do not retry before then.") { ShieldRefused = true };
             }
         }
@@ -68,11 +69,11 @@ public sealed class PacedDeltaSearchPage(IDeltaSearchPage inner, TimeProvider cl
 
     private void RefuseWhileCooling()
     {
-        if (_coolUntil is { } until && clock.GetUtcNow() < until)
+        if (pause.Until is { } until)
             throw new DeltaPageException(
                 $"Delta's bot shield refused a search a short while ago (its limit on rapid searches; its page calls this error SFAF052_444). This server sends Delta no searches until {Utc(until)}. " +
                 "Nothing was sent to Delta.") { ShieldRefused = true };
     }
 
-    private static string Utc(DateTimeOffset time) => time.UtcDateTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC";
+    private static string Utc(DateTimeOffset time) => DeltaShieldPause.Utc(time);
 }
