@@ -94,18 +94,19 @@ public static class DeltaTrips
         if (root.ValueKind != JsonValueKind.Object) throw new DeltaTripException("Delta's trip service answered in an unexpected shape.");
         if (Items(root, "errors").FirstOrDefault() is { ValueKind: JsonValueKind.Object } error)
             throw new DeltaTripException("Delta could not show the trip: " + (Text(error, "message") ?? Text(error, "code") ?? "no reason given") + ".");
-        return Items(root, "travelReservations");
+        if (!root.TryGetProperty("travelReservations", out var list) || list.ValueKind != JsonValueKind.Array)
+            throw new DeltaTripException("Delta's trip service answered in an unexpected shape; try again later.");
+        return list.EnumerateArray();
     }
 
     private static TripBooking Booking(JsonElement r)
     {
         var reservation = r.TryGetProperty("reservation", out var res) ? res : default;
-        var flights = new Dictionary<int, TripFlight>();
-        var legs = new Dictionary<int, (string Flight, string From)>();
+        // Seats are keyed by segment and leg: Delta may number legs within each segment.
+        var legs = new Dictionary<(int Segment, int Leg), (string Flight, string From)>();
         var trips = Items(r, "trips").Select(t =>
         {
             var parts = Items(t, "segments").Select(s => Flight(s, legs)).ToList();
-            foreach (var f in parts) flights[f.SegmentId] = f;
             var origin = t.TryGetProperty("transportOrigin", out var o) ? o : default;
             var destination = t.TryGetProperty("transportDestination", out var d) ? d : default;
             return new TripPart(
@@ -119,17 +120,18 @@ public static class DeltaTrips
             Text(p, "givenNames") ?? "",
             Text(p, "surname") ?? "",
             Items(p, "tickets").Select(x => Text(x, "number")).OfType<string>().ToList(),
-            Items(p, "passengerTrips").SelectMany(pt => Items(pt, "passengerSegments")).SelectMany(ps => Items(ps, "passengerLegs"))
-                .SelectMany(pl => Items(pl, "seatAssignments").Take(1).Select(sa => (Leg: Int(pl, "legId"), Seat: Seat(sa))))
-                .Where(x => x.Seat is not null && x.Leg is { } id && legs.ContainsKey(id))
-                .Select(x => new TripSeat(legs[x.Leg!.Value].Flight, legs[x.Leg!.Value].From, x.Seat!))
+            Items(p, "passengerTrips").SelectMany(pt => Items(pt, "passengerSegments"))
+                .SelectMany(ps => Items(ps, "passengerLegs").Select(pl => (Segment: Int(ps, "segmentId") ?? 0, Leg: pl)))
+                .SelectMany(x => Items(x.Leg, "seatAssignments").Take(1).Select(sa => (Key: (x.Segment, Int(x.Leg, "legId") ?? -1), Seat: Seat(sa))))
+                .Where(x => x.Seat is not null && legs.ContainsKey(x.Key))
+                .Select(x => new TripSeat(legs[x.Key].Flight, legs[x.Key].From, x.Seat!))
                 .ToList(),
             Items(p, "passengerTrips").Select(pt => Text(pt, "checkinStatus")).FirstOrDefault(s => s is not null))).ToList();
         return new TripBooking(ConfirmationOf(r), Text(reservation, "tripType"), Bool(reservation, "ticketed"), Text(reservation, "bookingCreationDt"),
             trips, passengers);
     }
 
-    private static TripFlight Flight(JsonElement s, Dictionary<int, (string Flight, string From)> legsById)
+    private static TripFlight Flight(JsonElement s, Dictionary<(int Segment, int Leg), (string Flight, string From)> legsById)
     {
         var marketing = s.TryGetProperty("marketingSegment", out var m) ? m : default;
         var carrier = Items(marketing, "carrier").Select(c => Text(c, "code")).FirstOrDefault(c => c is not null) ?? "";
@@ -145,13 +147,14 @@ public static class DeltaTrips
         var departure = first.ValueKind == JsonValueKind.Object && first.TryGetProperty("transportOrigin", out var o) ? o : default;
         var arrival = last.ValueKind == JsonValueKind.Object && last.TryGetProperty("transportDestination", out var d) ? d : default;
         var origin = Station(departure) ?? Code(s, "originStation") ?? "";
+        var segmentId = Int(s, "segmentId") ?? 0;
         foreach (var leg in legs)
             if (Int(leg, "legId") is { } id)
-                legsById[id] = (flight, leg.TryGetProperty("transportOrigin", out var lo) ? Station(lo) ?? origin : origin);
+                legsById[(segmentId, id)] = (flight, leg.TryGetProperty("transportOrigin", out var lo) ? Station(lo) ?? origin : origin);
         var cabin = first.ValueKind == JsonValueKind.Object && first.TryGetProperty("cabinClass", out var c) ? c : default;
         var equipment = first.ValueKind == JsonValueKind.Object && first.TryGetProperty("transportEquipment", out var e) ? e : default;
         return new TripFlight(
-            Int(s, "segmentId") ?? 0,
+            segmentId,
             flight,
             operatedBy,
             origin,

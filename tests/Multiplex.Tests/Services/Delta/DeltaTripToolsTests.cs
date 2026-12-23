@@ -45,7 +45,7 @@ public sealed class DeltaTripToolsTests : IDisposable
         var booking = result.GetProperty("bookings")[0];
         Assert.Equal("ABC123", booking.GetProperty("confirmation").GetString());
         var flight = booking.GetProperty("trips")[0].GetProperty("flights")[0];
-        Assert.Equal(("DL197", "P", "Delta Premium Select"),
+        Assert.Equal(("DL9001", "Z", "Delta Premium Select"),
             (flight.GetProperty("flight").GetString(), flight.GetProperty("booking_class").GetString(), flight.GetProperty("cabin").GetString()));
         var passenger = booking.GetProperty("passengers")[0];
         Assert.Equal("21C", passenger.GetProperty("seats")[0].GetProperty("seat").GetString());
@@ -95,13 +95,15 @@ public sealed class DeltaTripToolsTests : IDisposable
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 23, 20, 0, 0, TimeSpan.Zero));
         var pause = new DeltaShieldPause(clock);
         var inner = new FakeTripPage { Fail = new DeltaPageException("refused") { ShieldRefused = true } };
-        var trips = new ShieldGuardedTripPage(inner, pause);
+        var trips = new ShieldGuardedTripPage(inner, pause, clock);
         var search = new DeltaBrowserSearchTests.FakeSearchPage();
         var searches = new PacedDeltaSearchPage(search, clock, pause);
 
         var refused = await Assert.ThrowsAsync<DeltaPageException>(() => trips.ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None));
         inner.Fail = null;
-        var tripWhilePaused = await Assert.ThrowsAsync<DeltaPageException>(() => trips.ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None));
+        var pending = trips.ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None);
+        clock.Advance(ShieldGuardedTripPage.MinimumGap);
+        var tripWhilePaused = await Assert.ThrowsAsync<DeltaPageException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
         var searchWhilePaused = await Assert.ThrowsAsync<DeltaPageException>(() => searches.ReadAsync(
             new FlightSearch([new SearchLeg("SEA", "JFK", new DateOnly(2027, 2, 17))]), DeltaPageView.Search, null, CancellationToken.None));
         clock.Advance(DeltaShieldPause.CoolDown);
@@ -110,6 +112,7 @@ public sealed class DeltaTripToolsTests : IDisposable
         Assert.Contains("20:30 UTC", refused.Message);
         Assert.Contains("Nothing was sent to Delta", tripWhilePaused.Message);
         Assert.Contains("20:30 UTC", searchWhilePaused.Message);
+        Assert.Contains("20:30 UTC", tripWhilePaused.Message);
         Assert.Empty(search.Calls);
         Assert.Equal(2, inner.Trips.Count);
     }
@@ -124,11 +127,47 @@ public sealed class DeltaTripToolsTests : IDisposable
 
         await Assert.ThrowsAsync<DeltaPageException>(() => new PacedDeltaSearchPage(search, clock, pause).ReadAsync(
             new FlightSearch([new SearchLeg("SEA", "JFK", new DateOnly(2027, 2, 17))]), DeltaPageView.Search, null, CancellationToken.None));
-        await Assert.ThrowsAsync<DeltaPageException>(() => new ShieldGuardedTripPage(inner, pause).ListTripsAsync(new DeltaPageProfile("o", "a"), CancellationToken.None));
+        await Assert.ThrowsAsync<DeltaPageException>(() => new ShieldGuardedTripPage(inner, pause, clock).ListTripsAsync(new DeltaPageProfile("o", "a"), CancellationToken.None));
 
         Assert.Empty(inner.Trips);
         Assert.Equal(0, inner.Lists);
     }
+
+    [Fact]
+    public async Task Trip_pages_open_one_at_a_time_with_a_gap_between_them()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 23, 20, 0, 0, TimeSpan.Zero));
+        var inner = new FakeTripPage();
+        var trips = new ShieldGuardedTripPage(inner, new DeltaShieldPause(clock), clock);
+        await trips.ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None);
+
+        var second = trips.ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(second.IsCompleted);
+        clock.Advance(ShieldGuardedTripPage.MinimumGap);
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(2, inner.Trips.Count);
+    }
+
+    [Fact]
+    public async Task The_server_keeps_searches_and_trip_pages_in_one_shield_pause()
+    {
+        using var host = new WebApplicationFactory<Program>();
+        host.Services.GetRequiredService<DeltaShieldPause>().Start();
+
+        var trip = await Assert.ThrowsAsync<DeltaPageException>(() => host.Services.GetRequiredService<IDeltaTripPage>()
+            .ReadTripAsync("ABC123", "Alex", "Sample", null, CancellationToken.None));
+        var search = await Assert.ThrowsAsync<DeltaPageException>(() => host.Services.GetRequiredService<IDeltaSearchPage>()
+            .ReadAsync(new FlightSearch([new SearchLeg("SEA", "JFK", new DateOnly(2027, 2, 17))]), DeltaPageView.Search, null, CancellationToken.None));
+
+        Assert.Contains("Nothing was sent to Delta", trip.Message);
+        Assert.Contains("Nothing was sent to Delta", search.Message);
+    }
+
+    [Fact]
+    public void Deltas_error_answer_ends_the_wait_in_either_page() =>
+        Assert.True(DeltaTripPage.IsWanted("""{"errors":[{"code":"NGTMYTR400","message":"bad"}]}""", list: true));
 
     [Theory]
     [InlineData("https://mytrips-api.delta.com/v1/mytrips/travelreservations", "POST", 201, false)]
@@ -170,7 +209,7 @@ public sealed class DeltaTripToolsTests : IDisposable
 
         public const string List = """
             {"travelReservationRequest":{"using":"LOYALTYNUM"},"travelReservations":[{"reservation":{"bookingReferences":[{"id":"ABC123"}]},
-              "trips":[{"transportOrigin":{"station":{"code":"SEA"},"scheduledDepartureLocalDateTime":"2027-05-03T13:25:00"}}]}]}
+              "trips":[{"transportOrigin":{"station":{"code":"SEA"},"scheduledDepartureLocalDateTime":"2027-02-17T08:00:00"}}]}]}
             """;
 
         public List<(string Confirmation, string First, string Last, DeltaPageProfile? Profile)> Trips { get; } = [];

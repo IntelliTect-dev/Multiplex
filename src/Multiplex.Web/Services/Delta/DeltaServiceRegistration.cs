@@ -37,7 +37,8 @@ public static class DeltaServiceRegistration
             sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
                 ? new DeltaTripPage(browsers, sp.GetRequiredService<ILogger<DeltaTripPage>>())
                 : new NoDeltaTripPage(),
-            sp.GetRequiredService<DeltaShieldPause>()));
+            sp.GetRequiredService<DeltaShieldPause>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System));
         return services;
     }
 }
