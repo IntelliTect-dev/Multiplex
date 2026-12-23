@@ -103,7 +103,8 @@ public sealed class DeltaShopTests
         Assert.Equal("1234", trip.Legs[0].FlightNumber);
         Assert.Equal("KE", trip.Legs[1].OperatedBy);
         Assert.Equal(129, trip.Legs[0].DurationMinutes);
-        Assert.Equal((24 + 3) * 60 + 5, trip.DurationMinutes);
+        // Delta's dayCnt is the date change (arrives the next day); hourCnt already holds every elapsed hour.
+        Assert.Equal(16 * 60 + 5, trip.DurationMinutes);
 
         Assert.Equal(UpgradeCertificateStatus.GlobalOnly, Assert.Single(option.UpgradeCertificates).Status);
         var fare = Assert.Single(option.Fares);
@@ -116,6 +117,41 @@ public sealed class DeltaShopTests
         Assert.Equal([UpgradeCertificateStatus.RegionalOrGlobal, UpgradeCertificateStatus.UnknownPartner],
             fare.LegUpgradeCertificates.Select(c => c.Status));
         Assert.Equal("250,000 miles + 19.99 USD", fare.Price.ToString());
+    }
+
+    [Fact]
+    public void An_overnight_flight_lasts_its_hours_not_an_extra_day()
+    {
+        var answer = JsonNode.Parse(SearchAnswer)!;
+        var leg = answer["data"]!["gqlSearchOffers"]!["gqlOffersSets"]![0]!["trips"]![0]!["flightSegment"]![0]!["flightLeg"]![0]!;
+        // DL452 as Delta answered on xr12: SEA 23:11 -> JFK 07:25 the next day.
+        leg["duration"] = JsonNode.Parse("""{"dayCnt":1,"hourCnt":5,"minuteCnt":14}""");
+        using var doc = JsonDocument.Parse(answer.ToJsonString());
+
+        var trip = DeltaShop.ParseSearch(doc.RootElement, RoundTrip(PriceIn.Miles)).Itineraries[0].Trips[0];
+
+        Assert.Equal(314, trip.Legs[0].DurationMinutes);
+    }
+
+    [Theory]
+    [InlineData("CMAIN", "MAIN")]
+    [InlineData("CDCP", "DCP")]
+    [InlineData("CFIRST", "FIRST")]
+    [InlineData("D1", "D1")]
+    [InlineData("CX", "CX")]
+    public void A_miles_search_names_brands_as_the_brand_input_does(string delta, string shown)
+    {
+        var answer = JsonNode.Parse(SearchAnswer)!;
+        var offer = answer["data"]!["gqlSearchOffers"]!["gqlOffersSets"]![0]!["offers"]![0]!;
+        offer["additionalOfferProperties"]!["dominantSegmentBrandId"] = delta;
+        foreach (var leg in offer["offerItems"]![0]!["retailItems"]![0]!["retailItemMetaData"]!["fareInformation"]![0]!["brandByFlightLegs"]!.AsArray())
+            leg!["brandId"] = delta;
+        using var doc = JsonDocument.Parse(answer.ToJsonString());
+
+        var fare = DeltaShop.ParseSearch(doc.RootElement, RoundTrip(PriceIn.Miles)).Itineraries[0].Fares[0];
+
+        Assert.Equal(shown, fare.Brand);
+        Assert.All(fare.LegUpgradeCertificates, c => Assert.Equal(shown, c.Brand));
     }
 
     [Fact]
@@ -301,7 +337,7 @@ public sealed class DeltaShopTests
     private const string SearchAnswer = """
         {"data":{"gqlSearchOffers":{"offerResponseId":"resp-1","gqlOffersSets":[{
           "trips":[{"tripId":"1","scheduledDepartureLocalTs":"2027-02-17T08:00","scheduledArrivalLocalTs":"2027-02-18T14:05",
-            "originAirportCode":"SEA","destinationAirportCode":"ICN","stopCnt":1,"totalTripTime":{"dayCnt":1,"hourCnt":3,"minuteCnt":5},
+            "originAirportCode":"SEA","destinationAirportCode":"ICN","stopCnt":1,"totalTripTime":{"dayCnt":1,"hourCnt":16,"minuteCnt":5},
             "flightSegment":[
               {"originAirportCode":"SEA","destinationAirportCode":"SLC","scheduledDepartureLocalTs":"2027-02-17T08:00","scheduledArrivalLocalTs":"2027-02-17T11:09",
                "marketingCarrier":{"carrierCode":"DL","carrierNum":"1234"},"operatingCarrier":{"carrierCode":"DL","carrierNum":"1234"},
