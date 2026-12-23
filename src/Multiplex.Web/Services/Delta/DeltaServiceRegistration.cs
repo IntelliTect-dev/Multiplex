@@ -32,13 +32,18 @@ public static class DeltaServiceRegistration
                 : new NoDeltaSearchPage(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             sp.GetRequiredService<DeltaShieldPause>()));
-        // My Trips runs in Delta's page too (#512), inside the same shield pause as searches.
+        // My Trips (#512) and booking hand-offs (#516) run in Delta's page too: one page at a time, inside the same shield pause as searches.
+        services.TryAddSingleton(sp => new DeltaPageTurn(sp.GetRequiredService<DeltaShieldPause>(), sp.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddSingleton<IDeltaTripPage>(sp => new ShieldGuardedTripPage(
             sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
                 ? new DeltaTripPage(browsers, sp.GetRequiredService<ILogger<DeltaTripPage>>())
                 : new NoDeltaTripPage(),
-            sp.GetRequiredService<DeltaShieldPause>(),
-            sp.GetService<TimeProvider>() ?? TimeProvider.System));
+            sp.GetRequiredService<DeltaPageTurn>()));
+        services.TryAddSingleton<IDeltaBookingPage>(sp => new ShieldGuardedBookingPage(
+            sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
+                ? new DeltaBookingPage(browsers, sp.GetRequiredService<ILogger<DeltaBookingPage>>())
+                : new NoDeltaBookingPage(),
+            sp.GetRequiredService<DeltaPageTurn>()));
         return services;
     }
 }

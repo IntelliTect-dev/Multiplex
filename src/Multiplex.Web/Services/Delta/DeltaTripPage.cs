@@ -134,58 +134,21 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
 }
 
 /// <summary>
-/// Keeps trip pages inside the server-wide shield pause (#512): while it runs no trip page opens, and a refusal on a
-/// trip page starts it, as a refused search does (#509). Trip pages open one at a time, at least <see cref="MinimumGap"/>
-/// after the last one ended, so many lookups at once do not load Delta rapidly.
+/// Keeps trip pages inside the server-wide shield pause and the one-page-at-a-time turn (<see cref="DeltaPageTurn"/>).
 /// </summary>
-public sealed class ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause, TimeProvider clock) : IDeltaTripPage
+public sealed class ShieldGuardedTripPage(IDeltaTripPage inner, DeltaPageTurn turn) : IDeltaTripPage
 {
-    public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan MinimumGap = DeltaPageTurn.MinimumGap;
 
-    private readonly SemaphoreSlim _turn = new(1, 1);
-    private DateTimeOffset? _lastEnded;
+    public ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause, TimeProvider clock) : this(inner, new DeltaPageTurn(pause, clock)) { }
 
     public ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause) : this(inner, pause, TimeProvider.System) { }
 
     public Task<DeltaPageAnswer> ReadTripAsync(string confirmation, string firstName, string lastName, DeltaPageProfile? profile, CancellationToken ct) =>
-        GuardAsync(() => inner.ReadTripAsync(confirmation, firstName, lastName, profile, ct), ct);
+        turn.RunAsync(() => inner.ReadTripAsync(confirmation, firstName, lastName, profile, ct), ct);
 
     public Task<DeltaPageAnswer> ListTripsAsync(DeltaPageProfile profile, CancellationToken ct) =>
-        GuardAsync(() => inner.ListTripsAsync(profile, ct), ct);
-
-    private async Task<DeltaPageAnswer> GuardAsync(Func<Task<DeltaPageAnswer>> open, CancellationToken ct)
-    {
-        await _turn.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (_lastEnded is { } ended && clock.GetUtcNow() - ended < MinimumGap)
-                await Task.Delay(MinimumGap - (clock.GetUtcNow() - ended), clock, ct).ConfigureAwait(false);
-            // Checked after the wait, so a pause that began meanwhile holds.
-            if (pause.Until is { } until)
-                throw new DeltaPageException(
-                    $"Delta's bot shield refused this server's browser a short while ago, so it opens no Delta page until {DeltaShieldPause.Utc(until)}. " +
-                    "Nothing was sent to Delta.") { ShieldRefused = true };
-            try
-            {
-                return await open().ConfigureAwait(false);
-            }
-            catch (DeltaPageException e) when (e.ShieldRefused)
-            {
-                var resume = pause.Start();
-                throw new DeltaPageException(
-                    $"Delta's bot shield refused the server's browser. This server opens no Delta page until {DeltaShieldPause.Utc(resume)}. Do not retry before then.")
-                    { ShieldRefused = true };
-            }
-            finally
-            {
-                _lastEnded = clock.GetUtcNow();
-            }
-        }
-        finally
-        {
-            _turn.Release();
-        }
-    }
+        turn.RunAsync(() => inner.ListTripsAsync(profile, ct), ct);
 }
 
 /// <summary>Stands in for <see cref="DeltaTripPage"/> on a host that runs no site browsers.</summary>

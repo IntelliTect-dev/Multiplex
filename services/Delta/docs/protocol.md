@@ -98,6 +98,31 @@ Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1
   a validation error); the next three, seconds later, got Akamai's HTTP 444 "Access Denied". So the server reads
   trips in Delta's own page in its browser, as it searches (#496), inside the same 30-minute pause after a refusal.
 
+## Google Flights hand-off (#516)
+
+From recording S3 (2026-12-21, signed in, nothing bought). Its Delta side, narrowed to the hand-off and checkout calls, passes the leak gate. Paths and names only.
+
+1. Google Flights' "Book with Delta" posts to its own click tracker, then sends the browser to
+   `GET www.delta.com/flight-search/search` with `cabin, paxCount, price, tripType, exitCountry, currencyCd, fareBasis,
+   vendorRedirectFlag, vendorID, itinSegment[n], numOfSegments, mkcpgn`.
+   - `itinSegment[n]` is `trip:bookingClass:from:to:carrier:flight:MON:DD:YYYY:hhA|P` (the hour of departure, A or P).
+   - `fareBasis` is one code per direction, joined by `:`.
+2. Delta answers 302 to `/flightsearch/search`. Its page posts the same values, plus `vendorReferrerUrl`, to
+   `POST /shop/deeplink`. The answer holds `selectedItinerary`:
+   - `trip[].flightSegment[]` with `marketingCarrier, marketingFlightNum, operatingCarrier, originAirportCode,
+     destAirportCode, schedDepartLocalTs, schedArrivalLocalTs, stopCount, marketingCos, flightLeg[].aircraft.fleetName`;
+   - `fare[]` with `brandByFlightLeg[].{flightSegmentId, brandName}`, `fareRestrictionByFlightSeg[].fareBasisCode[]`,
+     `refundable, changeable, seatsAvailableCount, totalPrice.currency.{amount, code}`.
+3. The page moves to `/purchase/flights/trip-summary?cartId=...` and posts `POST /checkout/tripTotalForAllPax`
+   {appID, channelID, cartId, currencyCode, offerId}. The answer holds `totalAmountDue`, `subTotalWithoutTax` and
+   `taxTotalsAndLineItems.totalTaxAndFees`.
+4. Later pages (not read by the tool): `checkout/retrievecart`, `checkout/customer`, `populatePassengers`,
+   `savePassengers`, `saveContactInfo`, `eligibility/upgradeEligibilityInfo`, then `/purchase/flights/express-checkout`.
+
+The tool `delta_skymiles_prepare_booking` opens a checked link (rebuilt from the parameters above alone) in Delta's own
+page on the person's saved profile, reads steps 2 and 3 and clicks nothing. It shares the one-page-at-a-time turn and
+the shield pause with the trip pages.
+
 ## Receipts
 
 Expenses are 1 to 10, with one receipt file each. Upload happens before the submit.
