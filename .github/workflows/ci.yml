@@ -64,6 +64,9 @@ jobs:
         run: |
           dotnet publish src/Multiplex.Web/Multiplex.Web.csproj -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o deploy/linux/app --nologo
           docker build --pull -t multiplex-server:ci deploy/linux
+          # Cleaned up on exit too, because the local CI fallback runs this job by hand on a machine that is kept.
+          docker rm -f multiplex-ci >/dev/null 2>&1 || true
+          trap 'docker rm -f multiplex-ci >/dev/null 2>&1; rm -rf deploy/linux/app' EXIT
           docker run -d --name multiplex-ci --init --shm-size 1g --security-opt seccomp=deploy/linux/chrome-seccomp.json -e Multiplex__PublicBaseUrl=https://multiplex.example.ts.net multiplex-server:ci
           for _ in $(seq 30); do
             docker exec multiplex-ci curl -fsS -m 5 http://localhost:5190/healthz && healthy=1 && break
