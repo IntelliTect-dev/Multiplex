@@ -24,9 +24,12 @@ public static class DeltaServiceRegistration
         services.TryAddSingleton<Multiplex.Sites.Delta.SkyMiles.DeltaSkyMilesClient>(_ => new());
         services.TryAddSingleton<DeltaSkyMilesSessions>();
         // Delta's search runs in its own page in the server's browser (#496); a host without site browsers cannot search.
-        services.TryAddSingleton<IDeltaSearchPage>(sp => sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
-            ? new DeltaSearchPage(browsers, sp.GetRequiredService<ILogger<DeltaSearchPage>>())
-            : new NoDeltaSearchPage());
+        // Paced (#509): Delta stops answering rapid searches, so every search on the server goes through one pacer.
+        services.TryAddSingleton<IDeltaSearchPage>(sp => new PacedDeltaSearchPage(
+            sp.GetService<Multiplex.Server.SignIn.SiteBrowserManager>() is { } browsers
+                ? new DeltaSearchPage(browsers, sp.GetRequiredService<ILogger<DeltaSearchPage>>())
+                : new NoDeltaSearchPage(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System));
         return services;
     }
 }

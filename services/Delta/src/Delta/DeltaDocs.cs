@@ -109,7 +109,9 @@ public static class DeltaDocs
     // Flight search, on both connectors (#496): Delta's own page, in the server's browser.
     private const string InDeltasPage =
         " It runs in Delta's own Book a Flight page in the server's browser, as a person would, so it takes about a " +
-        "minute. One-way and round trips only (not multi-city yet). Read-only.";
+        "minute. One-way and round trips only (not multi-city yet). Read-only. Delta refuses rapid searches, so the " +
+        "server runs one Delta search every 30 seconds at most and 6 in 10 minutes, and stops for 30 minutes when Delta " +
+        "refuses: search few dates, and use the price calendar or flexible dates instead of many single-day searches.";
     private const string Search =
         "Searches Delta flights as delta.com does: one way (one flight) or round trip (two " +
         "flights, the second back to the first's origin). Prices in cash or in SkyMiles (award fares, with taxes in " +
@@ -130,8 +132,11 @@ public static class DeltaDocs
     private const string AsTheMember =
         " It searches in the person's saved Delta browser profile: while Delta still has them signed in (about 30 " +
         "minutes after they connect), Delta prices as the member, with Medallion pricing and upgrade-certificate data; " +
-        "after that, as a guest. The answer's priced_as says which.";
-    private const string AsAGuest = " It needs no Delta sign-in: Delta prices as for a guest.";
+        "after that, as a guest. The answer's priced_as says which. Certificate status is real only when priced_as is " +
+        "member: as a guest it reads None.";
+    private const string AsAGuest =
+        " It needs no Delta sign-in: Delta prices as for a guest, and shows no upgrade-certificate (GUC/RUC) offers to a " +
+        "guest, so certificate status reads None; check certificates with the Delta SkyMiles connector, signed in.";
     public const string SearchFlights = Search + AsAGuest;
     public const string PriceCalendar = Calendar + AsAGuest;
     public const string FlexibleDates = Flexible + AsAGuest;

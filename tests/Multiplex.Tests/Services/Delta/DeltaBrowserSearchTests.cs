@@ -73,6 +73,17 @@ public sealed class DeltaBrowserSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_guest_answer_says_upgrade_certificate_status_needs_a_sign_in()
+    {
+        var (_, guest) = await _mcp.CallAsync("delta_search_flights", new { flights = SeaJfk, price_in_miles = true });
+        _page.Answer = _ => new DeltaPageAnswer(FakeSearchPage.SearchAnswer, AsMember: true);
+        var (_, member) = await _mcp.CallAsync("delta_search_flights", new { flights = SeaJfk, price_in_miles = true });
+
+        Assert.Contains("needs a Delta sign-in", JsonDocument.Parse(guest).RootElement.GetProperty("note").GetString());
+        Assert.False(JsonDocument.Parse(member).RootElement.TryGetProperty("note", out _));
+    }
+
+    [Fact]
     public async Task Nonstop_only_keeps_only_the_nonstop_itineraries()
     {
         _page.Answer = _ => new DeltaPageAnswer(FakeSearchPage.NonstopAndOneStop, AsMember: false);
