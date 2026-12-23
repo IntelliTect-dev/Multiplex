@@ -153,7 +153,7 @@ public abstract class TraktCmdlet : PSCmdlet
         }
         else if (e.Kind == TraktFailureKind.NotConfigured)
         {
-            message = $"Trakt is not set up: pass the Trakt API app's -ClientId and -ClientSecret to Connect-Trakt, or set {ClientIdVariable} and {ClientSecretVariable}.";
+            message = $"Trakt is not set up: pass the Trakt API app's -ClientId (and -ClientSecret, if Trakt issued one) to Connect-Trakt, or set {ClientIdVariable} (and {ClientSecretVariable}).";
         }
         HadError = true;
         WriteError(new ErrorRecord(e, "Trakt." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(message) });
@@ -198,7 +198,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
         {
             ThrowTerminatingError(new ErrorRecord(new InvalidOperationException("No Trakt API app."), "Trakt.NotConfigured", ErrorCategory.InvalidArgument, null)
             {
-                ErrorDetails = new ErrorDetails($"Trakt needs an API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob). Pass its -ClientId and -ClientSecret, or set {ClientIdVariable} and {ClientSecretVariable}."),
+                ErrorDetails = new ErrorDetails($"Trakt needs an API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob). Pass its -ClientId (and -ClientSecret, if Trakt issued one), or set {ClientIdVariable} (and {ClientSecretVariable})."),
             });
         }
         Options = options;

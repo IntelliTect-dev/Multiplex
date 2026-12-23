@@ -36,6 +36,38 @@ public sealed class TraktClientTests
         Assert.DoesNotContain(FakeTrakt.AccessToken, approved.Session.ToString());
     }
 
+    [Fact]
+    public async Task An_app_with_no_secret_signs_in_and_renews_with_its_client_id_alone()
+    {
+        // Trakt issues no secret to a newer PKCE app (#504): the device sign-in and the renewal send only the client ID.
+        var client = new TraktClient(_site.Client(), new TraktClientOptions { ClientId = FakeTrakt.ClientId }, FakeTrakt.BaseAddress, _time);
+        Assert.True(client.IsConfigured);
+
+        var code = await client.RequestDeviceCodeAsync(CancellationToken.None);
+        _site.DeviceTokenStatus = HttpStatusCode.OK;
+        Assert.IsType<TraktDevicePoll.Approved>(await client.PollDeviceAsync(code.DeviceCode, CancellationToken.None));
+        var renewed = await client.RefreshAsync(Fresh, CancellationToken.None);
+
+        Assert.Equal(FakeTrakt.NewAccessToken, renewed.AccessToken);
+        var tokenBodies = _site.Requests.Where(r => r.PathAndQuery is "/oauth/device/token" or "/oauth/token").Select(r => r.Body).ToList();
+        Assert.Equal(2, tokenBodies.Count);
+        Assert.All(tokenBodies, b => Assert.Contains("\"client_id\":\"test-client-id\"", b));
+        Assert.All(tokenBodies, b => Assert.DoesNotContain("client_secret", b));
+    }
+
+    [Fact]
+    public async Task An_app_with_a_secret_sends_it_in_the_token_requests()
+    {
+        var code = await _client.RequestDeviceCodeAsync(CancellationToken.None);
+        _site.DeviceTokenStatus = HttpStatusCode.OK;
+        await _client.PollDeviceAsync(code.DeviceCode, CancellationToken.None);
+        await _client.RefreshAsync(Fresh, CancellationToken.None);
+
+        var tokenBodies = _site.Requests.Where(r => r.PathAndQuery is "/oauth/device/token" or "/oauth/token").Select(r => r.Body).ToList();
+        Assert.Equal(2, tokenBodies.Count);
+        Assert.All(tokenBodies, b => Assert.Contains("\"client_secret\":\"test-client-secret\"", b));
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Gone, "expired")]
     [InlineData((HttpStatusCode)418, "denied")]

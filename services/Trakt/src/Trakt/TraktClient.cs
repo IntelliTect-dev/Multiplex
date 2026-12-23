@@ -87,7 +87,7 @@ public sealed class TraktClient : IDisposable
     {
         RequireConfigured();
         var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/device/token", null,
-            new { code = deviceCode, client_id = _options.ClientId, client_secret = _options.ClientSecret }, null, ct).ConfigureAwait(false);
+            WithClient(("code", deviceCode)), null, ct).ConfigureAwait(false);
         return status switch
         {
             HttpStatusCode.OK => new TraktDevicePoll.Approved(await SessionFromTokensAsync(json.RootElement, ct).ConfigureAwait(false)),
@@ -107,21 +107,17 @@ public sealed class TraktClient : IDisposable
     public async Task<TraktSession> RefreshAsync(TraktSession session, CancellationToken ct)
     {
         RequireConfigured();
-        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, new
-        {
-            refresh_token = session.RefreshToken,
-            client_id = _options.ClientId,
-            client_secret = _options.ClientSecret,
-            redirect_uri = _options.RedirectUri,
-            grant_type = "refresh_token",
-        }, null, ct).ConfigureAwait(false);
+        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, WithClient(
+            ("refresh_token", session.RefreshToken),
+            ("redirect_uri", _options.RedirectUri),
+            ("grant_type", "refresh_token")), null, ct).ConfigureAwait(false);
         if (status == HttpStatusCode.Unauthorized
             || (status == HttpStatusCode.BadRequest && Str(json.RootElement, "error") is null or "invalid_grant"))
             throw new TraktException(TraktFailureKind.SignedOut, "Trakt no longer accepts this sign-in. Sign in to Trakt again.");
         if (status == HttpStatusCode.BadRequest)
             // invalid_client, invalid_request: the server's Trakt app settings, not the person's sign-in.
             throw new TraktException(TraktFailureKind.Unexpected,
-                $"Trakt refused to renew the sign-in ({Str(json.RootElement, "error")}): check this server's Trakt client ID, secret and redirect URI.");
+                $"Trakt refused to renew the sign-in ({Str(json.RootElement, "error")}): check this server's Trakt client ID, secret (if Trakt issued one) and redirect URI.");
         if (status != HttpStatusCode.OK) throw Fail(status, "renew the sign-in");
         var root = json.RootElement;
         return session with
@@ -456,11 +452,19 @@ public sealed class TraktClient : IDisposable
         }
     }
 
+    /// <summary>A token request's body: these fields, the client ID, and the secret only when the app has one.</summary>
+    private Dictionary<string, string> WithClient(params (string Name, string Value)[] fields)
+    {
+        var body = _options.ClientFields();
+        foreach (var (name, value) in fields) body[name] = value;
+        return body;
+    }
+
     private void RequireConfigured()
     {
         if (!_options.IsConfigured)
             throw new TraktException(TraktFailureKind.NotConfigured,
-                "Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID and secret.");
+                "Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID.");
     }
 
     private static TraktException Fail(HttpStatusCode status, string what) => status switch
