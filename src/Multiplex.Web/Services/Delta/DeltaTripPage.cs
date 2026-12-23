@@ -65,7 +65,9 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
         try
         {
             using var doc = JsonDocument.Parse(json);
-            return DeltaTrips.IsList(doc.RootElement) == list;
+            // Delta's error answer ends the wait either way, so its message reaches the person.
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("errors", out _)
+                   || DeltaTrips.IsList(doc.RootElement) == list;
         }
         catch (JsonException)
         {
@@ -75,35 +77,36 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
 
     private async Task<DeltaPageAnswer> RunAsync(DeltaPageProfile? profile, Uri address, bool list, string timedOut, CancellationToken ct)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(Timeout);
         try
         {
             var answer = await new DeltaBrowser(browsers).RunAsync(profile, "show trips", async (page, token) =>
             {
+                // The deadline starts once the page is open to use: waiting for the profile or Chrome is not Delta's delay.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(Timeout);
                 var answers = new DeltaSearchPage.Answers(log, Read);
                 page.Response += answers.OnResponse;
                 try
                 {
-                    await DeltaSearchPage.OpenAsync(page, address, token).ConfigureAwait(false);
+                    await DeltaSearchPage.OpenAsync(page, address, deadline.Token).ConfigureAwait(false);
                     while (true)
                     {
-                        var (_, next) = await DeltaSearchPage.AnswerAsync(page, answers, [Route], token).ConfigureAwait(false);
+                        var (_, next) = await DeltaSearchPage.AnswerAsync(page, answers, [Route], deadline.Token).ConfigureAwait(false);
                         if (IsWanted(next.Json, list)) return next;
                     }
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    log.LogWarning("Delta's trip page timed out.");
+                    throw new DeltaPageException(timedOut);
                 }
                 finally
                 {
                     page.Response -= answers.OnResponse;
                 }
-            }, deadline.Token).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             log.LogInformation("Delta's page answered a trip {Kind} ({As}).", list ? "list" : "lookup", answer.AsMember ? "signed in" : "as a guest");
             return answer;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            log.LogWarning("Delta's trip page timed out.");
-            throw new DeltaPageException(timedOut);
         }
         catch (PuppeteerException e)
         {
@@ -115,32 +118,55 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
 
 /// <summary>
 /// Keeps trip pages inside the server-wide shield pause (#512): while it runs no trip page opens, and a refusal on a
-/// trip page starts it, as a refused search does (#509).
+/// trip page starts it, as a refused search does (#509). Trip pages open one at a time, at least <see cref="MinimumGap"/>
+/// after the last one ended, so many lookups at once do not load Delta rapidly.
 /// </summary>
-public sealed class ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause) : IDeltaTripPage
+public sealed class ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause, TimeProvider clock) : IDeltaTripPage
 {
+    public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(10);
+
+    private readonly SemaphoreSlim _turn = new(1, 1);
+    private DateTimeOffset? _lastEnded;
+
+    public ShieldGuardedTripPage(IDeltaTripPage inner, DeltaShieldPause pause) : this(inner, pause, TimeProvider.System) { }
+
     public Task<DeltaPageAnswer> ReadTripAsync(string confirmation, string firstName, string lastName, DeltaPageProfile? profile, CancellationToken ct) =>
-        GuardAsync(() => inner.ReadTripAsync(confirmation, firstName, lastName, profile, ct));
+        GuardAsync(() => inner.ReadTripAsync(confirmation, firstName, lastName, profile, ct), ct);
 
     public Task<DeltaPageAnswer> ListTripsAsync(DeltaPageProfile profile, CancellationToken ct) =>
-        GuardAsync(() => inner.ListTripsAsync(profile, ct));
+        GuardAsync(() => inner.ListTripsAsync(profile, ct), ct);
 
-    private async Task<DeltaPageAnswer> GuardAsync(Func<Task<DeltaPageAnswer>> open)
+    private async Task<DeltaPageAnswer> GuardAsync(Func<Task<DeltaPageAnswer>> open, CancellationToken ct)
     {
-        if (pause.Until is { } until)
-            throw new DeltaPageException(
-                $"Delta's bot shield refused this server's browser a short while ago, so it opens no Delta page until {DeltaShieldPause.Utc(until)}. " +
-                "Nothing was sent to Delta.") { ShieldRefused = true };
+        await _turn.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await open().ConfigureAwait(false);
+            if (_lastEnded is { } ended && clock.GetUtcNow() - ended < MinimumGap)
+                await Task.Delay(MinimumGap - (clock.GetUtcNow() - ended), clock, ct).ConfigureAwait(false);
+            // Checked after the wait, so a pause that began meanwhile holds.
+            if (pause.Until is { } until)
+                throw new DeltaPageException(
+                    $"Delta's bot shield refused this server's browser a short while ago, so it opens no Delta page until {DeltaShieldPause.Utc(until)}. " +
+                    "Nothing was sent to Delta.") { ShieldRefused = true };
+            try
+            {
+                return await open().ConfigureAwait(false);
+            }
+            catch (DeltaPageException e) when (e.ShieldRefused)
+            {
+                var resume = pause.Start();
+                throw new DeltaPageException(
+                    $"Delta's bot shield refused the server's browser. This server opens no Delta page until {DeltaShieldPause.Utc(resume)}. Do not retry before then.")
+                    { ShieldRefused = true };
+            }
+            finally
+            {
+                _lastEnded = clock.GetUtcNow();
+            }
         }
-        catch (DeltaPageException e) when (e.ShieldRefused)
+        finally
         {
-            var resume = pause.Start();
-            throw new DeltaPageException(
-                $"Delta's bot shield refused the server's browser. This server opens no Delta page until {DeltaShieldPause.Utc(resume)}. Do not retry before then.")
-                { ShieldRefused = true };
+            _turn.Release();
         }
     }
 }
