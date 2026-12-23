@@ -237,6 +237,12 @@ test('S1: THE OWNER\'S CASE -- the start page is a sign-in; the person signs in 
             assert.ok(!stepLog.includes('/m/'), 'the agent is never given the phone link');
             assert.ok(!stepLog.includes(PHONE_PASSWORD) && !stepLog.includes(PHONE_USER));
             assert.match(stepLog, /clicked #search and the search response arrived/, 'it drove the signed-in page');
+
+            // #164: THE AGENT WAS TOLD the browser is signed in -- the prompt it
+            // started with says so, because a person signed in before it existed.
+            const prompt = fs.readFileSync(session.agentPromptPath, 'utf8');
+            assert.match(prompt, /already signed in.*a person signed in.*do not sign in again/is,
+                'the agent\'s prompt says a person already signed in');
             assert.ok(await waitFor(() => !pidAlive(agentPid), 15000), 'the agent ended by itself');
         } finally {
             if (stream) stream.destroy();
