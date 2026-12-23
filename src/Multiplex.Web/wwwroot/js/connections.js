@@ -99,7 +99,8 @@ const connections = (() => {
     if (!signedIn || following.has(key)) return;
     following.add(key);
     const note = name === 'Claude' ? rowOf(slug).querySelector('[data-claude-status]') : null;
-    if (note) {
+    // A connected row that adds again is already where it should be, so there is nothing to follow.
+    if (note && !isConnected(slug, name)) {
       note.textContent = !adding
         ? 'In Claude, open this connector and connect it again. This row updates by itself.'
         : 'In Claude, click Continue, then sign in. This row updates by itself.';

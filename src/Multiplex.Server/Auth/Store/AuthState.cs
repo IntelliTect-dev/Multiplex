@@ -54,20 +54,17 @@ public sealed class AuthState
             EndsAt: RefreshTokens.Values.Where(t => t.GrantId == grant.Id && !t.Used).Max(t => (DateTimeOffset?)t.ExpiresAt));
 
     /// <summary>
-    /// Forgets the agent of <paramref name="grant"/>, which was disconnected on purpose, and its earlier ended connections
+    /// Forgets the agent of <paramref name="grant"/>, a grant just revoked because it was disconnected on purpose, and its earlier ended connections
     /// to the same service under the same name: an agent may register as a new client each time it is added.
     /// </summary>
     public void ForgetConnection(GrantRecord grant, string owner, DateTimeOffset now)
     {
         var name = NameOf(grant);
-        var live = Grants.Values.Where(g => g.Owner == owner && IsLive(g, now))
-            .Select(g => AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId)).ToHashSet(StringComparer.Ordinal);
-        Connections.Remove(AgentConnectionRecord.KeyOf(owner, grant.Site, grant.ClientId));
-        foreach (var key in Connections.Where(c => c.Value.Owner == owner && name is not null
-                         && string.Equals(c.Value.Site, grant.Site, StringComparison.OrdinalIgnoreCase)
-                         && string.Equals(c.Value.ClientName, name, StringComparison.OrdinalIgnoreCase) && !live.Contains(c.Key))
-                     .Select(c => c.Key).ToList())
-            Connections.Remove(key);
+        // A connection another sign-in still uses stays: every Claude account of a person is the same client here.
+        foreach (var (key, known) in Connections.Where(c => c.Value.Owner == owner
+                     && string.Equals(c.Value.Site, grant.Site, StringComparison.OrdinalIgnoreCase)
+                     && (c.Value.ClientId == grant.ClientId || name is not null && string.Equals(c.Value.ClientName, name, StringComparison.OrdinalIgnoreCase))).ToList())
+            if (!IsConnected(known, now)) Connections.Remove(key);
     }
 
     /// <summary>
@@ -76,8 +73,21 @@ public sealed class AuthState
     /// </summary>
     public string? NameOf(GrantRecord grant) => grant.ClientName ?? Clients.GetValueOrDefault(grant.ClientId)?.ClientName;
 
-    /// <summary>Removes a grant family and every token issued in it.</summary>
-    public void RevokeGrant(string grantId)
+    /// <summary>Whether any grant of this agent on this service can still act.</summary>
+    private bool IsConnected(AgentConnectionRecord known, DateTimeOffset now) => Grants.Values.Any(g => g.Owner == known.Owner
+        && g.ClientId == known.ClientId && string.Equals(g.Site, known.Site, StringComparison.OrdinalIgnoreCase) && IsLive(g, now));
+
+    /// <summary>Removes a grant family and every token issued in it; the agent's connection, if this was its last grant, ends now.</summary>
+    public void RevokeGrant(string grantId, DateTimeOffset now)
+    {
+        var grant = Grants.GetValueOrDefault(grantId);
+        RemoveGrant(grantId);
+        if (grant?.Owner is not { } owner) return;
+        var key = AgentConnectionRecord.KeyOf(owner, grant.Site, grant.ClientId);
+        if (Connections.TryGetValue(key, out var known) && !IsConnected(known, now)) Connections[key] = known with { EndsAt = now };
+    }
+
+    private void RemoveGrant(string grantId)
     {
         Grants.Remove(grantId);
         RemoveWhere(AccessTokens, t => t.GrantId == grantId);
@@ -92,7 +102,7 @@ public sealed class AuthState
     public int DropUnowned()
     {
         var grants = Grants.Values.Where(g => g.Owner is null).Select(g => g.Id).ToList();
-        foreach (var id in grants) RevokeGrant(id);
+        foreach (var id in grants) RemoveGrant(id);
         return grants.Count
                + RemoveWhere(AccessTokens, t => t.Owner is null)
                + RemoveWhere(AuthorizationCodes, c => c.Owner is null)
@@ -220,7 +230,7 @@ public sealed record GrantRecord(
 /// <param name="LastSeenAt">When tokens were last issued to it or it last called a tool.</param>
 /// <param name="LastSuccessAt">Its last tool call that succeeded since it signed in; null when none was seen.</param>
 /// <param name="LastFailureAt">Its last tool call that failed since it signed in; null when none was seen.</param>
-/// <param name="EndsAt">When its sign-in runs out by itself, unless it is renewed or revoked first.</param>
+/// <param name="EndsAt">When its sign-in runs out by itself, or when it was revoked.</param>
 public sealed record AgentConnectionRecord(
     string Owner,
     string Site,
@@ -232,7 +242,7 @@ public sealed record AgentConnectionRecord(
     DateTimeOffset? EndsAt = null)
 {
     /// <summary>
-    /// Whether it ended too long ago to show. Counted from when its sign-in would have run out, so one that lapses from
+    /// Whether it ended too long ago to show. Counted from when its sign-in ran out or was revoked, so one that lapses from
     /// disuse is still shown as needing a sign-in.
     /// </summary>
     public bool IsForgotten(DateTimeOffset now) => (EndsAt > LastSeenAt ? EndsAt.Value : LastSeenAt) + AuthLifetimes.EndedConnection <= now;

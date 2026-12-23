@@ -181,6 +181,44 @@ public sealed class ConnectionStateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_revoked_connection_is_forgotten_ninety_days_after_it_was_revoked()
+    {
+        await ConnectAsync();
+        _app.Clock.Advance(TimeSpan.FromDays(10));
+        await _claude.Revoker.RevokeAccountAsync(await _claude.OwnerAsync(), Slug, "acct-1", CancellationToken.None);
+
+        _app.Clock.Advance(TimeSpan.FromDays(89));
+        Assert.Equal("Sign in again: Claude", (await RowAsync()).Status);
+        _app.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal("Not added", (await RowAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Giving_up_one_of_two_sign_ins_keeps_what_is_known_of_the_other()
+    {
+        // Two Claude accounts of one person: the same client id, two sign-ins.
+        var kept = await ConnectAsync();
+        await CallWellAsync(kept);
+        var store = _app.Services.GetRequiredService<IAuthStore>();
+        await store.WriteAsync(s =>
+        {
+            var other = s.Grants.Values.Single() with { Id = "other" };
+            s.Grants["other"] = other;
+            s.RefreshTokens[OAuthCrypto.Hash("other-token")] = new RefreshTokenRecord("other", other.ClientId, _app.Clock.GetUtcNow().AddDays(90));
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+
+        await _claude.Http.PostAsync("/oauth/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["token"] = "other-token",
+            ["client_id"] = kept.ClientId,
+        }));
+
+        Assert.False(await store.ReadAsync(s => s.Grants.ContainsKey("other"), CancellationToken.None));
+        Assert.Equal("Connected: Claude (working, last used just now)", (await RowAsync()).Status);
+    }
+
+    [Fact]
     public async Task An_agent_that_gives_up_its_sign_in_takes_its_older_ended_ones_along()
     {
         await ConnectAsync();
