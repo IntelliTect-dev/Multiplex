@@ -192,7 +192,7 @@ public static class DeltaShop
                 {
                     foreach (var s in Array(setProps, name))
                     {
-                        if (Str(s, "upgradeAvailableStatusProductId") is { } code) tripCertificates.Add(Certificate(code, Str(s, "brandId")));
+                        if (Str(s, "upgradeAvailableStatusProductId") is { } code) tripCertificates.Add(Certificate(code, BrandId(Str(s, "brandId"))));
                     }
                 }
             }
@@ -327,15 +327,16 @@ public static class DeltaShop
                 if (Str(leg, "cosCode") is { } cos) classes.Add(cos);
                 var codes = Array(leg, "globalUpgradeCertificateLegStatus").Concat(Array(leg, "regionalUpgradeCertificateLegStatus"))
                     .Select(s => Str(s, "upgradeAvailableStatusProductId")).OfType<string>().Distinct().ToList();
-                certificates.Add(codes.Count == 0 ? new UpgradeCertificate(UpgradeCertificateStatus.None, "", Str(leg, "brandId"))
-                    : Certificate(codes[0], Str(leg, "brandId")));
+                var brand = BrandId(Str(leg, "brandId"));
+                certificates.Add(codes.Count == 0 ? new UpgradeCertificate(UpgradeCertificateStatus.None, "", brand)
+                    : Certificate(codes[0], brand));
             }
         }
         price ??= FirstPricing(offer, currency);
         if (price is null) return null;
         return new FareOffer(
             id,
-            Str(props, "dominantSegmentBrandId") ?? "",
+            BrandId(Str(props, "dominantSegmentBrandId")) ?? "",
             price,
             original is not null && original != price ? original : null,
             Bool(props, "refundable") == true,
@@ -397,10 +398,23 @@ public static class DeltaShop
             ? Str(detail, "currencyCode") ?? "USD"
             : "USD";
 
+    /// <summary>
+    /// Delta's duration: <c>hourCnt</c> and <c>minuteCnt</c> hold the whole elapsed time (58 hours seen); <c>dayCnt</c> is
+    /// the change of date from departure to arrival (1 for an overnight flight), not more time (#500).
+    /// </summary>
     private static int? Minutes(JsonElement? duration) =>
-        duration is { ValueKind: JsonValueKind.Object } d && (Int(d, "dayCnt") is not null || Int(d, "hourCnt") is not null || Int(d, "minuteCnt") is not null)
-            ? ((Int(d, "dayCnt") ?? 0) * 24 + (Int(d, "hourCnt") ?? 0)) * 60 + (Int(d, "minuteCnt") ?? 0)
+        duration is { ValueKind: JsonValueKind.Object } d && (Int(d, "hourCnt") is not null || Int(d, "minuteCnt") is not null)
+            ? (Int(d, "hourCnt") ?? 0) * 60 + (Int(d, "minuteCnt") ?? 0)
             : null;
+
+    /// <summary>
+    /// A brand id as the search's brand input names it: a miles search answers CMAIN, CDCP, CFIRST for MAIN, DCP, FIRST
+    /// (#500). Any other id is kept as Delta sent it.
+    /// </summary>
+    public static string? BrandId(string? id) =>
+        id is { Length: > 1 } && (id[0] is 'C' or 'c') && !BrandNames.ContainsKey(id) && BrandNames.ContainsKey(id[1..])
+            ? id[1..].ToUpperInvariant()
+            : id;
 
     /// <summary>Delta writes calendar dates as <c>2027-1-03</c>: month without its leading zero.</summary>
     private static bool TryDate(string text, out DateOnly date) =>
