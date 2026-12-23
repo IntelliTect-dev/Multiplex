@@ -38,6 +38,31 @@ public sealed class DeltaSearchPacingTests
     }
 
     [Fact]
+    public async Task The_gap_runs_from_the_end_of_the_last_search()
+    {
+        var slow = new PacedDeltaSearchPage(new SlowPage(_inner, _clock, TimeSpan.FromSeconds(50)), _clock);
+        await slow.ReadAsync(SeaJfk, DeltaPageView.Search, null, CancellationToken.None);
+
+        var second = slow.ReadAsync(SeaJfk, DeltaPageView.Search, null, CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(second.IsCompleted);
+
+        _clock.Advance(PacedDeltaSearchPage.MinimumGap);
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, _inner.Calls.Count);
+    }
+
+    /// <summary>A page whose search takes <paramref name="takes"/> on the fake clock.</summary>
+    private sealed class SlowPage(IDeltaSearchPage inner, FakeTimeProvider clock, TimeSpan takes) : IDeltaSearchPage
+    {
+        public Task<DeltaPageAnswer> ReadAsync(FlightSearch search, DeltaPageView view, DeltaPageProfile? profile, CancellationToken ct)
+        {
+            clock.Advance(takes);
+            return inner.ReadAsync(search, view, profile, ct);
+        }
+    }
+
+    [Fact]
     public async Task Searches_past_the_cap_in_the_window_are_refused_with_the_time_the_next_one_may_run()
     {
         for (var i = 0; i < PacedDeltaSearchPage.MaxPerWindow; i++)

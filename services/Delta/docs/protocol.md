@@ -201,7 +201,10 @@ Recorded 2026-12-20 (scrubbed references only). No personal value is copied here
 - **Rapid-search limit (2026-12-23, #509).** In a real signed-in browser, Delta answered about ten rapid searches,
   then its page showed error `#SFAF052_444` and stopped answering searches. The server therefore paces every Delta
   search (search, price calendar, flexible dates, every person): at least 30 seconds apart and at most 6 in any 10
-  minutes. After a 444 or `SFAF052_444`, it sends Delta no search for 30 minutes and never retries.
+  minutes, the gap counted from the end of the last search. One search can be up to three of Delta's calls (dates,
+  then search or calendar, then nonstop); the cap counts searches. After a 444 or `SFAF052_444` (seen on the search
+  call or on the page while it waits), it sends Delta no search for 30 minutes and never retries. The pace and the
+  cool-down live in memory, so a redeploy clears them.
 - **Upgrade certificates need a sign-in (2026-12-23, #509).** Signed in, a sweep of SEA-ICN for May 2027 showed GUC
   offers on every day checked (for example Delta One with a GUC on a Premium Select fare). The same searches as a
   guest show no certificate offer anywhere: `globalUpgradeCertificateLegStatus` and its regional twin come back

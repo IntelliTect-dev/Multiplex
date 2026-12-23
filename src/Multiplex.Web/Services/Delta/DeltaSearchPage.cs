@@ -237,24 +237,24 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             if (view == DeltaPageView.Search)
             {
                 // A miles search goes through Delta's flexible-dates page first, with the asked dates chosen: continue.
-                var first = await answers.NextAsync(["search", "dates"], ct).ConfigureAwait(false);
+                var first = await AnswerAsync(page, answers, ["search", "dates"], ct).ConfigureAwait(false);
                 if (first.Route == "dates")
                 {
                     step.Now = "continuing from Delta's flexible-dates page";
                     await WaitForAsync(page, "!!document.querySelector('.flex-dates-continue-btn')", ct).ConfigureAwait(false);
                     await EvalAsync(page, "document.querySelector('.flex-dates-continue-btn').click(), true", ct).ConfigureAwait(false);
-                    first = await answers.NextAsync(["search"], ct).ConfigureAwait(false);
+                    first = await AnswerAsync(page, answers, ["search"], ct).ConfigureAwait(false);
                 }
                 return first.Answer;
             }
 
-            var answer = (await answers.NextAsync(["dates"], ct).ConfigureAwait(false)).Answer;
+            var answer = (await AnswerAsync(page, answers, ["dates"], ct).ConfigureAwait(false)).Answer;
             if (view == DeltaPageView.PriceCalendar)
             {
                 step.Now = "opening Delta's price calendar";
                 await WaitForAsync(page, "!!document.getElementById('tab1')", ct).ConfigureAwait(false);
                 await EvalAsync(page, "document.getElementById('tab1').click(), true", ct).ConfigureAwait(false);
-                answer = (await answers.NextAsync(["calendar"], ct).ConfigureAwait(false)).Answer;
+                answer = (await AnswerAsync(page, answers, ["calendar"], ct).ConfigureAwait(false)).Answer;
             }
             if (plan.NonstopOnly)
             {
@@ -267,7 +267,7 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                 if (state == "off")
                 {
                     await EvalAsync(page, ClickScript(nonstop), ct).ConfigureAwait(false);
-                    answer = (await answers.NextAsync([RouteOf(view)], ct).ConfigureAwait(false)).Answer;
+                    answer = (await AnswerAsync(page, answers, [RouteOf(view)], ct).ConfigureAwait(false)).Answer;
                 }
             }
             return answer;
@@ -415,6 +415,35 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         catch (PuppeteerException)
         {
             return "";
+        }
+    }
+
+    /// <summary>
+    /// The next of Delta's answers for <paramref name="routes"/>, reading the page's text every
+    /// <see cref="ErrorPoll"/> while it waits: Delta may show its rapid-search error without answering the call (#509).
+    /// </summary>
+    private static Task<(string Route, DeltaPageAnswer Answer)> AnswerAsync(IPage page, Answers answers, IReadOnlyCollection<string> routes,
+        CancellationToken ct) =>
+        NextOrRefusedAsync(answers, routes, token => EvalAsync(page, "document.body ? document.body.innerText : ''", token), ErrorPoll, ct);
+
+    internal static readonly TimeSpan ErrorPoll = TimeSpan.FromSeconds(3);
+
+    internal static async Task<(string Route, DeltaPageAnswer Answer)> NextOrRefusedAsync(Answers answers, IReadOnlyCollection<string> routes,
+        Func<CancellationToken, Task<string>> pageText, TimeSpan poll, CancellationToken ct)
+    {
+        while (true)
+        {
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            wait.CancelAfter(poll);
+            try
+            {
+                return await answers.NextAsync(routes, wait.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                if (ShowsRapidSearchError(await pageText(ct).ConfigureAwait(false)))
+                    throw new DeltaPageException($"Delta's page shows its error {RapidSearchError}: it refuses rapid searches.") { ShieldRefused = true };
+            }
         }
     }
 

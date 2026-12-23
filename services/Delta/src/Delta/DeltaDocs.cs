@@ -118,9 +118,8 @@ public static class DeltaDocs
         "cash). Basic Economy and refundable-only are off unless asked. For each itinerary it lists the flights and the " +
         "fare in each cabin brand (Main, Comfort, First, Premium Select, Delta One) with seats left, booking classes, " +
         "refundability and whether a Global or Regional Upgrade Certificate can be used, where Delta shows it." + InDeltasPage +
-        " Use it for prices in miles, award seats, upgrade certificates (GUC or RUC) and searches of Delta alone; for cash " +
-        "fares and to compare airlines, use the Google Flights connector's search_flights when it is connected. A Delta " +
-        "flight is bought from Delta itself (delta.com).";
+        " For cash fares and to compare airlines, use the Google Flights connector's search_flights when it is " +
+        "connected. A Delta flight is bought from Delta itself (delta.com).";
     private const string Calendar =
         "Delta's price calendar: the lowest fare for each day over about five weeks around the " +
         "search's dates, in cash or miles, as delta.com shows it. Use it to find the cheapest day, or award availability " +
@@ -137,10 +136,12 @@ public static class DeltaDocs
     private const string AsAGuest =
         " It needs no Delta sign-in: Delta prices as for a guest, and shows no upgrade-certificate (GUC/RUC) offers to a " +
         "guest, so certificate status reads None; check certificates with the Delta SkyMiles connector, signed in.";
-    public const string SearchFlights = Search + AsAGuest;
+    public const string SearchFlights = Search + AsAGuest +
+        " Use it for prices in miles, award seats and searches of Delta alone.";
     public const string PriceCalendar = Calendar + AsAGuest;
     public const string FlexibleDates = Flexible + AsAGuest;
-    public const string SkyMilesSearchFlights = Search + AsTheMember;
+    public const string SkyMilesSearchFlights = Search + AsTheMember +
+        " Use it for prices in miles, award seats, upgrade certificates (GUC or RUC) and searches of Delta alone.";
     public const string SkyMilesPriceCalendar = Calendar + AsTheMember;
     public const string SkyMilesFlexibleDates = Flexible + AsTheMember;
     public const string Flights =
