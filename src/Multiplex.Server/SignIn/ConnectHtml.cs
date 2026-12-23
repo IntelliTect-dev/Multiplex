@@ -101,10 +101,23 @@ public static class ConnectHtml
               {inputs}
               <button type="submit">Sign in to {E(site.DisplayName)}</button>
             </form>
-            <p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it, and keeps only {E(site.DisplayName)}'s session, encrypted, not your password.</p>
+            {TypedWarning(site.DisplayName, fields)}
             {hint}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
+    }
+
+    /// <summary>
+    /// The warning that what is typed goes through this server, only when there is something to type (#504): a site that
+    /// signs in elsewhere, such as Trakt's device flow, has no fields, and its password never reaches this server.
+    /// </summary>
+    private static string TypedWarning(string displayName, IReadOnlyList<SiteFormField> fields)
+    {
+        if (fields.Count == 0) return "";
+        var site = E(displayName);
+        return fields.Any(f => f.Kind == SiteFormFieldKind.Password)
+            ? $"""<p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted, not your password.</p>"""
+            : $"""<p class="warning">What you type here goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted.</p>""";
     }
 
     /// <summary>
