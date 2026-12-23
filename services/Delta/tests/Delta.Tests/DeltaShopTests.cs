@@ -134,24 +134,31 @@ public sealed class DeltaShopTests
     }
 
     [Theory]
-    [InlineData("CMAIN", "MAIN")]
-    [InlineData("CDCP", "DCP")]
-    [InlineData("CFIRST", "FIRST")]
-    [InlineData("D1", "D1")]
-    [InlineData("CX", "CX")]
-    public void A_miles_search_names_brands_as_the_brand_input_does(string delta, string shown)
+    [InlineData("CMAIN", "MAIN", "Classic")]
+    [InlineData("EMAIN", "MAIN", "Extra")]
+    [InlineData("CDCP", "DCP", "Classic")]
+    [InlineData("CFIRST", "FIRST", "Classic")]
+    [InlineData("CD1", "D1", "Classic")]
+    [InlineData("CDPS", "DPPS", "Classic")]
+    [InlineData("D1", "D1", null)]
+    [InlineData("CVSCL", "CVSCL", null)]
+    public void Fares_name_brands_as_the_brand_input_does_and_keep_Deltas_tier(string delta, string shown, string? tier)
     {
         var answer = JsonNode.Parse(SearchAnswer)!;
-        var offer = answer["data"]!["gqlSearchOffers"]!["gqlOffersSets"]![0]!["offers"]![0]!;
+        var set = answer["data"]!["gqlSearchOffers"]!["gqlOffersSets"]![0]!;
+        set["additionalOfferSetProperties"]!["globalUpgradeCertificateTripStatus"]![0]!["brandId"] = delta;
+        var offer = set["offers"]![0]!;
         offer["additionalOfferProperties"]!["dominantSegmentBrandId"] = delta;
         foreach (var leg in offer["offerItems"]![0]!["retailItems"]![0]!["retailItemMetaData"]!["fareInformation"]![0]!["brandByFlightLegs"]!.AsArray())
             leg!["brandId"] = delta;
         using var doc = JsonDocument.Parse(answer.ToJsonString());
 
-        var fare = DeltaShop.ParseSearch(doc.RootElement, RoundTrip(PriceIn.Miles)).Itineraries[0].Fares[0];
+        var option = DeltaShop.ParseSearch(doc.RootElement, RoundTrip(PriceIn.Miles)).Itineraries[0];
+        var fare = option.Fares[0];
 
-        Assert.Equal(shown, fare.Brand);
+        Assert.Equal((shown, tier), (fare.Brand, fare.Tier));
         Assert.All(fare.LegUpgradeCertificates, c => Assert.Equal(shown, c.Brand));
+        Assert.Equal(shown, Assert.Single(option.UpgradeCertificates).Brand);
     }
 
     [Fact]
