@@ -74,7 +74,7 @@ public sealed partial class TokenService(
             if (c.RedeemedGrantId is { } earlier)
             {
                 // A second redemption means the code leaked: revoke what the first one issued (RFC 6749 4.1.2).
-                s.RevokeGrant(earlier);
+                s.RevokeGrant(earlier, now);
                 s.AuthorizationCodes.Remove(codeHash);
                 LogCodeReused(logger, c.ClientId, c.Site, c.AccountId ?? "(none)");
                 return TokenWrite.RefusedAfterRevoking("The authorization code was already used.");
@@ -126,7 +126,7 @@ public sealed partial class TokenService(
             if (r.Used)
             {
                 // Rotation: a used refresh token presented again means it leaked; end the whole family.
-                s.RevokeGrant(r.GrantId);
+                s.RevokeGrant(r.GrantId, now);
                 LogRefreshReused(logger, g.ClientId, g.Site, g.AccountId ?? "(none)");
                 return TokenWrite.RefusedAfterRevoking("The refresh token was already used; the grant has been revoked.");
             }
@@ -135,7 +135,7 @@ public sealed partial class TokenService(
             {
                 // Issued while this address served a service that acts for no one (#371): its tokens are refused here
                 // (ValidateAsync), so refreshing would only mint more of them. End it; the client connects again.
-                s.RevokeGrant(g.Id);
+                s.RevokeGrant(g.Id, now);
                 return TokenWrite.RefusedAfterRevoking("The grant names no site account, which this service now needs; connect again.");
             }
 
@@ -170,9 +170,11 @@ public sealed partial class TokenService(
         {
             if (s.RefreshTokens.TryGetValue(hash, out var r) && (clientId is null || r.ClientId == clientId))
             {
+                var now = time.GetUtcNow();
+                var grant = s.Grants.GetValueOrDefault(r.GrantId);
+                s.RevokeGrant(r.GrantId, now);
                 // The agent was disconnected on purpose, so it is not remembered as one that must sign in again (#506).
-                if (s.Grants.GetValueOrDefault(r.GrantId) is { Owner: { } owner } g) s.ForgetConnection(g, owner, time.GetUtcNow());
-                s.RevokeGrant(r.GrantId);
+                if (grant is { Owner: { } owner }) s.ForgetConnection(grant, owner, now);
                 return StoreWrite.Changed<string?>(r.ClientId);
             }
             if (s.AccessTokens.TryGetValue(hash, out var a) && (clientId is null || a.ClientId == clientId))
@@ -193,7 +195,7 @@ public sealed partial class TokenService(
         var grants = await store.WriteAsync(s =>
         {
             var ids = s.Grants.Values.Where(g => Matches(g.Owner, g.Site, g.AccountId)).Select(g => g.Id).ToList();
-            foreach (var id in ids) s.RevokeGrant(id);
+            foreach (var id in ids) s.RevokeGrant(id, time.GetUtcNow());
 
             // Tokens of grants already pruned, and codes not yet redeemed, must not outlive the account either.
             var tokens = s.AccessTokens.Where(kv => Matches(kv.Value.Owner, kv.Value.Site, kv.Value.AccountId)).Select(kv => kv.Key).ToList();
