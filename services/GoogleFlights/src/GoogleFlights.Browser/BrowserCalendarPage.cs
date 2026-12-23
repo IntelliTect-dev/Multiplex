@@ -4,7 +4,7 @@ using PuppeteerSharp;
 namespace Multiplex.Sites.GoogleFlights.Browser;
 
 /// <summary>
-/// Reads Google Flights' own Date grid and Price graph in a headless browser (#464). Browser use is approved by the
+/// Reads Google Flights' own Date grid and Price graph in a browser (#464). Browser use is approved by the
 /// owner for provider Google Flights, use case "Date grid and Price graph only" (Mark, 2026-12-20, N92 option 1).
 /// Google answers the calendar requests (<c>GetCalendarGrid</c>, <c>GetCalendarGraph</c>) only when they carry the
 /// <c>x-goog-batchexecute-bgr</c> BotGuard token that the page's own script makes (protocol.md section 2). So nothing

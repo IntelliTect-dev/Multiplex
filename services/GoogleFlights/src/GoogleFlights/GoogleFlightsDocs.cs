@@ -45,28 +45,27 @@ public static class GoogleFlightsDocs
 
     private const string BrowserNote =
         " Google shows this view only through its search page's own script, so the Multiplex server opens that page in its " +
-        "own Chrome, at most once every 15 minutes for both views together: ask for the one view that answers the question. " +
+        "own Chrome, at most once every 15 minutes for both views together: ask for the one view that answers the question. verify within " +
+        "those 15 minutes gives the kept answer, with from_cache and its time. " +
         "If Google turns the browser away, the views stop for some hours. Then the answer says it is not available " +
         "(available: false) with the reason and the search page's link, where a person presses the view's button to see it. " +
         "The PowerShell commands open no browser and always say so, as an error. Not available never means no prices: " +
         "search the dates that matter one at a time with search_flights (Find-Flight) instead.";
 
     public const string GetDateGrid =
-        "The first choice for a round trip with flexible dates a few days either way. " +
         "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +
         "up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a " +
-        "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight)." +
+        "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight). The first choice for flexible dates a few days either way." +
         FlexibleDatesFallback +
         BrowserNote + VerifyNote;
 
     public const string GetPriceGraph =
-        "The first choice for the cheapest dates across some weeks. " +
         "Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows " +
         "them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a " +
         "date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask " +
-        "again from the next day for later dates. A one-way Price graph is not available yet: without a trip length this " +
+        "again from the next day, 15 minutes later, for later dates. A one-way Price graph is not available yet: without a trip length this " +
         "answers that it is not available, with the search page's link. Then search the chosen dates with search_flights " +
-        "(Find-Flight)." + FlexibleDatesFallback + BrowserNote + VerifyNote;
+        "(Find-Flight). The first choice for the cheapest dates across some weeks." + FlexibleDatesFallback + BrowserNote + VerifyNote;
 
     public const string LookupAirport =
         "Finds airports for a place name, city or code, as Google Flights' own airport box does, e.g. 'Denver', 'Paris' or " +

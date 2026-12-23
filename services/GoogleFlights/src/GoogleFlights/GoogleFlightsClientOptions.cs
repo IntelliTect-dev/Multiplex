@@ -81,6 +81,9 @@ public sealed class GoogleFlightsClientOptions
 
     public TimeSpan MaxCalendarRefusalCooldown { get; set; } = TimeSpan.FromHours(24);
 
+    /// <summary>A file that keeps the two limits above across restarts, or null to keep them in memory only.</summary>
+    public string? CalendarLimitsFile { get; set; }
+
     /// <summary>
     /// The User-Agent the client sends: Chrome's form, followed by this project's name and link in the conventional
     /// <c>(compatible; ...)</c> comment. Google serves its search pages only to browser User-Agents and redirects

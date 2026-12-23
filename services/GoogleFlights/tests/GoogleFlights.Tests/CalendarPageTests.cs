@@ -8,8 +8,12 @@ namespace Multiplex.Sites.GoogleFlights.Tests;
 /// answers capture K recorded for the page's own Date grid (entry 0) and Price graph (entry 1). The client never sends
 /// the calendar requests itself.
 /// </summary>
-public class CalendarPageTests
+public sealed class CalendarPageTests : IDisposable
 {
+    private readonly string _limitsFile = Path.Combine(Path.GetTempPath(), $"multiplex-limits-{Guid.NewGuid():N}.json");
+
+    public void Dispose() => File.Delete(_limitsFile);
+
     private static readonly HarFixture K = HarFixture.Load("calendar-grid-and-graph-2026-11-19");
     private static readonly HarFixture Flow = HarFixture.Load("direct-http-flow-2026-11-20");
     private static readonly DateOnly Dec15 = new(2026, 12, 15);
@@ -20,7 +24,7 @@ public class CalendarPageTests
     private readonly FakePage _page = new();
 
     private GoogleFlightsClient Client(IGoogleFlightsCalendarPage? page = null, TimeSpan? interval = null) =>
-        new(new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0, CalendarPage = page ?? _page, CalendarPageInterval = interval ?? TimeSpan.Zero }, _time, _google);
+        new(new GoogleFlightsClientOptions { BurstRequests = 100, MaxRetries = 0, CalendarPage = page ?? _page, CalendarPageInterval = interval ?? TimeSpan.Zero, CalendarLimitsFile = _limitsFile }, _time, _google);
 
     private static FlightSearchRequest SeaDen => FlightSearchRequest.RoundTrip("SEA", "DEN", Dec15, Dec22);
 
@@ -324,6 +328,80 @@ public class CalendarPageTests
 
         Assert.NotEmpty((await first).Prices);
         Assert.Equal(1, page.Reads);
+    }
+
+    [Fact]
+    public async Task A_restart_keeps_the_pause_and_its_doubling()
+    {
+        _page.Answer(CalendarPageResult.Challenged).Answer(CalendarPageResult.Challenged);
+        using (var client = Client())
+            await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
+        using (var restarted = Client())
+        {
+            await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => restarted.GetDateGridAsync(WholeGrid));
+            Assert.Single(_page.Reads);
+            _time.Advance(TimeSpan.FromHours(6));
+            await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => restarted.GetDateGridAsync(WholeGrid));
+        }
+
+        using var again = Client();
+        _time.Advance(TimeSpan.FromHours(11));
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => again.GetDateGridAsync(WholeGrid));
+        Assert.Equal(2, _page.Reads.Count);
+    }
+
+    [Fact]
+    public async Task A_restart_keeps_the_interval()
+    {
+        _page.Answer(K[0].ResponseText);
+        using (var client = Client(interval: TimeSpan.FromMinutes(15)))
+            await client.GetDateGridAsync(WholeGrid);
+
+        using var restarted = Client(interval: TimeSpan.FromMinutes(15));
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => restarted.GetDateGridAsync(WholeGrid));
+
+        Assert.Single(_page.Reads);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{"PausedUntil":"9000-01-01T00:00:00+00:00","RefusalsInARow":1,"NextReadAt":"9000-01-01T00:00:00+00:00"}""")]
+    public async Task A_damaged_limits_file_never_stops_the_views_for_good(string text)
+    {
+        await File.WriteAllTextAsync(_limitsFile, text);
+        _page.Answer(K[0].ResponseText);
+        using var client = Client();
+
+        _time.Advance(TimeSpan.FromHours(24));
+
+        Assert.NotEmpty((await client.GetDateGridAsync(WholeGrid)).Prices);
+    }
+
+    [Fact]
+    public async Task While_no_read_can_be_made_a_view_already_read_is_given_even_to_verify()
+    {
+        _page.Answer(K[0].ResponseText);
+        using var client = Client(interval: TimeSpan.FromMinutes(15));
+        var first = await client.GetDateGridAsync(WholeGrid);
+
+        _time.Advance(TimeSpan.FromMinutes(14)); // past the 12-minute cache of searches
+        var kept = await client.GetDateGridAsync(WholeGrid);
+        var verified = await client.GetDateGridAsync(WholeGrid, verify: true);
+
+        Assert.All([kept, verified], v => Assert.True(v.FromCache));
+        Assert.Equal(first.RetrievedAt, verified.RetrievedAt);
+        Assert.Single(_page.Reads);
+    }
+
+    [Fact]
+    public async Task A_page_that_showed_nothing_starts_no_pause()
+    {
+        _page.Answer(CalendarPageResult.NotShown).Answer(K[0].ResponseText);
+        using var client = Client();
+        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(WholeGrid));
+
+        Assert.NotEmpty((await client.GetDateGridAsync(WholeGrid)).Prices);
     }
 
     [Fact]

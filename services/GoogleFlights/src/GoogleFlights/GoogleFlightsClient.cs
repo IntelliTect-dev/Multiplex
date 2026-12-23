@@ -23,6 +23,8 @@ public sealed class GoogleFlightsClient : IDisposable
     private readonly TimeProvider _time;
     private readonly GoogleFlightsTransport _transport;
     private readonly ResponseCache _cache;
+    /// <summary>Date grids and Price graphs, kept at least until the next browser read may be made (#469).</summary>
+    private readonly ResponseCache _views;
 
     public GoogleFlightsClient(GoogleFlightsClientOptions? options = null, TimeProvider? timeProvider = null)
         : this(options, timeProvider, transport: null)
@@ -42,6 +44,9 @@ public sealed class GoogleFlightsClient : IDisposable
         FlightSearchRequest.NormalizeRegion(_options.Region);
         _transport = new GoogleFlightsTransport(_options, _time, transport);
         _cache = new ResponseCache(_options.CacheDuration, _options.CacheCapacity, _time);
+        _views = new ResponseCache(
+            _options.CacheDuration > _options.CalendarPageInterval ? _options.CacheDuration : _options.CalendarPageInterval,
+            _options.CacheCapacity, _time);
     }
 
     /// <summary>The airlines and alliances in the client's versioned data file.</summary>
@@ -216,19 +221,24 @@ public sealed class GoogleFlightsClient : IDisposable
             r => r with { FromCache = true });
     }
 
-    private async Task<T> CachedAsync<T>(
+    private Task<T> CachedAsync<T>(
         string key, bool verify, CancellationToken ct,
+        Func<Task<RpcFrames>> fetch, Func<RpcFrames, T> parse, Func<T, T> markCached) where T : class =>
+        CachedAsync(_cache, key, verify, ct, fetch, parse, markCached);
+
+    private static async Task<T> CachedAsync<T>(
+        ResponseCache cache, string key, bool verify, CancellationToken ct,
         Func<Task<RpcFrames>> fetch, Func<RpcFrames, T> parse, Func<T, T> markCached) where T : class
     {
-        if (!verify && _cache.TryGet<T>(key, out var cached))
+        if (!verify && cache.TryGet<T>(key, out var cached))
             return markCached(cached);
 
         ct.ThrowIfCancellationRequested();
         // The shared request takes no caller's token: the pipeline's total timeout bounds it.
-        return await _cache.SingleFlightAsync(key, async () =>
+        return await cache.SingleFlightAsync(key, async () =>
         {
             var result = parse(await fetch().ConfigureAwait(false));
-            _cache.Set(key, result);
+            cache.Set(key, result);
             return result;
         }, ct).ConfigureAwait(false);
     }
@@ -257,7 +267,8 @@ public sealed class GoogleFlightsClient : IDisposable
         // same page, so a cached answer must never be another call's filtered one.
         async Task<PriceCalendar> Filtered()
         {
-            var shown = await CachedAsync($"{view}\n{url.AbsoluteUri}", verify, ct,
+            // A verify that no read can answer now gets the kept view, marked as cached with its time, over nothing.
+            var shown = await CachedAsync(_views, $"{view}\n{url.AbsoluteUri}", verify && !_transport.PageReadsHeld, ct,
                 () => _transport.CalendarPageAsync(reader, url, view, CancellationToken.None),
                 frames =>
                 {

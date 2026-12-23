@@ -354,7 +354,7 @@ public sealed class GoogleFlightsTools(GoogleFlightsClient client, GoogleFlights
             // no price for an unpriced date either, so the note says what is known: no prices after this date.
             note = view == "Price graph" && calendar.ShownThrough is { } through && through < calendar.Request.DepartureTo
                 ? $"Google's {view} gave prices only through {through:yyyy-MM-dd}; it may not have shown later dates. " +
-                  $"Ask again from {through.AddDays(1):yyyy-MM-dd} for them."
+                  $"Ask again from {through.AddDays(1):yyyy-MM-dd} for them, 15 minutes after this answer."
                 : null,
             cheapest = cheapest is null ? null : CalendarCell(cheapest),
             prices = calendar.Prices.Select(CalendarCell),

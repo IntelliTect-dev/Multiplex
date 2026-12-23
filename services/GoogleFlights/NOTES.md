@@ -43,8 +43,10 @@ to open.
 on xr12 got no Date grid and then a bot check, and that check stopped every
 flight search for an hour (#466). The owner approved the server's Chrome for
 the grid on 2026-12-23 ("Chrome is fine for Google Grid"). It is the real
-Chrome on the virtual display, with its own user agent; nothing hides what it
-is, and a bot check ends the read.
+Chrome on the virtual display, with its own user agent, and a bot check ends
+the read. It starts as every Multiplex sign-in browser does (`SiteBrowserManager`):
+without Puppeteer's automation switches, so `navigator.webdriver` is off, and with
+passkeys turned off in its pages. Nothing was added for Google.
 
 What was measured on xr12, 2026-12-23, each read on a fresh profile:
 
@@ -57,7 +59,8 @@ What was measured on xr12, 2026-12-23, each read on a fresh profile:
 So Google judges the **network**, and quick browser reads can cost flight
 search as well. The client therefore has limits for browser reads alone: at
 most one read per 15 minutes, both views together, and after a bot check, a
-refusal or an error answer, none for 6 hours (doubling, up to 24). They never
+refusal or an error answer, none for 6 hours (doubling, up to 24). The server
+keeps both in a file, so a deploy does not forget them. They never
 start search's cool-down. They cannot stop Google from checking searches too:
 never read the real page in a loop, and never lower these limits without a
 measurement. The PowerShell module opens no browser: the approval is for the
