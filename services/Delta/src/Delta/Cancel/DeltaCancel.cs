@@ -86,10 +86,15 @@ public static class DeltaCancel
         var option = Option(preview, optionType);
         var text = new StringBuilder()
             .Append(Text(Obj(orders, "orderInfo"), "orderId")).Append('|').Append(option.Type).Append('|')
-            .Append(preview.TotalRefund?.Amount.ToString(CultureInfo.InvariantCulture)).Append(preview.TotalRefund?.Currency);
+            .Append(preview.TotalRefund?.Amount.ToString(CultureInfo.InvariantCulture)).Append(':').Append(preview.TotalRefund?.Currency);
         foreach (var r in option.Refunds)
-            text.Append('|').Append(r.RefundType).Append(':').Append(r.Amount?.Amount.ToString(CultureInfo.InvariantCulture))
-                .Append(':').Append(r.Fee?.Amount.ToString(CultureInfo.InvariantCulture));
+            text.Append('|').Append(r.Passenger).Append(':').Append(r.RefundType)
+                .Append(':').Append(r.Amount?.Amount.ToString(CultureInfo.InvariantCulture)).Append(':').Append(r.Amount?.Currency)
+                .Append(':').Append(r.Fee?.Amount.ToString(CultureInfo.InvariantCulture)).Append(':').Append(r.Fee?.Currency)
+                .Append(':').Append(r.ECreditExpires).Append(':').Append(r.PaidWith);
+        text.Append('|').AppendJoin(',', preview.Passengers);
+        foreach (var f in preview.Trips.SelectMany(t => t.Flights))
+            text.Append('|').Append(f.Flight).Append(':').Append(f.Origin).Append(':').Append(f.Destination).Append(':').Append(f.Departs);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..16];
     }
 
@@ -100,13 +105,24 @@ public static class DeltaCancel
         var option = Option(preview, optionType);
         var info = Obj(orders, "orderInfo");
         var passengers = Items(orders, "passengerList").ToList();
+        // Every value Delta's page copies from the preview must be there: a missing one is never guessed.
+        var hasTrips = orders.TryGetProperty("tripList", out var trips) && trips.ValueKind == JsonValueKind.Array;
+        var missing = new[] { "orderId", "recordLocator", "refundTransactionId", "itineraryType", "orderBookingType" }
+            .Where(n => Text(info, n) is null)
+            .Concat(new[] { "isMixedCompEligible", "noRefundCancelEligible", "riskFreeCancellation" }.Where(n => Bool(info, n) is null))
+            .Concat(passengers.Count == 0 ? ["passengerList"] : Array.Empty<string>())
+            .Concat(hasTrips ? Array.Empty<string>() : ["tripList"])
+            .ToList();
+        if (missing.Count > 0)
+            throw new DeltaCancelException($"Delta's cancel preview lacks {string.Join(", ", missing)}, so this server does not build the cancel " +
+                                           "call. Cancel on delta.com instead.");
         return new JsonObject
         {
             ["emailAddress"] = Text(info, "emailAddress"),
-            ["isMixedCompEligible"] = Bool(info, "isMixedCompEligible") ?? false,
+            ["isMixedCompEligible"] = Bool(info, "isMixedCompEligible"),
             ["itineraryType"] = Text(info, "itineraryType"),
             ["mockResponse"] = false,
-            ["noRefundCancelEligible"] = Bool(info, "noRefundCancelEligible") ?? false,
+            ["noRefundCancelEligible"] = Bool(info, "noRefundCancelEligible"),
             ["optionType"] = option.Type,
             ["orderBookingType"] = Text(info, "orderBookingType"),
             ["orderId"] = Text(info, "orderId"),
@@ -122,17 +138,20 @@ public static class DeltaCancel
             ["paymentReferenceId"] = null,
             ["recordLocator"] = Text(info, "recordLocator"),
             ["refundTransactionID"] = Text(info, "refundTransactionId"),
-            ["riskFreeCancellation"] = Bool(info, "riskFreeCancellation") ?? false,
-            ["tripList"] = orders.TryGetProperty("tripList", out var trips) ? JsonNode.Parse(trips.GetRawText()) : new JsonArray(),
+            ["riskFreeCancellation"] = Bool(info, "riskFreeCancellation"),
+            ["tripList"] = JsonNode.Parse(trips.GetRawText()),
         };
     }
 
+    /// <summary>Delta's answer to a sent cancel call. Throws when it is not a cancel answer; the caller says what that means.</summary>
     public static CancelResult Result(JsonElement cancel)
     {
-        if (cancel.ValueKind != JsonValueKind.Object || Errors(cancel) is { } error)
-            throw new DeltaCancelException(Errors(cancel) is { } e ? $"Delta did not cancel the booking: {e}" : "Delta's cancel answer was empty.");
+        if (cancel.ValueKind != JsonValueKind.Object)
+            throw new DeltaCancelException("Delta's answer to the cancel call was empty.");
+        if (Errors(cancel) is { } error)
+            throw new DeltaCancelException($"Delta did not cancel the booking: {error}");
         if (!cancel.TryGetProperty("recordLocator", out _) && !cancel.TryGetProperty("orderID", out _))
-            throw new DeltaCancelException("Delta's cancel answer was not in the expected shape. Check the booking on delta.com before trying again.");
+            throw new DeltaCancelException("Delta's answer to the cancel call was not in the expected shape.");
         return new CancelResult(Text(cancel, "recordLocator"), Text(cancel, "refundOption"),
             Items(cancel, "fopRefunds").Select(f => new CancelRefund(null, Text(Obj(f, "formOfPayment"), "fopTypeCode"),
                 PriceOf(Obj(f, "amount")), null, null, PaidWith(Obj(f, "formOfPayment")))).ToList(),
@@ -148,7 +167,8 @@ public static class DeltaCancel
             ? Text(fop, "lastFourDigits") is { Length: > 0 } last ? $"{desc} ending {last}" : desc
             : null;
 
-    private static string? Errors(JsonElement owner) =>
+    /// <summary>The first message of Delta's own error list, if the answer has one.</summary>
+    public static string? Errors(JsonElement owner) =>
         Items(owner, "errors").Select(e => Text(e, "message") ?? Text(e, "code")).OfType<string>().FirstOrDefault();
 
     private static JsonObject Pick(JsonElement owner, params string[] names)

@@ -84,14 +84,14 @@ public static class DeltaCancelAnswers
             var answer = await page.CancelAsync(code, first, last, fresh =>
             {
                 // Redeemed only against Delta's fresh preview: a changed order, option or amount refuses the token, and nothing is sent.
-                var option = DeltaCancel.Option(DeltaCancel.Preview(fresh), refundOption).Type;
-                tokens.Redeem(confirmToken, caller, CancelTool, Arguments(code, first, last, option, DeltaCancel.Fingerprint(fresh, option)));
+                var preview = DeltaCancel.Preview(fresh);
+                if (!preview.Confirmation.Equals(code, StringComparison.OrdinalIgnoreCase))
+                    throw new DeltaCancelException("Delta's cancel page showed another booking than the one asked for.");
+                var option = DeltaCancel.Option(preview, refundOption).Type;
+                Redeem(tokens, confirmToken, caller, Arguments(code, first, last, option, DeltaCancel.Fingerprint(fresh, option)));
                 return option;
             }, profile, ct).ConfigureAwait(false);
-            if ((int)answer.Status >= 400 && !answer.Json.Contains("\"errors\"", StringComparison.Ordinal))
-                throw new McpException($"Delta answered the cancel call with HTTP {(int)answer.Status}. Check the booking on delta.com before trying again: " +
-                                       "Delta may or may not have cancelled it.");
-            var result = DeltaCancel.Result(ParseClone(answer.Json));
+            var result = Interpret(answer);
             return new
             {
                 cancelled = true,
@@ -103,6 +103,52 @@ public static class DeltaCancelAnswers
                 note = "Delta cancelled the booking. Delta emails the receipt; an eCredit appears in the SkyMiles wallet.",
             };
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads Delta's answer to a cancel call that was sent. Only Delta's own error list says it did not cancel; any other
+    /// failure says it may or may not have.
+    /// </summary>
+    internal static CancelResult Interpret(DeltaPageAnswer answer)
+    {
+        JsonElement root;
+        try
+        {
+            root = ParseClone(answer.Json);
+        }
+        catch (JsonException)
+        {
+            throw new McpException(DeltaCancelPage.Uncertain($"Delta's answer to the cancel call (HTTP {(int)answer.Status}) was not readable."));
+        }
+        if (DeltaCancel.Errors(root) is { } error)
+            throw new McpException($"Delta did not cancel the booking: {error} Nothing was cancelled.");
+        if ((int)answer.Status >= 400)
+            throw new McpException(DeltaCancelPage.Uncertain($"Delta answered the cancel call with HTTP {(int)answer.Status}."));
+        try
+        {
+            return DeltaCancel.Result(root);
+        }
+        catch (DeltaCancelException e)
+        {
+            throw new McpException(DeltaCancelPage.Uncertain(e.Message));
+        }
+    }
+
+    /// <summary>Redeems the token, with wording that points to the preview tool and names a changed refund.</summary>
+    private static void Redeem(ConfirmTokens tokens, string token, string caller, IReadOnlyDictionary<string, string?> arguments)
+    {
+        try
+        {
+            tokens.Redeem(token, caller, CancelTool, arguments);
+        }
+        catch (McpException e)
+        {
+            var why = e.Message.Contains("already been used", StringComparison.Ordinal) ? "This confirm_token has already been used."
+                : e.Message.Contains("expired", StringComparison.Ordinal) ? "The confirm_token is invalid or has expired (tokens last 5 minutes)."
+                : "This confirm_token does not match: the booking, the refund option, or Delta's refund amounts changed since the preview.";
+            throw new McpException($"{why} Nothing was cancelled. Call delta_skymiles_preview_cancel again, show the person the new preview " +
+                                   "and ask them again.");
+        }
     }
 
     private static Dictionary<string, string?> Arguments(string confirmation, string first, string last, string option, string fingerprint) => new()
@@ -152,7 +198,8 @@ public static class DeltaCancelAnswers
         }
         catch (JsonException)
         {
-            throw new McpException("Delta's cancel page answered in a shape this server does not know. Nothing was cancelled by this call; check the booking on delta.com.");
+            // Only before the cancel call is sent: a sent call's answer is read by Interpret.
+            throw new McpException("Delta's cancel page answered in a shape this server does not know. Nothing was cancelled.");
         }
     }
 }

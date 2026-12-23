@@ -31,9 +31,11 @@ public sealed class DeltaPageTurn(DeltaShieldPause pause, TimeProvider clock)
             catch (DeltaPageException e) when (e.ShieldRefused)
             {
                 var resume = pause.Start();
-                throw new DeltaPageException(
-                    $"Delta's bot shield refused the server's browser. This server opens no Delta page until {DeltaShieldPause.Utc(resume)}. Do not retry before then.")
-                    { ShieldRefused = true };
+                var paused = $"This server opens no Delta page until {DeltaShieldPause.Utc(resume)}.";
+                throw new DeltaPageException(e.KeepMessage
+                    ? $"{e.Message} {paused}"
+                    : $"Delta's bot shield refused the server's browser. {paused} Do not retry before then.")
+                    { ShieldRefused = true, KeepMessage = e.KeepMessage };
             }
             finally
             {
