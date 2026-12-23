@@ -55,6 +55,10 @@ What was measured on xr12, 2026-12-23, each read on a fresh profile:
 - About 2 minutes later, Price graph alone: `/sgsync`, and the page's own
   `GetShoppingResults` was then refused too.
 - Right after that, the live server's plain-HTTPS search met `/sgsync`.
+- 01:20 UTC: search still met `/sgsync`. 02:50 UTC: search answered again.
+- 02:50 UTC, Date grid: 49 prices, in 6 seconds. Search answered 3 minutes later.
+- 03:08 UTC, 17 minutes after the grid, Price graph: 53 prices, in 6 seconds.
+  Search answered 3 minutes later.
 
 So Google judges the **network**, and quick browser reads can cost flight
 search as well. The client therefore has limits for browser reads alone: at
