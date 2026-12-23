@@ -106,6 +106,7 @@ public static class MultiplexAuthExtensions
         services.AddSingleton<IAuthorizationCompleter>(sp => sp.GetRequiredService<AuthorizationServer>());
         services.AddSingleton<TokenService>();
         services.AddSingleton<ConnectedAgents>();
+        services.AddSingleton<AgentCallNotes>();
         services.AddSingleton<IGrantRevoker>(sp => sp.GetRequiredService<TokenService>());
 
         services.AddHttpClient(ClientMetadataDocuments.HttpClientName)

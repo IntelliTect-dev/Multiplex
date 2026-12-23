@@ -89,6 +89,7 @@ public sealed partial class TokenService(
             s.Grants[g.Id] = g;
             s.AuthorizationCodes[codeHash] = c with { RedeemedGrantId = g.Id };
             Issue(s, g, access, refresh, now);
+            s.NoteIssued(g, signedIn: true, now);
             OAuthClients.Touch(s, clientId, now);
             return TokenWrite.IssuedIn(g);
         }, ct);
@@ -140,6 +141,7 @@ public sealed partial class TokenService(
 
             s.RefreshTokens[hash] = r with { Used = true };
             Issue(s, g, access, refresh, now);
+            s.NoteIssued(g, signedIn: false, now);
             OAuthClients.Touch(s, clientId, now);
             return TokenWrite.IssuedIn(g);
         }, ct);
@@ -168,6 +170,9 @@ public sealed partial class TokenService(
         {
             if (s.RefreshTokens.TryGetValue(hash, out var r) && (clientId is null || r.ClientId == clientId))
             {
+                // The agent was disconnected on purpose, so it is not remembered as one that must sign in again (#506).
+                if (s.Grants.GetValueOrDefault(r.GrantId) is { Owner: { } owner } g)
+                    s.Connections.Remove(AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId));
                 s.RevokeGrant(r.GrantId);
                 return StoreWrite.Changed<string?>(r.ClientId);
             }

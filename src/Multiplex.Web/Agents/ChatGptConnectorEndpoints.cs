@@ -64,9 +64,10 @@ public static class ChatGptConnectorEndpoints
         return await GuardAsync(context, async () =>
         {
             var connectors = await client.ListConnectorsAsync(ct);
+            var ended = await EndedAsync(context, ct);
             return Results.Ok(new
             {
-                services = endpoints.All.Select(s => StatusOf(s, connectors)).ToList(),
+                services = endpoints.All.Select(s => StatusOf(s, connectors, ended)).ToList(),
             });
         });
     }
@@ -76,7 +77,7 @@ public static class ChatGptConnectorEndpoints
         if (ServiceOf(endpoints, slug) is not { } service) return Results.NotFound();
         var (client, refused) = await ClientAsync(context, ct);
         if (client is null) return refused!;
-        return await GuardAsync(context, async () => Results.Ok(StatusOf(service, await client.ListConnectorsAsync(ct))));
+        return await GuardAsync(context, async () => Results.Ok(StatusOf(service, await client.ListConnectorsAsync(ct), await EndedAsync(context, ct))));
     }
 
     /// <summary>
@@ -109,7 +110,7 @@ public static class ChatGptConnectorEndpoints
         {
             var name = IndexModel.ConnectorName(service);
             var existing = (await client.ListConnectorsAsync(ct)).FirstOrDefault(c => c.Name == name);
-            if (existing is { Connected: true }) return Results.Ok(new { name, connected = true });
+            if (existing is { Connected: true } && !(await EndedAsync(context, ct)).Contains(service.Slug)) return Results.Ok(new { name, connected = true });
 
             string connectorId;
             if (existing is not null)
@@ -155,11 +156,23 @@ public static class ChatGptConnectorEndpoints
         _ => "unknown",
     };
 
-    private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors)
+    /// <summary>
+    /// The services whose ChatGPT sign-in here has ended (#506). ChatGPT goes on reporting such a connector as connected
+    /// until it next calls it, so Multiplex's own record decides.
+    /// </summary>
+    private static async Task<IReadOnlySet<string>> EndedAsync(HttpContext context, CancellationToken ct)
+    {
+        var agents = await context.RequestServices.GetRequiredService<ConnectedAgents>()
+            .ForPersonAsync(MultiplexIdentity.PersonOf(context.User)!.Owner, ct);
+        return agents.Where(s => s.Value.Any(a => !a.Connected && string.Equals(a.Name, IndexModel.ChatGpt, StringComparison.OrdinalIgnoreCase)))
+            .Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors, IReadOnlySet<string> ended)
     {
         var name = IndexModel.ConnectorName(service);
         var match = connectors.FirstOrDefault(c => c.Name == name);
-        return new { slug = service.Slug, name, added = match is not null, connected = match?.Connected ?? false };
+        return new { slug = service.Slug, name, added = match is not null, connected = match is { Connected: true } && !ended.Contains(service.Slug) };
     }
 
     private static AuthenticatedEndpoint? ServiceOf(AuthenticatedEndpoints endpoints, string slug) =>

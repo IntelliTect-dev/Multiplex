@@ -74,6 +74,7 @@ app.UseHttpsRedirection();
 
 app.MapMultiplexServer();
 app.MapChatGptAgent();
+app.MapConnectionStatus();
 
 app.MapStaticAssets();
 app.MapRazorPages()
