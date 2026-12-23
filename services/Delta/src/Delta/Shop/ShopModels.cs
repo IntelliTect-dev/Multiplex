@@ -82,7 +82,11 @@ public enum UpgradeCertificateStatus
 }
 
 /// <summary>An upgrade-certificate status with Delta's own code.</summary>
-public sealed record UpgradeCertificate(UpgradeCertificateStatus Status, string Code, string? Brand = null);
+public sealed record UpgradeCertificate(UpgradeCertificateStatus Status, string Code, string? Brand = null)
+{
+    /// <summary>Delta's fare tier of <see cref="Brand"/>, "Classic" or "Extra", when Delta names one.</summary>
+    public string? Tier { get; init; }
+}
 
 /// <summary>A price in cash, miles, or miles plus cash (an award fare's taxes).</summary>
 /// <param name="Cash">The cash part, in <paramref name="Currency"/>; for an award fare, the taxes and fees.</param>

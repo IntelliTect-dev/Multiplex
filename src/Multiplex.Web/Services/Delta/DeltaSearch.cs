@@ -136,7 +136,7 @@ public static class DeltaSearch
 
     private static string PricedAs(bool member) => member ? "member" : "guest";
 
-    private static object Certificate(UpgradeCertificate c) => new { status = c.Status, code = c.Code.Length > 0 ? c.Code : null, brand = c.Brand };
+    private static object Certificate(UpgradeCertificate c) => new { status = c.Status, code = c.Code.Length > 0 ? c.Code : null, brand = c.Brand, fare_tier = c.Tier };
 
     private static async Task<string> RunAsync(IDeltaSearchPage page, FlightSearch search, DeltaPageView view, DeltaPageProfile? profile,
         Func<JsonElement, bool, object> shape, CancellationToken ct)

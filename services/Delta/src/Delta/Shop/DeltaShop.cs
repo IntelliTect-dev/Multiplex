@@ -192,7 +192,7 @@ public static class DeltaShop
                 {
                     foreach (var s in Array(setProps, name))
                     {
-                        if (Str(s, "upgradeAvailableStatusProductId") is { } code) tripCertificates.Add(Certificate(code, BrandId(Str(s, "brandId"))));
+                        if (Str(s, "upgradeAvailableStatusProductId") is { } code) tripCertificates.Add(TieredCertificate(code, Str(s, "brandId")));
                     }
                 }
             }
@@ -267,6 +267,10 @@ public static class DeltaShop
         _ => UpgradeCertificateStatus.Other,
     }, code, brand);
 
+    /// <summary>A certificate status for Delta's brand id: the brand as the input names it, with Delta's tier kept.</summary>
+    private static UpgradeCertificate TieredCertificate(string code, string? brandId) =>
+        Certificate(code, BrandId(brandId)) with { Tier = BrandTier(brandId) };
+
     private static ItineraryTrip ParseTrip(JsonElement trip)
     {
         var legs = new List<FlightLegInfo>();
@@ -327,9 +331,7 @@ public static class DeltaShop
                 if (Str(leg, "cosCode") is { } cos) classes.Add(cos);
                 var codes = Array(leg, "globalUpgradeCertificateLegStatus").Concat(Array(leg, "regionalUpgradeCertificateLegStatus"))
                     .Select(s => Str(s, "upgradeAvailableStatusProductId")).OfType<string>().Distinct().ToList();
-                var brand = BrandId(Str(leg, "brandId"));
-                certificates.Add(codes.Count == 0 ? new UpgradeCertificate(UpgradeCertificateStatus.None, "", brand)
-                    : Certificate(codes[0], brand));
+                certificates.Add(TieredCertificate(codes.Count == 0 ? "" : codes[0], Str(leg, "brandId")));
             }
         }
         price ??= FirstPricing(offer, currency);
@@ -412,6 +414,7 @@ public static class DeltaShop
     /// <summary>
     /// Delta's fare tiers of a brand, by id, as its answers name them: "Main Classic" (CMAIN), "Main Extra" (EMAIN),
     /// "Delta One Classic" (CD1). Each is the brand the search's brand input names (MAIN, D1) plus its tier (#500).
+    /// The captures show CMAIN, EMAIN, CDCP, CFIRST, EFIRST and CD1; the other rows follow their pattern unseen.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, (string Brand, string Tier)> BrandTiers =
         new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase)
