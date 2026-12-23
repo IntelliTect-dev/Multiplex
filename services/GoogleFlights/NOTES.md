@@ -46,7 +46,8 @@ the grid on 2026-12-23 ("Chrome is fine for Google Grid"). It is the real
 Chrome on the virtual display, with its own user agent, and a bot check ends
 the read. It starts as every Multiplex browser does (`SiteBrowserManager`):
 without Puppeteer's automation switches, so `navigator.webdriver` is off. Its
-pages are left as Chrome makes them. Nothing was added for Google.
+window fits the 1366 x 900 page size it sets, and passkeys are not switched off
+in its pages, as they are in the sign-in browsers. Nothing was added for Google.
 
 What was measured on xr12, 2026-12-23, each read on a fresh profile:
 
@@ -60,10 +61,12 @@ What was measured on xr12, 2026-12-23, each read on a fresh profile:
 - 03:08 UTC, 17 minutes after the grid, Price graph: 53 prices, in 6 seconds.
   Search answered 3 minutes later.
 - 04:02 UTC, first read on the live server, Date grid: gRPC 13. Search answered
-  3 minutes later. The live server then switched passkeys off in the page, as the
-  sign-in browsers do, by replacing the page's credential functions; the
-  container the other reads used did not. That is the likely cause, not a proven
-  one. No one signs in here, so the reads no longer do it.
+  3 minutes later. The reads above ran in a throwaway container with its own
+  launch code. The live server's browser differed from it in two ways: passkeys
+  were switched off in the page, by replacing its credential functions, and the
+  window was the sign-in browsers' phone size (430 x 984) around the desktop page.
+  Either may be the cause, or neither: Google also judges the network. The server
+  now starts this browser as the container did.
 
 So Google judges the **network**, and quick browser reads can cost flight
 search as well. The client therefore has limits for browser reads alone: at

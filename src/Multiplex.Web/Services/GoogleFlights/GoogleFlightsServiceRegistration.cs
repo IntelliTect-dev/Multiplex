@@ -99,8 +99,9 @@ public static class GoogleFlightsServiceRegistration
     internal static BrowserCalendarPage CalendarPage(SiteBrowserManager browsers) => new(ct => OpenBrowserAsync(browsers, ct));
 
     /// <summary>
-    /// The browser for one read. No one signs in, so its pages are left as Chrome makes them: the sign-in browsers' change
-    /// to the pages' credential functions is the likely reason Google refused the first live read (#469).
+    /// The browser for one read, started as the test reads that Google answered were: a desktop window for the desktop page,
+    /// and Chrome's own passkey functions. The first live read used a sign-in browser (a phone-sized window, passkeys
+    /// switched off in the page) and got an error; which of the two mattered, if either, is not known (#469).
     /// </summary>
     internal static async Task<OpenBrowser> OpenBrowserAsync(SiteBrowserManager browsers, CancellationToken ct)
     {
@@ -110,7 +111,7 @@ public static class GoogleFlightsServiceRegistration
         IPuppeteerBrowser browser;
         try
         {
-            browser = await browsers.LaunchWithoutSignInAsync(Site, profile, ct).ConfigureAwait(false);
+            browser = await browsers.LaunchWithoutSignInAsync(Site, profile, BrowserCalendarPage.Viewport, ct).ConfigureAwait(false);
         }
         catch
         {

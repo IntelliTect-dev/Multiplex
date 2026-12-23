@@ -62,39 +62,41 @@ public sealed class SiteBrowserManager(
     /// passkeys switched off (<see cref="DisablePasskeysScript"/>).
     /// </summary>
     public Task<IBrowser> LaunchAsync(string site, string profileDir, CancellationToken ct) =>
-        LaunchAsync(site, profileDir, passkeysOff: true, ct);
+        LaunchAsync(site, profileDir, viewport: null, ct);
 
     /// <summary>
     /// Launches a browser no one signs in with, on <paramref name="profileDir"/>, which must be inside the data folder. Its
-    /// pages are exactly as Chrome makes them: nothing is changed in them (#469).
+    /// pages keep Chrome's own passkey functions, and its window is made for pages of <paramref name="viewport"/>'s size, not
+    /// the phone size of the sign-in browsers (#469).
     /// </summary>
-    public Task<IBrowser> LaunchWithoutSignInAsync(string site, string profileDir, CancellationToken ct) =>
-        LaunchAsync(site, profileDir, passkeysOff: false, ct);
-
-    private async Task<IBrowser> LaunchAsync(string site, string profileDir, bool passkeysOff, CancellationToken ct)
+    public Task<IBrowser> LaunchWithoutSignInAsync(string site, string profileDir, ViewPortOptions viewport, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(viewport);
+        return LaunchAsync(site, profileDir, viewport, ct);
+    }
+
+    /// <param name="viewport">The page size of a browser no one signs in with; null for a sign-in browser.</param>
+    private async Task<IBrowser> LaunchAsync(string site, string profileDir, ViewPortOptions? viewport, CancellationToken ct)
+    {
+        var signIn = viewport is null;
         var dir = paths.EnsureInsideDataPath(profileDir);
         Directory.CreateDirectory(dir);
         var o = options.Value;
         var headless = IsHeadless(site);
+        viewport ??= new ViewPortOptions { Width = o.ViewportWidth, Height = o.ViewportHeight, DeviceScaleFactor = o.DeviceScaleFactor };
 
         var browser = await Puppeteer.LaunchAsync(new LaunchOptions
         {
             HeadlessMode = headless ? HeadlessMode.True : HeadlessMode.False,
             ExecutablePath = await ExecutablePathAsync(ct),
             IgnoreDefaultArgs = true,
-            Args = LaunchArguments(dir, headless, o),
-            DefaultViewport = new ViewPortOptions
-            {
-                Width = o.ViewportWidth,
-                Height = o.ViewportHeight,
-                DeviceScaleFactor = o.DeviceScaleFactor,
-            },
+            Args = LaunchArguments(dir, headless, o, viewport),
+            DefaultViewport = viewport,
             Timeout = 60_000,
         });
         try
         {
-            if (passkeysOff)
+            if (signIn)
             {
                 browser.TargetCreated += (_, e) => _ = DisablePasskeysAsync(e.Target);
                 foreach (var page in await browser.PagesAsync()) await DisablePasskeysAsync(page);
@@ -181,7 +183,7 @@ public sealed class SiteBrowserManager(
     /// protection refused a sign-in in such a browser (#61). Nothing is added to hide what the
     /// browser is either: no user-agent override, no automation-hiding flags.
     /// </summary>
-    private static string[] LaunchArguments(string profileDir, bool headless, SignInOptions o)
+    internal static string[] LaunchArguments(string profileDir, bool headless, SignInOptions o, ViewPortOptions viewport)
     {
         List<string> args =
         [
@@ -191,7 +193,7 @@ public sealed class SiteBrowserManager(
             "--no-default-browser-check",
         ];
         if (o.NoSandbox) args.Add("--no-sandbox");
-        args.Add(headless ? "--headless=new" : $"--window-size={o.ViewportWidth + 40},{o.ViewportHeight + 140}");
+        args.Add(headless ? "--headless=new" : $"--window-size={viewport.Width + 40},{viewport.Height + 140}");
         // The person sees this window on their phone, not on the PC's screen, which may be locked
         // or covered: keep it rendering (and its timers running) as a window in view would.
         args.AddRange(["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]);

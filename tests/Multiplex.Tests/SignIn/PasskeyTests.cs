@@ -1,4 +1,6 @@
 using Multiplex.Server.SignIn;
+using Multiplex.Sites.GoogleFlights.Browser;
+using Multiplex.Web.Services.GoogleFlights;
 using PuppeteerSharp;
 
 namespace Multiplex.Tests.SignIn;
@@ -98,21 +100,24 @@ public sealed class PasskeyTests
     }
 
     /// <summary>
-    /// #469: no one signs in with the browser that reads Google Flights' Date grid and Price graph, so nothing is changed
-    /// in its pages: Chrome's own credential functions are there, unreplaced.
+    /// #469: no one signs in with the browser that reads Google Flights' Date grid and Price graph, so its pages keep
+    /// Chrome's own credential functions, and it is made for a desktop page, not the sign-in browsers' phone size.
     /// </summary>
     [ChromiumFact]
-    public async Task Pages_of_the_Google_Flights_reader_are_as_Chrome_makes_them()
+    public async Task The_Google_Flights_reader_keeps_passkeys_and_has_a_desktop_page()
     {
         await using var site = await StubLoginSite.StartAsync();
-        await using var host = new SignInTestHost();
-        var open = await Multiplex.Web.Services.GoogleFlights.GoogleFlightsServiceRegistration.OpenBrowserAsync(
-            host.Get<SiteBrowserManager>(), CancellationToken.None);
+        // Headless here only: the shipped setting is a window, and CI has no display.
+        await using var host = new SignInTestHost(new SignInTestOptions { Settings = { ["Multiplex:Sites:google-flights:Headless"] = "true" } });
+        var manager = host.Get<SiteBrowserManager>();
+        Assert.True(manager.IsHeadless(GoogleFlightsServiceRegistration.Site));
+        var open = await GoogleFlightsServiceRegistration.OpenBrowserAsync(manager, CancellationToken.None);
         try
         {
             var page = await open.Browser.NewPageAsync();
             await page.GoToAsync(new Uri(site.BaseUrl, "/login").ToString());
 
+            Assert.Equal(1366, await page.EvaluateExpressionAsync<int>("window.innerWidth"));
             Assert.Equal("function", await page.EvaluateExpressionAsync<string>("typeof window.PublicKeyCredential"));
             foreach (var name in new[] { "get", "create" })
                 Assert.Contains("[native code]", await page.EvaluateExpressionAsync<string>($"CredentialsContainer.prototype.{name}.toString()"));
@@ -121,5 +126,13 @@ public sealed class PasskeyTests
         {
             await open.CloseAsync();
         }
+    }
+
+    [Fact]
+    public void A_browsers_window_is_made_for_its_page_size()
+    {
+        var args = SiteBrowserManager.LaunchArguments(Path.GetTempPath(), headless: false, new SignInOptions(), BrowserCalendarPage.Viewport);
+
+        Assert.Contains("--window-size=1406,1040", args);
     }
 }
