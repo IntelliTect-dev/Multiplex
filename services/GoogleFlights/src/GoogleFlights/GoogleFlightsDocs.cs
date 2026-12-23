@@ -9,9 +9,20 @@ public static class GoogleFlightsDocs
     private const string VerifyNote =
         " Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.";
 
+    // Which connector answers a flight question is the owner's decision (#492); DeltaDocs and TripItDocs say the same.
+    private const string SearchRouting =
+        "Use it for cash fares and to compare airlines. For prices in miles, award seats, upgrade certificates (GUC or " +
+        "RUC) or a search of Delta alone, use the Delta SkyMiles connector's delta_skymiles_search_flights instead, when " +
+        "it is connected. Basic Economy is left out unless the person asks for it. ";
+
+    private const string FlexibleDatesFallback =
+        " When this view is not available and the Delta SkyMiles connector is connected, delta_skymiles_flexible_dates " +
+        "(up to 3 days either way) and delta_skymiles_price_calendar (about five weeks) give Delta's own fares; say that " +
+        "they cover Delta only. For prices in miles, use those two first.";
+
     public const string SearchFlights =
         "Searches Google Flights for one-way or round-trip flights and lists the options for the first leg, with prices, " +
-        "times, stops, layovers and airlines. A round trip's prices are for the whole trip. Each option has a selection: " +
+        "times, stops, layovers and airlines. " + SearchRouting + "A round trip's prices are for the whole trip. Each option has a selection: " +
         "pass a round trip's outbound choice to get_return_flights (Get-FlightReturn). Multi-city trips are not available: " +
         "Google loads them only through its page's own script; search each leg as one way instead (one-way prices). " +
         "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport). To compare nearby " +
@@ -26,7 +37,8 @@ public static class GoogleFlightsDocs
         "Not available: Google Flights lists sellers and fares only through its booking page's own script. Given the " +
         "selection of a return flight, this answers that booking options are not available (available: false; an error " +
         "in PowerShell) with the Google Flights booking page's link, for the person to open and buy from there. Nothing " +
-        "is sent to Google and nothing is booked; verify changes nothing here.";
+        "is sent to Google and nothing is booked; verify changes nothing here. A Delta flight is bought from Delta itself " +
+        "(delta.com), not through this link; every other airline's flight is bought through the link.";
 
     private const string BrowserNote =
         " Not available at present: Google shows this view only through its search page's own script, and it showed its " +
@@ -39,6 +51,7 @@ public static class GoogleFlightsDocs
         "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +
         "up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a " +
         "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight)." +
+        FlexibleDatesFallback +
         BrowserNote + VerifyNote;
 
     public const string GetPriceGraph =
@@ -47,7 +60,7 @@ public static class GoogleFlightsDocs
         "date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask " +
         "again from the next day for later dates. A one-way Price graph is not available yet: without a trip length this " +
         "answers that it is not available, with the search page's link. Then search the chosen dates with search_flights " +
-        "(Find-Flight)." + BrowserNote + VerifyNote;
+        "(Find-Flight)." + FlexibleDatesFallback + BrowserNote + VerifyNote;
 
     public const string LookupAirport =
         "Finds airports for a place name, city or code, as Google Flights' own airport box does, e.g. 'Denver', 'Paris' or " +

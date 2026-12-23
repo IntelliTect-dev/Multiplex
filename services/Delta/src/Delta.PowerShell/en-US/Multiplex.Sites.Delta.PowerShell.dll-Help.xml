@@ -10,7 +10,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Finds a Delta booking by its confirmation number and a passenger's name, as Delta's reimbursement form does, and lists its flights (date, airports, flight number, ticket numbers). Use it to fill in the flight for delta_request_reimbursement. Needs no Delta sign-in. An empty list means Delta found no such booking.</maml:para>
+      <maml:para>Finds a Delta booking by its confirmation number and a passenger's name, as Delta's reimbursement form does, and lists its flights (date, airports, flight number, ticket numbers). Use it to fill in the flight for delta_request_reimbursement. Needs no Delta sign-in. An empty list means Delta found no such booking. When the person asks about a trip by its confirmation number, check TripIt too when it is connected (tripit_get_upcoming_itinerary lists confirmation numbers). For a Delta itinerary Delta's details win; tell the person about every difference between the two.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
