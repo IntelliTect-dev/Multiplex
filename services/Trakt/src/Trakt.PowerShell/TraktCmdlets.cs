@@ -595,9 +595,9 @@ public sealed class AddTraktWatchedCommand : TraktCmdlet
     [Alias("Slug")]
     public string Id { get; set; } = "";
 
-    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeToChange)]
     [ValidateSet("movies", "shows", "movie", "show")]
-    public string Type { get; set; } = "movies";
+    public string Type { get; set; } = "";
 
     [Parameter(HelpMessage = Docs.WatchedAt)]
     public string WatchedAt { get; set; } = "now";
@@ -630,9 +630,9 @@ public sealed class SetTraktRatingCommand : TraktCmdlet
     [ValidateRange(1, 10)]
     public int Rating { get; set; }
 
-    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeToChange)]
     [ValidateSet("movies", "shows", "movie", "show")]
-    public string Type { get; set; } = "movies";
+    public string Type { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -650,9 +650,9 @@ public sealed class AddTraktWatchlistItemCommand : TraktCmdlet
     [Alias("Slug")]
     public string Id { get; set; } = "";
 
-    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeToChange)]
     [ValidateSet("movies", "shows", "movie", "show")]
-    public string Type { get; set; } = "movies";
+    public string Type { get; set; } = "";
 
     protected override void ProcessRecord()
     {
@@ -670,9 +670,9 @@ public sealed class RemoveTraktWatchlistItemCommand : TraktCmdlet
     [Alias("Slug")]
     public string Id { get; set; } = "";
 
-    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [Parameter(Mandatory = true, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeToChange)]
     [ValidateSet("movies", "shows", "movie", "show")]
-    public string Type { get; set; } = "movies";
+    public string Type { get; set; } = "";
 
     protected override void ProcessRecord()
     {

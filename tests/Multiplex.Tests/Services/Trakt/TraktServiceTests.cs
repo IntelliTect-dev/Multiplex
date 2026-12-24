@@ -202,8 +202,8 @@ public sealed class TraktServiceTests
     {
         var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
 
-        using var watched = JsonDocument.Parse(await TraktTools.MarkWatched(_client, http, services, "heat-1995"));
-        using var rated = JsonDocument.Parse(await TraktTools.RateTitle(_client, http, services, "heat-1995", 8));
+        using var watched = JsonDocument.Parse(await TraktTools.MarkWatched(_client, http, services, "heat-1995", "movies"));
+        using var rated = JsonDocument.Parse(await TraktTools.RateTitle(_client, http, services, "heat-1995", "movies", 8));
 
         Assert.Equal("Heat", watched.RootElement.GetProperty("title").GetString());
         Assert.Equal(DateTimeOffset.UtcNow, watched.RootElement.GetProperty("watched_at").GetDateTimeOffset(), TimeSpan.FromMinutes(1));
@@ -211,13 +211,21 @@ public sealed class TraktServiceTests
         Assert.All(_site.Requests.Where(r => r.Method == HttpMethod.Post), r => Assert.Equal(FakeTrakt.AccessToken, r.Authorization));
     }
 
+    [Theory]
+    [InlineData(nameof(TraktTools.MarkWatched))]
+    [InlineData(nameof(TraktTools.RateTitle))]
+    [InlineData(nameof(TraktTools.AddToWatchlist))]
+    [InlineData(nameof(TraktTools.RemoveFromWatchlist))]
+    public void A_change_needs_the_type_since_one_id_number_names_a_movie_and_another_show(string tool) =>
+        Assert.False(typeof(TraktTools).GetMethod(tool)!.GetParameters().Single(p => p.Name == "type").HasDefaultValue);
+
     [Fact]
     public async Task The_watchlist_tools_say_when_nothing_changed()
     {
         var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
 
-        using var removed = JsonDocument.Parse(await TraktTools.RemoveFromWatchlist(_client, http, services, "heat-1995"));
-        using var added = JsonDocument.Parse(await TraktTools.AddToWatchlist(_client, http, services, "heat-1995"));
+        using var removed = JsonDocument.Parse(await TraktTools.RemoveFromWatchlist(_client, http, services, "heat-1995", "movies"));
+        using var added = JsonDocument.Parse(await TraktTools.AddToWatchlist(_client, http, services, "heat-1995", "movies"));
 
         Assert.False(removed.RootElement.GetProperty("changed").GetBoolean());
         Assert.True(added.RootElement.GetProperty("changed").GetBoolean());

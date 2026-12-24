@@ -43,7 +43,7 @@ public static class TraktDocs
         "Shows one movie or show in full: overview, genres, community rating and votes, runtime, certification, release date, and titles Trakt says are related.";
 
     public const string MarkWatched =
-        "Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time. Use it when they say they watched something; it does not rate the title (trakt_rate_title does). Get the id from trakt_search first, and check the year. Each call records one more play, so never repeat it for the same viewing: after an unclear failure, look at trakt_get_watched first. Returns the title, the time recorded, and for a show how many episodes were marked. These tools cannot remove a play; the person can, on Trakt.";
+        "Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time. Use it when they say they watched something; it does not rate the title (trakt_rate_title does). Get the id from trakt_search first, and check the year. Each call records one more play, so never repeat it for the same viewing: after an unclear failure, see first whether the title's plays and last watched time in trakt_get_watched already include it. Returns the title, the time recorded, and for a show how many episodes were marked. These tools cannot remove a play; the person can, on Trakt.";
 
     public const string RateTitle =
         "Sets the signed-in person's own Trakt rating of a movie or a whole show, replacing any earlier rating. Use it only with a rating they gave. It does not mark the title watched (trakt_mark_watched does). Get the id from trakt_search first, and check the year. Returns the title and the rating saved; trakt_get_ratings lists them all.";
@@ -55,7 +55,7 @@ public static class TraktDocs
         "Takes a movie or show off the signed-in person's own Trakt watchlist. Their history, ratings and other lists stay as they are. The id is a slug from trakt_get_watchlist. Returns the title; changed is false when it was not on the watchlist. trakt_add_to_watchlist puts it back, at a new place and without any notes.";
 
     public const string MarkWatchedCommand =
-        "Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time. Each run records one more play, so do not repeat it for the same viewing: after an unclear failure, look at Get-TraktWatched first. Returns the title, the time recorded, and for a show how many episodes were marked. These commands cannot remove a play; the person can, on Trakt.";
+        "Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time. Each run records one more play, so do not repeat it for the same viewing: after an unclear failure, see first whether the title's Plays and LastWatchedAt in Get-TraktWatched already include it. Every title piped in is marked, so narrow a search to the right one first. Returns the title, the time recorded, and for a show how many episodes were marked. These commands cannot remove a play; the person can, on Trakt.";
 
     public const string RateTitleCommand =
         "Sets the signed-in person's own Trakt rating of a movie or a whole show, replacing any earlier rating. It does not mark the title watched (Add-TraktWatched does). Returns the title and the rating saved.";
@@ -74,6 +74,7 @@ public static class TraktDocs
     public const string Rating = "A whole number from 1 to 10. Double a rating given out of five stars: 4 stars is 8.";
 
     public const string Type = "movies, shows, or all (both).";
+    public const string TypeToChange = "Required: movies or shows, as the search result's type says. The same Trakt id number names one movie and a different show.";
     public const string TypeOne = "movies or shows.";
     public const string Genre = "Optional genre slug or name, for example action, romance or science-fiction (trakt_get_genres lists them).";
     public const string Limit = "How many to return, 1 to 100.";

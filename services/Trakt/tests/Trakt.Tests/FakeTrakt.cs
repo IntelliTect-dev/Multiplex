@@ -38,6 +38,12 @@ public sealed class FakeTrakt : HttpMessageHandler
     /// <summary>What every change (a POST to sync/) answers instead of making it.</summary>
     public HttpStatusCode? ChangeStatus { get; set; }
 
+    /// <summary>What a change ends with instead of an answer, e.g. a timeout after Trakt got it.</summary>
+    public Exception? ChangeFailure { get; set; }
+
+    /// <summary>Whether <c>sync/ratings</c> lists the title as not found.</summary>
+    public bool RatingNotFound { get; set; }
+
     /// <summary>How many plays <c>sync/history</c> says it added.</summary>
     public int HistoryAdded { get; set; } = 1;
 
@@ -79,6 +85,7 @@ public sealed class FakeTrakt : HttpMessageHandler
                        || bare.StartsWith("recommendations/", StringComparison.Ordinal);
         if (userData && auth is not (AccessToken or NewAccessToken)) return Status(HttpStatusCode.Unauthorized);
 
+        if (request.Method == HttpMethod.Post && ChangeFailure is { } failure) throw failure;
         if (request.Method == HttpMethod.Post && ChangeStatus is { } refused) return Status(refused);
 
         return bare switch
@@ -122,13 +129,10 @@ public sealed class FakeTrakt : HttpMessageHandler
                 updated = new { movies = 0, episodes = 0 },
                 not_found = new { movies = Array.Empty<object>() },
             }),
-            "sync/ratings" => Created(new { added = new { movies = 1, shows = 0, seasons = 0, episodes = 0 }, not_found = new { movies = Array.Empty<object>() } }),
-            "sync/watchlist" => Created(new
-            {
-                added = new { movies = OnWatchlist ? 0 : 1, shows = 0 },
-                existing = new { movies = OnWatchlist ? 1 : 0, shows = 0 },
-            }),
-            "sync/watchlist/remove" => Ok(new { deleted = new { movies = OnWatchlist ? 1 : 0, shows = 0 } }),
+            // Like a rating saved again unchanged, nothing is counted as added; only not_found says it was refused.
+            "sync/ratings" => Created(new { added = new { movies = 0, shows = 0 }, not_found = new { movies = RatingNotFound ? new object[] { new { } } : [] } }),
+            "sync/watchlist" => Created(new { added = Counts(body, !OnWatchlist), existing = Counts(body, OnWatchlist) }),
+            "sync/watchlist/remove" => Ok(new { deleted = Counts(body, OnWatchlist) }),
             _ => Status(HttpStatusCode.NotFound),
         };
     }
@@ -154,6 +158,13 @@ public sealed class FakeTrakt : HttpMessageHandler
 
     private static HttpResponseMessage Ok(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+
+    /// <summary>One for the kind of title the change names, when <paramref name="counted"/>.</summary>
+    private static object Counts(string body, bool counted)
+    {
+        var show = body.Contains("\"shows\"", StringComparison.Ordinal);
+        return new { movies = counted && !show ? 1 : 0, shows = counted && show ? 1 : 0 };
+    }
 
     private static HttpResponseMessage Created(object value)
     {

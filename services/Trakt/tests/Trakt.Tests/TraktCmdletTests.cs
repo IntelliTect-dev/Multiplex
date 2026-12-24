@@ -303,7 +303,7 @@ public sealed class TraktCmdletTests : IDisposable
     {
         SignedIn();
 
-        var (output, errors, _) = Run("Add-TraktWatched heat-1995 -WhatIf; Set-TraktRating heat-1995 8 -WhatIf; Add-TraktWatchlistItem heat-1995 -WhatIf; Remove-TraktWatchlistItem heat-1995 -WhatIf");
+        var (output, errors, _) = Run("Add-TraktWatched heat-1995 -Type movies -WhatIf; Set-TraktRating heat-1995 8 -Type movies -WhatIf; Add-TraktWatchlistItem heat-1995 -Type movies -WhatIf; Remove-TraktWatchlistItem heat-1995 -Type movies -WhatIf");
 
         NoErrors(errors);
         Assert.Empty(output);
