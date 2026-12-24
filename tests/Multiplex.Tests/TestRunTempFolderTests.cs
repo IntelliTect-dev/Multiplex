@@ -74,6 +74,20 @@ public sealed class TestRunTempFolderTests : IDisposable
     }
 
     [Fact]
+    public void ProcessesThatCleanUpTogether_LeaveNoLockFileBehind()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            FolderWithAFile("earlier" + i, out var held);
+            held.Dispose();
+        }
+
+        Parallel.For(0, 8, _ => TestRunTempFolder.DeleteEarlierRuns(_root, "current1"));
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_root));
+    }
+
+    [Fact]
     public void AMissingRoot_IsNotAnError()
     {
         Assert.Null(Record.Exception(() => TestRunTempFolder.DeleteEarlierRuns(Path.Combine(_root, "never-made"), "current1")));
