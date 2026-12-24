@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Multiplex.Tests.Shared;
 
 namespace Multiplex.Tests;
 
@@ -10,12 +11,14 @@ namespace Multiplex.Tests;
 /// </summary>
 internal static class TestDataFolder
 {
-    public static string Path { get; } =
-        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "multiplex-tests", "default-" + Environment.ProcessId);
+    public static string Path { get; private set; } = "";
 
     [ModuleInitializer]
     internal static void Initialize()
     {
+        // First, so that this folder is in the test process's own temp folder (#524).
+        TestRunTempFolder.EnsureCreated();
+        Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "multiplex-tests", "default-" + Environment.ProcessId);
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("Multiplex__DataPath")))
             Environment.SetEnvironmentVariable("Multiplex__DataPath", Path);
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
