@@ -154,7 +154,13 @@ internal static class TestRunTempFolder
                 var lockPath = folder + LockExtension;
                 using (new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 {
-                    Directory.Delete(folder, recursive: true);
+                    // Another test process may have deleted the folder and its lock
+                    // since we listed them. Opening the lock then made it again, so
+                    // the lock must go in that case too.
+                    if (Directory.Exists(folder))
+                    {
+                        Directory.Delete(folder, recursive: true);
+                    }
                 }
 
                 File.Delete(lockPath);
