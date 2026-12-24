@@ -84,7 +84,9 @@ public sealed partial class TraktClient
         if (rating is < 1 or > 10) throw Invalid("rating must be a whole number from 1 to 10.");
         var title = await TitleToChangeAsync(type, id, ct).ConfigureAwait(false);
         var answer = await ChangeAsync(session, "sync/ratings", type, new { ids = new { trakt = title.TraktId }, rating }, "rate it", ct).ConfigureAwait(false);
-        if (Count(answer, "added", Path(title.Type)) == 0) throw Unexpected($"Trakt did not save a rating for {title.Title}.");
+        // Only a title Trakt lists as not found went unsaved: rating it the same again may count as nothing added.
+        if (Obj(answer, "not_found") is { } missing && Obj(missing, Path(title.Type)) is { ValueKind: JsonValueKind.Array } titles && titles.GetArrayLength() > 0)
+            throw Unexpected($"Trakt did not save a rating for {title.Title}.");
         return Changed("rated", title) with { MyRating = rating };
     }
 

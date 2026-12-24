@@ -155,7 +155,7 @@ public static class TraktTools
     [Description(Docs.MarkWatched)]
     public static Task<string> MarkWatched(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
         [Description(Docs.TitleId)] string id,
-        [Description(Docs.TypeOne)] string type = "movies",
+        [Description(Docs.TypeToChange)] string type,
         [Description(Docs.WatchedAt)] string watched_at = "now",
         [Description(Docs.Season)] int? season = null,
         [Description(Docs.Episode)] int? episode = null,
@@ -167,8 +167,8 @@ public static class TraktTools
     [Description(Docs.RateTitle)]
     public static Task<string> RateTitle(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
         [Description(Docs.TitleId)] string id,
+        [Description(Docs.TypeToChange)] string type,
         [Description(Docs.Rating)] int rating,
-        [Description(Docs.TypeOne)] string type = "movies",
         CancellationToken ct = default) =>
         RunAsync(http, services, client, async s => await client.RateAsync(s, TypeOf(type, allowAll: false), id, rating, ct).ConfigureAwait(false), ct);
 
@@ -176,7 +176,7 @@ public static class TraktTools
     [Description(Docs.AddToWatchlist)]
     public static Task<string> AddToWatchlist(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
         [Description(Docs.TitleId)] string id,
-        [Description(Docs.TypeOne)] string type = "movies",
+        [Description(Docs.TypeToChange)] string type,
         CancellationToken ct = default) =>
         RunAsync(http, services, client, async s => await client.AddToWatchlistAsync(s, TypeOf(type, allowAll: false), id, ct).ConfigureAwait(false), ct);
 
@@ -184,7 +184,7 @@ public static class TraktTools
     [Description(Docs.RemoveFromWatchlist)]
     public static Task<string> RemoveFromWatchlist(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
         [Description(Docs.TitleId)] string id,
-        [Description(Docs.TypeOne)] string type = "movies",
+        [Description(Docs.TypeToChange)] string type,
         CancellationToken ct = default) =>
         RunAsync(http, services, client, async s => await client.RemoveFromWatchlistAsync(s, TypeOf(type, allowAll: false), id, ct).ConfigureAwait(false), ct);
 

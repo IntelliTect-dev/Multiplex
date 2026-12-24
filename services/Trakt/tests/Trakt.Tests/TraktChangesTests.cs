@@ -102,13 +102,27 @@ public sealed class TraktChangesTests
         Assert.DoesNotContain(_site.Requests, r => r.Method == HttpMethod.Post);
     }
 
-    [Fact]
-    public async Task An_unclear_answer_is_sent_once_and_says_to_look_before_trying_again()
+    [Theory]
+    [InlineData("502")]
+    [InlineData("timeout")]
+    [InlineData("connection")]
+    public async Task An_unclear_answer_is_sent_once_and_says_to_look_before_trying_again(string failure)
     {
-        _site.ChangeStatus = HttpStatusCode.BadGateway;
+        if (failure == "502") _site.ChangeStatus = HttpStatusCode.BadGateway;
+        else _site.ChangeFailure = failure == "timeout" ? new TaskCanceledException() : new HttpRequestException();
+
         var e = await Assert.ThrowsAsync<TraktException>(() => Watch(TraktMediaType.Movies, "heat-1995"));
+
         Assert.Contains("may or may not", e.Message);
+        Assert.DoesNotContain("Try again", e.Message);
         Sent();
+    }
+
+    [Fact]
+    public async Task A_rating_trakt_did_not_find_a_title_for_is_not_reported_as_saved()
+    {
+        _site.RatingNotFound = true;
+        await Assert.ThrowsAsync<TraktException>(() => _client.RateAsync(Session, TraktMediaType.Movies, "heat-1995", 8, CancellationToken.None));
     }
 
     [Fact]
@@ -130,13 +144,15 @@ public sealed class TraktChangesTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task The_watchlist_changes_say_whether_anything_changed(bool already)
+    [InlineData(TraktMediaType.Movies, "heat-1995", false)]
+    [InlineData(TraktMediaType.Movies, "heat-1995", true)]
+    [InlineData(TraktMediaType.Shows, "some-show", false)]
+    [InlineData(TraktMediaType.Shows, "some-show", true)]
+    public async Task The_watchlist_changes_say_whether_anything_changed(TraktMediaType type, string id, bool already)
     {
         _site.OnWatchlist = already;
-        var added = await _client.AddToWatchlistAsync(Session, TraktMediaType.Movies, "heat-1995", CancellationToken.None);
-        var removed = await _client.RemoveFromWatchlistAsync(Session, TraktMediaType.Movies, "heat-1995", CancellationToken.None);
+        var added = await _client.AddToWatchlistAsync(Session, type, id, CancellationToken.None);
+        var removed = await _client.RemoveFromWatchlistAsync(Session, type, id, CancellationToken.None);
 
         Assert.Equal((!already, already), (added.Changed, removed.Changed));
         Assert.Equal(["/sync/watchlist", "/sync/watchlist/remove"], _site.Requests.Where(r => r.Method == HttpMethod.Post).Select(r => r.PathAndQuery));
