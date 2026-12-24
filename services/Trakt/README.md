@@ -3,7 +3,8 @@
 Reads a [Trakt](https://trakt.tv/) account so an AI can explore what the person
 watched and rated, their favorites, watchlist and lists, and pick what to watch
 next. It also browses and searches Trakt's catalogue by genre, year and rating.
-It changes nothing on Trakt.
+When asked, it changes the person's own account: it marks a title watched, rates
+it, and adds it to or removes it from the watchlist.
 
 ## How it works
 
@@ -47,10 +48,17 @@ Without them, the connect page and every tool say Trakt is not set up.
 | `trakt_discover` | Trending, popular, anticipated, most watched and more, by genre, years and minimum rating |
 | `trakt_get_recommendations` | Trakt's personal recommendations |
 | `trakt_search` / `trakt_get_title` | Find a title; full details and related titles |
+| `trakt_mark_watched` | Adds a movie, or a show's season or episode, to the history, now or at a given time |
+| `trakt_rate_title` | Sets the person's own rating, 1 to 10 |
+| `trakt_add_to_watchlist` / `trakt_remove_from_watchlist` | Changes the watchlist |
+
+Trakt keeps every play it is sent, even the same one twice, so a change is never
+retried. When Trakt gives no clear answer, the tool says so and asks the caller
+to look before trying again.
 
 ## PowerShell
 
-The `Trakt` module runs the same reads from PowerShell 7.6 or later (it runs on .NET 10), as objects
+The `Trakt` module does the same from PowerShell 7.6 or later (it runs on .NET 10), as objects
 on the pipeline. It uses the same client and the same queries as the tools.
 
 ```powershell
@@ -83,3 +91,6 @@ Find-TraktTitle 'the matrix' | Get-TraktTitle -Related 5
 | `Get-TraktCatalog` | `trakt_discover` |
 | `Get-TraktRecommendation` | `trakt_get_recommendations` |
 | `Find-TraktTitle`, `Get-TraktTitle` | `trakt_search`, `trakt_get_title` |
+| `Add-TraktWatched` | `trakt_mark_watched` |
+| `Set-TraktRating` | `trakt_rate_title` |
+| `Add-TraktWatchlistItem`, `Remove-TraktWatchlistItem` | `trakt_add_to_watchlist`, `trakt_remove_from_watchlist` |

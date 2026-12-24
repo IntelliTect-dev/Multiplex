@@ -10,10 +10,10 @@ namespace Multiplex.Sites.Trakt;
 /// <summary>
 /// Trakt over its public API v2 at api.trakt.tv (#426): the same API app.trakt.tv itself calls, as the Trakt capture
 /// of 2026-12-17 shows. Every request carries this server's own API app (<c>trakt-api-key</c>); a person's data also
-/// carries the OAuth access token from their device sign-in. Read-only: nothing here changes a Trakt account.
+/// carries the OAuth access token from their device sign-in. This file only reads; the changes are in TraktChanges.cs.
 /// </summary>
 /// <remarks>Nothing here logs or returns a token or the client secret.</remarks>
-public sealed class TraktClient : IDisposable
+public sealed partial class TraktClient : IDisposable
 {
     public static readonly Uri DefaultBaseAddress = new("https://api.trakt.tv/");
 

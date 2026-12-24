@@ -35,6 +35,15 @@ public sealed class FakeTrakt : HttpMessageHandler
     /// <summary>The status <c>oauth/token</c> refuses with.</summary>
     public HttpStatusCode RefreshStatus { get; set; } = HttpStatusCode.BadRequest;
 
+    /// <summary>What every change (a POST to sync/) answers instead of making it.</summary>
+    public HttpStatusCode? ChangeStatus { get; set; }
+
+    /// <summary>How many plays <c>sync/history</c> says it added.</summary>
+    public int HistoryAdded { get; set; } = 1;
+
+    /// <summary>Whether the title a watchlist change names is on the watchlist already.</summary>
+    public bool OnWatchlist { get; set; }
+
     private int _refreshUsed;
 
     /// <summary>Runs when <c>oauth/token</c> is called, e.g. to cancel the caller mid-renewal.</summary>
@@ -69,6 +78,8 @@ public sealed class FakeTrakt : HttpMessageHandler
         var userData = bare.StartsWith("sync/", StringComparison.Ordinal) || bare.StartsWith("users/", StringComparison.Ordinal)
                        || bare.StartsWith("recommendations/", StringComparison.Ordinal);
         if (userData && auth is not (AccessToken or NewAccessToken)) return Status(HttpStatusCode.Unauthorized);
+
+        if (request.Method == HttpMethod.Post && ChangeStatus is { } refused) return Status(refused);
 
         return bare switch
         {
@@ -105,6 +116,19 @@ public sealed class FakeTrakt : HttpMessageHandler
             "movies/heat-1995" => Ok(Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama")),
             "shows/some-show" => Ok(Show(10, "Some Show", 2019, 8.8, "drama")),
             "movies/heat-1995/related" => Ok(new object[] { Movie(4, "Ronin", 1998, 7.2, "action", "crime") }),
+            "sync/history" => Ok(new
+            {
+                added = body.Contains("\"shows\"", StringComparison.Ordinal) ? new { movies = 0, episodes = HistoryAdded } : new { movies = HistoryAdded, episodes = 0 },
+                updated = new { movies = 0, episodes = 0 },
+                not_found = new { movies = Array.Empty<object>() },
+            }),
+            "sync/ratings" => Created(new { added = new { movies = 1, shows = 0, seasons = 0, episodes = 0 }, not_found = new { movies = Array.Empty<object>() } }),
+            "sync/watchlist" => Created(new
+            {
+                added = new { movies = OnWatchlist ? 0 : 1, shows = 0 },
+                existing = new { movies = OnWatchlist ? 1 : 0, shows = 0 },
+            }),
+            "sync/watchlist/remove" => Ok(new { deleted = new { movies = OnWatchlist ? 1 : 0, shows = 0 } }),
             _ => Status(HttpStatusCode.NotFound),
         };
     }
@@ -130,6 +154,13 @@ public sealed class FakeTrakt : HttpMessageHandler
 
     private static HttpResponseMessage Ok(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage Created(object value)
+    {
+        var response = Ok(value);
+        response.StatusCode = HttpStatusCode.Created;
+        return response;
+    }
 
     private static HttpResponseMessage Status(HttpStatusCode status, object? value = null) =>
         new(status) { Content = new StringContent(value is null ? "" : JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };

@@ -286,6 +286,31 @@ public sealed class TraktCmdletTests : IDisposable
     }
 
     [Fact]
+    public void A_found_title_pipes_into_watched_rated_and_the_watchlist()
+    {
+        SignedIn();
+
+        var (output, errors, _) = Run("$t = Find-TraktTitle heat; $t | Add-TraktWatched; $t | Set-TraktRating -Rating 8; $t | Add-TraktWatchlistItem; $t | Remove-TraktWatchlistItem");
+
+        NoErrors(errors);
+        var changes = output.Select(o => Assert.IsType<TraktChange>(o.BaseObject)).ToList();
+        Assert.Equal(["marked_watched", "rated", "added_to_watchlist", "removed_from_watchlist"], changes.Select(c => c.Action));
+        Assert.Equal(8, changes[1].MyRating);
+    }
+
+    [Fact]
+    public void WhatIf_changes_nothing()
+    {
+        SignedIn();
+
+        var (output, errors, _) = Run("Add-TraktWatched heat-1995 -WhatIf; Set-TraktRating heat-1995 8 -WhatIf; Add-TraktWatchlistItem heat-1995 -WhatIf; Remove-TraktWatchlistItem heat-1995 -WhatIf");
+
+        NoErrors(errors);
+        Assert.Empty(output);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
     public void Disconnect_forgets_the_session()
     {
         SignedIn();

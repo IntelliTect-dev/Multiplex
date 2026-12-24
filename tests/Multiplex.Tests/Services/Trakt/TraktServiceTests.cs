@@ -12,7 +12,7 @@ using Multiplex.Web.Services.Trakt;
 namespace Multiplex.Tests.Services.Trakt;
 
 /// <summary>
-/// The Trakt service (#426) over a stand-in api.trakt.tv: its device sign-in on the connect page and its read-only
+/// The Trakt service (#426) over a stand-in api.trakt.tv: its device sign-in on the connect page and its
 /// tools, including the renewal that must save Trakt's single-use refresh token at once.
 /// </summary>
 public sealed class TraktServiceTests
@@ -195,6 +195,32 @@ public sealed class TraktServiceTests
 
         Assert.Equal(1, doc.RootElement.GetProperty("hidden_as_watched").GetInt32());
         Assert.Equal("Die Hard", Assert.Single(doc.RootElement.GetProperty("titles").EnumerateArray()).GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task Marking_watched_and_rating_change_the_signed_in_account()
+    {
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
+
+        using var watched = JsonDocument.Parse(await TraktTools.MarkWatched(_client, http, services, "heat-1995"));
+        using var rated = JsonDocument.Parse(await TraktTools.RateTitle(_client, http, services, "heat-1995", 8));
+
+        Assert.Equal("Heat", watched.RootElement.GetProperty("title").GetString());
+        Assert.Equal(DateTimeOffset.UtcNow, watched.RootElement.GetProperty("watched_at").GetDateTimeOffset(), TimeSpan.FromMinutes(1));
+        Assert.Equal(8, rated.RootElement.GetProperty("my_rating").GetInt32());
+        Assert.All(_site.Requests.Where(r => r.Method == HttpMethod.Post), r => Assert.Equal(FakeTrakt.AccessToken, r.Authorization));
+    }
+
+    [Fact]
+    public async Task The_watchlist_tools_say_when_nothing_changed()
+    {
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
+
+        using var removed = JsonDocument.Parse(await TraktTools.RemoveFromWatchlist(_client, http, services, "heat-1995"));
+        using var added = JsonDocument.Parse(await TraktTools.AddToWatchlist(_client, http, services, "heat-1995"));
+
+        Assert.False(removed.RootElement.GetProperty("changed").GetBoolean());
+        Assert.True(added.RootElement.GetProperty("changed").GetBoolean());
     }
 
     [Fact]
