@@ -2,6 +2,225 @@
 <helpItems schema="maml" xmlns="http://msh">
   <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
     <command:details>
+      <command:name>Add-TraktWatched</command:name>
+      <command:verb>Add</command:verb>
+      <command:noun>TraktWatched</command:noun>
+      <maml:description>
+        <maml:para>Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Adds a movie, or a season or episode of a show, to the signed-in person's own Trakt watch history, now or at a given time. Each run records one more play, so do not repeat it for the same viewing: after an unclear failure, look at Get-TraktWatched first. Returns the title, the time recorded, and for a show how many episodes were marked. These commands cannot remove a play; the person can, on Trakt.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Add-TraktWatched</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>WatchedAt</maml:name>
+          <maml:description>
+            <maml:para>When it was watched: now (default), or a past date and time with its zone, for example 2026-12-23T20:30:00-08:00 or 2026-12-24T04:30:00Z.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Season</maml:name>
+          <maml:description>
+            <maml:para>For a show, required: the season number (0 is specials). Without an episode, every episode of the season is marked. Leave it out for a movie.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Episode</maml:name>
+          <maml:description>
+            <maml:para>For a show: the episode's number in its season. Leave it out for a movie or a whole season.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>WatchedAt</maml:name>
+        <maml:description>
+          <maml:para>When it was watched: now (default), or a past date and time with its zone, for example 2026-12-23T20:30:00-08:00 or 2026-12-24T04:30:00Z.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Season</maml:name>
+        <maml:description>
+          <maml:para>For a show, required: the season number (0 is specials). Without an episode, every episode of the season is marked. Leave it out for a movie.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Episode</maml:name>
+        <maml:description>
+          <maml:para>For a show: the episode's number in its season. Leave it out for a movie or a whole season.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktChange</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Add-TraktWatched the-matrix-1999</dev:code>
+        <dev:remarks>
+          <maml:para>Records that the person watched The Matrix just now.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Add-TraktWatched severance -Type shows -Season 1 -Episode 2 -WatchedAt 2026-12-23T20:30:00-08:00</dev:code>
+        <dev:remarks>
+          <maml:para>Records one episode at the time it was watched.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Add-TraktWatchlistItem</command:name>
+      <command:verb>Add</command:verb>
+      <command:noun>TraktWatchlistItem</command:noun>
+      <maml:description>
+        <maml:para>Puts a movie or show on the signed-in person's own Trakt watchlist.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Puts a movie or show on the signed-in person's own Trakt watchlist. Returns the title; Changed is false when it was on the watchlist already. Remove-TraktWatchlistItem undoes it.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Add-TraktWatchlistItem</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktChange</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Find-TraktTitle 'the matrix' -Type movies -Limit 1 | Add-TraktWatchlistItem</dev:code>
+        <dev:remarks>
+          <maml:para>Puts the first match on the watchlist.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
       <command:name>Connect-Trakt</command:name>
       <command:verb>Connect</command:verb>
       <command:noun>Trakt</command:noun>
@@ -1387,6 +1606,178 @@
         <dev:code>Get-TraktWatchlist -Genre comedy</dev:code>
         <dev:remarks>
           <maml:para>Comedies on the watchlist.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Remove-TraktWatchlistItem</command:name>
+      <command:verb>Remove</command:verb>
+      <command:noun>TraktWatchlistItem</command:noun>
+      <maml:description>
+        <maml:para>Takes a movie or show off the signed-in person's own Trakt watchlist.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Takes a movie or show off the signed-in person's own Trakt watchlist. Their history, ratings and other lists stay as they are. Returns the title; Changed is false when it was not on the watchlist.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Remove-TraktWatchlistItem</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktChange</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Remove-TraktWatchlistItem the-matrix-1999</dev:code>
+        <dev:remarks>
+          <maml:para>Takes The Matrix off the watchlist.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Set-TraktRating</command:name>
+      <command:verb>Set</command:verb>
+      <command:noun>TraktRating</command:noun>
+      <maml:description>
+        <maml:para>Sets the signed-in person's own Trakt rating of a movie or a whole show, replacing any earlier rating.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Sets the signed-in person's own Trakt rating of a movie or a whole show, replacing any earlier rating. It does not mark the title watched (Add-TraktWatched does). Returns the title and the rating saved.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Set-TraktRating</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>Id</maml:name>
+          <maml:description>
+            <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Rating</maml:name>
+          <maml:description>
+            <maml:para>A whole number from 1 to 10. Double a rating given out of five stars: 4 stars is 8.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>Type</maml:name>
+          <maml:description>
+            <maml:para>movies or shows.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>Id</maml:name>
+        <maml:description>
+          <maml:para>The title's Trakt slug (for example the-matrix-1999), Trakt id, or IMDb id (for example tt0133093).</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+        <maml:name>Rating</maml:name>
+        <maml:description>
+          <maml:para>A whole number from 1 to 10. Double a rating given out of five stars: 4 stars is 8.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>Type</maml:name>
+        <maml:description>
+          <maml:para>movies or shows.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Trakt.TraktChange</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Set-TraktRating the-matrix-1999 8</dev:code>
+        <dev:remarks>
+          <maml:para>Rates The Matrix 8 out of 10, which is four stars out of five.</maml:para>
         </dev:remarks>
       </command:example>
     </command:examples>

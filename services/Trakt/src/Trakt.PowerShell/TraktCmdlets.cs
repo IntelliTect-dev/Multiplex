@@ -585,3 +585,98 @@ public sealed class GetTraktTitleCommand : TraktCmdlet
             WriteObject(detail);
     }
 }
+
+[Cmdlet(VerbsCommon.Add, "TraktWatched", SupportsShouldProcess = true)]
+[OutputType(typeof(TraktChange))]
+[Description(Docs.MarkWatchedCommand)]
+public sealed class AddTraktWatchedCommand : TraktCmdlet
+{
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TitleId)]
+    [Alias("Slug")]
+    public string Id { get; set; } = "";
+
+    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [ValidateSet("movies", "shows", "movie", "show")]
+    public string Type { get; set; } = "movies";
+
+    [Parameter(HelpMessage = Docs.WatchedAt)]
+    public string WatchedAt { get; set; } = "now";
+
+    [Parameter(HelpMessage = Docs.Season)]
+    [ValidateRange(0, int.MaxValue)]
+    public int? Season { get; set; }
+
+    [Parameter(HelpMessage = Docs.Episode)]
+    [ValidateRange(1, int.MaxValue)]
+    public int? Episode { get; set; }
+
+    protected override void ProcessRecord()
+    {
+        if (!ShouldProcess(Id, "Mark watched on Trakt")) return;
+        if (RunSignedIn((s, ct) => Client.MarkWatchedAsync(s, TraktQueries.TypeOf(Type, allowAll: false), Id, WatchedAt, Season, Episode, ct), Id) is { } change) WriteObject(change);
+    }
+}
+
+[Cmdlet(VerbsCommon.Set, "TraktRating", SupportsShouldProcess = true)]
+[OutputType(typeof(TraktChange))]
+[Description(Docs.RateTitleCommand)]
+public sealed class SetTraktRatingCommand : TraktCmdlet
+{
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TitleId)]
+    [Alias("Slug")]
+    public string Id { get; set; } = "";
+
+    [Parameter(Mandatory = true, Position = 1, HelpMessage = Docs.Rating)]
+    [ValidateRange(1, 10)]
+    public int Rating { get; set; }
+
+    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [ValidateSet("movies", "shows", "movie", "show")]
+    public string Type { get; set; } = "movies";
+
+    protected override void ProcessRecord()
+    {
+        if (!ShouldProcess(Id, "Rate on Trakt")) return;
+        if (RunSignedIn((s, ct) => Client.RateAsync(s, TraktQueries.TypeOf(Type, allowAll: false), Id, Rating, ct), Id) is { } change) WriteObject(change);
+    }
+}
+
+[Cmdlet(VerbsCommon.Add, "TraktWatchlistItem", SupportsShouldProcess = true)]
+[OutputType(typeof(TraktChange))]
+[Description(Docs.AddToWatchlistCommand)]
+public sealed class AddTraktWatchlistItemCommand : TraktCmdlet
+{
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TitleId)]
+    [Alias("Slug")]
+    public string Id { get; set; } = "";
+
+    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [ValidateSet("movies", "shows", "movie", "show")]
+    public string Type { get; set; } = "movies";
+
+    protected override void ProcessRecord()
+    {
+        if (!ShouldProcess(Id, "Add to the Trakt watchlist")) return;
+        if (RunSignedIn((s, ct) => Client.AddToWatchlistAsync(s, TraktQueries.TypeOf(Type, allowAll: false), Id, ct), Id) is { } change) WriteObject(change);
+    }
+}
+
+[Cmdlet(VerbsCommon.Remove, "TraktWatchlistItem", SupportsShouldProcess = true)]
+[OutputType(typeof(TraktChange))]
+[Description(Docs.RemoveFromWatchlistCommand)]
+public sealed class RemoveTraktWatchlistItemCommand : TraktCmdlet
+{
+    [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TitleId)]
+    [Alias("Slug")]
+    public string Id { get; set; } = "";
+
+    [Parameter(ValueFromPipelineByPropertyName = true, HelpMessage = Docs.TypeOne)]
+    [ValidateSet("movies", "shows", "movie", "show")]
+    public string Type { get; set; } = "movies";
+
+    protected override void ProcessRecord()
+    {
+        if (!ShouldProcess(Id, "Remove from the Trakt watchlist")) return;
+        if (RunSignedIn((s, ct) => Client.RemoveFromWatchlistAsync(s, TraktQueries.TypeOf(Type, allowAll: false), Id, ct), Id) is { } change) WriteObject(change);
+    }
+}

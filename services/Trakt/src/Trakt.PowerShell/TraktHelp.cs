@@ -26,6 +26,11 @@ public static class TraktHelp
         ["Get-TraktRecommendation"] = [("Get-TraktRecommendation -Type shows", "Trakt's recommended shows for the person.")],
         ["Find-TraktTitle"] = [("Find-TraktTitle 'the matrix'", "Movies and shows called The Matrix.")],
         ["Get-TraktTitle"] = [("Get-TraktTitle the-matrix-1999 -Related 5", "The Matrix in full, and five titles like it.")],
+        ["Add-TraktWatched"] = [("Add-TraktWatched the-matrix-1999", "Records that the person watched The Matrix just now."),
+            ("Add-TraktWatched severance -Type shows -Season 1 -Episode 2 -WatchedAt 2026-12-23T20:30:00-08:00", "Records one episode at the time it was watched.")],
+        ["Set-TraktRating"] = [("Set-TraktRating the-matrix-1999 8", "Rates The Matrix 8 out of 10, which is four stars out of five.")],
+        ["Add-TraktWatchlistItem"] = [("Find-TraktTitle 'the matrix' -Type movies -Limit 1 | Add-TraktWatchlistItem", "Puts the first match on the watchlist.")],
+        ["Remove-TraktWatchlistItem"] = [("Remove-TraktWatchlistItem the-matrix-1999", "Takes The Matrix off the watchlist.")],
     };
 
     public static string Generate() => MamlHelp.Generate(typeof(TraktHelp).Assembly, Examples);

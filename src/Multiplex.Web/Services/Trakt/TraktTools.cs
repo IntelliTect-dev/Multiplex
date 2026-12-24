@@ -12,7 +12,8 @@ namespace Multiplex.Web.Services.Trakt;
 
 /// <summary>
 /// Trakt at <c>/trakt/mcp</c> (#426): the signed-in person's watched history, ratings, favorites, watchlist and lists,
-/// and Trakt's catalogue, so an AI can explore what they like and pick what to watch next. Read-only.
+/// and Trakt's catalogue, so an AI can explore what they like and pick what to watch next, and the
+/// changes they ask for: mark watched, rate, and add to or remove from the watchlist (#520).
 /// </summary>
 [McpServerToolType]
 [McpEndpoint(TraktServiceRegistration.Slug)]
@@ -149,6 +150,43 @@ public static class TraktTools
             var (title, rel) = await client.GetTitleAsync(TypeOf(type, allowAll: false), id, related, ct).ConfigureAwait(false);
             return new { title, related = rel };
         }, ct);
+
+    [McpServerTool(Name = "trakt_mark_watched", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true)]
+    [Description(Docs.MarkWatched)]
+    public static Task<string> MarkWatched(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
+        [Description(Docs.TitleId)] string id,
+        [Description(Docs.TypeOne)] string type = "movies",
+        [Description(Docs.WatchedAt)] string watched_at = "now",
+        [Description(Docs.Season)] int? season = null,
+        [Description(Docs.Episode)] int? episode = null,
+        CancellationToken ct = default) =>
+        RunAsync(http, services, client, async s =>
+            await client.MarkWatchedAsync(s, TypeOf(type, allowAll: false), id, watched_at, season, episode, ct).ConfigureAwait(false), ct);
+
+    [McpServerTool(Name = "trakt_rate_title", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.RateTitle)]
+    public static Task<string> RateTitle(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
+        [Description(Docs.TitleId)] string id,
+        [Description(Docs.Rating)] int rating,
+        [Description(Docs.TypeOne)] string type = "movies",
+        CancellationToken ct = default) =>
+        RunAsync(http, services, client, async s => await client.RateAsync(s, TypeOf(type, allowAll: false), id, rating, ct).ConfigureAwait(false), ct);
+
+    [McpServerTool(Name = "trakt_add_to_watchlist", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.AddToWatchlist)]
+    public static Task<string> AddToWatchlist(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
+        [Description(Docs.TitleId)] string id,
+        [Description(Docs.TypeOne)] string type = "movies",
+        CancellationToken ct = default) =>
+        RunAsync(http, services, client, async s => await client.AddToWatchlistAsync(s, TypeOf(type, allowAll: false), id, ct).ConfigureAwait(false), ct);
+
+    [McpServerTool(Name = "trakt_remove_from_watchlist", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true)]
+    [Description(Docs.RemoveFromWatchlist)]
+    public static Task<string> RemoveFromWatchlist(TraktClient client, IHttpContextAccessor http, IServiceProvider services,
+        [Description(Docs.TitleId)] string id,
+        [Description(Docs.TypeOne)] string type = "movies",
+        CancellationToken ct = default) =>
+        RunAsync(http, services, client, async s => await client.RemoveFromWatchlistAsync(s, TypeOf(type, allowAll: false), id, ct).ConfigureAwait(false), ct);
 
     /// <summary>
     /// Renews a session that expires within a day, and saves the new tokens before anything else. Neither step takes
