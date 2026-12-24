@@ -109,6 +109,10 @@ dotnet format
 - Live tests (`[LiveHttpFact]`, or a service's own such as `[GoogleFlightsLiveFact]`)
   hit the real site over plain HTTP and run only with `MULTIPLEX_LIVE_TESTS=1`.
 - `web-api-discovery/` suites run from that folder; see its README.
+- Each test process gets its own temp folder,
+  `<temp>/multiplex-test-runs/<run>-<pid>-<id>`, and `Path.GetTempPath()` returns
+  it. The next run deletes it, so a failed run's files stay until then (#524).
+  See `tests/Shared/TestRunTempFolder.cs`.
 
 ## Run / Debug
 
