@@ -1446,7 +1446,8 @@ function main() {
     let unnamedNotSwept = 0;
     for (const [v, f] of harvestRun.values) {
         const unnamedOnly = harvestRun.unnamedValues.has(v) && !harvestRun.fields.has(v);
-        if (unnamedOnly && harvest.isDistinctive(v) && ++unnamedSwept > harvest.MAX_UNNAMED_SWEPT) { unnamedNotSwept++; continue; }
+        if (unnamedOnly && harvest.isDistinctive(v)
+            && (v.length > harvest.MAX_UNNAMED_SWEPT_CHARS || ++unnamedSwept > harvest.MAX_UNNAMED_SWEPT)) { unnamedNotSwept++; continue; }
         sweepValues.set(v, f);
     }
     const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);
@@ -1891,7 +1892,7 @@ function main() {
     }
     if (unnamedNotSwept) {
         console.error(`sanitize-har: NOTE -- ${unnamedNotSwept} text(s) with no field name were replaced where they stand ` +
-            `and not swept from the rest of the capture: only the first ${harvest.MAX_UNNAMED_SWEPT} are.`);
+            `and not swept from the rest of the capture: only the first ${harvest.MAX_UNNAMED_SWEPT} of up to ${harvest.MAX_UNNAMED_SWEPT_CHARS} characters are.`);
     }
     if (harvestSweeper && harvestSweeper.counts.excludedAsName) {
         console.error(`sanitize-har: NOTE -- ${harvestSweeper.counts.excludedAsName} harvested value(s) ` +

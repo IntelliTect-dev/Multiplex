@@ -2233,19 +2233,21 @@ incidental:
   The host is exact, the path has at least one segment, and the reason is
   required. The mark covers the whole entry: its request, its answer and its
   frames. Do not add an entry for lists that carry anything a person wrote or
-  owns. Only the first 5,000 distinct texts are swept from the rest of the capture;
+  owns. Only the first 5,000 distinct texts of up to 1,000 characters are swept from the rest of the capture;
   the scrub says how many were not. A body past the walk's budget, or with a
   syntax error, is reported as not walked when the unread part holds such text.
   Known gaps, each of which passes in silence:
   - a lone token that reads as a code: letters with digits, `camelCase`,
     `snake_case`, punctuation inside it (`Re:Budget`), two or three small
-    letters (`bob`), up to four capitals, or more than 64 characters;
+    letters (`bob`), up to four capitals, angle brackets around it
+    (`<Name>`, as a profile's stand-in is written), or more than 64 characters;
   - a value under a key that is itself an id (`{"u_17": "..."}`), because only an
     all-digit key counts as a position;
   - text inside HTML or script, a JSONP call, a body that is one bare JSON
     string, every event of an event stream but one, a query value encoded twice,
     and a body the capture holds as base64;
-  - a string cut off where the capture was truncated.
+  - a string cut off where the capture was truncated, one in single quotes, and
+    a value under a digit key after a syntax error.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —

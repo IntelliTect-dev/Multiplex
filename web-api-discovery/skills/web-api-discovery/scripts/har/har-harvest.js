@@ -85,6 +85,9 @@ const MATCHER_CHUNK_SIZE = 2000;
 // thousand strings would make the sweep's matcher exhaust the memory. Every one
 // is still replaced where it stands, and the scrub says how many it did not sweep.
 const MAX_UNNAMED_SWEPT = 5000;
+// Nor a long one, such as a whole transcript: it echoes nowhere word for word,
+// and one value of 20,000 characters is a matcher the engine refuses.
+const MAX_UNNAMED_SWEPT_CHARS = 1000;
 
 function requireSalt(salt) {
     if (typeof salt !== 'string' || salt === '') {
@@ -236,9 +239,8 @@ function createHarvest(policy, salt, options) {
         if (typeof node === 'string') {
             const status = { unwalked: false };
             const next = harShapes.rewriteJsonBody(node, key, rewrite, { onKey: noteName, status, unnamedText });
-            if (status.cutAt !== undefined && !status.unwalked && unnamedText
-                && harShapes.unnamedTextInRawText(node, status.cutAt)) run.unwalked++;
-            if (status.unwalked && ((unnamedText && harShapes.unnamedTextInRawText(node)) || harShapes.harvestKeyInRawText(node, named))) run.unwalked++;
+            if ((unnamedText && harShapes.unreadUnnamedText(node, status))
+                || (status.unwalked && harShapes.harvestKeyInRawText(node, named))) run.unwalked++;
             if (next !== node) set(next);
             return;
         }
@@ -276,7 +278,12 @@ function createHarvest(policy, salt, options) {
         const unnamedText = harShapes.readsUnnamedText(entry, policy);
         if (!key && !unnamedText) return;
         if (unnamedText) {
-            harShapes.encodedJsonValues(entry, (text) => harShapes.rewriteJsonBody(text, null, rewrite, { onKey: noteName, unnamedText }));
+            harShapes.encodedJsonValues(entry, (text) => {
+                const status = {};
+                const next = harShapes.rewriteJsonBody(text, null, rewrite, { onKey: noteName, unnamedText, status });
+                if (harShapes.unreadUnnamedText(text, status)) run.unwalked++;
+                return next;
+            });
         }
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
@@ -303,7 +310,13 @@ function escapeRegExp(s) {
 function chunked(needles, flags) {
     const regexes = [];
     for (let i = 0; i < needles.length; i += MATCHER_CHUNK_SIZE) {
-        regexes.push(new RegExp(needles.slice(i, i + MATCHER_CHUNK_SIZE).map(escapeRegExp).join('|'), flags));
+        const source = needles.slice(i, i + MATCHER_CHUNK_SIZE).map(escapeRegExp).join('|');
+        try {
+            regexes.push(new RegExp(source, flags));
+        } catch {
+            // The engine's own message quotes the pattern, which is the values.
+            throw new Error(`har-harvest: a matcher of ${source.length} characters for the values to sweep was refused as too large`);
+        }
     }
     return regexes;
 }
@@ -498,6 +511,7 @@ module.exports = {
     SWEEP_MIN_WITH_DIGIT,
     SWEEP_MIN_ANY,
     MAX_UNNAMED_SWEPT,
+    MAX_UNNAMED_SWEPT_CHARS,
     fakeFor,
     isDistinctive,
     createHarvest,
