@@ -421,7 +421,7 @@ public static class ConnectHtml
           var statusEl = document.getElementById('status'), hostEl = document.getElementById('host');
           var txt = document.getElementById('txt'), toastEl = document.getElementById('toast');
           var form = document.getElementById('fields');
-          var ws = null, finished = false, lastUrl = null, sentW = 0, retry = 0, toastTimer = null, reconnectTimer = null;
+          var ws = null, finished = false, lastUrl = null, sentW = 0, sentH = 0, retry = 0, toastTimer = null, reconnectTimer = null;
           var heardAt = 0, aliveTimer = null;
 
           // Sends one message; false when there is no open connection to send it on.
@@ -434,9 +434,13 @@ public static class ConnectHtml
             var top = document.getElementById('bar').getBoundingClientRect().bottom;
             return { w: Math.round(stage.clientWidth), h: Math.round(window.innerHeight - Math.max(0, top) - 4) };
           }
-          function reportSize(force) {
-            var s = area();
-            if (force || Math.abs(s.w - sentW) > 4) { sentW = s.w; send({ t: 'viewport', w: s.w, h: s.h }); }
+          // Only a new width (the phone was turned) is a new size. The height also changes with this page's own
+          // rows and messages and with the phone's keyboard: a connection that comes back tells the size told
+          // before, or the site's page would shrink as the person taps, and the tap could miss its box (#463).
+          function reportSize(reconnected) {
+            var s = area(), turned = Math.abs(s.w - sentW) > 4;
+            if (turned) { sentW = s.w; sentH = s.h; }
+            if (turned || reconnected) send({ t: 'viewport', w: sentW, h: sentH });
           }
           function connect() {
             var sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + cfg.ws);

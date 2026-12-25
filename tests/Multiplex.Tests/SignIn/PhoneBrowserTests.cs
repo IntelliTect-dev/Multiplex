@@ -638,7 +638,50 @@ public sealed class PhoneBrowserTests
         });
     }
 
+    /// <summary>
+    /// The keyboard row and the "Not connected" message take room from the picture. Were the smaller size told on
+    /// reconnecting, the page would shrink just as the person taps, and the tap could miss its box (#463).
+    /// </summary>
+    [ChromiumFact]
+    public async Task A_connection_that_comes_back_leaves_the_mirrored_page_its_size_unless_the_phone_was_turned()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        await using var host = new SignInTestHost(new SignInTestOptions { StubBaseUrl = site.BaseUrl });
+        await using var phone = await Phone.OpenAsync(host);
+        await RecordSocketsAsync(phone.Page);
+
+        await phone.RunAsync(async step =>
+        {
+            var page = phone.Page;
+            var remote = await StartLiveAsync(phone, host);
+            var size = await SizeOfAsync(remote);
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const send = WebSocket.prototype.send;
+                  window.__sizes = [];
+                  WebSocket.prototype.send = function (m) { const j = JSON.parse(m); if (j.t === 'viewport') window.__sizes.push(j.w + 'x' + j.h); return send.call(this, m); };
+                })()
+                """);
+
+            step("reconnecting with the keyboard row and the message shown");
+            await TapAsync(page, "#kbd");
+            await page.TypeAsync("#txt", "x");
+            await page.EvaluateExpressionAsync("window.__sockets.at(-1).close(); 0");
+            await TapAsync(page, "#send");
+            Assert.False(await page.EvaluateExpressionAsync<bool>("document.getElementById('toast').hidden"));
+            await LiveMirrorTests.WaitForAsync(async () => await page.EvaluateExpressionAsync<int>("window.__sizes.length") == 1);
+            Assert.Equal(size, await page.EvaluateExpressionAsync<string>("window.__sizes[0]"));
+
+            step("turning the phone while not connected");
+            await page.EvaluateExpressionAsync("window.__sockets.at(-1).close(); 0");
+            await page.SetViewportAsync(new ViewPortOptions { Width = 760, Height = 390, DeviceScaleFactor = 3, IsMobile = true, HasTouch = true });
+            await LiveMirrorTests.WaitForAsync(async () => (await SizeOfAsync(remote)).StartsWith("760x", StringComparison.Ordinal));
+        });
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private static Task<string> SizeOfAsync(IPage page) => page.EvaluateExpressionAsync<string>("innerWidth + 'x' + innerHeight");
 
     private static Task<string> TypeOfFallbackAsync(IPage page) => page.EvaluateExpressionAsync<string>("document.getElementById('txt').type");
 
