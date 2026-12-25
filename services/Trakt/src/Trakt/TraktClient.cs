@@ -285,7 +285,7 @@ public sealed partial class TraktClient : IDisposable
 
     private const int PageSize = 250;
 
-    /// <summary>Every entry of a per-type list.</summary>
+    /// <summary>Every title of a per-type list, once: a change made while the pages are read can put a title on two of them.</summary>
     private async Task<IReadOnlyList<TraktTitle>> PerTypeAsync(TraktMediaType type, Func<string, string> path,
         IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
     {
@@ -295,7 +295,7 @@ public sealed partial class TraktClient : IDisposable
             var entries = await EveryPageAsync(path(Path(single)), query, session, ct).ConfigureAwait(false);
             result.AddRange(entries.Select(e => Parse(e, single)));
         }
-        return result;
+        return [.. result.DistinctBy(t => t.Key)];
     }
 
     /// <summary>

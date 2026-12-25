@@ -198,7 +198,7 @@ public sealed partial class PushoverClient : IDisposable
             throw new PushoverException(PushoverFailureKind.InvalidArgument, "An application name is 1 to 50 characters.");
         // The scheme too: on Linux "/path" is an absolute (file) address.
         if (!string.IsNullOrWhiteSpace(url) && !(Uri.TryCreate(url.Trim(), UriKind.Absolute, out var site) && site.Scheme is "http" or "https"))
-            throw new PushoverException(PushoverFailureKind.InvalidArgument, "The application's URL must be an absolute address, such as https://example.com.");
+            throw new PushoverException(PushoverFailureKind.InvalidArgument, "The application's URL must be a web address that starts with http:// or https://, such as https://example.com.");
 
         var jar = Jar(session);
         var page = await SignedInPageAsync("apps/build", jar, ct).ConfigureAwait(false);
@@ -232,8 +232,15 @@ public sealed partial class PushoverClient : IDisposable
                 Flash(answer.Html) ?? $"Pushover did not create the application \"{name}\".");
 
         var appUrl = new Uri(_base, PathOf(to.OriginalString));
-        var appPage = await SendAsync(HttpMethod.Get, appUrl.AbsolutePath.TrimStart('/'), jar, null, ct,
-            $" It created the application \"{name}\" first: open it from the Pushover dashboard, https://pushover.net/, to read its token.").ConfigureAwait(false);
+        Answer appPage;
+        try
+        {
+            appPage = await SendAsync(HttpMethod.Get, appUrl.AbsolutePath.TrimStart('/'), jar, null, ct).ConfigureAwait(false);
+        }
+        catch (PushoverException e)
+        {
+            throw new PushoverException(e.Kind, $"Pushover created the application \"{name}\", but its page could not be read. Do not create it again: open it from the Pushover dashboard, https://pushover.net/, to read its token.", e);
+        }
         var tokens = Parse(appPage.Html).QuerySelectorAll("input")
             .Select(i => i.GetAttribute("value") ?? "").Where(v => ApiToken().IsMatch(v)).Distinct().ToList();
         if (tokens.Count != 1)
@@ -263,7 +270,7 @@ public sealed partial class PushoverClient : IDisposable
     private Task<Answer> PostFormAsync(IHtmlFormElement form, Dictionary<string, string> fields, Dictionary<string, string> jar, CancellationToken ct, string? whenLost = null) =>
         SendAsync(HttpMethod.Post, ActionOf(form), jar, new FormUrlEncodedContent(fields), ct, whenLost);
 
-    /// <param name="whenLost">What to add to the message when no usable answer comes back, e.g. that the change may have been made.</param>
+    /// <param name="whenLost">For a change: what to add to the message when no usable answer comes back, because it may have been made.</param>
     private async Task<Answer> SendAsync(HttpMethod method, string path, Dictionary<string, string> jar, HttpContent? content, CancellationToken ct, string? whenLost = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(_base, path)) { Content = content };
@@ -288,10 +295,13 @@ public sealed partial class PushoverClient : IDisposable
         }
         using (response)
         {
+            // A gateway's or the site's own failure can come after the change was made.
+            if (whenLost is not null && (int)response.StatusCode >= 500)
+                throw new PushoverException(PushoverFailureKind.Unexpected, $"Pushover answered {(int)response.StatusCode}.{whenLost}");
             // A refusal or a rate limit: stop here, and never retry, so the server's address is not blocked.
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
                 throw new PushoverException(PushoverFailureKind.Blocked,
-                    $"Pushover refused the request ({(int)response.StatusCode}). Nothing was retried; try again later." + (method == HttpMethod.Get ? whenLost : null));
+                    $"Pushover refused the request ({(int)response.StatusCode}). Nothing was retried; try again later.");
             if (response.Headers.TryGetValues("Set-Cookie", out var cookies))
             {
                 foreach (var cookie in cookies)
