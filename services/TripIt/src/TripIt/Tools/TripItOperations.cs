@@ -466,6 +466,10 @@ public sealed partial class TripItOperations(TripItClient client)
 
     // ── Plans ────────────────────────────────────────────────────────────────
 
+    /// <summary>The fields one leg of <see cref="AddFlightAsync"/> may have.</summary>
+    private static readonly string[] LegFields =
+        ["airline_code", "flight_number", "date", "from", "to", "depart_time", "arrive_date", "arrive_time", "seats", "service_class"];
+
     [Description(TripItDocs.AddFlight)]
     public async Task<string> AddFlightAsync(string legsJson, string? tripUuid, string? confirmation, string? bookingSite,
         string? totalCost, string? travelersJson, string? notes, CancellationToken ct)
@@ -475,9 +479,23 @@ public sealed partial class TripItOperations(TripItClient client)
         var segments = new JsonArray();
         var looked = new List<object>();
         var assumptions = new List<string>();
-        foreach (var leg in legs.OfType<JsonObject>())
+        foreach (var node in legs)
         {
-            string? S(string k) => leg[k]?.GetValue<object>()?.ToString();
+            var leg = node as JsonObject ?? throw new ArgumentException("Each leg in legsJson must be a JSON object.");
+            // A field left out silently would lose what the person gave, such as a time under the wrong name.
+            var unknown = leg.Select(f => f.Key).Except(LegFields, StringComparer.Ordinal).ToList();
+            if (unknown.Count > 0)
+            {
+                throw new ArgumentException(
+                    $"Unknown leg field(s): {string.Join(", ", unknown)}. Valid fields: {string.Join(", ", LegFields)}.");
+            }
+            string? S(string k)
+            {
+                if (leg[k] is not { } given) return null;
+                if (given is not JsonValue) throw new ArgumentException($"A leg's {k} must be text or a number.");
+                var text = given.ToString();
+                return string.IsNullOrWhiteSpace(text) ? null : text;
+            }
             var airline = S("airline_code") ?? throw new ArgumentException("Each leg needs airline_code.");
             var number = S("flight_number") ?? throw new ArgumentException("Each leg needs flight_number.");
             var date = TripItWrite.NormalizeDate(S("date") ?? throw new ArgumentException("Each leg needs date (yyyy-MM-dd)."))!;

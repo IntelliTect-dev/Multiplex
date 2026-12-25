@@ -234,6 +234,124 @@ public sealed class CmdletTests : IDisposable
         Assert.Empty(_handler.Requests);
     }
 
+    private const string CreatedNote = """{"NoteObject":{"uuid":"33333333-cccc-9000-0004-000000000001","display_name":"Room"}}""";
+
+    private JsonNode SentNote()
+        => JsonNode.Parse(Assert.Single(_handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/create").Body!)!["NoteObject"]!;
+
+    [Fact]
+    public void New_plan_takes_an_object_as_its_help_says()
+    {
+        _handler.OnJson("/api/v2/create", CreatedNote);
+        var date = new PSObject();
+        date.Properties.Add(new PSNoteProperty("date", new DateTime(2027, 1, 18)));
+        var fields = new PSObject();
+        fields.Properties.Add(new PSNoteProperty("display_name", "Room"));
+        fields.Properties.Add(new PSNoteProperty("DateTime", date));
+
+        Run("New-TripItPlan", ("Type", "note"), ("Fields", fields), ("Confirm", false));
+
+        Assert.Equal("Room", (string?)SentNote()["display_name"]);
+        Assert.Equal("2027-01-18", (string?)SentNote()["DateTime"]!["date"]);
+    }
+
+    [Theory]
+    [InlineData("[VIP] ask for a quiet room")]
+    [InlineData("[1]")]
+    [InlineData("{see the email}")]
+    public void New_plan_keeps_text_that_starts_like_JSON_as_text(string text)
+    {
+        _handler.OnJson("/api/v2/create", CreatedNote);
+
+        Run("New-TripItPlan", ("Type", "note"), ("Fields", new Hashtable { ["display_name"] = "Room", ["text"] = text }), ("Confirm", false));
+
+        Assert.Equal(text, (string?)SentNote()["text"]);
+    }
+
+    [Fact]
+    public void New_plan_takes_JSON_text()
+    {
+        _handler.OnJson("/api/v2/create", CreatedNote);
+
+        Run("New-TripItPlan", ("Type", "note"), ("Fields", """ {"display_name":"Room"}"""), ("Confirm", false));
+
+        Assert.Equal("Room", (string?)SentNote()["display_name"]);
+    }
+
+    [Theory]
+    [InlineData("Room", "-Fields is not valid JSON")]
+    [InlineData("""["Room"]""", "-Fields must be a hashtable, object or JSON object string")]
+    public void New_plan_refuses_fields_that_are_not_an_object(string fields, string why)
+    {
+        var ex = Assert.ThrowsAny<RuntimeException>(() => Run("New-TripItPlan", ("Type", "note"), ("Fields", fields), ("Confirm", false)));
+
+        Assert.Contains(why, ex.Message, StringComparison.Ordinal);
+        Assert.Empty(_handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("New-TripItTrip")]
+    [InlineData("Set-TripItTrip")]
+    [InlineData("New-TripItPlan")]
+    [InlineData("Set-TripItPlan")]
+    [InlineData("Move-TripItPlan")]
+    [InlineData("Add-TripItParticipant")]
+    [InlineData("Set-TripItParticipant")]
+    [InlineData("Remove-TripItParticipant")]
+    public void WhatIf_changes_nothing(string command)
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", SharedTrip);
+        (string, object?)[] parameters = command switch
+        {
+            "New-TripItTrip" => [("Destination", "Lisbon"), ("StartDate", new DateTime(2027, 1, 18)), ("EndDate", new DateTime(2027, 1, 20))],
+            "Set-TripItTrip" => [("Uuid", Fixtures.TripUuid), ("Name", "New name")],
+            "New-TripItPlan" => [("Type", "note"), ("Fields", new Hashtable { ["display_name"] = "Room" })],
+            "Set-TripItPlan" => [("Type", "air"), ("Uuid", Fixtures.AirUuid), ("Changes", new Hashtable { ["notes"] = "x" })],
+            "Move-TripItPlan" => [("Type", "air"), ("Uuid", Fixtures.AirUuid), ("Unfiled", null)],
+            "Add-TripItParticipant" => [("TripUuid", Fixtures.TripUuid), ("Email", new[] { "friend@example.com" })],
+            "Set-TripItParticipant" => [("TripUuid", Fixtures.TripUuid), ("ProfileRef", "p2"), ("Role", "Editor")],
+            _ => [("TripUuid", Fixtures.TripUuid), ("ProfileRef", "p2")],
+        };
+
+        Run(command, [.. parameters, ("WhatIf", null)]);
+
+        Assert.DoesNotContain(_handler.Requests, r => r.Method != HttpMethod.Get);
+    }
+
+    private static readonly string SharedTrip = """
+        {"Trip":{"uuid":"TRIP","display_name":"Test Trip to Lisbon","start_date":"2027-01-18","end_date":"2027-01-20",
+          "TripInvitees":{"Invitee":[
+            {"@attributes":{"profile_ref":"p1"},"is_owner":"true","is_traveler":"true","is_read_only":"false"},
+            {"@attributes":{"profile_ref":"p2"},"is_owner":"false","is_traveler":"false","is_read_only":"true"}]}}}
+        """.Replace("TRIP", Fixtures.TripUuid, StringComparison.Ordinal);
+
+    [Fact]
+    public void Remove_participant_removes_only_the_person_named()
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", SharedTrip);
+        var removal = $"/api/v2/delete/trip_participant/trip_uuid/{Fixtures.TripUuid}/profile_ref/p2";
+        _handler.OnJson(removal, """{"timestamp":"1"}""");
+
+        Run("Remove-TripItParticipant", ("TripUuid", Fixtures.TripUuid), ("ProfileRef", "p2"), ("Confirm", false));
+
+        Assert.Equal(removal, Assert.Single(_handler.Requests, r => r.Method == HttpMethod.Post).Uri.AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("p3")]
+    [InlineData("P2")]
+    [InlineData(" ")]
+    public void Remove_participant_refuses_someone_who_is_not_on_the_trip(string profileRef)
+    {
+        _handler.OnJson($"/api/v2/get/trip/uuid/{Fixtures.TripUuid}", SharedTrip);
+
+        var ex = Assert.ThrowsAny<RuntimeException>(() =>
+            Run("Remove-TripItParticipant", ("TripUuid", Fixtures.TripUuid), ("ProfileRef", profileRef), ("Confirm", false)));
+
+        Assert.Contains("is not a participant", ex.Message, StringComparison.Ordinal);
+        Assert.False(AnyPost);
+    }
+
     [Fact]
     public void Add_participant_refuses_a_malformed_address_before_emailing_anyone()
     {

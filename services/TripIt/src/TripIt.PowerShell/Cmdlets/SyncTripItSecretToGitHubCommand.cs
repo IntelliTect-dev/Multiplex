@@ -14,9 +14,15 @@ public sealed class SyncTripItSecretToGitHubCommand : TripItCmdletBase
     [ValidateNotNullOrEmpty]
     public string Repository { get; set; } = "";
 
+    /// <summary>Runs <c>gh</c> with these arguments and standard input; returns its exit code and error text. Tests replace it.</summary>
+    internal static Func<IReadOnlyList<string>, string, (int ExitCode, string Error)> Gh { get; set; } = RunGh;
+
+    /// <summary>The store read when <c>-StoreLocation</c> is not given. Tests replace it.</summary>
+    internal static Func<ISessionStore> DefaultStore { get; set; } = () => new UserSecretsSessionStore();
+
     protected override void ProcessRecord()
     {
-        var store = ResolveStore() ?? new UserSecretsSessionStore();
+        var store = ResolveStore() ?? DefaultStore();
         if (!store.TryLoad(out var creds))
         {
             ThrowTerminatingError(new ErrorRecord(
@@ -42,18 +48,9 @@ public sealed class SyncTripItSecretToGitHubCommand : TripItCmdletBase
 
     private void EnsureGhAvailable()
     {
-        var psi = new ProcessStartInfo("gh", "--version")
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
         try
         {
-            using var proc = Process.Start(psi)!;
-            proc.WaitForExit();
-            if (proc.ExitCode != 0)
+            if (Gh(["--version"], "").ExitCode != 0)
             {
                 throw new InvalidOperationException("gh --version returned non-zero.");
             }
@@ -72,8 +69,16 @@ public sealed class SyncTripItSecretToGitHubCommand : TripItCmdletBase
 
     private void SetSecret(string name, string value)
     {
-        var psi = new ProcessStartInfo("gh",
-            $"secret set {name} --repo {Repository} --body -")
+        // No --body: gh reads the value from standard input only without it, and would store "--body -" as the text "-" (#528).
+        var (exitCode, error) = Gh(["secret", "set", name, "--repo", Repository], value);
+        if (exitCode != 0) throw new InvalidOperationException($"gh secret set {name} failed (exit {exitCode}): {error}");
+        WriteVerbose($"Set {name} on {Repository}.");
+    }
+
+    private static (int ExitCode, string Error) RunGh(IReadOnlyList<string> arguments, string stdin)
+    {
+        // A list, not one string: a repository name with a space must not add options to the call.
+        var psi = new ProcessStartInfo("gh", arguments)
         {
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -82,15 +87,20 @@ public sealed class SyncTripItSecretToGitHubCommand : TripItCmdletBase
             CreateNoWindow = true,
         };
         using var proc = Process.Start(psi)!;
-        proc.StandardInput.Write(value);
-        proc.StandardInput.Close();
-        proc.WaitForExit();
-        if (proc.ExitCode != 0)
+        // Both read while gh runs, so a full pipe never stops it.
+        var output = proc.StandardOutput.ReadToEndAsync();
+        var error = proc.StandardError.ReadToEndAsync();
+        try
         {
-            var stderr = proc.StandardError.ReadToEnd();
-            throw new InvalidOperationException(
-                $"gh secret set {name} failed (exit {proc.ExitCode}): {stderr}");
+            proc.StandardInput.Write(stdin);
+            proc.StandardInput.Close();
         }
-        WriteVerbose($"Set {name} on {Repository}.");
+        catch (IOException)
+        {
+            // gh stopped without reading; its exit code and error text say why.
+        }
+        proc.WaitForExit();
+        output.GetAwaiter().GetResult();
+        return (proc.ExitCode, error.GetAwaiter().GetResult());
     }
 }
