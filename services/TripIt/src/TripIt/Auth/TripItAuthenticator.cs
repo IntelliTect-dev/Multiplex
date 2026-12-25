@@ -37,19 +37,14 @@ public sealed class TripItAuthenticator
         _log.LogInformation("Launching browser-based login via {Script}", script);
         var psi = new ProcessStartInfo("node", $"\"{script}\"")
         {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
             CreateNoWindow = false,
         };
-        using var proc = Process.Start(psi)
-            ?? throw new InvalidOperationException("Failed to start node process.");
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        if (proc.ExitCode != 0)
+        // No time limit: the person signs in by hand.
+        var (exitCode, stderr) = await ScriptProcess.RunAsync(psi, timeout: null, ct).ConfigureAwait(false);
+        if (exitCode != 0)
         {
-            var stderr = await proc.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
             throw new InvalidOperationException(
-                $"extract-session.js exited with code {proc.ExitCode}. stderr:\n{stderr}");
+                $"extract-session.js exited with code {exitCode}. stderr:\n{stderr}");
         }
 
         var sessionPath = Path.Combine(
