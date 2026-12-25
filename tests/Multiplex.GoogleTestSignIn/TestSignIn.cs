@@ -71,7 +71,7 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
         try
         {
             browser = await ConnectAsync(port, ct);
-            BrowserProcess = await BrowserOwnProcessAsync(browser) ?? BrowserProcess;
+            BrowserProcess = await BrowserOwnProcessAsync(browser, BrowserProcess) ?? BrowserProcess;
             var page = (await browser.PagesAsync()).FirstOrDefault() ?? await browser.NewPageAsync();
             await page.GoToAsync(definition.SignInStartUrl.AbsoluteUri);
             log.WriteLine($"Sign in to the test account ({TestSessionFile.AccountVariable}) in the browser window that opened. Waiting up to {Timeout.TotalMinutes:0} minutes.");
@@ -134,9 +134,11 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
 
     /// <summary>
     /// The browser process Chrome itself reports (CDP <c>SystemInfo.getProcessInfo</c>), so closing waits for the process
-    /// that holds the profile, not a launcher that already exited. Null when Chrome does not say.
+    /// that holds the profile, not a launcher that already exited. Null when Chrome does not say. When it is the process this
+    /// run started, that same object comes back: .NET on Linux can miss the exit of a program it started once the object
+    /// that started it is garbage-collected, and a second object for the same id then waits for nothing (#531).
     /// </summary>
-    private static async Task<Process?> BrowserOwnProcessAsync(IBrowser browser)
+    private static async Task<Process?> BrowserOwnProcessAsync(IBrowser browser, Process started)
     {
         try
         {
@@ -146,7 +148,7 @@ public sealed class TestSignIn(ISiteSignInDefinition definition, string browserP
             foreach (var process in processes.EnumerateArray())
                 if (process.TryGetProperty("type", out var type) && type.GetString() == "browser"
                     && process.TryGetProperty("id", out var id) && id.TryGetInt32(out var pid))
-                    return Process.GetProcessById(pid);
+                    return pid == started.Id ? started : Process.GetProcessById(pid);
         }
         catch (Exception ex) when (ex is PuppeteerException or TimeoutException or ArgumentException or InvalidOperationException)
         {
