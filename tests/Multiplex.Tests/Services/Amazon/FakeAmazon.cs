@@ -91,7 +91,7 @@ public sealed class FakeAmazon : HttpMessageHandler
 /// <summary>An <see cref="AmazonClient"/> on a fake Amazon and a fake clock: every wait advances the clock at once.</summary>
 public sealed class AmazonHarness
 {
-    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 11, 23, 14, 5, 0, TimeSpan.Zero));
+    public WatchedClock Time { get; } = new(new DateTimeOffset(2026, 11, 23, 14, 5, 0, TimeSpan.Zero));
     public FakeAmazon Amazon { get; } = new();
     public CapturingLogger Log { get; } = new();
     public List<TimeSpan> Waits { get; } = [];
@@ -120,6 +120,19 @@ public sealed class AmazonHarness
     private sealed class SingleHandlerFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+}
+
+/// <summary>A fake clock that can hold whoever reads it, so a test can stop the client between two steps.</summary>
+public sealed class WatchedClock(DateTimeOffset start) : FakeTimeProvider(start)
+{
+    /// <summary>Runs on the thread that reads the clock, before it gets the time.</summary>
+    public Action? OnRead { get; set; }
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        OnRead?.Invoke();
+        return base.GetUtcNow();
     }
 }
 

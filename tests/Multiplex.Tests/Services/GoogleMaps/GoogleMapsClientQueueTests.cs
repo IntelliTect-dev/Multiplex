@@ -23,7 +23,8 @@ public sealed class GoogleMapsClientQueueTests
         var client = new GoogleMapsClient(new Clients(google), gate, TimeProvider.System, log);
 
         var first = Task.Run(() => client.SearchAsync("coffee", 5, null, CancellationToken.None));
-        while (google.Requests.Count == 0) await Task.Delay(10);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (google.Requests.Count == 0) await Task.Delay(10, limit.Token);
         var second = client.SearchAsync("tea", 5, null, CancellationToken.None);
         release.SetResult();
 
