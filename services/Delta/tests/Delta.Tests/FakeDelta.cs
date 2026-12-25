@@ -47,6 +47,7 @@ public sealed class FakeDelta : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested(); // as the real handler does
         var headers = request.Headers.ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(",", h.Value));
         var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(ct);
         Requests.Add(new Recorded(request.Method, request.RequestUri!, headers, body, request.Content?.Headers.ContentType?.MediaType));
