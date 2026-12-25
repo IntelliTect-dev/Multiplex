@@ -940,7 +940,7 @@ function emitCsproj(opts) {
         '    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />',
         '    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />',
         '    <PackageReference Include="Microsoft.Playwright" Version="1.49.0" />',
-        '    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />',
+        '    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />',
         '    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />',
         '  </ItemGroup>',
         '</Project>',

@@ -3838,7 +3838,7 @@ process: no other pacing variable is its concern.
 
 **The MCP server and its tools.** The generated project is also an MCP server
 over stdio (`McpProgram.cs`), on the same SDK version line as the Multiplex host:
-`ModelContextProtocol` 2.4.0, the package that carries the stdio transport.
+`ModelContextProtocol` 2.5.0, the package that carries the stdio transport.
 `tests/codegen-pipeline.Tests.ps1` reads the host's version and fails when the
 generated one differs (and skips, saying why, where no host project is beside
 the skill).
