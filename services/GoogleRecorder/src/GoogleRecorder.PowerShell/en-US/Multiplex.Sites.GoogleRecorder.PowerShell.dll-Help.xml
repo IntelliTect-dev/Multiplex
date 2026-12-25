@@ -290,7 +290,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>OutputPath</maml:name>
           <maml:description>
-            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+            <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -344,7 +344,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>OutputPath</maml:name>
           <maml:description>
-            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+            <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -395,7 +395,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>OutputPath</maml:name>
         <maml:description>
-          <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -431,7 +431,7 @@
         <maml:title>-------------------------- Example 2 --------------------------</maml:title>
         <dev:code>Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath ./transcripts</dev:code>
         <dev:remarks>
-          <maml:para>Saves every transcript in the folder transcripts, one .txt file each.</maml:para>
+          <maml:para>Saves every transcript in the existing folder transcripts, one .txt file each.</maml:para>
         </dev:remarks>
       </command:example>
     </command:examples>
@@ -464,7 +464,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>OutputPath</maml:name>
           <maml:description>
-            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+            <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -496,7 +496,7 @@
         <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
           <maml:name>OutputPath</maml:name>
           <maml:description>
-            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+            <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -538,7 +538,7 @@
       <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
         <maml:name>OutputPath</maml:name>
         <maml:description>
-          <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          <maml:para>Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's title and the start of its id, such as "My meeting (0a1b2c3d).m4a", so recordings with the same title stay apart.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -567,14 +567,14 @@
         <maml:title>-------------------------- Example 1 --------------------------</maml:title>
         <dev:code>Save-GoogleRecordingAudio 'My meeting' -OutputPath ./audio</dev:code>
         <dev:remarks>
-          <maml:para>Saves the recording as ./audio/My meeting.m4a.</maml:para>
+          <maml:para>Saves the recording in the existing folder audio, such as ./audio/My meeting (0a1b2c3d).m4a.</maml:para>
         </dev:remarks>
       </command:example>
       <command:example>
         <maml:title>-------------------------- Example 2 --------------------------</maml:title>
         <dev:code>Get-GoogleRecording -First 10 | Save-GoogleRecordingAudio -OutputPath ./audio</dev:code>
         <dev:remarks>
-          <maml:para>Downloads the ten newest recordings.</maml:para>
+          <maml:para>Downloads the ten newest recordings. Recordings saved earlier give an error and are kept.</maml:para>
         </dev:remarks>
       </command:example>
     </command:examples>

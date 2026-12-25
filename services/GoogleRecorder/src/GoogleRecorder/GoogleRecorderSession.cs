@@ -34,7 +34,7 @@ public sealed record GoogleRecorderSession(string Email, string Cookie, DateTime
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             var (email, cookie) = (Text(root, "email"), Text(root, "cookie"));
-            if (!email.Contains('@') || cookie.Length == 0) return null;
+            if (!email.Contains('@') || cookie.Length == 0 || cookie.Any(char.IsControl)) return null;
             return new GoogleRecorderSession(GoogleSignIn.AccountId(email), cookie,
                 DateTimeOffset.TryParse(Text(root, "captured_at"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null);
         }

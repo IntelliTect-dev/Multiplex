@@ -10,6 +10,8 @@ namespace Multiplex.Sites.GoogleRecorder.Tests;
 /// <summary>The commands, run in-process against the stand-in site. They share one process-wide client, so one test class holds them all.</summary>
 public sealed class GoogleRecorderCmdletTests : IDisposable
 {
+    private const string StandupFile = "Standup (0a1b2c3d)";
+
     private readonly FakeGoogleRecorder _site = new();
     private readonly FakeTimeProvider _time = new(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
     private readonly ISessionHolder _sessions = new InMemorySessionHolder();
@@ -109,9 +111,9 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
         var (output, errors, warnings) = Run("Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath $folder");
 
         Assert.Empty(errors);
-        Assert.Equal(["Interview- part 1-2.txt", "Standup.txt"], Files);
+        Assert.Equal(["Interview- part 1-2 (0a1b2c3d).txt", StandupFile + ".txt"], Files);
         Assert.Equal(2, output.Count);
-        Assert.StartsWith("[0:00:00] Speaker 1: Good morning.\n", File.ReadAllText(Path.Combine(_folder, "Standup.txt")));
+        Assert.StartsWith("[0:00:00] Speaker 1: Good morning.\n", File.ReadAllText(Path.Combine(_folder, StandupFile + ".txt")));
         Assert.Contains("Silence", Assert.Single(warnings));
     }
 
@@ -120,9 +122,9 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     {
         var file = (FileInfo)Assert.Single(Good("Save-GoogleRecordingAudio Standup -OutputPath $folder")).BaseObject;
 
-        Assert.Equal("Standup.m4a", file.Name);
+        Assert.Equal(StandupFile + ".m4a", file.Name);
         Assert.Equal(FakeGoogleRecorder.Audio, File.ReadAllBytes(file.FullName));
-        Assert.Equal(["Standup.m4a"], Files);
+        Assert.Equal([StandupFile + ".m4a"], Files);
     }
 
     [Fact]
@@ -134,13 +136,33 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     }
 
     [Fact]
-    public void Two_recordings_with_one_title_get_two_files()
+    public void A_later_recording_with_the_same_title_is_saved_beside_the_first_one_also_in_a_later_run()
     {
-        _site.Recordings.Add(FakeGoogleRecorder.Recording("ffffffff-0000-4000-8000-000000000004", "standup", 1_770_000_000));
+        Good("Get-GoogleRecording -First 1 | Save-GoogleRecordingAudio -OutputPath $folder");
+        _site.Recordings.Insert(0, FakeGoogleRecorder.Recording("ffffffff-0000-4000-8000-000000000004", "Standup", 1_770_000_400));
 
-        Good("Save-GoogleRecordingAudio Standup -OutputPath $folder -Force");
+        var errors = Run("Save-GoogleRecordingAudio Standup -OutputPath $folder").Errors;
 
-        Assert.Equal(["Standup.m4a", "standup (ffffffff).m4a"], Files);
+        Assert.Equal("GoogleRecorder.FileExists", Id(Assert.Single(errors)));
+        Assert.Equal([StandupFile + ".m4a", "Standup (ffffffff).m4a"], Files);
+    }
+
+    [Fact]
+    public async Task Stopping_a_download_ends_it_and_leaves_no_file()
+    {
+        var stream = new StalledStream();
+        _site.Instead = r => r.Url.Host == "usercontent.recorder.google.com" ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) } : null;
+        using var ps = PS.Create();
+        ps.AddScript($"Import-Module '{typeof(GoogleRecorderCmdlet).Assembly.Location}'; Save-GoogleRecordingAudio Standup -OutputPath '{_folder}'");
+        var running = ps.BeginInvoke();
+        await stream.Reading.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Single(Files);
+
+        await ps.StopAsync(null, null).WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal(PSInvocationState.Stopped, ps.InvocationStateInfo.State);
+        Assert.Throws<PipelineStoppedException>(() => ps.EndInvoke(running));
+        Assert.Empty(Files);
     }
 
     [Fact]
@@ -154,7 +176,7 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     [Fact]
     public void A_file_that_exists_is_kept_unless_forced()
     {
-        var path = Path.Combine(_folder, "Standup.m4a");
+        var path = Path.Combine(_folder, StandupFile + ".m4a");
         File.WriteAllText(path, "mine");
 
         Assert.Equal("GoogleRecorder.FileExists", Id(Assert.Single(Run("Save-GoogleRecordingAudio Standup -OutputPath $folder").Errors)));
@@ -167,14 +189,14 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     [Fact]
     public void A_failed_download_leaves_no_file_keeps_the_old_one_and_the_next_recording_is_saved()
     {
-        File.WriteAllText(Path.Combine(_folder, "Standup.m4a"), "mine");
+        File.WriteAllText(Path.Combine(_folder, StandupFile + ".m4a"), "mine");
         _site.Instead = r => r.Url.AbsoluteUri.EndsWith("playback/" + FakeGoogleRecorder.Standup, StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : null;
 
         var errors = Run("Get-GoogleRecording -First 2 | Save-GoogleRecordingAudio -OutputPath $folder -Force").Errors;
 
         Assert.Equal("GoogleRecorder.Unavailable", Id(Assert.Single(errors)));
-        Assert.Equal(["Interview- part 1-2.m4a", "Standup.m4a"], Files);
-        Assert.Equal("mine", File.ReadAllText(Path.Combine(_folder, "Standup.m4a")));
+        Assert.Equal(["Interview- part 1-2 (0a1b2c3d).m4a", StandupFile + ".m4a"], Files);
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(_folder, StandupFile + ".m4a")));
     }
 
     [Fact]
@@ -186,9 +208,15 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
         Assert.Empty(_site.Calls(FakeGoogleRecorder.Standup));
     }
 
-    [Fact]
-    public void A_folder_that_does_not_exist_is_an_error() =>
-        Assert.Equal("GoogleRecorder.FolderNotFound", Id(Assert.Single(Run("Save-GoogleRecordingAudio Standup -OutputPath $folder/none/a.m4a").Errors)));
+    [Theory]
+    [InlineData("none/a.m4a")]
+    [InlineData("none")]
+    [InlineData("none/")]
+    public void A_folder_that_does_not_exist_is_an_error_and_nothing_is_written(string path)
+    {
+        Assert.Equal("GoogleRecorder.FolderNotFound", Id(Assert.Single(Run($"Save-GoogleRecordingAudio Standup -OutputPath $folder/{path}").Errors)));
+        Assert.Empty(Files);
+    }
 
     [Fact]
     public void Connect_keeps_the_sign_in_and_shows_the_account_never_the_cookie()
@@ -245,12 +273,15 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     [InlineData("...", "Untitled")]
     public void A_title_becomes_a_file_name_that_works_everywhere(string title, string expected) => Assert.Equal(expected, OutputFiles.SafeName(title));
 
-    [Fact]
-    public void A_long_title_is_cut_without_breaking_a_character()
+    [Theory]
+    [InlineData("a", 180)]
+    [InlineData("\u6f22", 60)]
+    [InlineData("\U0001F600", 45)]
+    public void A_long_title_is_cut_to_what_a_disk_allows_without_breaking_a_character(string character, int kept)
     {
-        var name = OutputFiles.SafeName(new string('a', 119) + "\U0001F600 and more");
+        var title = string.Concat(Enumerable.Repeat(character, 300));
 
-        Assert.Equal(new string('a', 119), name);
+        Assert.Equal(string.Concat(Enumerable.Repeat(character, kept)), OutputFiles.SafeName(title));
     }
 
     private static string Source(params string[] path) =>

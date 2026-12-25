@@ -280,7 +280,9 @@ public sealed class GoogleRecorderClient(HttpClient http, SiteGate gate, TimePro
             case 429:
                 throw Pause("it said there were too many requests (HTTP 429)");
             case 404:
-                throw new SiteNotFoundException("Google Recorder has no such recording in this account.");
+                throw url.AbsolutePath == "/clientconfig"
+                    ? new SiteLayoutChangedException(GoogleRecorderResponses.Site, "its client configuration")
+                    : new SiteNotFoundException("Google Recorder has no such recording in this account.");
             case >= 500:
                 throw new SiteUnavailableException($"Google Recorder had a server error (HTTP {status}); try again in a few minutes.");
             default:

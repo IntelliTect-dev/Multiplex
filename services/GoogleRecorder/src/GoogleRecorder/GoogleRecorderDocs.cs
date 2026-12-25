@@ -89,8 +89,8 @@ public static class GoogleRecorderDocs
     public const string AsText = "Return the transcript as one text, a line for each turn, instead of objects.";
 
     public const string OutputPath =
-        "Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second " +
-        "recording with the same title also gets the start of its id.";
+        "Where to save: an existing folder, or a file name with an extension. In a folder, the file is named after the recording's " +
+        "title and the start of its id, such as \"My meeting (0a1b2c3d).m4a\", so recordings with the same title stay apart.";
 
     public const string Force = "Replace a file that exists already.";
 

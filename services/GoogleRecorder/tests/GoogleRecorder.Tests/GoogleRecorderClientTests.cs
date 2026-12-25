@@ -205,6 +205,25 @@ public sealed class GoogleRecorderClientTests
         await Assert.ThrowsAsync<SiteLayoutChangedException>(() => _client.ListPageAsync(_session, 10, null, None));
     }
 
+    [Theory]
+    [InlineData("99999999999999999")]
+    [InlineData("-1")]
+    [InlineData("soon")]
+    public async Task A_transcript_time_that_cannot_be_one_is_an_error_the_caller_understands(string start)
+    {
+        _site.Instead = r => r.Name == "GetTranscription" ? FakeGoogleRecorder.Json($"""[[[[["hi","Hi","{start}","300",null,null,[1,1]]],0,"en-US"]]]""") : null;
+
+        await Assert.ThrowsAsync<SiteLayoutChangedException>(() => _client.GetTranscriptAsync(_session, FakeGoogleRecorder.Standup, None));
+    }
+
+    [Fact]
+    public async Task A_missing_configuration_page_is_not_reported_as_a_missing_recording()
+    {
+        _site.Instead = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
+
+        await Assert.ThrowsAsync<SiteLayoutChangedException>(() => _client.GetRecordingAsync(_session, FakeGoogleRecorder.Standup, None));
+    }
+
     [Fact]
     public async Task Audio_is_downloaded_whole()
     {
@@ -303,17 +322,6 @@ public sealed class GoogleRecorderClientTests
         Assert.DoesNotContain("secret", session.ToString());
         Assert.Null(GoogleRecorderSession.FromJson("""{"email":"someone@example.test"}"""));
         Assert.Null(GoogleRecorderSession.FromJson("not json"));
-    }
-
-    private sealed class StalledStream : MemoryStream
-    {
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            return 0;
-        }
-
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        Assert.Null(GoogleRecorderSession.FromJson("""{"email":"someone@example.test","cookie":"SAPISID=a\r\nX-Injected: 1"}"""));
     }
 }
