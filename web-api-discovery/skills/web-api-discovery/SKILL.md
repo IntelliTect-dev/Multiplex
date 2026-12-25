@@ -2067,6 +2067,7 @@ What a project **can** steer on the scrub side today:
 | `secretFields` / `notSecretFields` | `sanitize-har.js` — which names are credentials |
 | `identifierFields` | `pii.js`, through the gate's own `isIdentifierShaped` |
 | `harvestFields` | `har-harvest.js`, through the gate's own structural walk (`har-shapes.js`) |
+| `publicLists` | `har-harvest.js` and the gate — where text with no field name is public |
 
 `identifierFields` reaches **both** engines. On the gate it stops the verifier
 reporting a project's own long identifiers as card-shaped; on the scrub it stops
@@ -2153,9 +2154,9 @@ incidental:
   runs are other ids and are left alone. Both kinds are exempt from the
   `identifierFields` rule (`identifierFieldExempt` on the pattern): at
   `authorId`, `author.id` or `photoId` the key corroborates a person, so the
-  value is still replaced and a survivor still blocks. Known gaps: the
-  person's display name beside them has no shape and survives (only an
-  operator literal reaches it); a slash written as a backslash-u `\u002f` escape is not
+  value is still replaced and a survivor still blocks. The
+  person's display name beside them has no shape; the next control but one,
+  text with no field name, replaces it. Known gaps: a slash written as a backslash-u `\u002f` escape is not
   matched in raw text (only where the scrub reads the parsed string); an id
   written as a bare JSON NUMBER is not faked (numbers are left as they are);
   the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`
@@ -2198,11 +2199,43 @@ incidental:
   budget (32 MB, 500k leaves, depth 60) is not harvested and not checked --
   but never silently: the scrub prints how many such bodies name a harvest
   key, and the gate reports each as an ADVISORY `harvest-field` (`body not
-  walked`, exit 4); a body behind an anti-hijacking prefix is walked as one
-  document only. Out of scope: a URL FRAGMENT's parameters and
+  walked`, exit 4); a known anti-hijacking prefix (`)]}'`,
+  `for (;;);`, `while(1);`) is stepped over, and so are the frame lengths of a
+  streamed answer, but a body behind any other prefix is walked as one document
+  only. Out of scope: a URL FRAGMENT's parameters and
   `;`-separated matrix parameters in a query or path are not harvested by name
   (a distinctive value there is still swept); an all-digit or all-letter
   echo glued to another token is left in place -- counted, not swept.
+
+- **Text that no field name describes is replaced, and it gates (#546).** A
+  service that answers with plain lists
+  (`[["Quarterly planning", "Springfield", ["so we agreed ..."]]]`) gives a
+  title, a place, a name or a transcript neither a shape nor a name. So a string
+  at a place with NO NAME OF ITS OWN that reads as WORDS is private by default
+  (`unnamed-text`, identity class, default `gate`). No name means: an item of a
+  top-level list or of a list inside a list, or a value under an all-digit key.
+  A JSON document nested in a string starts again without a name. A list held
+  directly by a named key lends its items that name (`"tags": ["a b"]`), so
+  they stay. Response bodies, request bodies, and JSON in a form or query value
+  (`f.req=[...]`) are all read. Words means: text with a space in it, or one
+  word in ordinary writing. Codes stay, because they document the protocol:
+  `USD`, `en-US`, `wrb.fr`, ids, numbers, addresses. The fake is the harvest's
+  (`hv-` and twelve letters), a distinctive value is swept as above, and the
+  value is not remembered for later captures.
+  When a site's lists are public, say so in `.har-policy.project.json`:
+
+  ```json
+  "publicLists": [
+    { "host": "www.example.com", "pathPrefix": "/_/Catalogue/", "reason": "product names and prices" }
+  ]
+  ```
+
+  The host is exact, the path has at least one segment, and the reason is
+  required. Do not add an entry for lists that carry anything a person wrote or
+  owns. Known gaps: a lone token that mixes letters with digits, or is written
+  in `camelCase` or `snake_case`, reads as a code and stays; text inside HTML or
+  script is not read; a string cut off where the capture was truncated stays;
+  a body past the walk's budget is reported as not walked.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —

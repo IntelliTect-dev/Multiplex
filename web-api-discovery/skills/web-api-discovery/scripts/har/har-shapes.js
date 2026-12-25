@@ -406,10 +406,73 @@ function isHarvestFake(value) {
  * The advisory finding for a body too large to walk that names a harvest key.
  * Its fingerprint is of the KEY NAME, never of a value: none was read.
  */
-function unwalkedHarvestLeak(key, policy) {
-    const leak = classifiedLeak(HARVEST_KIND, 'identity', `unwalked:${key}`, policy);
+function unwalkedHarvestLeak(key, policy) { return unwalkedLeak(HARVEST_KIND, key, policy); }
+
+function unwalkedLeak(kind, key, policy) {
+    const leak = classifiedLeak(kind, 'identity', `unwalked:${key}`, policy);
     const setting = leak.setting === 'off' ? 'off' : 'advise';
     return Object.assign(leak, { setting, gating: false, unwalked: true });
+}
+
+/**
+ * UNNAMED TEXT (#546). A service that answers with plain lists --
+ * `[["Quarterly planning", "Spokane", ["Jane Doe"]]]` -- gives a title, a
+ * place, a name or a line of speech neither a shape nor a field name, so no
+ * other control can see it. So a string at a place with NO NAME OF ITS OWN
+ * that reads as WORDS is private until the policy's `publicLists` says the
+ * list is public. The scrub replaces it with the harvest's string fake; the
+ * gate blocks one that is not a fake. `scanJsonSource` decides which places
+ * are unnamed; this decides what reads as words.
+ *
+ * Codes stay, because they document the protocol: `USD`, `en-US`, `wrb.fr`,
+ * an id, a number, a URL. So a lone word is text only in ordinary writing: small
+ * letters after at most one capital (`McDonald` and `O'Brien` included), five or
+ * more capitals, or a script that has no case. A lone token of letters AND digits reads as an id
+ * and passes, and so does `camelCase` or `snake_case`: a known miss.
+ */
+const UNNAMED_KIND = 'unnamed-text';
+const HAS_WORD_RE = /[\p{L}\p{M}]{2}/u;
+// Every repeat starts with a character the one before it cannot end with, so
+// there is one way to read any value and nothing to backtrack over.
+const LOWER = '[\\p{Ll}\\p{M}]';
+const EDGE = '[^\\p{L}\\p{N}\\p{M}\\s]{0,3}';
+const LONE_WORD_RE = new RegExp(`^${EDGE}(?:`
+    + `(?:\\p{Lu}['\\u2019])?\\p{Lu}${LOWER}+(?:['\\u2019-]?\\p{Lu}${LOWER}{2,}|['\\u2019-]${LOWER}+)*`
+    + `|\\p{Lu}['\\u2019]${LOWER}+`
+    + `|${LOWER}{2,}(?:['\\u2019-]${LOWER}+)*`
+    + '|[\\p{Lo}\\p{Lm}\\p{M}]{2,}'
+    + `)${EDGE}$`, 'u');
+const LONE_CAPITALS_RE = /^\p{Lu}{5,}[.,!?;:]?$/u;
+const LOCALE_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
+// Words of the wire, not of a person: Google's batchexecute frame names, HTTP
+// methods, and what the other controls write in place of a value.
+const WIRE_WORDS = new Set(['generic', 'true', 'false', 'null', 'undefined', 'none', 'POST', 'PATCH', 'DELETE', 'OPTIONS', 'REDACTED']);
+
+function isUnnamedText(value) {
+    if (typeof value !== 'string' || value.length < 2 || isHarvestFake(value)) return false;
+    if (/\s/.test(value.trim())) return HAS_WORD_RE.test(value);
+    const word = value.trim();
+    // Longer than any word: a token, and the bound on the pattern below.
+    if (word.length > 64 || WIRE_WORDS.has(word) || LOCALE_RE.test(word)) return false;
+    return LONE_WORD_RE.test(word) || LONE_CAPITALS_RE.test(word);
+}
+
+/**
+ * Could a body too large or too deep to walk hold unnamed text? Read from the
+ * raw source: a string that opens a list or follows a comma, is not a key, and
+ * reads as words.
+ */
+function unnamedTextInRawText(text) {
+    for (const m of text.matchAll(/[[,]\s*"((?:[^"\\]|\\.)*)"(?!\s*:)/g)) {
+        if (isUnnamedText(m[1])) return true;
+    }
+    return false;
+}
+
+/** Does "no field name" make text private in `entry`? Not where the class is off, nor on a list the project marked public. */
+function readsUnnamedText(entry, policy) {
+    if (!policy || settingFor(policy, 'identity', UNNAMED_KIND) === 'off') return false;
+    return !harPolicy.isPublicList(policy, entry && entry.request && entry.request.url);
 }
 
 /** True when a leaf under a harvest key still carries data that is not a fake. */
@@ -949,15 +1012,16 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
 
     // `under` is true when this leaf or any ancestor key is a harvest field
     // (#197). The REWRITE half runs only for the scrub (`rewriteJsonBody`):
-    // a leaf under such a key gets the replacement token `budget.rewrite`
-    // returns, recorded as an edit over the source offsets [from, to).
-    function emitScalar(keyPath, value, under, isString, from, to) {
+    // a leaf under such a key is recorded as an edit over the source offsets
+    // [from, to). `rewrite` is asked for its replacement only once the walk is
+    // believed (`applyEdits`): asked here, it enrolled -- and then swept from
+    // the capture -- words of a script that a rejected guess had begun to read.
+    // `unnamed` is true at a place with no field name of its own (#546).
+    function emitScalar(keyPath, value, under, isString, from, to, unnamed) {
         if (++budget.nodes > STRUCTURAL_LIMITS.maxNodes) { budget.exceeded = true; throw new ScanBudgetError('nodes'); }
-        emit(keyPath, value, under, isString);
-        if (edits && under) {
-            const token = budget.rewrite(value, isString, keyPath);
-            if (typeof token === 'string') edits.push({ from, to, text: token });
-        }
+        const text = budget.unnamedText && unnamed && !under && isString && isUnnamedText(value);
+        emit(keyPath, value, under, isString, text);
+        if (edits && (under || text)) edits.push({ from, to, leaf: [value, isString, keyPath, text] });
     }
 
     // A string that is itself a JSON document is walked as one, so a
@@ -965,37 +1029,34 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     // blob that carries it. The nested walk must succeed COMPLETELY before its
     // paths are believed -- a half-parsed guess would attach confident key
     // paths to a string that merely starts with a brace.
-    function emitStringValue(keyPath, value, under, from, to) {
+    function emitStringValue(keyPath, value, under, from, to, unnamed) {
         if (nestDepth < STRUCTURAL_LIMITS.maxNestedDocs
             && value.length <= STRUCTURAL_LIMITS.maxChars
             && /^\s*[[{]/.test(value)) {
             const buffered = [];
             const inner = edits ? [] : null;
-            const nested = scanJsonSource(value, 0, keyPath, (p, v, u, s) => buffered.push([p, v, u, s]),
+            const nested = scanJsonSource(value, 0, keyPath, (p, v, u, s, t) => buffered.push([p, v, u, s, t]),
                 budget, nestDepth + 1, under, inner);
             if (nested) {
-                for (const [p, v, u, s] of buffered) emit(p, v, u, s);
-                // The nested document's own edits, written back as ONE string
-                // token -- and only when something changed, so an untouched
-                // string keeps its original escapes.
-                if (inner && inner.length) edits.push({ from, to, text: JSON.stringify(applyEdits(value, inner)) });
+                for (const [p, v, u, s, t] of buffered) emit(p, v, u, s, t);
+                if (inner && inner.length) edits.push({ from, to, nested: { value, edits: inner } });
                 return;
             }
         }
-        emitScalar(keyPath, value, under, true, from, to);
+        emitScalar(keyPath, value, under, true, from, to, unnamed);
     }
 
-    function value(keyPath, depth, under) {
+    function value(keyPath, depth, under, unnamed) {
         if (depth > STRUCTURAL_LIMITS.maxDepth) { budget.exceeded = true; throw new ScanBudgetError('depth'); }
         ws();
         if (i >= n) fail();
         const c = text[i];
         if (c === '{') return object(keyPath, depth, under);
-        if (c === '[') return array(keyPath, depth, under);
+        if (c === '[') return array(keyPath, depth, under, unnamed);
         if (c === '"') {
             const from = i;
             const s = readString();
-            return emitStringValue(keyPath, s, under, from, i);
+            return emitStringValue(keyPath, s, under, from, i, unnamed);
         }
         const from = i;
         while (i < n && !LITERAL_END.has(text[i])) i++;
@@ -1022,7 +1083,9 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
             // A harvest key covers its WHOLE subtree (#197): once true, `under`
             // stays true below. One memoised test per key, never per leaf.
             value(`${keyPath}.${key}`, depth + 1,
-                under || (budget.harvestKey !== null && budget.harvestKey(key)));
+                under || (budget.harvestKey !== null && budget.harvestKey(key)),
+                // A number is a position, not a name: `{"7": "Jane Doe"}` (#546).
+                /^\d+$/.test(key));
             ws();
             if (text[i] === ',') { i++; continue; }
             if (text[i] === '}') { i++; return; }
@@ -1030,12 +1093,15 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
         }
     }
 
-    function array(keyPath, depth, under) {
+    // A list held directly by a named key lends its elements that name:
+    // `"tags": ["a b"]`. Any other list, one inside it included, does not (#546).
+    function array(keyPath, depth, under, unnamed) {
         i++;
         ws();
         if (text[i] === ']') { i++; return; }
         for (let index = 0; ; index++) {
-            value(`${keyPath}[${index}]`, depth + 1, under);
+            ws();
+            value(`${keyPath}[${index}]`, depth + 1, under, unnamed || text[i] === '[');
             ws();
             if (text[i] === ',') { i++; continue; }
             if (text[i] === ']') { i++; return; }
@@ -1044,7 +1110,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     }
 
     try {
-        value(base, 0, inherited === true);
+        value(base, 0, inherited === true, true);
         ws();
         // Where this document ENDED, so a caller can walk the next one of a
         // concatenated or line-delimited body (#197). Nested scans write it
@@ -1061,6 +1127,23 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
     }
 }
 
+// The anti-hijacking prefixes that announce JSON, whole: `)]}'`, `)]}',`,
+// `for (;;);`, `while(1);`, `{}&&`. Bounded, and matched at the start only.
+const JSON_GUARD_RE = /^(?:\)\]\}'?,?|(?:for\s?\(\s?;\s?;\s?\)|while\s?\(\s?1\s?\))\s?;|\{\}\s?&&)/;
+// One frame of a streamed answer: its length on a line, then its JSON. Google
+// writes `)]}'`, then `1758\n[[...]]\n25\n[[...]]` (#546).
+const FRAME_LENGTH_RE = /\d{1,12}[ \t]*\r?\n\s*/y;
+
+/** Where the JSON document at or after `pos` begins, past white space and a frame length, or -1. */
+function documentStart(text, pos) {
+    let i = pos;
+    while (i < text.length && ' \t\n\r'.includes(text[i])) i++;
+    FRAME_LENGTH_RE.lastIndex = i;
+    const frame = FRAME_LENGTH_RE.exec(text);
+    if (frame) i += frame[0].length;
+    return text[i] === '{' || text[i] === '[' ? i : -1;
+}
+
 /**
  * Walk `text` as a JSON body if it is one, emitting `(keyPath, scalarText)`.
  *
@@ -1075,6 +1158,13 @@ function walkJsonBody(text, base, emit, options) {
     let start = 0;
     while (start < text.length && ' \t\n\r'.includes(text[start])) start++;
     if (start >= text.length) return false;
+    // A KNOWN guard is no guess: what follows it is anchored JSON, in one
+    // document or in several with their lengths between them (#546). The guess
+    // below needs ONE document that parses to the end of the body, so it read
+    // nothing in a streamed answer, nor in a list with an object early in it.
+    const guard = JSON_GUARD_RE.exec(text.slice(start, start + 64));
+    const guarded = guard ? documentStart(text, start + guard[0].length) : -1;
+    if (guarded >= 0) start = guarded;
     if (text.length > STRUCTURAL_LIMITS.maxChars) {
         // Not walked at all. A caller that needs to know -- the harvest, which
         // must not fail open silently (#197) -- is told when it looked like JSON.
@@ -1082,12 +1172,12 @@ function walkJsonBody(text, base, emit, options) {
         return false;
     }
 
-    // `harvestKey` marks the leaves under a harvest field (#197); `edits`, with
-    // `rewrite`, collects the scrub's replacements for them; `onKey` sees every
+    // `harvestKey` marks the leaves under a harvest field (#197); `edits`
+    // collects them for the scrub to replace; `onKey` sees every
     // object key. All optional: a caller passing none gets the walk it always had.
-    const budget = { nodes: 0, harvestKey: opts.harvestKey || null, rewrite: opts.rewrite || null,
-        onKey: opts.onKey || null, exceeded: false, lastEnd: -1 };
-    const edits = opts.edits && budget.rewrite ? opts.edits : null;
+    const budget = { nodes: 0, harvestKey: opts.harvestKey || null, onKey: opts.onKey || null,
+        unnamedText: opts.unnamedText === true, exceeded: false, lastEnd: -1 };
+    const edits = opts.edits || null;
     if (text[start] === '{' || text[start] === '[') {
         // Anchored: what was emitted before a cut is kept, and so are its edits.
         // A body of SEVERAL documents -- NDJSON, or JSON values written back to
@@ -1096,18 +1186,16 @@ function walkJsonBody(text, base, emit, options) {
         let pos = start;
         for (;;) {
             scanJsonSource(text, pos, base, emit, budget, 0, false, edits);
-            const end = budget.lastEnd;
-            if (end < 0 || end >= text.length || (text[end] !== '{' && text[end] !== '[')) break;
-            pos = end;
+            pos = budget.lastEnd < 0 ? -1 : documentStart(text, budget.lastEnd);
+            if (pos < 0) break;
         }
         if (opts.status && budget.exceeded) opts.status.unwalked = true;
         return true;
     }
 
-    // A body behind an anti-hijacking prefix -- `for (;;);`, `)]}'`, `while(1);`
-    // -- is ordinary armour on a JSON API and is not JSON at offset zero, so a
-    // walk anchored there resolves nothing for every response the provider
-    // sends. Starting further in is a GUESS, though, so unlike the anchored
+    // A body behind some OTHER prefix is not JSON at offset zero, so a walk
+    // anchored there resolves nothing for every response the provider sends.
+    // Starting further in is a GUESS, though, so unlike the anchored
     // case it must parse end to end before its paths are believed: applied to
     // prose or markup that merely contains a brace, a partial parse would
     // attach confident-looking key paths to nothing.
@@ -1119,21 +1207,32 @@ function walkJsonBody(text, base, emit, options) {
 
     const buffered = [];
     const guessed = edits ? [] : null;
-    if (!scanJsonSource(text, guess, base, (p, v, u, s) => buffered.push([p, v, u, s]), budget, 0, false, guessed)) {
+    if (!scanJsonSource(text, guess, base, (p, v, u, s, t) => buffered.push([p, v, u, s, t]), budget, 0, false, guessed)) {
         if (opts.status && budget.exceeded) opts.status.unwalked = true;
         return false;
     }
-    for (const [p, v, u, s] of buffered) emit(p, v, u, s);
-    if (guessed) edits.push(...guessed);
+    for (const [p, v, u, s, t] of buffered) emit(p, v, u, s, t);
+    if (guessed) for (const e of guessed) edits.push(e);
     return true;
 }
 
-/** `text` with each `{from, to, text}` edit spliced in. Edits ascend and never overlap. */
-function applyEdits(text, edits) {
+/**
+ * `text` with each edit's replacement spliced in. Edits ascend and never
+ * overlap. A nested document is written back as ONE string token, and only
+ * when something in it changed, so an untouched string keeps its escapes.
+ */
+function applyEdits(text, edits, rewrite) {
     let out = '';
     let pos = 0;
     for (const e of edits) {
-        out += text.slice(pos, e.from) + e.text;
+        let token = null;
+        if (e.leaf) token = rewrite(...e.leaf);
+        else {
+            const inner = applyEdits(e.nested.value, e.nested.edits, rewrite);
+            if (inner !== e.nested.value) token = JSON.stringify(inner);
+        }
+        if (typeof token !== 'string') continue;
+        out += text.slice(pos, e.from) + token;
         pos = e.to;
     }
     return out + text.slice(pos);
@@ -1150,10 +1249,10 @@ function applyEdits(text, edits) {
  * are untouched, and an unchanged text comes back as the same string.
  */
 function rewriteJsonBody(text, harvestKey, rewrite, extra) {
-    if (!harvestKey || typeof text !== 'string') return text;
+    if (!(harvestKey || (extra && extra.unnamedText)) || typeof text !== 'string') return text;
     const edits = [];
-    walkJsonBody(text, '', () => {}, Object.assign({ harvestKey, rewrite, edits }, extra || {}));
-    return edits.length ? applyEdits(text, edits) : text;
+    walkJsonBody(text, '', () => {}, Object.assign({ harvestKey, edits }, extra || {}));
+    return edits.length ? applyEdits(text, edits, rewrite) : text;
 }
 
 // A JSON key in raw text, quoted or escape-quoted (`"k":` or `\"k\":`).
@@ -1187,7 +1286,7 @@ function harvestKeyInRawText(text, harvestKey) {
  * constants and skipping them by content type is the "scrub by size, not
  * sensitivity" mistake the issue calls out.
  */
-function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) {
+function scanString(text, keyPath, policy, push, against, harvestKey, bareHost, unnamedText) {
     if (typeof text !== 'string' || text === '') return;
 
     // Three passes over one string, each seeing something the others cannot.
@@ -1214,7 +1313,9 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) 
     //    thousand times must not cost a thousand strings.
     const pathFor = new Map();
     const walkStatus = { unwalked: false };
-    walkJsonBody(text, keyPath, (p, s, under, isString) => {
+    walkJsonBody(text, keyPath, (p, s, under, isString, unnamed) => {
+        // Text no field name describes (#546), pushed with no field as a harvest leaf is.
+        if (unnamed) push(classifiedLeak(UNNAMED_KIND, 'identity', s, policy), p, null, null);
         // A HARVEST leaf (#197) that is not one of the scrub's fakes. Like a
         // booking reference, its evidence is the key, so it is pushed with no
         // field: the identifier-field rule cannot downgrade it.
@@ -1244,12 +1345,14 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost) 
             if (!found) { pathFor.set(key, { paths: [p], leak: l }); continue; }
             if (found.paths.length < STRUCTURAL_LIMITS.maxPathsPerValue) found.paths.push(p);
         }
-    }, harvestKey ? { harvestKey, status: walkStatus } : undefined);
+    }, harvestKey || unnamedText ? { harvestKey, unnamedText, status: walkStatus } : undefined);
 
     // A body the walk could not finish, that names a harvest key: the leaves
     // under it went unchecked. ADVISORY -- reported and exit 4, never blocking,
     // because which leaves those are is exactly what is unknown (#197).
     if (walkStatus.unwalked) {
+        // Nor do we know what its lists hold (#546).
+        if (unnamedText && unnamedTextInRawText(text)) push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
         const key = harvestKeyInRawText(text, harvestKey);
         if (key) push(unwalkedHarvestLeak(key, policy), keyPath, null, null);
     }
@@ -1509,6 +1612,20 @@ function harvestPairs(entry, harvestKey, visit, onName) {
 }
 
 /**
+ * Every query and form value that is JSON once decoded, given to
+ * `visit(text, keyPath)`; a string it returns is written back in the place's
+ * own spelling (#546). `queryString[]` and `params[]` hold it decoded or not,
+ * so they are read here too: the entry walk sees only a decoded one.
+ */
+function encodedJsonValues(entry, visit) {
+    harvestPairs(entry, () => true, (value, keyPath) => {
+        if (!/^request\.(?:url|queryString|postData)/.test(keyPath) || !/^\s*[[{]/.test(value)) return null;
+        const next = visit(value, keyPath);
+        return typeof next === 'string' && next !== value ? next : null;
+    });
+}
+
+/**
  * Is this finding an identity value sitting in a field declared to hold ids?
  *
  * THE SCOPE OF THIS IS THE WHOLE POINT, so it is stated once, here, rather
@@ -1621,6 +1738,7 @@ function createLeakCollector(policy) {
     function addEntry(entry, entryIndex) {
         if (!entry || typeof entry !== 'object') return;
         currentEntry = entryIndex;
+        const unnamedText = readsUnnamedText(entry, policy);
         const push = (leak, keyPath, enclosing, field) => {
             const key = `${leak.kind}:${leak.fingerprint}`;
             const identifierField = isIdentifierShaped(leak, field, policy);
@@ -1650,7 +1768,7 @@ function createLeakCollector(policy) {
             }));
         };
         collectEntryStrings(entry, (keyPath, text) => scanString(text, keyPath, policy, push, noteAgainst, harvestKey,
-            isHostHeaderPath(entry, keyPath)));
+            isHostHeaderPath(entry, keyPath), unnamedText));
         // A HEADER named by a harvest field (#197) is harvested whole by the
         // scrub; a value there that is not a fake is a leak.
         // So is a name/value pair outside JSON -- a query or form parameter, a
@@ -1660,6 +1778,16 @@ function createLeakCollector(policy) {
                 if (harvestLeafLeaks(value, true)) {
                     push(classifiedLeak(HARVEST_KIND, 'identity', value, policy), keyPath, null, null);
                 }
+                return null;
+            });
+        }
+        // JSON lists in a form field or a query value, percent-encoded on the
+        // wire: `f.req=[...]` (#546).
+        if (unnamedText) {
+            encodedJsonValues(entry, (text, keyPath) => {
+                walkJsonBody(text, keyPath, (p, s, under, isString, unnamed) => {
+                    if (unnamed) push(classifiedLeak(UNNAMED_KIND, 'identity', s, policy), p, null, null);
+                }, { unnamedText });
                 return null;
             });
         }
@@ -1693,6 +1821,11 @@ module.exports = {
     HARVEST_KIND,
     HARVEST_STRING_FAKE_PREFIX,
     isHarvestFake,
+    UNNAMED_KIND,
+    isUnnamedText,
+    readsUnnamedText,
+    unnamedTextInRawText,
+    encodedJsonValues,
     harvestLeafLeaks,
     harvestPairs,
     enclosingFieldName,
