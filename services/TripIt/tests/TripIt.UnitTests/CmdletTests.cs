@@ -61,6 +61,36 @@ public sealed class CmdletTests : IDisposable
 
     private bool AnyPost => _handler.Requests.Any(r => r.Method == HttpMethod.Post);
 
+    // ── Stopping a command (Ctrl+C) ────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Stopping_Connect_TripIt_ends_its_sign_in_script()
+    {
+        var dir = Directory.CreateTempSubdirectory("tripit-stop").FullName;
+        try
+        {
+            var pidFile = Path.Combine(dir, "pid");
+            var script = Path.Combine(dir, "script.js");
+            await File.WriteAllTextAsync(script,
+                $"require('fs').writeFileSync({System.Text.Json.JsonSerializer.Serialize(pidFile)}, String(process.pid)); setTimeout(() => {{}}, 60000)");
+            using var ps = System.Management.Automation.PowerShell.Create(Session);
+            ps.AddCommand("Connect-TripIt").AddParameter("ExtractScriptPath", script);
+            var running = ps.InvokeAsync();
+            for (var i = 0; i < 300 && !(File.Exists(pidFile) && new FileInfo(pidFile).Length > 0); i++) await Task.Delay(100);
+            using var process = System.Diagnostics.Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(pidFile)));
+
+            var stopping = ps.StopAsync(null, null);
+
+            Assert.True(process.WaitForExit(10_000), "the sign-in script still runs");
+            await stopping.WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.ThrowsAnyAsync<PipelineStoppedException>(() => running);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // ── Remove-TripItPlan -SegmentUuid: the segment must belong to the named plan ────────
 
     [Fact]

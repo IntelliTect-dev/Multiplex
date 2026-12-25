@@ -114,7 +114,8 @@ public abstract class SessionRenewalTests
     public async Task Two_requests_rejected_together_cause_one_refresh()
     {
         var calls = 0;
-        var services = Services(() => { Interlocked.Increment(ref calls); return Snapshot("new"); });
+        // Slow enough that the other requests arrive while the first one refreshes.
+        var services = Services(() => { Interlocked.Increment(ref calls); Thread.Sleep(300); return Snapshot("new"); });
 
         var renewed = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => RenewAsync(services, "old", default))));
 
