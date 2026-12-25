@@ -96,6 +96,8 @@ public sealed class FakeTrakt : HttpMessageHandler
                 limits = new { watchlist = new { item_count = 100 }, list = new { count = 2 } },
             }),
             "genres/movies" => Ok(new[] { new { name = "Action", slug = "action" }, new { name = "Comedy", slug = "comedy" }, new { name = "Drama", slug = "drama" } }),
+            // Trakt pages this list too (#523): 100 titles unless more are asked for, and the page count in a header.
+            "sync/watched/movies" when LongWatched => Paged(WatchedPage(request.RequestUri.Query), 2),
             "sync/watched/movies" => Ok(new object[]
             {
                 new { plays = 3, last_watched_at = "2026-11-01T00:00:00.000Z", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") },
@@ -115,6 +117,9 @@ public sealed class FakeTrakt : HttpMessageHandler
             {
                 new { rank = 1, listed_at = "2026-10-04T00:00:00.000Z", type = "show", show = Show(10, "Some Show", 2019, 8.8, "drama") },
             }),
+            "users/me/lists" when LongLists => Paged(new[] { PageOf(request.RequestUri.Query) == 2
+                ? new { name = "Date night", description = "", privacy = "private", item_count = 1, ids = new { trakt = 55, slug = "date-night" } }
+                : new { name = "Heists", description = "", privacy = "private", item_count = 1, ids = new { trakt = 56, slug = "heists" } } }, 2),
             "users/me/lists" => Ok(new[] { new { name = "Date night", description = "Light ones", privacy = "private", item_count = 1, ids = new { trakt = 55, slug = "date-night" } } }),
             "users/me/lists/date-night/items/movie" => Ok(new object[] { new { rank = 1, listed_at = "2026-09-01T00:00:00.000Z", type = "movie", movie = Movie(5, "Notting Hill", 1999, 7.1, "romance", "comedy") } }),
             "movies/popular" => Ok(new object[] { Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama"), Movie(6, "Die Hard", 1988, 8.0, "action") }),
@@ -136,6 +141,19 @@ public sealed class FakeTrakt : HttpMessageHandler
             _ => Status(HttpStatusCode.NotFound),
         };
     }
+
+    /// <summary>Whether the watched movies are a list Trakt cuts into two pages.</summary>
+    public bool LongWatched { get; set; }
+
+    /// <summary>Whether the person's lists are more than one page.</summary>
+    public bool LongLists { get; set; }
+
+    private static int PageOf(string query) => query.Contains("page=2", StringComparison.Ordinal) ? 2 : 1;
+
+    private static object[] WatchedPage(string query) =>
+        PageOf(query) == 2
+            ? [new { plays = 1, last_watched_at = "2020-12-01T00:00:00.000Z", movie = Movie(2, "Airplane!", 1980, 7.7, "comedy") }]
+            : [new { plays = 3, last_watched_at = "2026-11-01T00:00:00.000Z", movie = Movie(1, "Heat", 1995, 8.3, "action", "crime", "drama") }];
 
     public static object Movie(long id, string title, int year, double rating, params string[] genres) => new
     {
