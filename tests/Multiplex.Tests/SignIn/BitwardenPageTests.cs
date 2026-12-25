@@ -102,4 +102,86 @@ public sealed class BitwardenPageTests : IAsyncLifetime
         Assert.False(_host.Get<BitwardenLinks>().IsLinked(s_owner));
         Assert.True(File.Exists(_host.Get<SignInPaths>().SessionFile(s_owner, "stub", "acct-1")));
     }
+
+    [Fact]
+    public async Task When_Bitwarden_cannot_be_reached_the_link_stays_until_the_person_unlinks_without_copying()
+    {
+        var store = _host.Get<SiteSessionStore>();
+        await store.SetAsync(s_owner, "stub", "acct-1", """{"cookie":"mine"}""", CancellationToken.None);
+        var client = await LinkedAsync();
+        _vaults.For(new BitwardenAccess(Token, Guid.NewGuid())).Failure = new SecretVaultException("Bitwarden is down.");
+
+        var (_, settings) = await client.GetAsync(BitwardenEndpoints.Path);
+        var (failed, choice) = await client.PostAsync(BitwardenEndpoints.Path + "/unlink", settings);
+
+        Assert.Equal(HttpStatusCode.BadGateway, failed.StatusCode);
+        Assert.Contains("Bitwarden is down.", choice);
+        Assert.True(_host.Get<BitwardenLinks>().IsLinked(s_owner));
+
+        // The page's second button sends its own hidden field; the first button never does.
+        Assert.DoesNotContain("name=\"force\"", settings);
+        Assert.Contains("name=\"force\" value=\"1\"", choice);
+        var (forced, done) = await client.PostAsync(BitwardenEndpoints.Path + "/unlink", choice, ("force", "1"));
+
+        Assert.Equal(HttpStatusCode.OK, forced.StatusCode);
+        Assert.Contains("Nothing was copied back", done);
+        Assert.False(_host.Get<BitwardenLinks>().IsLinked(s_owner));
+    }
+
+    [Theory]
+    [InlineData("", "11111111-2222-3333-4444-555555555555")]
+    [InlineData(Token, "")]
+    [InlineData(Token, "not-an-id")]
+    [InlineData(Token, "00000000-0000-0000-0000-000000000000")]
+    [InlineData(Token, "11111111-2222-3333-4444-555555555555/not-an-id")]
+    public async Task A_missing_token_or_a_wrong_id_links_nothing(string token, string scope)
+    {
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync(BitwardenEndpoints.Path);
+
+        var (refused, html) = await client.PostAsync(BitwardenEndpoints.Path + "/link", page, ("token", token), ("scope", scope));
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("Enter the access token, and the organization id", html);
+        Assert.DoesNotContain(Token, html);
+        Assert.False(_host.Get<BitwardenLinks>().IsLinked(s_owner));
+    }
+
+    [Fact]
+    public async Task Linking_again_is_refused_and_keeps_the_first_link()
+    {
+        var client = await LinkedAsync();
+        var (_, settings) = await client.GetAsync(BitwardenEndpoints.Path);
+
+        var (refused, html) = await client.PostAsync(BitwardenEndpoints.Path + "/link", settings,
+            ("token", "0.other-token.secret:key"), ("scope", Guid.NewGuid().ToString()));
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("Bitwarden is already linked", html);
+        Assert.Equal(Token, (await _host.Get<BitwardenLinks>().GetAccessAsync(s_owner, CancellationToken.None))!.AccessToken);
+    }
+
+    [Fact]
+    public async Task A_link_that_cannot_be_read_is_shown_as_linked_with_the_way_out()
+    {
+        var client = await LinkedAsync();
+        await File.WriteAllTextAsync(_host.Get<SignInPaths>().BitwardenLinkFile(s_owner), "damaged");
+
+        var (_, settings) = await client.GetAsync(BitwardenEndpoints.Path);
+
+        Assert.Contains("Your Bitwarden link on this server cannot be read", settings);
+        Assert.Contains("Unlink Bitwarden", settings);
+        Assert.DoesNotContain("Link your own Bitwarden", settings);
+    }
+
+    private async Task<ConnectClient> LinkedAsync()
+    {
+        var client = _host.NewClient();
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync(BitwardenEndpoints.Path);
+        var (linked, _) = await client.PostAsync(BitwardenEndpoints.Path + "/link", page, ("token", Token), ("scope", Guid.NewGuid().ToString()));
+        Assert.Equal(HttpStatusCode.OK, linked.StatusCode);
+        return client;
+    }
 }
