@@ -492,7 +492,7 @@ public sealed partial class TripItOperations(TripItClient client)
             string? S(string k)
             {
                 if (leg[k] is not { } given) return null;
-                if (given is not JsonValue) throw new ArgumentException($"A leg's {k} must be text or a number.");
+                if (given.GetValueKind() is not (JsonValueKind.String or JsonValueKind.Number)) throw new ArgumentException($"A leg's {k} must be text or a number.");
                 var text = given.ToString();
                 return string.IsNullOrWhiteSpace(text) ? null : text;
             }

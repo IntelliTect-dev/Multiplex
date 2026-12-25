@@ -75,6 +75,40 @@ public sealed class SyncSecretCommandTests : IDisposable
         Assert.All(SecretSets, c => Assert.Equal(5, c.Arguments.Count));
     }
 
+    /// <summary>The real runner, with a script named <c>gh</c> first on the path that notes what it was given.</summary>
+    [UnixFact]
+    public void The_real_runner_hands_gh_each_argument_whole_and_the_value_on_standard_input()
+    {
+        var path = Environment.GetEnvironmentVariable("PATH");
+        var dir = Directory.CreateTempSubdirectory("tripit-test-gh-").FullName;
+        try
+        {
+            var script = Path.Combine(dir, "gh");
+            File.WriteAllText(script, "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/arguments\"\ncat > \"$d/stdin\"\necho 'the reason' >&2\nexit 3\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Environment.SetEnvironmentVariable("PATH", dir + Path.PathSeparator + path);
+
+            var (exitCode, error) = _originalGh(["secret", "set", "NAME", "--repo", "o/r --body x"], "a=b; c=d");
+
+            Assert.Equal(["secret", "set", "NAME", "--repo", "o/r --body x"], File.ReadAllLines(Path.Combine(dir, "arguments")));
+            Assert.Equal("a=b; c=d", File.ReadAllText(Path.Combine(dir, "stdin")));
+            Assert.Equal((3, "the reason\n"), (exitCode, error));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", path);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private sealed class UnixFactAttribute : FactAttribute
+    {
+        public UnixFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Needs a shell script on the path in place of gh.";
+        }
+    }
+
     [Fact]
     public void A_refused_secret_stops_the_command_with_ghs_reason()
     {

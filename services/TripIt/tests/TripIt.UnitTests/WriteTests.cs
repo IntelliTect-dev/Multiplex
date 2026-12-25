@@ -335,6 +335,7 @@ public sealed class McpWriteToolsTests
     [InlineData("""[{"airline_code":"FI","flight_number":"","date":"2027-01-18"}]""", "needs flight_number")]
     [InlineData("""[{"airline_code":"FI","flight_number":"680","date":""}]""", "needs date")]
     [InlineData("""[{"airline_code":{"code":"FI"},"flight_number":"680","date":"2027-01-18"}]""", "airline_code must be text or a number")]
+    [InlineData("""[{"airline_code":"FI","flight_number":"680","date":"2027-01-18","service_class":true,"from":"SEA","to":"KEF","depart_time":"14:35","arrive_date":"2027-01-19","arrive_time":"06:15"}]""", "service_class must be text or a number")]
     [InlineData("[]", "at least one leg")]
     [InlineData("FI 680", "not valid JSON")]
     public async Task AddFlight_refuses_a_leg_it_cannot_record_and_adds_nothing(string legs, string why)
