@@ -129,7 +129,8 @@ public class AmazonHandOverTests
             return FakeAmazon.Fixture(fixture, status);
         });
         await _h.Search("warm up");
-        // Hold the first call between Amazon's answer and the recording of what it means (#522).
+        // Hold the first call between Amazon's answer and the recording of what it means (#522). A request that is
+        // wrongly sent ends the wait at once; otherwise the wait runs out, which is the passing case.
         _h.Log.OnLine = line =>
         {
             if (line.Contains("Amazon product B088NRLMPV:", StringComparison.Ordinal))
@@ -137,13 +138,84 @@ public class AmazonHandOverTests
         };
 
         var first = Task.Run(() => _h.Product("B088NRLMPV"));
-        while (_h.Amazon.Fetches.Count < 2) await Task.Delay(10);
+        await Until(() => _h.Amazon.Fetches.Count >= 2);
         var second = _h.Product("B09LCJPZ1P");
         release.SetResult();
 
         await Assert.ThrowsAnyAsync<SiteException>(() => first);
         await Assert.ThrowsAnyAsync<SiteException>(() => second);
         Assert.DoesNotContain(_h.Amazon.Requests, r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P");
+    }
+
+    [Fact]
+    public async Task ACallQueuedBehindARefusedRobotsTxt_NeverReachesAmazon_HoweverSlowlyTheRefusalIsRecorded()
+    {
+        const string imageHost = "m.media-amazon.com";
+        var release = new TaskCompletionSource();
+        _h.Amazon.On(u => u.Host == imageHost && u.AbsolutePath == "/robots.txt", _ =>
+        {
+            release.Task.Wait();
+            return FakeAmazon.Fixture("blocked-automated-access.html", 503);
+        });
+        await _h.Search("warm up"); // www.amazon.com's own rules are in memory, so the second call queues for its page
+        _h.Log.OnLine = line =>
+        {
+            if (line.Contains($"Amazon robots.txt on {imageHost}:", StringComparison.Ordinal))
+                SpinWait.SpinUntil(() => _h.Amazon.Requests.Any(r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P"), TimeSpan.FromSeconds(1));
+        };
+
+        var first = Task.Run(() => _h.Product("B088NRLMPV"));
+        await Until(() => _h.Amazon.Requests.Any(r => r.Url.Host == imageHost));
+        var second = _h.Product("B09LCJPZ1P");
+        release.SetResult();
+
+        await Assert.ThrowsAsync<SiteBlockedException>(() => first);
+        await Assert.ThrowsAsync<SiteBlockedException>(() => second);
+        Assert.DoesNotContain(_h.Amazon.Requests, r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P");
+    }
+
+    /// <summary>
+    /// The first call after a check runs out turns it into a pause. Whichever time that call reads the clock, a second
+    /// call that starts right then must find the check or the pause.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task ACallThatStartsWhileACheckRunsOut_NeverReachesAmazon(int read)
+    {
+        await _h.Search("warm up");
+        await MeetACheck();
+        AmazonAnswersNormallyAgain();
+        _h.Time.Advance(AmazonClient.CheckLifetime);
+        var sent = _h.Amazon.Requests.Count;
+        Task? second = null;
+        var reads = 0;
+        var firstCall = new AsyncLocal<bool>();
+        _h.Time.OnRead = () =>
+        {
+            if (!firstCall.Value || Interlocked.Increment(ref reads) != read) return;
+            using (ExecutionContext.SuppressFlow()) second = Task.Run(() => _h.Product("B09LCJPZ1P"));
+            second.ContinueWith(_ => { }, TaskScheduler.Default).Wait(TimeSpan.FromMilliseconds(500));
+        };
+
+        var first = Task.Run(() =>
+        {
+            firstCall.Value = true;
+            return _h.Product("B088NRLMPV");
+        });
+
+        await Assert.ThrowsAnyAsync<SiteException>(() => first);
+        Assert.NotNull(second);
+        await Assert.ThrowsAnyAsync<SiteException>(() => second);
+        Assert.Equal(sent, _h.Amazon.Requests.Count);
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!condition()) await Task.Delay(10, limit.Token);
     }
 
     [Fact]
