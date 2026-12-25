@@ -44,8 +44,10 @@ Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath ~/Recordings
   Google Recorder connector, so `Connect-GoogleRecorder` is not needed. Elsewhere, run `Connect-GoogleRecorder`. It asks
   for the `Cookie` request header of a signed-in recorder.google.com page, as a secure string. Without shared access,
   that sign-in lasts until PowerShell exits.
-- **File names.** A file is named after the recording's title. Characters a file name cannot hold become `-`. A second
-  recording with the same title gets the first 8 characters of its id. An existing file is kept unless `-Force` is given.
+- **File names.** `-OutputPath` is an existing folder, or a file name with an extension. In a folder, a file is named
+  after the recording's title and the first 8 characters of its id, such as `Weekly meeting (0a1b2c3d).m4a`. Characters a
+  file name cannot hold become `-`. A recording has the same name each time, so running a backup again saves only the new
+  recordings: the others give a "file exists" error and are kept, unless `-Force` is given.
 - A file appears only when its download is complete.
 
 ## How it works

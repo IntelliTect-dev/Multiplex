@@ -15,9 +15,9 @@ public static class GoogleRecorderHelp
             ("Get-GoogleRecording 'Standup*'", "Every recording whose title starts with Standup."),
             ("Get-GoogleRecording | Where-Object Created -ge (Get-Date).AddDays(-7)", "The recordings of the last week.")],
         ["Get-GoogleRecordingTranscript"] = [("Get-GoogleRecordingTranscript 'My meeting' -AsText", "What was said, with times and speakers."),
-            ("Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath ./transcripts", "Saves every transcript in the folder transcripts, one .txt file each.")],
-        ["Save-GoogleRecordingAudio"] = [("Save-GoogleRecordingAudio 'My meeting' -OutputPath ./audio", "Saves the recording as ./audio/My meeting.m4a."),
-            ("Get-GoogleRecording -First 10 | Save-GoogleRecordingAudio -OutputPath ./audio", "Downloads the ten newest recordings.")],
+            ("Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath ./transcripts", "Saves every transcript in the existing folder transcripts, one .txt file each.")],
+        ["Save-GoogleRecordingAudio"] = [("Save-GoogleRecordingAudio 'My meeting' -OutputPath ./audio", "Saves the recording in the existing folder audio, such as ./audio/My meeting (0a1b2c3d).m4a."),
+            ("Get-GoogleRecording -First 10 | Save-GoogleRecordingAudio -OutputPath ./audio", "Downloads the ten newest recordings. Recordings saved earlier give an error and are kept.")],
     };
 
     public static string Generate() => MamlHelp.Generate(typeof(GoogleRecorderHelp).Assembly, Examples);

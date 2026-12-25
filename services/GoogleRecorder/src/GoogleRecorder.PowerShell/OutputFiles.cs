@@ -1,24 +1,27 @@
 using System.Management.Automation;
+using System.Text;
 
 namespace Multiplex.Sites.GoogleRecorder.PowerShell;
 
 /// <summary>
-/// The files one command run writes: their names, from the recordings' titles, and a write that shows the file only when
-/// it is complete. A run never writes one file twice, so two recordings with one title do not overwrite each other.
+/// The files one command run writes: their names, from the recordings' titles and ids, and a write that shows the file
+/// only when it is complete. A recording has the same name in every run, and no two recordings share one, so running a
+/// backup again finds what it already saved and misses nothing.
 /// </summary>
 internal sealed class OutputFiles(string extension)
 {
-    private const int MaxNameLength = 120;
+    /// <summary>In UTF-8 bytes: with the id, the extension and the partial file's suffix it stays below Linux's limit of 255.</summary>
+    private const int MaxNameBytes = 180;
     private readonly HashSet<string> _written = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The file for a recording: <paramref name="outputPath"/> itself, or a file named after the title in that folder.</summary>
-    public string PathFor(string outputPath, GoogleRecording recording)
-    {
-        if (!Directory.Exists(outputPath)) return outputPath;
-        var name = SafeName(recording.Title);
-        var path = Path.Combine(outputPath, name + extension);
-        return _written.Contains(path) ? Path.Combine(outputPath, $"{name} ({recording.RecordingId[..8]}){extension}") : path;
-    }
+    /// <summary>
+    /// The file for a recording: <paramref name="outputPath"/> itself, or a file named after the title and id in that folder.
+    /// A path without an extension means a folder, also when it does not exist, which <see cref="Problem"/> then reports.
+    /// </summary>
+    public string PathFor(string outputPath, GoogleRecording recording) =>
+        !Directory.Exists(outputPath) && Path.HasExtension(outputPath)
+            ? outputPath
+            : Path.Combine(outputPath, $"{SafeName(recording.Title)} ({recording.RecordingId[..8]}){extension}");
 
     /// <summary>Why <paramref name="path"/> cannot be written, or null when it can.</summary>
     public ErrorRecord? Problem(string path, bool force)
@@ -57,8 +60,11 @@ internal sealed class OutputFiles(string extension)
     internal static string SafeName(string title)
     {
         var name = string.Concat(title.Select(c => char.IsControl(c) || "\\/:*?\"<>|".Contains(c) ? '-' : c)).Trim().TrimEnd('.', ' ');
-        if (name.Length > MaxNameLength)
-            name = name[..(char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)].TrimEnd('.', ' ');
+        if (Encoding.UTF8.GetByteCount(name) > MaxNameBytes)
+        {
+            var bytes = 0;
+            name = string.Concat(name.EnumerateRunes().TakeWhile(r => (bytes += r.Utf8SequenceLength) <= MaxNameBytes)).TrimEnd('.', ' ');
+        }
         if (name.Length == 0) return "Untitled";
         // Windows keeps these names for devices, whatever follows the first dot.
         var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();

@@ -48,6 +48,9 @@ internal static class GoogleRecorderResponses
         return At(RequireArray(document.RootElement, "the recording"), 0) is { ValueKind: JsonValueKind.Array } recording ? Recording(recording) : null;
     }
 
+    /// <summary>A year: far longer than any recording, and safe to compute with.</summary>
+    private const long MaxMilliseconds = 366L * 24 * 60 * 60 * 1000;
+
     /// <summary>
     /// <c>[[segment, ...]]</c>, each segment <c>[words, ...]</c>, each word
     /// <c>[heard, written, "startMs", "endMs", null, null, [flag, speakerId]]</c>. Consecutive words of one speaker in one
@@ -69,7 +72,7 @@ internal static class GoogleRecorderResponses
                 // The written form ("Hello,") when there is one, else the word as heard.
                 var value = String(At(word, 1)) ?? String(At(word, 0));
                 if (value is null) continue;
-                if (Number(At(word, 2)) is not { } from || Number(At(word, 3)) is not { } to) throw Changed("a transcript word's time");
+                if (Number(At(word, 2)) is not ({ } from and >= 0 and <= MaxMilliseconds) || Number(At(word, 3)) is not ({ } to and >= 0 and <= MaxMilliseconds)) throw Changed("a transcript word's time");
                 var by = Number(At(At(word, 6), 1)) ?? 0;
                 if (text.Length > 0 && by != speaker) Close();
                 if (text.Length == 0) (start, speaker) = (TimeSpan.FromMilliseconds(from), by);
@@ -87,7 +90,7 @@ internal static class GoogleRecorderResponses
         }
         return turns;
 
-        string? NameOf(long id) => id <= 0
+        string? NameOf(long id) => id is <= 0 or > int.MaxValue
             ? null
             : speakers.FirstOrDefault(s => s.Id == id)?.Name ?? GoogleRecordingSpeaker.DefaultName((int)id);
     }
