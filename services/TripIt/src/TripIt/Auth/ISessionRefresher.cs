@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using TripIt.Auth;
 
 namespace TripIt;
 
@@ -70,9 +71,6 @@ public sealed class CommandSessionRefresher : ISessionRefresher
         var psi = new ProcessStartInfo
         {
             FileName = isWindows ? "cmd.exe" : "/bin/sh",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
             CreateNoWindow = true,
         };
         if (isWindows)
@@ -90,26 +88,11 @@ public sealed class CommandSessionRefresher : ISessionRefresher
         if (_workingDirectory is not null) psi.WorkingDirectory = _workingDirectory;
 
         _log.LogInformation("Refreshing TripIt session: {Command}", _command);
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Could not start: {_command}");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(_timeout);
-        var stdout = proc.StandardOutput.ReadToEndAsync(timeout.Token);
-        var stderr = proc.StandardError.ReadToEndAsync(timeout.Token);
-        try
-        {
-            await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            throw;
-        }
-        var err = await stderr.ConfigureAwait(false);
-        _ = await stdout.ConfigureAwait(false);
-        if (proc.ExitCode != 0)
+        var (exitCode, err) = await ScriptProcess.RunAsync(psi, _timeout, ct).ConfigureAwait(false);
+        if (exitCode != 0)
         {
             throw new InvalidOperationException(
-                $"Session refresh command exited {proc.ExitCode}: {(err.Length > 400 ? err[..400] : err)}");
+                $"Session refresh command exited {exitCode}: {(err.Length > 400 ? err[..400] : err)}");
         }
     }
 }
