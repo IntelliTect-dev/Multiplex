@@ -50,6 +50,12 @@ public sealed class FakeTrakt : HttpMessageHandler
     /// <summary>Whether the title a watchlist change names is on the watchlist already.</summary>
     public bool OnWatchlist { get; set; }
 
+    /// <summary>What answers a path (with no leading slash or query) in place of this stand-in's own answer; null leaves its own.</summary>
+    public Func<string, HttpResponseMessage?>? Answer { get; set; }
+
+    /// <summary>The headers of the newest request.</summary>
+    public System.Net.Http.Headers.HttpRequestHeaders? LastHeaders { get; private set; }
+
     private int _refreshUsed;
 
     /// <summary>Runs when <c>oauth/token</c> is called, e.g. to cancel the caller mid-renewal.</summary>
@@ -66,7 +72,9 @@ public sealed class FakeTrakt : HttpMessageHandler
         request.Headers.TryGetValues("trakt-api-key", out var keys);
         var path = request.RequestUri!.PathAndQuery;
         Requests.Add((request.Method, path, auth, keys?.FirstOrDefault(), body));
+        LastHeaders = request.Headers;
         var bare = request.RequestUri.AbsolutePath.TrimStart('/');
+        if (Answer?.Invoke(bare) is { } instead) return instead;
 
         if (bare == "oauth/device/code")
             return Ok(new { device_code = DeviceCode, user_code = UserCode, verification_url = "https://trakt.tv/activate", expires_in = 600, interval = 5 });
@@ -167,14 +175,14 @@ public sealed class FakeTrakt : HttpMessageHandler
         overview = "A show.", rating, votes = 500, runtime = 45, first_aired = $"{year}-05-01T00:00:00.000Z", genres,
     };
 
-    private static HttpResponseMessage Paged(object value, int pageCount)
+    public static HttpResponseMessage Paged(object value, int pageCount)
     {
         var response = Ok(value);
         response.Headers.Add("X-Pagination-Page-Count", pageCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return response;
     }
 
-    private static HttpResponseMessage Ok(object value) =>
+    public static HttpResponseMessage Ok(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 
     /// <summary>One for the kind of title the change names, when <paramref name="counted"/>.</summary>
