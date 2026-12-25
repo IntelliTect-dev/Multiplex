@@ -24,7 +24,8 @@ internal static partial class AmazonProductPage
     internal const string Delivery = "#mir-layout-DELIVERY_BLOCK [id^=\"mir-layout-DELIVERY_BLOCK-slot-PRIMARY_DELIVERY_MESSAGE\"]";
     internal const string Stars = "#acrPopover";
     internal const string RatingsCount = "#acrCustomerReviewText";
-    internal const string Histogram = "#histogramTable a[aria-label]";
+    // Today's layout, and the one before it (#536).
+    internal const string Histogram = "[data-testid=\"ratings-histogram-rows\"] a[aria-label], #histogramTable a[aria-label]";
     internal const string Bought = "#social-proofing-faceout-title-tk_bought";
     internal const string BestSellerBadge = "#zeitgeistBadge_feature_div a";
     internal const string ChoiceBadge = "#acBadge_feature_div";
@@ -50,7 +51,7 @@ internal static partial class AmazonProductPage
     [
         Asin, Title, Byline, "#corePrice_feature_div", "#corePriceDisplay_desktop_feature_div", "#dealBadge_feature_div",
         "#promoPriceBlockMessage_feature_div", "#availability", Merchant, "#fulfillerInfoFeature_feature_div",
-        "#mir-layout-DELIVERY_BLOCK", Stars, RatingsCount, "#histogramTable", Bought, "#zeitgeistBadge_feature_div",
+        "#mir-layout-DELIVERY_BLOCK", Stars, RatingsCount, "[data-testid=\"ratings-histogram-rows\"]", "#histogramTable", Bought, "#zeitgeistBadge_feature_div",
         ChoiceBadge, "#wayfinding-breadcrumbs_feature_div", SaySummary, SayAspect, "#feature-bullets", Description,
         BookDescription, APlus,
         "#productOverview_feature_div", "table.prodDetTable", "#detailBullets_feature_div", Variation,
@@ -62,7 +63,7 @@ internal static partial class AmazonProductPage
 
     public const int MaxDescription = 4000;
 
-    [GeneratedRegex(@"(\d+) percent of reviews have (\d) stars?")]
+    [GeneratedRegex(@"^(?<stars>\d) stars? represents? (?<percent>\d+)% of ratings|^(?<percent>\d+) percent of reviews have (?<stars>\d) stars?")]
     private static partial Regex HistogramRow();
 
     [GeneratedRegex(@"^([\d,]+) customers mention (.+?), ([\d,]+) positive, ([\d,]+) negative")]
@@ -86,7 +87,8 @@ internal static partial class AmazonProductPage
         details.Remove("Best Sellers Rank");
         details.Remove("Customer Reviews");
 
-        var histogram = Histogram_(document, warnings);
+        var ratings = AmazonText.Count(document.QuerySelector(RatingsCount)?.TextContent);
+        var histogram = Histogram_(document, ratings, warnings);
         var (bought, boughtLabel) = AmazonText.BoughtInPastMonth(document.TextOf(Bought));
         var (soldBy, shipsFrom) = Seller(document);
         var (description, truncated) = Describe(document);
@@ -120,7 +122,7 @@ internal static partial class AmazonProductPage
             ShipsFrom: shipsFrom,
             Delivery: document.TextOf(Delivery),
             Rating: AmazonText.Rating(document.QuerySelector(Stars)?.GetAttribute("title")),
-            RatingsCount: AmazonText.Count(document.QuerySelector(RatingsCount)?.TextContent),
+            RatingsCount: ratings,
             RatingHistogram: histogram,
             BoughtInPastMonth: bought,
             BoughtInPastMonthText: boughtLabel,
@@ -171,17 +173,21 @@ internal static partial class AmazonProductPage
         return (name, shipsFrom);
     }
 
-    private static Dictionary<string, int>? Histogram_(IParentNode document, List<string> warnings)
+    private static Dictionary<string, int>? Histogram_(IParentNode document, int? ratings, List<string> warnings)
     {
         var rows = new Dictionary<string, int>();
         foreach (var row in document.QuerySelectorAll(Histogram))
         {
             if (HistogramRow().Match(row.GetAttribute("aria-label") ?? "") is { Success: true } m)
             {
-                if (Number(m.Groups[1].Value) is { } percent) rows[m.Groups[2].Value] = percent;
+                if (Number(m.Groups["percent"].Value) is { } percent) rows[m.Groups["stars"].Value] = percent;
             }
         }
-        if (rows.Count == 0) return null;
+        if (rows.Count == 0)
+        {
+            if (ratings > 0) warnings.Add("The star breakdown could not be read; Amazon's markup may have changed.");
+            return null;
+        }
         var sum = rows.Values.Sum();
         if (sum is < 97 or > 103)
             warnings.Add($"The star breakdown adds up to {sum}%, not about 100%; Amazon's markup may have changed.");
