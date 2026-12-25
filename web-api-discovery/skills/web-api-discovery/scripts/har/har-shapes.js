@@ -456,7 +456,7 @@ function isUnnamedText(value) {
     if (/\s/.test(value.trim())) return HAS_WORD_RE.test(value);
     // Chinese, Japanese and Thai put no space between words, and no code is
     // written in them.
-    if (UNCASED_WORD_RE.test(value)) return true;
+    if (UNCASED_WORD_RE.test(value) && !/^https?:\/\//i.test(value)) return true;
     const word = value.trim();
     // Longer than any word: a token, and the bound on the pattern below.
     if (word.length > 64 || WIRE_WORDS.has(word) || LOCALE_RE.test(word)) return false;
@@ -469,7 +469,7 @@ function isUnnamedText(value) {
  * key, and reads as words. A loop and not a pattern: a pattern overflowed the
  * stack on one string of several million characters.
  */
-function unnamedTextInRawText(text, from) {
+function unnamedTextInRawText(text, from, level = 0) {
     const blank = (c) => c === ' ' || c === '\n' || c === '\r' || c === '\t';
     for (let i = text.indexOf('"', from || 0); i >= 0; i = text.indexOf('"', i)) {
         let before = i - 1;
@@ -482,11 +482,20 @@ function unnamedTextInRawText(text, from) {
             const raw = text.slice(i + 1, end);
             let value = raw;
             if (raw.includes('\\')) try { value = JSON.parse(`"${raw}"`); } catch { /* read as written */ }
-            if (isUnnamedText(value)) return true;
+            // A document in the string, as a streamed answer carries its payload.
+            // Each level is unescaped, so shorter: a few levels, as the walk reads.
+            const nested = /^\s*[[{]/.test(value) && value !== raw && level < STRUCTURAL_LIMITS.maxNestedDocs;
+            if (nested ? unnamedTextInRawText(value, 0, level + 1) : isUnnamedText(value)) return true;
         }
         i = end + 1;
     }
     return false;
+}
+
+/** Did a walk that ended with `status` leave unnamed text unread: past its budget, or past the place it stopped? */
+function unreadUnnamedText(text, status) {
+    if (status.unwalked) return unnamedTextInRawText(text);
+    return status.cutAt !== undefined && unnamedTextInRawText(text, status.cutAt);
 }
 
 /** Does "no field name" make text private in `entry`? Not where the class is off, nor on a list the project marked public. */
@@ -1380,14 +1389,11 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost, 
     // A body the walk could not finish, that names a harvest key: the leaves
     // under it went unchecked. ADVISORY -- reported and exit 4, never blocking,
     // because which leaves those are is exactly what is unknown (#197).
-    // The rest of a body the walk stopped in, when it holds such text (#546).
-    if (unnamedText && !walkStatus.unwalked && walkStatus.cutAt !== undefined
-        && unnamedTextInRawText(text, walkStatus.cutAt)) {
+    // What the walk did not reach, when it holds such text (#546).
+    if (unnamedText && unreadUnnamedText(text, walkStatus)) {
         push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
     }
     if (walkStatus.unwalked) {
-        // Nor do we know what its lists hold (#546).
-        if (unnamedText && unnamedTextInRawText(text)) push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
         const key = harvestKeyInRawText(text, harvestKey);
         if (key) push(unwalkedHarvestLeak(key, policy), keyPath, null, null);
     }
@@ -1820,9 +1826,11 @@ function createLeakCollector(policy) {
         // wire: `f.req=[...]` (#546).
         if (unnamedText) {
             encodedJsonValues(entry, (text, keyPath) => {
+                const status = {};
                 walkJsonBody(text, keyPath, (p, s, under, isString, unnamed) => {
                     if (unnamed) push(classifiedLeak(UNNAMED_KIND, 'identity', s, policy), p, null, null);
-                }, { unnamedText });
+                }, { unnamedText, status });
+                if (unreadUnnamedText(text, status)) push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
                 return null;
             });
         }
@@ -1860,6 +1868,7 @@ module.exports = {
     isUnnamedText,
     readsUnnamedText,
     unnamedTextInRawText,
+    unreadUnnamedText,
     encodedJsonValues,
     harvestLeafLeaks,
     harvestPairs,

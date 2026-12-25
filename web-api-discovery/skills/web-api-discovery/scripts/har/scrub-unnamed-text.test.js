@@ -214,6 +214,25 @@ test('4. a very long string past the budget is read without overflowing', () => 
     assert.ok(!harShapes.unnamedTextInRawText(`["${'ab'.repeat(3200000)}"]`));
 });
 
+test('4. one word in the document nested past a broken frame is reported', () => {
+    const payload = (word) => `)]}'\n\n9\n[[1,2]]\n7\nxx\n${JSON.stringify([['wrb.fr', 'MkEWBc', JSON.stringify([[word, 'en']])]])}`;
+    assert.strictEqual(run([entry(payload('Zorblat'))]).gate.status, 4);
+    assert.strictEqual(run([entry(payload('USD'))]).gate.status, 0);
+});
+
+test('4. a broken list in a form value is reported', () => {
+    const r = run([entry('{}', { form: `f.req=${encodeURIComponent('[[NaN,"Zorblat Quux"]]')}` })]);
+    assert.ok(/not structurally walked/.test(r.stderr), r.stderr);
+    assert.strictEqual(r.gate.status, 4, r.gate.stderr);
+});
+
+test('4. a whole transcript in a list is replaced, and never printed', () => {
+    const r = run([entry(JSON.stringify([['wrb.fr', 'zorblat agreed planning '.repeat(5000)]]))]);
+    assert.ok(FAKE.test(body(r.entries[0])[0][1]));
+    assert.ok(!r.stderr.includes('zorblat'), 'the text was printed');
+    assert.match(r.stderr, /NOTE -- 1 text\(s\) with no field name/);
+});
+
 test('4. a made-up city swept into a list is replaced again, so the body is not blunted', () => {
     const r = run([entry('{"city":"ZORB"}'), entry('[["ZORB",1,"wrb.fr"]]')]);
     const [[city, one, code]] = body(r.entries[1]);
