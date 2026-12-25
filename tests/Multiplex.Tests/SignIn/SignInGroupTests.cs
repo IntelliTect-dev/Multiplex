@@ -96,6 +96,39 @@ public sealed class SignInGroupTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Already_signed_in_on_the_group_the_page_says_so_and_folds_the_live_sign_in_away()
+    {
+        await SeedFirstSiteSignInAsync();
+        _host.Completer.Add("p1", SignInTestHost.GroupSlug);
+        var client = _host.NewClient();
+
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync($"/connect/{SignInTestHost.GroupSlug}?p=p1");
+
+        Assert.Contains("you do not need to sign in again", page);
+        // Outside the fold: only the way on with the account that is already signed in.
+        var fold = page.IndexOf("<details>", StringComparison.Ordinal);
+        var end = page.IndexOf("</details>", StringComparison.Ordinal);
+        Assert.InRange(page.IndexOf("Continue as", StringComparison.Ordinal), 0, fold);
+        Assert.InRange(page.IndexOf($"/connect/{SignInTestHost.GroupSlug}/start?p=p1", StringComparison.Ordinal), fold, end);
+        Assert.InRange(page.IndexOf("including your password", StringComparison.Ordinal), fold, end);
+    }
+
+    [Fact]
+    public async Task With_no_saved_sign_in_the_live_sign_in_stands_open_as_the_only_way_on()
+    {
+        _host.Completer.Add("p1", SignInTestHost.GroupSlug);
+        var client = _host.NewClient();
+
+        await client.SignInAsync();
+        var (_, page) = await client.GetAsync($"/connect/{SignInTestHost.GroupSlug}?p=p1");
+
+        Assert.DoesNotContain("<details>", page);
+        Assert.DoesNotContain("you do not need to sign in again", page);
+        Assert.Contains($"/connect/{SignInTestHost.GroupSlug}/start?p=p1", page);
+    }
+
+    [Fact]
     public async Task Continue_as_the_groups_account_captures_this_sites_session_with_no_second_sign_in()
     {
         await SeedFirstSiteSignInAsync();
