@@ -259,6 +259,13 @@ test('4. the class can be turned off by the project', () => {
     assert.strictEqual(r.rawGate.status, 0, r.rawGate.stderr);
 });
 
+test('4. thousands of long texts do not exhaust the sweep, in any script', () => {
+    const cjk = Array.from({ length: 5000 }, (_, i) => (String.fromCharCode(0x4e00 + i) + '\u6f22\u5b57').repeat(66));
+    const r = run([entry(JSON.stringify([cjk]))]);
+    assert.ok(body(r.entries[0])[0].every((v) => FAKE.test(v)));
+    assert.match(r.stderr, /too long or too many/);
+});
+
 // --- 5. publicLists --------------------------------------------------------------------
 test('5. a public list keeps its text; another path or host of the same capture does not', () => {
     const open = JSON.stringify([['Zorbton International', 'Quux Airways']]);
