@@ -23,6 +23,7 @@ public abstract class TripItCmdletBase : PSCmdlet
     /// </summary>
     internal static Func<string?, TripItOperations> OperationsFactory { get; set; } = TripItConnection.OperationsFor;
 
+    private readonly CancellationTokenSource _stopping = new();
     private TripItOperations? _operations;
 
     /// <summary>The operations for this cmdlet's session store.</summary>
@@ -66,36 +67,12 @@ public abstract class TripItCmdletBase : PSCmdlet
         WriteObject(PSJson.ToPSObject(this, result.Type, result.Object));
     }
 
-    /// <summary>
-    /// Synchronous wrapper for async work. Honors <see cref="PSCmdlet.Stopping"/> via a
-    /// linked CancellationTokenSource.
-    /// </summary>
-    protected T RunSync<T>(Func<CancellationToken, Task<T>> work)
-    {
-        using var cts = new CancellationTokenSource();
-        // Periodically check for stop; PowerShell 7+ surfaces it via PipelineStopped.
-        try
-        {
-            return work(cts.Token).GetAwaiter().GetResult();
-        }
-        catch (PipelineStoppedException)
-        {
-            cts.Cancel();
-            throw;
-        }
-    }
+    /// <summary>Runs async work to its end; Ctrl+C cancels it.</summary>
+    protected T RunSync<T>(Func<CancellationToken, Task<T>> work) => work(_stopping.Token).GetAwaiter().GetResult();
 
-    protected void RunSync(Func<CancellationToken, Task> work)
-    {
-        using var cts = new CancellationTokenSource();
-        try
-        {
-            work(cts.Token).GetAwaiter().GetResult();
-        }
-        catch (PipelineStoppedException)
-        {
-            cts.Cancel();
-            throw;
-        }
-    }
+    /// <inheritdoc cref="RunSync{T}"/>
+    protected void RunSync(Func<CancellationToken, Task> work) => work(_stopping.Token).GetAwaiter().GetResult();
+
+    /// <summary>PowerShell calls this from another thread while the command still runs.</summary>
+    protected override void StopProcessing() => _stopping.Cancel();
 }

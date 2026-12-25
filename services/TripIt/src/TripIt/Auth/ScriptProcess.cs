@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace TripIt.Auth;
@@ -30,11 +31,27 @@ internal static class ScriptProcess
             await Task.WhenAll(output, error, process.WaitForExitAsync(stop.Token)).ConfigureAwait(false);
             return (process.ExitCode, await error.ConfigureAwait(false));
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } // it has just ended
-            if (ct.IsCancellationRequested) throw;
             throw new TimeoutException($"The command took longer than {timeout}.", ex);
+        }
+        finally
+        {
+            // Still running only when it was cancelled, took too long or could not be read.
+            if (!process.HasExited) await StopAsync(process).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Stops the command and what it started. A failure here must not hide why it was stopped.</summary>
+    private static async Task StopAsync(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or TimeoutException)
+        {
         }
     }
 }
