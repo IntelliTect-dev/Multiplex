@@ -30,7 +30,8 @@ public static class ConnectHtml
 
     /// <summary>
     /// For a service that acts on a person's site account: who is asking, for whom, and the ways on: "Continue as"
-    /// one of this person's own saved accounts (#259), or a live sign-in to the site. Only the person's own saved
+    /// one of this person's own saved accounts (#259), with the live sign-in folded under "Use a different account" (#547), or,
+    /// with no saved account, the live sign-in alone. Only the person's own saved
     /// accounts are passed in; another person's are never shown.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
@@ -43,17 +44,27 @@ public static class ConnectHtml
               {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a, savedAccounts))}</button>"""))}
             </form>
             """;
-        var signIn = savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account";
-        return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            {Asking(site, pending, personEmail)}
-            {StageWarning(stageNotice)}
-            {continueForm}
+        var liveSignIn = $"""
             <form method="post" action="/connect/{E(site.Slug)}/start?p={p}" data-busy="Opening {E(site.DisplayName)}…">
               {token.Html}
-              <button type="submit" class="{(savedAccounts.Count == 0 ? "" : "secondary")}">{E(signIn)}</button>
+              <button type="submit" class="{(savedAccounts.Count == 0 ? "" : "secondary")}">{E(savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account")}</button>
             </form>
             <p class="muted">You sign in on {E(site.DisplayName)}'s own page, shown live here.</p>
             <p class="warning">What you type there, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it.</p>
+            """;
+        // Already signed in, here or on another site of the sign-in group: that sign-in is the way on, and the live one is folded away (#547).
+        var ways = savedAccounts.Count == 0 ? liveSignIn : $"""
+            <p>You are already signed in on this Multiplex server, so you do not need to sign in again.</p>
+            {continueForm}
+            <details>
+              <summary>Use a different account</summary>
+              {liveSignIn}
+            </details>
+            """;
+        return Page(nonce, $"Connect to {site.DisplayName}", $"""
+            {Asking(site, pending, personEmail)}
+            {StageWarning(stageNotice)}
+            {ways}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
@@ -362,6 +373,8 @@ public static class ConnectHtml
         button[disabled]{opacity:.6}
         .cancel{text-align:center}
         .error{color:var(--danger);font-weight:600}
+        details{margin:22px 0 0}
+        summary{min-height:44px;line-height:44px;cursor:pointer}
         button.secondary{background:transparent;color:var(--fg);border-color:var(--border)}
         .notice{color:var(--notice);font-weight:600}
         .warning{border-left:3px solid var(--danger);padding:2px 0 2px 10px;font-size:14px}
