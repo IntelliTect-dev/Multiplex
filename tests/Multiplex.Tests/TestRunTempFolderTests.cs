@@ -28,10 +28,10 @@ public sealed class TestRunTempFolderTests : IDisposable
     [Fact]
     public void StartingARun_DeletesAnEndedRunWithItsFilesAndItsLock()
     {
-        FolderWithAFile("earlier1", out var held);
+        FolderWithAFile("ea111001", out var held);
         held.Dispose();
 
-        var (folder, current) = TestRunTempFolder.StartRun(_root, "current1");
+        var (folder, current) = TestRunTempFolder.StartRun(_root, "c0ffee01");
         using (current)
         {
             Assert.Equal([folder, folder + ".lock"], Directory.EnumerateFileSystemEntries(_root).Order(StringComparer.Ordinal));
@@ -41,10 +41,10 @@ public sealed class TestRunTempFolderTests : IDisposable
     [Fact]
     public void AnotherRunThatIsStillGoing_IsKept()
     {
-        var running = FolderWithAFile("running1", out var held);
+        var running = FolderWithAFile("a1111001", out var held);
         using (held)
         {
-            TestRunTempFolder.DeleteEarlierRuns(_root, "current1");
+            TestRunTempFolder.DeleteEarlierRuns(_root, "c0ffee01");
 
             Assert.True(File.Exists(Path.Combine(running, "left", "behind.txt")));
         }
@@ -53,10 +53,10 @@ public sealed class TestRunTempFolderTests : IDisposable
     [Fact]
     public void AnEndedProcessOfTheSameRun_IsKept()
     {
-        var sameRun = FolderWithAFile("current1", out var held);
+        var sameRun = FolderWithAFile("c0ffee01", out var held);
         held.Dispose();
 
-        TestRunTempFolder.DeleteEarlierRuns(_root, "current1");
+        TestRunTempFolder.DeleteEarlierRuns(_root, "c0ffee01");
 
         Assert.True(File.Exists(Path.Combine(sameRun, "left", "behind.txt")));
     }
@@ -64,11 +64,11 @@ public sealed class TestRunTempFolderTests : IDisposable
     [Fact]
     public void AFolderThatLostItsLockFile_IsStillDeleted()
     {
-        var earlier = FolderWithAFile("earlier1", out var held);
+        var earlier = FolderWithAFile("ea111001", out var held);
         held.Dispose();
         File.Delete(earlier + ".lock");
 
-        TestRunTempFolder.DeleteEarlierRuns(_root, "current1");
+        TestRunTempFolder.DeleteEarlierRuns(_root, "c0ffee01");
 
         Assert.False(Directory.Exists(earlier));
     }
@@ -78,19 +78,35 @@ public sealed class TestRunTempFolderTests : IDisposable
     {
         for (var i = 0; i < 100; i++)
         {
-            FolderWithAFile("earlier" + i, out var held);
+            FolderWithAFile($"{i:x8}", out var held);
             held.Dispose();
         }
 
-        Parallel.For(0, 8, _ => TestRunTempFolder.DeleteEarlierRuns(_root, "current1"));
+        Parallel.For(0, 8, _ => TestRunTempFolder.DeleteEarlierRuns(_root, "c0ffee01"));
 
         Assert.Empty(Directory.EnumerateFileSystemEntries(_root));
+    }
+
+    [Theory]
+    [InlineData("unrelated")]
+    [InlineData("notes-123-abcdef01")]
+    [InlineData("abcdef01-123-nope")]
+    public void UnrelatedFolders_AreNeverDeletedOrGivenALock(string name)
+    {
+        var unrelated = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+        var sentinel = Path.Combine(unrelated, "keep.txt");
+        File.WriteAllText(sentinel, "keep");
+
+        TestRunTempFolder.DeleteEarlierRuns(_root, "c0ffee01");
+
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+        Assert.False(File.Exists(unrelated + ".lock"));
     }
 
     [Fact]
     public void AMissingRoot_IsNotAnError()
     {
-        Assert.Null(Record.Exception(() => TestRunTempFolder.DeleteEarlierRuns(Path.Combine(_root, "never-made"), "current1")));
+        Assert.Null(Record.Exception(() => TestRunTempFolder.DeleteEarlierRuns(Path.Combine(_root, "never-made"), "c0ffee01")));
     }
 
     [Fact]
