@@ -144,7 +144,7 @@ public sealed class UsedSiteTests : IAsyncLifetime
         await SeedAsync(Account(First));
         var client = await ConnectingAsync();
         var (_, page) = await client.GetAsync("/connect/stub?p=p1");
-        Assert.Contains("Sign in to Stub Site for Both", page);
+        Assert.Contains("<h1>Use your Stub Site account for Both</h1>", page);
 
         var (continued, _) = await client.PostAsync("/connect/stub/continue?p=p1", page, ("account", "acct-1"));
 
@@ -159,6 +159,7 @@ public sealed class UsedSiteTests : IAsyncLifetime
     {
         var client = await ConnectingAsync();
         var (_, page) = await client.GetAsync("/connect/stub?p=p1");
+        Assert.Contains("<h1>Sign in to Stub Site for Both</h1>", page);
 
         var (cancelled, _) = await client.PostAsync("/connect/stub/cancel?p=p1", page);
 
