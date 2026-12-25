@@ -355,69 +355,79 @@ public sealed partial class GoogleMapsClient(IHttpClientFactory http, GoogleMaps
         bool page = false, bool write = false)
     {
         ThrowIfPaused();
-        var (status, location, body) = await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline,
+        return await gate.Gate.RunAsync(SiteRequestKind.Page, null, time.GetUtcNow() + CallDeadline,
             // Checked again at the front of the queue: the call ahead may have met a block.
             ThrowIfPaused,
             async token =>
             {
-                using var request = new HttpRequestMessage(method, url);
-                request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-                request.Headers.TryAddWithoutValidation("Accept", page ? "text/html,*/*" : "*/*");
-                request.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
-                // Signed in, the person's own cookies; signed out, none at all.
-                if (session is not null) request.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
-                if (form is not null)
-                {
-                    request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(form));
-                    request.Content.Headers.TryAddWithoutValidation("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
-                    request.Headers.TryAddWithoutValidation("x-same-domain", "1");
-                }
-                try
-                {
-                    using var response = await http.CreateClient(HttpClientName).SendAsync(request, token).ConfigureAwait(false);
-                    return (response.StatusCode, response.Headers.Location?.ToString() ?? "",
-                        await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
-                }
-                catch (Exception e) when (e is HttpRequestException or IOException
-                                          || (e is OperationCanceledException && !ct.IsCancellationRequested))
-                {
-                    // No answer at all (the network, a timeout, a cut-off answer): an error to try again, not a block.
-                    log.LogWarning("Google Maps {Method} {Path}: no answer ({Reason}).", method, url.AbsolutePath, e.GetType().Name);
-                    throw new SiteUnavailableException(write
-                        ? WriteOutcomeUnknown("did not answer the change")
-                        : "Google Maps could not be reached; try again in a few minutes.");
-                }
+                var (status, location, body) = await ExchangeAsync(token).ConfigureAwait(false);
+                // Read inside this turn, so a pause is in force before the next request in the queue looks for one (#522).
+                return Read(status, location, body);
             }, ct).ConfigureAwait(false);
 
-        log.LogInformation("Google Maps {Method} {Path}: {Status}.", method, url.AbsolutePath, (int)status);
-        if (location.Contains("/sorry/", StringComparison.OrdinalIgnoreCase)
-            // Only a page can be the check: an answer behind the )]}' guard may quote anything (a review, say).
-            || (!page && !body.StartsWith(")]}'", StringComparison.Ordinal) && body.Contains("unusual traffic", StringComparison.OrdinalIgnoreCase)))
-            throw Pause("it asked for its \"unusual traffic\" check, which only a person in a browser can clear");
-        if (session is not null && (status == HttpStatusCode.Unauthorized || IsSignInRedirect(location)))
-            throw new GoogleMapsSignedOutException("Google Maps sent this connection's Google sign-in back to its sign-in page.");
-        if (write && status != HttpStatusCode.OK)
+        async Task<(HttpStatusCode Status, string Location, string Body)> ExchangeAsync(CancellationToken token)
         {
-            if (status >= HttpStatusCode.InternalServerError)
-                throw new SiteUnavailableException(WriteOutcomeUnknown($"answered the change with a server error (HTTP {(int)status})"));
-            throw new SiteException($"Google Maps refused the change (HTTP {(int)status}), so it was most likely not made, and it was not sent " +
-                                    "again. Check the list (get_list or list_lists) before asking for it again.");
+            using var request = new HttpRequestMessage(method, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            request.Headers.TryAddWithoutValidation("Accept", page ? "text/html,*/*" : "*/*");
+            request.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
+            // Signed in, the person's own cookies; signed out, none at all.
+            if (session is not null) request.Headers.TryAddWithoutValidation("Cookie", session.Cookie);
+            if (form is not null)
+            {
+                request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(form));
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
+                request.Headers.TryAddWithoutValidation("x-same-domain", "1");
+            }
+            try
+            {
+                using var response = await http.CreateClient(HttpClientName).SendAsync(request, token).ConfigureAwait(false);
+                return (response.StatusCode, response.Headers.Location?.ToString() ?? "",
+                    await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException
+                                      || (e is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                // No answer at all (the network, a timeout, a cut-off answer): an error to try again, not a block.
+                log.LogWarning("Google Maps {Method} {Path}: no answer ({Reason}).", method, url.AbsolutePath, e.GetType().Name);
+                throw new SiteUnavailableException(write
+                    ? WriteOutcomeUnknown("did not answer the change")
+                    : "Google Maps could not be reached; try again in a few minutes.");
+            }
         }
-        switch (status)
+
+        string Read(HttpStatusCode status, string location, string body)
         {
-            case HttpStatusCode.TooManyRequests:
-                throw Pause("it said there were too many requests (HTTP 429)");
-            case HttpStatusCode.Forbidden:
-                throw Pause("it refused the request (HTTP 403)");
-            case >= HttpStatusCode.InternalServerError:
-                throw new SiteUnavailableException($"Google Maps had a server error (HTTP {(int)status}); try again in a few minutes.");
-            case HttpStatusCode.OK:
-                _breaker.Succeeded();
-                return body;
-            default:
-                throw new SiteUnavailableException(location.Length > 0
-                    ? $"Google Maps answered HTTP {(int)status}, redirecting to {WithoutAccount(location)}, where an answer was expected."
-                    : $"Google Maps answered HTTP {(int)status} where an answer was expected.");
+            log.LogInformation("Google Maps {Method} {Path}: {Status}.", method, url.AbsolutePath, (int)status);
+            if (location.Contains("/sorry/", StringComparison.OrdinalIgnoreCase)
+                // Only a page can be the check: an answer behind the )]}' guard may quote anything (a review, say).
+                || (!page && !body.StartsWith(")]}'", StringComparison.Ordinal) && body.Contains("unusual traffic", StringComparison.OrdinalIgnoreCase)))
+                throw Pause("it asked for its \"unusual traffic\" check, which only a person in a browser can clear");
+            if (session is not null && (status == HttpStatusCode.Unauthorized || IsSignInRedirect(location)))
+                throw new GoogleMapsSignedOutException("Google Maps sent this connection's Google sign-in back to its sign-in page.");
+            if (write && status != HttpStatusCode.OK)
+            {
+                if (status >= HttpStatusCode.InternalServerError)
+                    throw new SiteUnavailableException(WriteOutcomeUnknown($"answered the change with a server error (HTTP {(int)status})"));
+                throw new SiteException($"Google Maps refused the change (HTTP {(int)status}), so it was most likely not made, and it was not sent " +
+                                        "again. Check the list (get_list or list_lists) before asking for it again.");
+            }
+            switch (status)
+            {
+                case HttpStatusCode.TooManyRequests:
+                    throw Pause("it said there were too many requests (HTTP 429)");
+                case HttpStatusCode.Forbidden:
+                    throw Pause("it refused the request (HTTP 403)");
+                case >= HttpStatusCode.InternalServerError:
+                    throw new SiteUnavailableException($"Google Maps had a server error (HTTP {(int)status}); try again in a few minutes.");
+                case HttpStatusCode.OK:
+                    _breaker.Succeeded();
+                    return body;
+                default:
+                    throw new SiteUnavailableException(location.Length > 0
+                        ? $"Google Maps answered HTTP {(int)status}, redirecting to {WithoutAccount(location)}, where an answer was expected."
+                        : $"Google Maps answered HTTP {(int)status} where an answer was expected.");
+            }
         }
     }
 

@@ -117,6 +117,35 @@ public class AmazonHandOverTests
         Assert.DoesNotContain(_h.Amazon.Requests, r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P");
     }
 
+    [Theory]
+    [InlineData("blocked-continue-shopping.html", 200)] // a check a person can answer
+    [InlineData("blocked-automated-access.html", 503)]  // a refusal, which pauses the service
+    public async Task ACallQueuedBehindAStop_NeverReachesAmazon_HoweverSlowlyTheStopIsRecorded(string fixture, int status)
+    {
+        var release = new TaskCompletionSource();
+        _h.Amazon.On(u => u.AbsolutePath == "/dp/B088NRLMPV", _ =>
+        {
+            release.Task.Wait();
+            return FakeAmazon.Fixture(fixture, status);
+        });
+        await _h.Search("warm up");
+        // Hold the first call between Amazon's answer and the recording of what it means (#522).
+        _h.Log.OnLine = line =>
+        {
+            if (line.Contains("Amazon product B088NRLMPV:", StringComparison.Ordinal))
+                SpinWait.SpinUntil(() => _h.Amazon.Requests.Any(r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P"), TimeSpan.FromSeconds(1));
+        };
+
+        var first = Task.Run(() => _h.Product("B088NRLMPV"));
+        while (_h.Amazon.Fetches.Count < 2) await Task.Delay(10);
+        var second = _h.Product("B09LCJPZ1P");
+        release.SetResult();
+
+        await Assert.ThrowsAnyAsync<SiteException>(() => first);
+        await Assert.ThrowsAnyAsync<SiteException>(() => second);
+        Assert.DoesNotContain(_h.Amazon.Requests, r => r.Url.AbsolutePath == "/dp/B09LCJPZ1P");
+    }
+
     [Fact]
     public async Task CachedAnswers_AreStillServed_WhileACheckIsOpen()
     {

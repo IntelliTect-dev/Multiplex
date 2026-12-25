@@ -128,6 +128,9 @@ public sealed class CapturingLogger : ILogger<AmazonClient>
     private readonly Lock _lock = new();
     private readonly List<string> _lines = [];
 
+    /// <summary>Runs after each line is kept, on the thread that logged it: a test can hold the client at that point.</summary>
+    public Action<string>? OnLine { get; set; }
+
     public IReadOnlyList<string> Lines { get { lock (_lock) return [.. _lines]; } }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -136,6 +139,8 @@ public sealed class CapturingLogger : ILogger<AmazonClient>
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
-        lock (_lock) _lines.Add($"{logLevel}: {formatter(state, exception)} {exception}");
+        var line = $"{logLevel}: {formatter(state, exception)} {exception}";
+        lock (_lock) _lines.Add(line);
+        OnLine?.Invoke(line);
     }
 }

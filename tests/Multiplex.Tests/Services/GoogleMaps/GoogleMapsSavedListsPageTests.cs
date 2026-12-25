@@ -16,7 +16,8 @@ public sealed class GoogleMapsSavedListsPageTests : IAsyncLifetime
 
     private IBrowser _browser = null!;
     private IPage _page = null!;
-    private readonly List<string> _requested = [];
+    /// <summary>Every path the page asked for. The browser's events still add to it while a test reads it (#502).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requested = [];
 
     /// <summary>What the fake answers the lists call with; the page's own script makes that call when Saved is clicked.</summary>
     private Func<ResponseData> _lists = () => new ResponseData { Status = HttpStatusCode.OK, Body = GoogleMapsFixture.Read("signedin-lists.json") };
@@ -49,7 +50,7 @@ public sealed class GoogleMapsSavedListsPageTests : IAsyncLifetime
         _page.Request += async (_, e) =>
         {
             var url = new Uri(e.Request.Url);
-            lock (_requested) _requested.Add(url.AbsolutePath);
+            _requested.Enqueue(url.AbsolutePath);
             var answer = url switch
             {
                 { Host: "www.google.com", AbsolutePath: "/maps" } => new ResponseData { Status = HttpStatusCode.OK, ContentType = "text/html", Body = _mapsPage },

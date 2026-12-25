@@ -56,7 +56,6 @@ public sealed partial class AmazonClient : ISiteHandOver
     /// </summary>
     private void ThrowIfStopped()
     {
-        DateTimeOffset? lapsed = null;
         lock (_checkLock)
         {
             if (_check is { } check)
@@ -65,12 +64,12 @@ public sealed partial class AmazonClient : ISiteHandOver
                 // closing it now would throw away an answer Amazon may be accepting.
                 if (_time.GetUtcNow() < check.ExpiresAt || check.Answering) throw HandOver(check);
                 _check = null;
-                lapsed = check.ExpiresAt;
+                // An unanswered check falls back to the timed pause, unless that long has already gone by since. The pause
+                // starts before the lock is let go, so no other call finds neither the check nor the pause.
+                if (_time.GetUtcNow() - check.ExpiresAt < FirstPause && _breaker.Pause is null)
+                    throw Pause("its robot check was not answered within 10 minutes");
             }
         }
-        // An unanswered check falls back to the timed pause, unless that long has already gone by since.
-        if (lapsed is { } at && _time.GetUtcNow() - at < FirstPause && _breaker.Pause is null)
-            throw Pause("its robot check was not answered within 10 minutes");
         ThrowIfPaused();
     }
 

@@ -253,22 +253,15 @@ public sealed partial class AmazonClient
             await EnsureRobotsAsync(url, deadline, ct).ConfigureAwait(false);
             ThrowIfDisallowed(url);
 
-            var started = Stopwatch.GetTimestamp();
             var target = url;
-            var (status, headers, location, retryAfter, body, cookiesSet) = await _gate.RunAsync(SiteRequestKind.Page, sequence, deadline,
+            var (answer, status, location, retryAfter, body) = await _gate.RunAsync(SiteRequestKind.Page, sequence, deadline,
                 // Checked again at the front of the queue: the call ahead may have met a block or a robot check.
                 () => { ThrowIfStopped(); ThrowIfDisallowed(target); },
-                token => SendPageAsync(target, what, SessionCookies(), token), ct).ConfigureAwait(false);
-
-            var answer = AmazonPageClassifier.Classify(status, headers, url, location, body);
-            _log.LogInformation("Amazon {What}: {Status} {Answer} in {Elapsed} ms.", what, (int)status, answer,
-                (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                token => ReadPageAsync(target, what, token), ct).ConfigureAwait(false);
 
             switch (answer)
             {
                 case AmazonAnswer.Page:
-                    _breaker.Succeeded();
-                    KeepSessionCookies(cookiesSet);
                     return body;
                 case AmazonAnswer.NotFound:
                     throw new SiteNotFoundException("Amazon has no such page.");
@@ -278,9 +271,7 @@ public sealed partial class AmazonClient
                     continue;
                 case AmazonAnswer.Redirect:
                     throw new SiteUnavailableException("Amazon redirected the request twice; it was not followed further.");
-                case AmazonAnswer.Throttled when retryAfter is null:
-                    throw Pause("it said there were too many requests, without saying how long to wait");
-                case AmazonAnswer.Throttled or AmazonAnswer.Unavailable:
+                default: // throttled or unavailable: ReadPageAsync threw for every other answer
                     var wait = retryAfter ?? RetryWithoutRetryAfter;
                     if (wait > LongestRetryAfter)
                     {
@@ -296,20 +287,48 @@ public sealed partial class AmazonClient
                     retried = true;
                     await _gate.DelayAsync(wait, ct).ConfigureAwait(false);
                     continue;
-                case AmazonAnswer.RobotCheck when (int)status is < 300 or >= 400:
-                    // A check with a page to read: a person can answer it (a redirect to one has no form to hand over).
-                    throw OpenCheckFor(body, url, cookiesSet);
-                default:
-                    throw Pause(answer switch
-                    {
-                        AmazonAnswer.RobotCheck => "it showed a robot check",
-                        AmazonAnswer.AutomatedAccessRefused => "it said automated access needs its permission",
-                        AmazonAnswer.Challenge => "it asked for a check that only a browser can pass",
-                        AmazonAnswer.SignInWall => "it asked for a sign-in",
-                        _ => "it redirected or refused the request",
-                    });
             }
         }
+    }
+
+    /// <summary>
+    /// Sends one page request and records what its answer means for later requests. It runs inside the caller's turn at
+    /// the gate, so a robot check or a pause is in force before the next request in the queue looks for one (#522).
+    /// </summary>
+    /// <exception cref="SiteException">The answer stops the service.</exception>
+    private async Task<(AmazonAnswer Answer, HttpStatusCode Status, Uri? Location, TimeSpan? RetryAfter, string Body)> ReadPageAsync(
+        Uri url, string what, CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var (status, headers, location, retryAfter, body, cookiesSet) = await SendPageAsync(url, what, SessionCookies(), ct).ConfigureAwait(false);
+        var answer = AmazonPageClassifier.Classify(status, headers, url, location, body);
+        _log.LogInformation("Amazon {What}: {Status} {Answer} in {Elapsed} ms.", what, (int)status, answer,
+            (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+
+        switch (answer)
+        {
+            case AmazonAnswer.Page:
+                _breaker.Succeeded();
+                KeepSessionCookies(cookiesSet);
+                break;
+            case AmazonAnswer.Throttled when retryAfter is null:
+                throw Pause("it said there were too many requests, without saying how long to wait");
+            case AmazonAnswer.NotFound or AmazonAnswer.Redirect or AmazonAnswer.Throttled or AmazonAnswer.Unavailable:
+                break;
+            case AmazonAnswer.RobotCheck when (int)status is < 300 or >= 400:
+                // A check with a page to read: a person can answer it (a redirect to one has no form to hand over).
+                throw OpenCheckFor(body, url, cookiesSet);
+            default:
+                throw Pause(answer switch
+                {
+                    AmazonAnswer.RobotCheck => "it showed a robot check",
+                    AmazonAnswer.AutomatedAccessRefused => "it said automated access needs its permission",
+                    AmazonAnswer.Challenge => "it asked for a check that only a browser can pass",
+                    AmazonAnswer.SignInWall => "it asked for a sign-in",
+                    _ => "it redirected or refused the request",
+                });
+        }
+        return (answer, status, location, retryAfter, body);
     }
 
     private SiteBlockedException Pause(string reason)
@@ -443,18 +462,22 @@ public sealed partial class AmazonClient
         var hadCopy = _robots.TryGetValue(host, out var held);
         try
         {
-            var (status, headers, location, body) = await _gate.RunAsync(SiteRequestKind.Page, null, deadline, ThrowIfPaused,
+            var (answer, body) = await _gate.RunAsync(SiteRequestKind.Page, null, deadline, ThrowIfPaused,
                 async token =>
                 {
                     using var response = await SendAsync(url, "text/plain", SessionCookies(), token).ConfigureAwait(false);
                     var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                    return (response.StatusCode, response.Headers.Select(h => h.Key).ToList(), response.Headers.Location, text);
+                    var means = AmazonPageClassifier.Classify(response.StatusCode, response.Headers.Select(h => h.Key).ToList(), url,
+                        response.Headers.Location, text);
+                    // A web page where the rules should be is no robots.txt; reading it as "no rules" would allow everything.
+                    if (means == AmazonAnswer.Page && LooksLikeHtml(text)) means = AmazonAnswer.Unavailable;
+                    _log.LogInformation("Amazon robots.txt on {Host}: {Status} {Answer}.", host, (int)response.StatusCode, means);
+                    // A refusal pauses the service inside this turn, before the next request in the queue looks for a pause (#522).
+                    if (means is not (AmazonAnswer.Page or AmazonAnswer.NotFound or AmazonAnswer.Throttled or AmazonAnswer.Unavailable))
+                        throw Pause("it refused the request for its robots.txt");
+                    return (means, text);
                 }, CancellationToken.None).ConfigureAwait(false);
 
-            var answer = AmazonPageClassifier.Classify(status, headers, url, location, body);
-            // A web page where the rules should be is no robots.txt; reading it as "no rules" would allow everything.
-            if (answer == AmazonAnswer.Page && LooksLikeHtml(body)) answer = AmazonAnswer.Unavailable;
-            _log.LogInformation("Amazon robots.txt on {Host}: {Status} {Answer}.", host, (int)status, answer);
             switch (answer)
             {
                 case AmazonAnswer.Page:
@@ -463,11 +486,9 @@ public sealed partial class AmazonClient
                 case AmazonAnswer.NotFound:
                     _robots[host] = (_time.GetUtcNow(), RobotsRules.AllowAll);
                     break;
-                case AmazonAnswer.Throttled or AmazonAnswer.Unavailable:
+                default: // throttled or unavailable
                     KeepStaleCopy();
                     break;
-                default:
-                    throw Pause("it refused the request for its robots.txt");
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)

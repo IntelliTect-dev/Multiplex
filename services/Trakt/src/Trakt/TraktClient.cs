@@ -175,9 +175,9 @@ public sealed partial class TraktClient : IDisposable
     {
         var result = new List<TraktTitle>();
         if (type != TraktMediaType.Shows)
-            result.AddRange(await PerTypeAsync(TraktMediaType.Movies, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct, paged: false).ConfigureAwait(false));
+            result.AddRange(await PerTypeAsync(TraktMediaType.Movies, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct).ConfigureAwait(false));
         if (type != TraktMediaType.Movies)
-            result.AddRange(await PerTypeAsync(TraktMediaType.Shows, t => $"sync/watched/{t}", Q(("extended", "full,noseasons")), session, ct, paged: false).ConfigureAwait(false));
+            result.AddRange(await PerTypeAsync(TraktMediaType.Shows, t => $"sync/watched/{t}", Q(("extended", "full,noseasons")), session, ct).ConfigureAwait(false));
         return result;
     }
 
@@ -197,8 +197,8 @@ public sealed partial class TraktClient : IDisposable
     /// <summary>The person's own lists (not the watchlist).</summary>
     public async Task<IReadOnlyList<TraktList>> GetListsAsync(TraktSession session, CancellationToken ct)
     {
-        var root = (await GetAsync("users/me/lists", null, session.AccessToken, ct).ConfigureAwait(false)).RootElement;
-        return [.. Items(root).Select(l => new TraktList(
+        var lists = await EveryPageAsync("users/me/lists", [], session, ct).ConfigureAwait(false);
+        return [.. lists.Select(l => new TraktList(
             Str(l, "name") ?? "",
             (Obj(l, "ids") is { } ids ? Str(ids, "slug") ?? Long(ids, "trakt")?.ToString(CultureInfo.InvariantCulture) : null) ?? "",
             Str(l, "description"),
@@ -285,29 +285,35 @@ public sealed partial class TraktClient : IDisposable
 
     private const int PageSize = 250;
 
-    /// <summary>
-    /// Every entry of a per-type list. Paged lists are read page by page until Trakt's <c>X-Pagination-Page-Count</c>
-    /// says the last one: Trakt applies a small default page when none is asked for, which would cut a list short
-    /// without an error.
-    /// </summary>
+    /// <summary>Every entry of a per-type list.</summary>
     private async Task<IReadOnlyList<TraktTitle>> PerTypeAsync(TraktMediaType type, Func<string, string> path,
-        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct, bool paged = true)
+        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
     {
         var result = new List<TraktTitle>();
         foreach (var single in Singles(type))
         {
-            for (var page = 1; ; page++)
-            {
-                var q = paged
-                    ? [.. query, ("page", page.ToString(CultureInfo.InvariantCulture)), ("limit", PageSize.ToString(CultureInfo.InvariantCulture))]
-                    : query;
-                var (status, json, pageCount) = await SendAsync(HttpMethod.Get, path(Path(single)), q, null, session.AccessToken, ct).ConfigureAwait(false);
-                if (status != HttpStatusCode.OK) throw Fail(status, "read " + path(Path(single)).Split('/')[0]);
-                result.AddRange(Items(json.RootElement).Select(e => Parse(e, single)));
-                if (!paged || pageCount is not { } count || page >= count || page >= MaxPages) break;
-            }
+            var entries = await EveryPageAsync(path(Path(single)), query, session, ct).ConfigureAwait(false);
+            result.AddRange(entries.Select(e => Parse(e, single)));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Every entry of one of the person's lists, read page by page until Trakt's <c>X-Pagination-Page-Count</c> says the
+    /// last one: Trakt applies a small default page when none is asked for, which would cut a list short without an error.
+    /// </summary>
+    private async Task<IReadOnlyList<JsonElement>> EveryPageAsync(string path, IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
+    {
+        var entries = new List<JsonElement>();
+        for (var page = 1; ; page++)
+        {
+            var (status, json, pageCount) = await SendAsync(HttpMethod.Get, path,
+                [.. query, ("page", page.ToString(CultureInfo.InvariantCulture)), ("limit", PageSize.ToString(CultureInfo.InvariantCulture))],
+                null, session.AccessToken, ct).ConfigureAwait(false);
+            if (status != HttpStatusCode.OK) throw Fail(status, "read " + path.Split('/')[0]);
+            entries.AddRange(Items(json.RootElement));
+            if (pageCount is not { } count || page >= count || page >= MaxPages) return entries;
+        }
     }
 
     /// <summary>One path segment from the caller: escaped, and never <c>.</c> or <c>..</c>, which a URI would collapse.</summary>
