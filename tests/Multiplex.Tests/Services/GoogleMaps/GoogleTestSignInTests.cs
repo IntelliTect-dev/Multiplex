@@ -488,8 +488,8 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// On Linux, .NET notices that a program it started has exited only while the <c>Process</c> that started it is
-    /// still held: once that is garbage-collected, a second one looked up by id never sees the exit (#531).
+    /// On Linux, .NET can miss the exit of a program it started once the <c>Process</c> that started it is
+    /// garbage-collected: a second one, looked up by id and first asked after that, does not see the exit (#531).
     /// </summary>
     [ChromiumFact]
     public async Task WhenGarbageIsCollectedDuringTheSignIn_ItStillSeesTheBrowserExit()
