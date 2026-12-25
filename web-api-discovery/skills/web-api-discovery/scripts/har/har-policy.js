@@ -738,7 +738,7 @@ function isPublicList(policy, url) {
     if (!policy || !Array.isArray(policy.publicLists) || policy.publicLists.length === 0 || typeof url !== 'string') return false;
     let parsed;
     try { parsed = new URL(url); } catch { return false; }
-    return policy.publicLists.some((l) => parsed.hostname === l.host && parsed.pathname.startsWith(l.pathPrefix));
+    return policy.publicLists.some((l) => parsed.host === l.host && parsed.pathname.startsWith(l.pathPrefix));
 }
 
 /** Append `additions` to `base`, preserving order and dropping repeats. */
