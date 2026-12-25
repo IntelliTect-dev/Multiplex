@@ -81,13 +81,29 @@ const MAX_WALK_DEPTH = 40;
 // Alternatives per compiled matcher, as in subs-survivors.js.
 const MATCHER_CHUNK_SIZE = 2000;
 
-// Unnamed values (#546) swept from the rest of a capture. A list of a hundred
-// thousand strings would make the sweep's matcher exhaust the memory. Every one
-// is still replaced where it stands, and the scrub says how many it did not sweep.
+// Unnamed values (#546) swept from the rest of a capture. The sweep's matcher
+// holds every spelling of every value, and a list can hold a hundred thousand
+// texts or a whole transcript: unbounded, it exhausts the memory. So a bound on
+// how many, on how long one is, and on the bytes of all of them together.
+// Every text is still replaced where it stands, and the scrub says how many it
+// did not sweep.
 const MAX_UNNAMED_SWEPT = 5000;
-// Nor a long one, such as a whole transcript: it echoes nowhere word for word,
-// and one value of 20,000 characters is a matcher the engine refuses.
-const MAX_UNNAMED_SWEPT_CHARS = 1000;
+const MAX_UNNAMED_SWEPT_CHARS = 200;
+const MAX_UNNAMED_SWEPT_TOTAL = 200000;
+
+/** A test that says, value by value, whether an unnamed text still fits the sweep. */
+function unnamedSweepBudget() {
+    let count = 0;
+    let total = 0;
+    return (value) => {
+        if (value.length > MAX_UNNAMED_SWEPT_CHARS || count >= MAX_UNNAMED_SWEPT) return false;
+        const size = Buffer.byteLength(value);
+        if (total + size > MAX_UNNAMED_SWEPT_TOTAL) return false;
+        count++;
+        total += size;
+        return true;
+    };
+}
 
 function requireSalt(salt) {
     if (typeof salt !== 'string' || salt === '') {
@@ -512,6 +528,7 @@ module.exports = {
     SWEEP_MIN_ANY,
     MAX_UNNAMED_SWEPT,
     MAX_UNNAMED_SWEPT_CHARS,
+    unnamedSweepBudget,
     fakeFor,
     isDistinctive,
     createHarvest,

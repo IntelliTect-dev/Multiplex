@@ -2233,7 +2233,8 @@ incidental:
   The host is exact, the path has at least one segment, and the reason is
   required. The mark covers the whole entry: its request, its answer and its
   frames. Do not add an entry for lists that carry anything a person wrote or
-  owns. Only the first 5,000 distinct texts of up to 1,000 characters are swept from the rest of the capture;
+  owns. At most 5,000 distinct texts, of up to 200 characters each and 200,000 bytes
+  together, are swept from the rest of the capture;
   the scrub says how many were not. A body past the walk's budget, or with a
   syntax error, is reported as not walked when the unread part holds such text.
   Known gaps, each of which passes in silence:
