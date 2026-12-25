@@ -487,6 +487,28 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
         Assert.False(Directory.Exists(signIn.ProfileDirectory), "The fresh profile is deleted after the browser closed.");
     }
 
+    /// <summary>
+    /// On Linux, .NET notices that a program it started has exited only while the <c>Process</c> that started it is
+    /// still held: once that is garbage-collected, a second one looked up by id never sees the exit (#531).
+    /// </summary>
+    [ChromiumFact]
+    public async Task WhenGarbageIsCollectedDuringTheSignIn_ItStillSeesTheBrowserExit()
+    {
+        var person = PersonSigningInAs(StubLoginSite.Email, StubLoginSite.Password);
+        var signIn = SignIn(async page =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            await person(page);
+        });
+
+        var result = await signIn.RunAsync(StubLoginSite.Email, CancellationToken.None);
+
+        Assert.Null(result.Failure);
+        AssertExitedByItself(signIn);
+        Assert.DoesNotContain("has not exited yet", _log.ToString());
+    }
+
     [ChromiumFact]
     public async Task WhenThePersonStepFails_ItsErrorSurfaces_AndTheBrowserStillCloses()
     {
