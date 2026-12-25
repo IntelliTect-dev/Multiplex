@@ -71,8 +71,9 @@ const harvest = require(path.join(__dirname, 'har-harvest.js'));
 // pii.js. A parity check that reads one path reports the other as a hole.
 const scrubShapeKinds = new Set(sanitize.PATTERNS.map((p) => p.kind));
 const scrubPiiKinds = new Set(Array.from(pii.PII_TYPES));
-// The harvest control (#197) rewrites by KEY PATH, in its own module.
-const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds, harvest.KIND]);
+// The harvest control (#197) rewrites by KEY PATH, in its own module, and
+// text with no field name (#546) in the same walk.
+const scrubbed = new Set([...scrubShapeKinds, ...scrubPiiKinds, harvest.KIND, shapes.UNNAMED_KIND]);
 
 // What the gate can report: by SHAPE, and by FIELD NAME plus a value check for
 // the kinds whose evidence is the name (#195). Both are read from the gate's
@@ -83,6 +84,8 @@ const gated = new Set([
     // ...and by KEY PATH alone for the harvest control (#197): a leaf under a
     // harvest field that is not one of the scrub's fakes.
     shapes.HARVEST_KIND,
+    // ...and by the ABSENCE of a field name (#546).
+    shapes.UNNAMED_KIND,
 ]);
 
 // --- The THIRD engine, and why it cannot be compared by kind ---
@@ -333,6 +336,17 @@ if (nameEngine.scrub && nameEngine.gate) implemented.add(NAME_BASED_CLASS);
         `0c.c: the harvest did not rewrite the value under '${key}'`);
     assert.ok(!gateKinds(scrubbedEntry).includes(shapes.HARVEST_KIND),
         '0c.d: the gate blocks the output of the harvest -- the scrub and the gate disagree about a fake');
+}
+
+// --- 0d. Text with no field name (#546): both halves act on the same leaf. ---
+{
+    const probeEntry = () => ({ request: { url: 'https://example.invalid/', headers: [] },
+        response: { headers: [], content: { text: JSON.stringify([['parity probe words']]) } } });
+    const gateKinds = (e) => shapes.findLeaksInHar({ log: { entries: [e] } }, policy).map((l) => l.kind);
+    assert.ok(gateKinds(probeEntry()).includes(shapes.UNNAMED_KIND), '0d.a: the gate does not report text in a plain list');
+    const scrubbedEntry = probeEntry();
+    harvest.createHarvest(policy, 'parity-probe-salt').harvestEntry(scrubbedEntry);
+    assert.ok(!gateKinds(scrubbedEntry).includes(shapes.UNNAMED_KIND), '0d.b: the gate blocks what the scrub wrote for it');
 }
 
 // The ONE spelling of every gap predicate. Both the real DIRECTIONS below and

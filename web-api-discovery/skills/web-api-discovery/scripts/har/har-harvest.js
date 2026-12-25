@@ -149,15 +149,22 @@ function isDistinctive(text) {
 function createHarvest(policy, salt, options) {
     const harvestKey = harPolicy.harvestKeyTest(policy);
     const off = !policy || harShapes.settingFor(policy, 'identity', KIND) === 'off';
-    if (harvestKey) requireSalt(salt);
+    // Text no field name describes (#546) is replaced by the same walk, under
+    // its own policy class: either control works with the other one off.
+    const unnamedOff = !policy || harShapes.settingFor(policy, 'identity', harShapes.UNNAMED_KIND) === 'off';
+    const named = harvestKey && !off ? harvestKey : null;
+    if (harvestKey || !unnamedOff) requireSalt(salt);
     const run = {
-        active: Boolean(harvestKey) && !off,
+        active: Boolean(named) || !unnamedOff,
         values: new Map(),
         // The scrub passes ITS identity set, so every other pass sees a harvest
         // fake as already substituted and never rewrites it (a quoted cookie
         // fake is 17 characters, which the cookie control would take as a token).
         produced: (options && options.produced) || new Set(),
         leaves: 0,
+        // Of those, the ones replaced for having no field name (#546).
+        unnamed: 0,
+        unnamedValues: new Set(),
         // Bodies the structural walk could not finish that NAME a harvest key:
         // their leaves were not replaced, and the run says so (#197).
         unwalked: 0,
@@ -205,29 +212,34 @@ function createHarvest(policy, salt, options) {
     };
 
     // The replacement TOKEN for one leaf the scanner found under a harvest key.
-    const rewrite = (value, isString, keyPath) => {
+    const rewrite = (value, isString, keyPath, unnamed) => {
         if (value === '') return null;
+        if (unnamed) {
+            run.unnamed++;
+            run.unnamedValues.add(value);
+            return JSON.stringify(record(value, null));
+        }
         if (!isString && (value === 'true' || value === 'false' || value === 'null')) return null;
         const fake = record(value, fieldOf(keyPath));
         if (isString) return JSON.stringify(fake);
         return readsAsNumber(fake) ? fake : JSON.stringify(fake);
     };
 
-    const walk = (node, depth, set) => {
+    const walk = (node, depth, set, unnamedText) => {
         if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return;
         if (typeof node === 'string') {
             const status = { unwalked: false };
-            const next = harShapes.rewriteJsonBody(node, harvestKey, rewrite, { onKey: noteName, status });
-            if (status.unwalked && harShapes.harvestKeyInRawText(node, harvestKey)) run.unwalked++;
+            const next = harShapes.rewriteJsonBody(node, named, rewrite, { onKey: noteName, status, unnamedText });
+            if (status.unwalked && ((unnamedText && harShapes.unnamedTextInRawText(node)) || harShapes.harvestKeyInRawText(node, named))) run.unwalked++;
             if (next !== node) set(next);
             return;
         }
         if (Array.isArray(node)) {
-            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; });
+            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; }, unnamedText);
             return;
         }
         if (typeof node === 'object') {
-            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; });
+            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; }, unnamedText);
         }
     };
 
@@ -235,11 +247,15 @@ function createHarvest(policy, salt, options) {
         if (!run.active || !entry || typeof entry !== 'object') return;
         // Name/value pairs outside JSON first -- headers, cookies, query and
         // form parameters -- so the walk below sees a fake and leaves it.
-        harShapes.harvestPairs(entry, harvestKey, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
+        if (named) harShapes.harvestPairs(entry, named, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
+        const unnamedText = harShapes.readsUnnamedText(entry, policy);
+        if (unnamedText) {
+            harShapes.encodedJsonValues(entry, (text) => harShapes.rewriteJsonBody(text, null, rewrite, { onKey: noteName, unnamedText }));
+        }
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
             if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
-            walk(entry[k], 0, (v) => { entry[k] = v; });
+            walk(entry[k], 0, (v) => { entry[k] = v; }, unnamedText);
         }
     }
 

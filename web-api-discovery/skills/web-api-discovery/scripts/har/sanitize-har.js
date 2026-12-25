@@ -1158,6 +1158,9 @@ function rememberItems(harvestRun, runEntries, literals, sessionLiterals, policy
     const items = [];
     for (const [value, fake] of harvestRun.values) {
         const fields = harvestRun.fields && harvestRun.fields.get(value);
+        // Text found only where no field names it (#546) is ordinary words. Carried
+        // into later captures it would rewrite them there, on a public list too.
+        if (!(fields && fields.size) && harvestRun.unnamedValues.has(value)) continue;
         for (const field of fields && fields.size ? fields : [null]) {
             items.push({ category: 'identity', value, field, replacement: fake });
         }
@@ -1444,7 +1447,7 @@ function main() {
     const harvestNumbers = jsonNumbers.numericNeedles([...sweepValues]
         .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
         .map(([needle, replacement]) => ({ needle, replacement })));
-    const harvestStats = { leaves: harvestRun.leaves, distinct: harvestRun.values.size };
+    const harvestStats = { leaves: harvestRun.leaves, unnamed: harvestRun.unnamed, distinct: harvestRun.values.size };
     harvestRun.values.clear();
     harvestRun.keyNames.clear();
     runEntries.length = 0;
@@ -1866,7 +1869,8 @@ function main() {
         const swept = harvestSweeper ? harvestSweeper.counts : { values: 0, occurrences: 0, leaves: 0 };
         console.log(`sanitize-har: harvested: ${harvestStats.leaves} leaf/leaves under harvest ` +
             `fields, ${harvestStats.distinct} distinct value(s); swept ${swept.values} distinctive ` +
-            `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`);
+            `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`
+            + (harvestStats.unnamed ? `; ${harvestStats.unnamed} of the leaves were text with no field name` : ''));
     }
 
     // What the sweep declined, counts only (#197 review round 2): matches glued
@@ -1888,7 +1892,7 @@ function main() {
     // but never a silent one -- the gate reports the same bodies as advisory.
     if (harvestRun2.unwalked) {
         console.error(`sanitize-har: NOTE -- ${harvestRun2.unwalked} body/bodies not structurally ` +
-            'walked that contain a harvest key; the values under it were not harvested.');
+            'walked that contain a harvest key or unnamed lists; their values were not harvested.');
     }
 
     // Hit counts name the sentinel only. Echoing the literal would relocate

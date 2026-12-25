@@ -79,6 +79,7 @@ const SEGMENT_PATTERN_LISTS = ['identifierFields', 'harvestFields'];
 // har-shapes.js emits a 12-hex non-reversible fingerprint; a waiver keys on it.
 const FINGERPRINT_RE = /^[0-9a-f]{12}$/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PUBLIC_LIST_KEYS = ['host', 'pathPrefix', 'reason'];
 const WAIVER_KEYS = ['kind', 'fingerprint', 'reason', 'expires'];
 
 class PolicyError extends Error {
@@ -167,6 +168,7 @@ function validateDocument(doc, file, vocabulary) {
     }
     if (doc.piiFields !== undefined) validatePiiFields(doc.piiFields, file, vocabulary);
     if (doc.cardIssuers !== undefined) validateCardIssuers(doc.cardIssuers, file);
+    if (doc.publicLists !== undefined) validatePublicLists(doc.publicLists, file);
     if (doc.waivers !== undefined) validateWaivers(doc.waivers, file, vocabulary);
 }
 
@@ -702,6 +704,43 @@ function harvestKeyTest(policy) {
     return (key) => isHarvestField(policy, key);
 }
 
+/**
+ * `publicLists` -- where text with no field name is PUBLIC (#546).
+ *
+ * Text in a plain list has neither a shape nor a name, so it is private by
+ * default. An entry says that one site's answers under one path hold nobody's
+ * data -- airports, airlines, fares -- and why. Exact host, never a suffix, and
+ * a path of at least one segment, so an entry cannot open a whole site.
+ */
+function validatePublicLists(lists, file) {
+    if (!Array.isArray(lists)) throw new PolicyError(`${file}: "publicLists" must be an array.`);
+    lists.forEach((entry, i) => {
+        const at = `${file}: publicLists[${i}]`;
+        requireObject(entry, file, `publicLists[${i}]`);
+        for (const key of Object.keys(entry)) {
+            if (!PUBLIC_LIST_KEYS.includes(key)) throw new PolicyError(`${at}: unknown key "${key}".`);
+        }
+        if (typeof entry.host !== 'string' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(entry.host)) {
+            throw new PolicyError(`${at}: "host" must be one full host name in lower case, with no wildcard.`);
+        }
+        if (typeof entry.pathPrefix !== 'string' || !/^\/[^/?#]+\/(?:[^?#]*)$/.test(entry.pathPrefix)
+            || !entry.pathPrefix.endsWith('/')) {
+            throw new PolicyError(`${at}: "pathPrefix" must start and end with "/" and name at least one segment.`);
+        }
+        if (typeof entry.reason !== 'string' || entry.reason.trim() === '') {
+            throw new PolicyError(`${at}: "reason" is required: say why these lists hold nobody's data.`);
+        }
+    });
+}
+
+/** Does the policy say that the lists at `url` are public? An address that does not parse is not. */
+function isPublicList(policy, url) {
+    if (!policy || !Array.isArray(policy.publicLists) || policy.publicLists.length === 0 || typeof url !== 'string') return false;
+    let parsed;
+    try { parsed = new URL(url); } catch { return false; }
+    return policy.publicLists.some((l) => parsed.hostname === l.host && parsed.pathname.startsWith(l.pathPrefix));
+}
+
 /** Append `additions` to `base`, preserving order and dropping repeats. */
 function appendNames(base, additions) {
     const merged = [];
@@ -729,6 +768,7 @@ function mergeDocuments(base, override) {
         // reason: a project naming one issuer must not silently discard the
         // standard table it did not name.
         cardIssuers: [...(base.cardIssuers || []), ...(override.cardIssuers || [])],
+        publicLists: [...(base.publicLists || []), ...(override.publicLists || [])],
         waivers: [...(base.waivers || []), ...(override.waivers || [])],
     };
 
@@ -845,7 +885,7 @@ function buildVocabulary(baseDoc, defaultPath) {
     requireObject(baseDoc.piiFields, defaultPath, 'piiFields');
     return {
         topLevel: ['schemaVersion', 'classes', 'identifierFields', 'harvestFields', 'secretFields',
-            'secretHeaders', 'notSecretFields', 'piiFields', 'cardIssuers', 'waivers'],
+            'secretHeaders', 'notSecretFields', 'piiFields', 'cardIssuers', 'publicLists', 'waivers'],
         classes: Object.fromEntries(
             Object.keys(baseDoc.classes).map((c) => [c, Object.keys(baseDoc.classes[c])])),
         piiTypes: Object.keys(baseDoc.piiFields),
@@ -878,7 +918,7 @@ function resolveProjectPath(opts) {
  * @returns {object} frozen merged policy: { path, defaultPath, version, schemaVersion,
  *                   classes, identifierFields, harvestFields, secretFields, secretHeaders,
  *                   notSecretFields, loosenedSecretNames, piiFields, cardIssuers,
- *                   waivers }
+ *                   publicLists, waivers }
  * @throws {PolicyError} on an unreadable, unknown-keyed, or floor-violating policy
  */
 function loadPolicy(opts = {}) {
@@ -964,6 +1004,7 @@ module.exports = {
     isWaived,
     isIdentifierField,
     isHarvestField,
+    isPublicList,
     harvestKeyTest,
     IDENTIFIER_LIMITS,
 };

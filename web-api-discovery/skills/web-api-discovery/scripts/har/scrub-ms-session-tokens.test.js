@@ -49,8 +49,9 @@ const LIST_URL = 'https://example.test/maps/preview/entitylist/getlist?authuser=
 const DIR_URL = 'https://example.test/maps/preview/directions?authuser=0' +
     `&pb=!1m2!1sSomewhere!50s${wire(TOK_DIR)}!2b1`;
 // The token echoed in prose, where no position marks it: only the sweep of
-// a value already replaced at a token position reaches it.
-const ECHO_TEXT = `)]}'\n[[null,"saved with ${TOK_A} ok"]]`;
+// a value already replaced at a token position reaches it. It has a field name,
+// so it is not replaced whole as unnamed text (#546).
+const ECHO_TEXT = `)]}'\n[[null,{"note":"saved with ${TOK_A} ok"}]]`;
 // A 13-digit run that does not start with `1` is not a millisecond time
 // between 2001 and 2286 (#296 review M4).
 const NOT_MS = 'LongIdentifierValue_0123456789:2733400000000';

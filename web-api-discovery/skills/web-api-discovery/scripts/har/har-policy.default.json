@@ -135,7 +135,8 @@
       "booking-reference": "gate",
       "account-avatar": "gate",
       "google-account-id": "gate",
-      "harvest-field": "gate"
+      "harvest-field": "gate",
+      "unnamed-text": "gate"
     }
   },
   "identifierFields": [
@@ -758,5 +759,6 @@
     }
   },
   "cardIssuers": [],
+  "publicLists": [],
   "waivers": []
 }
