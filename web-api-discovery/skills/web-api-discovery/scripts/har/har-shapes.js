@@ -416,7 +416,7 @@ function unwalkedLeak(kind, key, policy) {
 
 /**
  * UNNAMED TEXT (#546). A service that answers with plain lists --
- * `[["Quarterly planning", "Spokane", ["Jane Doe"]]]` -- gives a title, a
+ * `[["Quarterly planning", "Springfield", ["Jane Doe"]]]` -- gives a title, a
  * place, a name or a line of speech neither a shape nor a field name, so no
  * other control can see it. So a string at a place with NO NAME OF ITS OWN
  * that reads as WORDS is private until the policy's `publicLists` says the
@@ -440,8 +440,9 @@ const LONE_WORD_RE = new RegExp(`^${EDGE}(?:`
     + `(?:\\p{Lu}['\\u2019])?\\p{Lu}${LOWER}+(?:['\\u2019-]?\\p{Lu}${LOWER}{2,}|['\\u2019-]${LOWER}+)*`
     + `|\\p{Lu}['\\u2019]${LOWER}+`
     + `|${LOWER}{2,}(?:['\\u2019-]${LOWER}+)*`
-    + '|[\\p{Lo}\\p{Lm}\\p{M}]{2,}'
     + `)${EDGE}$`, 'u');
+const UNCASED_WORD_RE = /\p{Lo}[\p{Lo}\p{Lm}\p{M}]/u;
+const SENTINEL_RE = /^<[A-Za-z][\w:.-]{0,80}>$/;
 const LONE_CAPITALS_RE = /^\p{Lu}{5,}[.,!?;:]?$/u;
 const LOCALE_RE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
 // Words of the wire, not of a person: Google's batchexecute frame names, HTTP
@@ -450,7 +451,12 @@ const WIRE_WORDS = new Set(['generic', 'true', 'false', 'null', 'undefined', 'no
 
 function isUnnamedText(value) {
     if (typeof value !== 'string' || value.length < 2 || isHarvestFake(value)) return false;
+    // What the literal pass writes, such as `<OperatorName>`.
+    if (SENTINEL_RE.test(value)) return false;
     if (/\s/.test(value.trim())) return HAS_WORD_RE.test(value);
+    // Chinese, Japanese and Thai put no space between words, and no code is
+    // written in them.
+    if (UNCASED_WORD_RE.test(value)) return true;
     const word = value.trim();
     // Longer than any word: a token, and the bound on the pattern below.
     if (word.length > 64 || WIRE_WORDS.has(word) || LOCALE_RE.test(word)) return false;
@@ -458,13 +464,27 @@ function isUnnamedText(value) {
 }
 
 /**
- * Could a body too large or too deep to walk hold unnamed text? Read from the
- * raw source: a string that opens a list or follows a comma, is not a key, and
- * reads as words.
+ * Does `text`, from `from` on, hold unnamed text the walk did not reach? Read
+ * from the raw source: a string that opens a list or follows a comma, is not a
+ * key, and reads as words. A loop and not a pattern: a pattern overflowed the
+ * stack on one string of several million characters.
  */
-function unnamedTextInRawText(text) {
-    for (const m of text.matchAll(/[[,]\s*"((?:[^"\\]|\\.)*)"(?!\s*:)/g)) {
-        if (isUnnamedText(m[1])) return true;
+function unnamedTextInRawText(text, from) {
+    const blank = (c) => c === ' ' || c === '\n' || c === '\r' || c === '\t';
+    for (let i = text.indexOf('"', from || 0); i >= 0; i = text.indexOf('"', i)) {
+        let before = i - 1;
+        while (before >= 0 && blank(text[before])) before--;
+        let end = i + 1;
+        while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+        let after = end + 1;
+        while (after < text.length && blank(text[after])) after++;
+        if (before >= 0 && (text[before] === '[' || text[before] === ',') && text[after] !== ':') {
+            const raw = text.slice(i + 1, end);
+            let value = raw;
+            if (raw.includes('\\')) try { value = JSON.parse(`"${raw}"`); } catch { /* read as written */ }
+            if (isUnnamedText(value)) return true;
+        }
+        i = end + 1;
     }
     return false;
 }
@@ -1101,6 +1121,9 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
         if (text[i] === ']') { i++; return; }
         for (let index = 0; ; index++) {
             ws();
+            // An item left out, `[1,,"x"]`: Google writes a null this way.
+            if (text[i] === ',') { i++; continue; }
+            if (text[i] === ']') { i++; return; }
             value(`${keyPath}[${index}]`, depth + 1, under, unnamed || text[i] === '[');
             ws();
             if (text[i] === ',') { i++; continue; }
@@ -1119,6 +1142,7 @@ function scanJsonSource(text, start, base, emit, budget, nestDepth, inherited, e
         return i >= n;
     } catch {
         budget.lastEnd = -1;
+        budget.cutAt = i;
         // Malformed, truncated, or over budget. Whatever was emitted before
         // this point came from well-formed input, so the caller keeps it: HAR
         // bodies are truncated in the field, and the paths resolved before the
@@ -1176,7 +1200,7 @@ function walkJsonBody(text, base, emit, options) {
     // collects them for the scrub to replace; `onKey` sees every
     // object key. All optional: a caller passing none gets the walk it always had.
     const budget = { nodes: 0, harvestKey: opts.harvestKey || null, onKey: opts.onKey || null,
-        unnamedText: opts.unnamedText === true, exceeded: false, lastEnd: -1 };
+        unnamedText: opts.unnamedText === true, exceeded: false, lastEnd: -1, cutAt: -1 };
     const edits = opts.edits || null;
     if (text[start] === '{' || text[start] === '[') {
         // Anchored: what was emitted before a cut is kept, and so are its edits.
@@ -1186,8 +1210,14 @@ function walkJsonBody(text, base, emit, options) {
         let pos = start;
         for (;;) {
             scanJsonSource(text, pos, base, emit, budget, 0, false, edits);
-            pos = budget.lastEnd < 0 ? -1 : documentStart(text, budget.lastEnd);
-            if (pos < 0) break;
+            const end = budget.lastEnd;
+            pos = end < 0 ? -1 : documentStart(text, end);
+            if (pos >= 0) continue;
+            // Stopped before the end of the body: a syntax error, a frame that
+            // is not JSON, a truncated capture. A caller that asks learns where.
+            const cutAt = end < 0 ? budget.cutAt : end;
+            if (opts.status && cutAt < text.length) opts.status.cutAt = cutAt;
+            break;
         }
         if (opts.status && budget.exceeded) opts.status.unwalked = true;
         return true;
@@ -1350,6 +1380,11 @@ function scanString(text, keyPath, policy, push, against, harvestKey, bareHost, 
     // A body the walk could not finish, that names a harvest key: the leaves
     // under it went unchecked. ADVISORY -- reported and exit 4, never blocking,
     // because which leaves those are is exactly what is unknown (#197).
+    // The rest of a body the walk stopped in, when it holds such text (#546).
+    if (unnamedText && !walkStatus.unwalked && walkStatus.cutAt !== undefined
+        && unnamedTextInRawText(text, walkStatus.cutAt)) {
+        push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
+    }
     if (walkStatus.unwalked) {
         // Nor do we know what its lists hold (#546).
         if (unnamedText && unnamedTextInRawText(text)) push(unwalkedLeak(UNNAMED_KIND, 'lists', policy), keyPath, null, null);
@@ -1613,8 +1648,8 @@ function harvestPairs(entry, harvestKey, visit, onName) {
 
 /**
  * Every query and form value that is JSON once decoded, given to
- * `visit(text, keyPath)`; a string it returns is written back in the place's
- * own spelling (#546). `queryString[]` and `params[]` hold it decoded or not,
+ * `visit(text, keyPath)`; a string it returns is written back (#546),
+ * percent-encoded in the URL and in a form body. `queryString[]` and `params[]` hold it decoded or not,
  * so they are read here too: the entry walk sees only a decoded one.
  */
 function encodedJsonValues(entry, visit) {

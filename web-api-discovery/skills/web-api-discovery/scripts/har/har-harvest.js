@@ -81,6 +81,11 @@ const MAX_WALK_DEPTH = 40;
 // Alternatives per compiled matcher, as in subs-survivors.js.
 const MATCHER_CHUNK_SIZE = 2000;
 
+// Unnamed values (#546) swept from the rest of a capture. A list of a hundred
+// thousand strings would make the sweep's matcher exhaust the memory. Every one
+// is still replaced where it stands, and the scrub says how many it did not sweep.
+const MAX_UNNAMED_SWEPT = 5000;
+
 function requireSalt(salt) {
     if (typeof salt !== 'string' || salt === '') {
         throw new Error('har-harvest: a salt is required -- a fake without one would be a reversible digest');
@@ -173,6 +178,7 @@ function createHarvest(policy, salt, options) {
         // rename that key across the capture (#197 review I3).
         keyNames: new Set(),
         harvestEntry,
+        harvestUnnamed,
     };
     const noteName = (name) => {
         if (typeof name === 'string' && name.length >= SWEEP_MIN_WITH_DIGIT && name.length <= 128) {
@@ -225,21 +231,23 @@ function createHarvest(policy, salt, options) {
         return readsAsNumber(fake) ? fake : JSON.stringify(fake);
     };
 
-    const walk = (node, depth, set, unnamedText) => {
+    const walk = (node, depth, set, unnamedText, key = named) => {
         if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return;
         if (typeof node === 'string') {
             const status = { unwalked: false };
-            const next = harShapes.rewriteJsonBody(node, named, rewrite, { onKey: noteName, status, unnamedText });
+            const next = harShapes.rewriteJsonBody(node, key, rewrite, { onKey: noteName, status, unnamedText });
+            if (status.cutAt !== undefined && !status.unwalked && unnamedText
+                && harShapes.unnamedTextInRawText(node, status.cutAt)) run.unwalked++;
             if (status.unwalked && ((unnamedText && harShapes.unnamedTextInRawText(node)) || harShapes.harvestKeyInRawText(node, named))) run.unwalked++;
             if (next !== node) set(next);
             return;
         }
         if (Array.isArray(node)) {
-            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; }, unnamedText);
+            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; }, unnamedText, key);
             return;
         }
         if (typeof node === 'object') {
-            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; }, unnamedText);
+            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; }, unnamedText, key);
         }
     };
 
@@ -248,14 +256,32 @@ function createHarvest(policy, salt, options) {
         // Name/value pairs outside JSON first -- headers, cookies, query and
         // form parameters -- so the walk below sees a fake and leaves it.
         if (named) harShapes.harvestPairs(entry, named, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
+        walkEntry(entry, named);
+    }
+
+    /**
+     * Unnamed text once more, after the passes that write a fake where a value
+     * is ECHOED. One of those fakes reads as words -- a made-up city -- so in a
+     * plain list the gate could not tell it from a real one, and the floor
+     * blunted the whole body over it (#546).
+     */
+    function harvestUnnamed(entry) {
+        if (unnamedOff || !entry || typeof entry !== 'object') return;
+        const { unwalked } = run;
+        walkEntry(entry, null);
+        run.unwalked = unwalked;    // counted by the first pass
+    }
+
+    function walkEntry(entry, key) {
         const unnamedText = harShapes.readsUnnamedText(entry, policy);
+        if (!key && !unnamedText) return;
         if (unnamedText) {
             harShapes.encodedJsonValues(entry, (text) => harShapes.rewriteJsonBody(text, null, rewrite, { onKey: noteName, unnamedText }));
         }
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
             if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
-            walk(entry[k], 0, (v) => { entry[k] = v; }, unnamedText);
+            walk(entry[k], 0, (v) => { entry[k] = v; }, unnamedText, key);
         }
     }
 
@@ -471,6 +497,7 @@ module.exports = {
     KIND,
     SWEEP_MIN_WITH_DIGIT,
     SWEEP_MIN_ANY,
+    MAX_UNNAMED_SWEPT,
     fakeFor,
     isDistinctive,
     createHarvest,

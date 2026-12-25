@@ -139,6 +139,13 @@ test('1. JSON lists in a form field and in the query are replaced', () => {
     assert.strictEqual(r.gate.status, 0, r.gate.stderr);
 });
 
+test('1. an item left out does not end the walk', () => {
+    const r = run([entry(')]}\'\n[["di",,["Zorblat Quux"]],["team offsite",]]')]);
+    assert.ok(!/Zorblat|offsite/.test(text(r.entries[0])), text(r.entries[0]));
+    assert.notStrictEqual(r.rawGate.status, 0);
+    assert.strictEqual(r.gate.status, 0, r.gate.stderr);
+});
+
 // --- 2. A named place ---------------------------------------------------------
 test('2. text under a field name, or in the list a name holds, is left to the other controls', () => {
     const named = { heading: 'team offsite', tags: ['two words'], rows: [{ note: 'more words' }] };
@@ -169,7 +176,8 @@ test('3. codes, ids, numbers and addresses stay', () => {
 });
 
 test('3. a lone word in ordinary writing is text in any script', () => {
-    for (const word of ['Zorbton', 'hello', 'world,', 'McZorb', "O'Zorb", "don't", 'Zorb-Quux', '\u6771\u4eac', 'MEETING', '(Work)']) {
+    for (const word of ['Zorbton', 'hello', 'world,', 'McZorb', "O'Zorb", "don't", 'Zorb-Quux', '\u6771\u4eac', 'MEETING', '(Work)',
+        '\u660e\u65e5\u3001\u4f1a\u8b70\u3002']) {
         assert.ok(harShapes.isUnnamedText(word), word);
     }
 });
@@ -190,6 +198,40 @@ test('4. a body the walk cannot finish is reported, never silent', () => {
     const r = run([entry(deep)]);
     assert.ok(/not structurally walked/.test(r.stderr), r.stderr);
     assert.strictEqual(r.gate.status, 4, r.gate.stderr);
+});
+
+test('4. text after a syntax error is reported by both engines, never silent', () => {
+    for (const raw of ['[[NaN,"Zorblat Quux"]]', ")]}'\n\n9\n[[1,2]]\n7\nxx\n20\n[[\"Zorblat Quux\"]]"]) {
+        const r = run([entry(raw)]);
+        assert.ok(/not structurally walked/.test(r.stderr), r.stderr);
+        assert.strictEqual(r.gate.status, 4, r.gate.stderr);
+        assert.strictEqual(run([entry(raw.replace('Zorblat Quux', 'USD'))]).gate.status, 0, 'codes only');
+    }
+});
+
+test('4. a very long string past the budget is read without overflowing', () => {
+    assert.ok(harShapes.unnamedTextInRawText(`["${'ab '.repeat(3200000)}"]`));
+    assert.ok(!harShapes.unnamedTextInRawText(`["${'ab'.repeat(3200000)}"]`));
+});
+
+test('4. a made-up city swept into a list is replaced again, so the body is not blunted', () => {
+    const r = run([entry('{"city":"ZORB"}'), entry('[["ZORB",1,"wrb.fr"]]')]);
+    const [[city, one, code]] = body(r.entries[1]);
+    assert.ok(FAKE.test(city), city);
+    assert.deepStrictEqual([one, code], [1, 'wrb.fr']);
+    assert.strictEqual(r.gate.status, 0, r.gate.stderr);
+});
+
+test('4. an operator literal written into a list passes the gate', () => {
+    assert.ok(!harShapes.isUnnamedText('<OperatorName>'));
+});
+
+test('4. past the sweep limit every text is still replaced where it stands, and the scrub says so', () => {
+    const many = Array.from({ length: 5003 }, (_, i) => `Quarterly planning ${i}`);
+    const r = run([entry(JSON.stringify([many]))]);
+    assert.ok(body(r.entries[0])[0].every((v) => FAKE.test(v)));
+    assert.match(r.stderr, /NOTE -- 3 text\(s\) with no field name/);
+    assert.strictEqual(r.gate.status, 0, r.gate.stderr);
 });
 
 test('4. the class can be turned off by the project', () => {
@@ -214,6 +256,7 @@ test('5. a path that climbs out of the prefix is not public', () => {
     const policy = { publicLists: PUBLIC.publicLists };
     assert.ok(harPolicy.isPublicList(policy, HOST));
     assert.ok(!harPolicy.isPublicList(policy, 'https://notes.example.test/_/rpc/../../private'));
+    assert.ok(!harPolicy.isPublicList(policy, 'https://notes.example.test:8443/_/rpc/list'), 'another port is another site');
     assert.ok(!harPolicy.isPublicList(policy, 'not an address'));
     assert.ok(!harPolicy.isPublicList(policy, undefined));
 });

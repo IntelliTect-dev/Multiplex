@@ -1421,7 +1421,7 @@ function main() {
     for (const l of profile.literals) runFakes.add(l.sentinel);
     for (const f of harvestRun.produced) runFakes.add(f);
     for (const r of rememberedReplacement.values()) runFakes.add(r);
-    const parityOptions = { isReplacement: (t) => runFakes.has(t) };
+    const parityOptions = { isReplacement: (t) => runFakes.has(t) || ctx2.produced.has(t) };
 
     // The harvest SWEEP (#197): every distinctive harvested value, in every
     // spelling the literal pass knows, wherever else it travels -- and the
@@ -1442,7 +1442,13 @@ function main() {
     // the stored one when the value was already remembered.
     for (const item of runCredentials) sweepValues.set(item.value, item.replacement);
     for (const l of profile.literals) if (!l.remembered) sweepValues.set(l.literal, l.sentinel);
-    for (const [v, f] of harvestRun.values) sweepValues.set(v, f);
+    let unnamedSwept = 0;
+    let unnamedNotSwept = 0;
+    for (const [v, f] of harvestRun.values) {
+        const unnamedOnly = harvestRun.unnamedValues.has(v) && !harvestRun.fields.has(v);
+        if (unnamedOnly && harvest.isDistinctive(v) && ++unnamedSwept > harvest.MAX_UNNAMED_SWEPT) { unnamedNotSwept++; continue; }
+        sweepValues.set(v, f);
+    }
     const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);
     const harvestNumbers = jsonNumbers.numericNeedles([...sweepValues]
         .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
@@ -1547,6 +1553,8 @@ function main() {
                 // completeness a checked property rather than a claim.
                 sweeper.survivorsInEntry(entry, index, survivors);
             }
+            // A fake that a sweep above wrote into a plain list reads as words.
+            harvestRun2.harvestUnnamed(entry);
             // The same post-condition for the harvest sweep (#197).
             if (harvestSweeper) harvestSweeper.survivorsInEntry(entry, index, survivors);
             // The FLOOR (issue #511). Whatever the leak gate would still block
@@ -1880,6 +1888,10 @@ function main() {
         console.error(`sanitize-har: NOTE -- the harvest sweep declined ${harvestSweeper.counts.edgeRefused} ` +
             'match(es) not standing at a token edge (an all-digit or all-letter value inside a longer ' +
             'token); those spellings were left in place.');
+    }
+    if (unnamedNotSwept) {
+        console.error(`sanitize-har: NOTE -- ${unnamedNotSwept} text(s) with no field name were replaced where they stand ` +
+            `and not swept from the rest of the capture: only the first ${harvest.MAX_UNNAMED_SWEPT} are.`);
     }
     if (harvestSweeper && harvestSweeper.counts.excludedAsName) {
         console.error(`sanitize-har: NOTE -- ${harvestSweeper.counts.excludedAsName} harvested value(s) ` +
