@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>Multiplex.Sites.GoogleRecorder.GoogleRecording</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.GoogleRecorder.GoogleRecording</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Title</Label><Width>50</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Created</Label><Width>22</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Duration</Label><Width>8</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Location</Label><Width>30</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Speakers</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Title</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>$_.Created.LocalDateTime.ToString('g')</ScriptBlock></TableColumnItem>
+              <TableColumnItem><ScriptBlock>[Multiplex.Sites.GoogleRecorder.GoogleRecordingTurn]::Clock($_.Duration)</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>Location</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>$_.Speakers -join ', '</ScriptBlock></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>Multiplex.Sites.GoogleRecorder.GoogleRecordingTurn</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.GoogleRecorder.GoogleRecordingTurn</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Start</Label><Width>8</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Speaker</Label><Width>16</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Text</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <Wrap />
+            <TableColumnItems>
+              <TableColumnItem><ScriptBlock>[Multiplex.Sites.GoogleRecorder.GoogleRecordingTurn]::Clock($_.Start)</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>Speaker</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Text</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

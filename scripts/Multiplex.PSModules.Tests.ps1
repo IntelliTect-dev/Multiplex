@@ -67,7 +67,7 @@ Describe 'Get-MultiplexPSModule' {
     }
 
     It 'finds the modules this repository ships' {
-        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Amazon', 'Delta', 'GoogleFlights', 'GoogleMaps', 'Grammarly', 'Pushover', 'Trakt', 'TripIt')
+        (Get-MultiplexPSModule -Root $script:RepoRoot).Name | Should -Be @('Amazon', 'Delta', 'GoogleFlights', 'GoogleMaps', 'GoogleRecorder', 'Grammarly', 'Pushover', 'Trakt', 'TripIt')
     }
 }
 

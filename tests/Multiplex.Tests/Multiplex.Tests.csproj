@@ -37,6 +37,7 @@
     <Compile Include="..\..\services\Delta\tests\Delta.Tests\CancelFixtures.cs" Link="Services\Delta\CancelFixtures.cs" />
     <Compile Include="..\..\services\Pushover\tests\Pushover.Tests\FakePushover.cs" Link="Services\Pushover\FakePushover.cs" />
     <Compile Include="..\..\services\Trakt\tests\Trakt.Tests\FakeTrakt.cs" Link="Services\Trakt\FakeTrakt.cs" />
+    <Compile Include="..\..\services\GoogleRecorder\tests\GoogleRecorder.Tests\FakeGoogleRecorder.cs" Link="Services\GoogleRecorder\FakeGoogleRecorder.cs" />
     <None Include="..\..\services\GoogleFlights\references\pages\*.html" Link="Services\GoogleFlights\References\Pages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

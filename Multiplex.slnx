@@ -31,6 +31,12 @@
     <Project Path="services/GoogleMaps/src/GoogleMaps.PowerShell/GoogleMaps.PowerShell.csproj" />
     <Project Path="services/GoogleMaps/tests/GoogleMaps.Tests/GoogleMaps.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/GoogleRecorder/">
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder.Multiplex/GoogleRecorder.Multiplex.csproj" />
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder.PowerShell/GoogleRecorder.PowerShell.csproj" />
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder/GoogleRecorder.csproj" />
+    <Project Path="services/GoogleRecorder/tests/GoogleRecorder.Tests/GoogleRecorder.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/Grammarly/">
     <Project Path="services/Grammarly/src/Grammarly/Grammarly.csproj" />
     <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />

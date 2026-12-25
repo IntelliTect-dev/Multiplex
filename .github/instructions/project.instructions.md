@@ -70,7 +70,7 @@ with the catalog of services, is `spec/product.md`.
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
-  Amazon, Google Maps and Grammarly are laid out this way; Multiplex.Web references their projects and names
+  Amazon, Google Maps, Google Recorder and Grammarly are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights, Delta and Pushover have their
   libraries here and their host pieces still in the web app.
@@ -221,7 +221,9 @@ Then:
   that answer; no sign-in. Flight search, return flights and airport lookup stay plain HTTPS, and the service never
   sends the calendar requests itself or computes Google's BotGuard token. On in
   the server since #469 (owner, 2026-12-23), at most one read per 15 minutes and none for hours after a refusal; a
-  browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Facebook and Instagram are not approved
+  browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Google Recorder:
+  Google sign-in and session renewal, approved by the owner 2026-12-25 (#532)**, the same as Google Maps'; every recording is
+  read over plain HTTPS. **Facebook and Instagram are not approved
   yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
@@ -354,6 +356,9 @@ A missing item is an Important finding for a new or changed tool.
   `/locationhistory/preview/mas`, only through Google's own page in the server's browser, #370), with the person's stored
   Google session and `authuser=<their email>`, for `/googlemaps/mcp` (`/googlemaps-signedin/mcp` before #371). Sign-in and
   renewal are the mirrored browser on `accounts.google.com`; changes are never retried.
+- Google Recorder's own web calls (`recorder.google.com/clientconfig`, the PlaybackService at
+  `pixelrecorder-pa.clients6.google.com` and the audio at `usercontent.recorder.google.com`), with the person's stored Google
+  session, for `/googlerecorder/mcp` and the GoogleRecorder PowerShell module (`services/GoogleRecorder/README.md`).
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps
