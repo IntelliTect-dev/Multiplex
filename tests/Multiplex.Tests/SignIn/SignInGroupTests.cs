@@ -105,13 +105,14 @@ public sealed class SignInGroupTests : IAsyncLifetime
         await client.SignInAsync();
         var (_, page) = await client.GetAsync($"/connect/{SignInTestHost.GroupSlug}?p=p1");
 
-        Assert.Contains("you do not need to sign in again", page);
+        Assert.Contains("you should not need to sign in again", page);
         // Outside the fold: only the way on with the account that is already signed in.
         var fold = page.IndexOf("<details>", StringComparison.Ordinal);
         var end = page.IndexOf("</details>", StringComparison.Ordinal);
         Assert.InRange(page.IndexOf("Continue as", StringComparison.Ordinal), 0, fold);
         Assert.InRange(page.IndexOf($"/connect/{SignInTestHost.GroupSlug}/start?p=p1", StringComparison.Ordinal), fold, end);
         Assert.InRange(page.IndexOf("including your password", StringComparison.Ordinal), fold, end);
+        Assert.True(page.IndexOf($"/connect/{SignInTestHost.GroupSlug}/cancel?p=p1", StringComparison.Ordinal) > end);
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public sealed class SignInGroupTests : IAsyncLifetime
         var (_, page) = await client.GetAsync($"/connect/{SignInTestHost.GroupSlug}?p=p1");
 
         Assert.DoesNotContain("<details>", page);
-        Assert.DoesNotContain("you do not need to sign in again", page);
+        Assert.DoesNotContain("you should not need to sign in again", page);
         Assert.Contains($"/connect/{SignInTestHost.GroupSlug}/start?p=p1", page);
     }
 

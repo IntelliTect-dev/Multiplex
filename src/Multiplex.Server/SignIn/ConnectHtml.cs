@@ -54,7 +54,7 @@ public static class ConnectHtml
             """;
         // Already signed in, here or on another site of the sign-in group: that sign-in is the way on, and the live one is folded away (#547).
         var ways = savedAccounts.Count == 0 ? liveSignIn : $"""
-            <p>You are already signed in on this Multiplex server, so you do not need to sign in again.</p>
+            <p>Multiplex already has your {E(site.DisplayName)} sign-in, so you should not need to sign in again.</p>
             {continueForm}
             <details>
               <summary>Use a different account</summary>
@@ -62,7 +62,7 @@ public static class ConnectHtml
             </details>
             """;
         return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            {Asking(site, pending, personEmail)}
+            {Asking(site, pending, personEmail, savedAccounts.Count > 0)}
             {StageWarning(stageNotice)}
             {ways}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
@@ -198,9 +198,9 @@ public static class ConnectHtml
     /// What a site's sign-in page says first: who is asking, for whom. For a site another service uses (#367), that the
     /// sign-in is for that service, and that the person comes back to it.
     /// </summary>
-    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail) => IsUsed(site, pending)
+    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, bool signedIn = false) => IsUsed(site, pending)
         ? $"""
-           <h1>Sign in to {E(site.DisplayName)} for {E(pending.ServiceName)}</h1>
+           <h1>{(signedIn ? "Use your" : "Sign in to")} {E(site.DisplayName)}{(signedIn ? " account" : "")} for {E(pending.ServiceName)}</h1>
            <p><strong>{E(pending.ServiceName)}</strong>, which <strong>{E(pending.ClientName)}</strong> is connecting to, uses your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>. You come back to {E(pending.ServiceName)} afterwards.</p>
            """
         : $"""
