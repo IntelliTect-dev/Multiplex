@@ -31,6 +31,7 @@
     <ProjectReference Include="../../services/Delta/src/Delta/Delta.csproj" />
     <ProjectReference Include="../../services/Pushover/src/Pushover/Pushover.csproj" />
     <ProjectReference Include="../../services/Trakt/src/Trakt/Trakt.csproj" />
+    <ProjectReference Include="../../services/GoogleRecorder/src/GoogleRecorder.Multiplex/GoogleRecorder.Multiplex.csproj" />
     <!-- The ChatGPT connector client behind Add to ChatGPT (#316). -->
     <ProjectReference Include="../../services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
   </ItemGroup>

@@ -76,7 +76,7 @@ public sealed class InstalledProviderTests(GoodProviderApp app) : IClassFixture<
     {
         var endpoints = app.Services.GetRequiredService<AuthenticatedEndpoints>();
 
-        Assert.Equal(["tripit", "linkedin", "amazon", "google-flights", "delta", "delta-skymiles", "googlemaps", "googlemaps-noauth", "grammarly", "grammarly-pro", "pushover", "trakt", "fake"],
+        Assert.Equal(["tripit", "linkedin", "amazon", "google-flights", "delta", "delta-skymiles", "googlemaps", "googlemaps-noauth", "grammarly", "grammarly-pro", "pushover", "trakt", "googlerecorder", "fake"],
             endpoints.All.Select(e => e.Slug).Where(s => s != "other"));
         Assert.False(endpoints.FindBySlug("fake")!.NeedsSiteAccount);
     }

@@ -132,12 +132,7 @@ public sealed partial class GoogleMapsSignInDefinition(ILogger<GoogleMapsSignInD
     }
 
     /// <summary>Google's own sign-in pages, where a signed-out profile lands.</summary>
-    internal static bool IsSignInPage(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)
-        && (uri.AbsolutePath.StartsWith("/ServiceLogin", StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath.StartsWith("/signin", StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath.StartsWith("/v3/signin", StringComparison.OrdinalIgnoreCase));
+    internal static bool IsSignInPage(string url) => GoogleSignIn.IsSignInPage(url);
 
     internal static bool IsMapsPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps

@@ -1,0 +1,582 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Connect-GoogleRecorder</command:name>
+      <command:verb>Connect</command:verb>
+      <command:noun>GoogleRecorder</command:noun>
+      <maml:description>
+        <maml:para>Signs this module in to Google Recorder with the Cookie header of a signed-in recorder.google.com page.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Signs this module in to Google Recorder with the Cookie header of a signed-in recorder.google.com page. It is not needed on a computer with access to the shared Bitwarden sign-in once Google Recorder is connected in Multiplex: the commands then use that sign-in. With shared access, this sign-in is stored there too, for every computer; without it, it lasts until PowerShell exits. Returns the account's email, never the cookie.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Connect-GoogleRecorder</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>CookieHeader</maml:name>
+          <maml:description>
+            <maml:para>The value of the Cookie request header that a browser signed in to Google sends to recorder.google.com, copied from its developer tools. It gives access to the whole Google account, so it is a secure string. Left out, PowerShell asks for it.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">SecureString</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Security.SecureString</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>CookieHeader</maml:name>
+        <maml:description>
+          <maml:para>The value of the Cookie request header that a browser signed in to Google sends to recorder.google.com, copied from its developer tools. It gives access to the whole Google account, so it is a secure string. Left out, PowerShell asks for it.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">SecureString</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Security.SecureString</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleRecorder.PowerShell.GoogleRecorderSignedIn</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Connect-GoogleRecorder</dev:code>
+        <dev:remarks>
+          <maml:para>Asks for the Cookie header, which is not shown as you type, and signs in with it.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Disconnect-GoogleRecorder</command:name>
+      <command:verb>Disconnect</command:verb>
+      <command:noun>GoogleRecorder</command:noun>
+      <maml:description>
+        <maml:para>Forgets the Google Recorder sign-in.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Forgets the Google Recorder sign-in. With the shared Bitwarden sign-in, that signs out every computer that uses it, and the Multiplex server.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Disconnect-GoogleRecorder</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Disconnect-GoogleRecorder</dev:code>
+        <dev:remarks>
+          <maml:para>Forgets the sign-in.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-GoogleRecording</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>GoogleRecording</command:noun>
+      <maml:description>
+        <maml:para>Gets the signed-in person's own Google Recorder recordings, newest first: title, date, duration, place, speakers and link.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Gets the signed-in person's own Google Recorder recordings, newest first: title, date, duration, place, speakers and link. With no parameter it gets every recording. Pipe the result to Save-GoogleRecordingAudio or Get-GoogleRecordingTranscript.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecording</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Title</maml:name>
+          <maml:description>
+            <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecording</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>RecordingId</maml:name>
+          <maml:description>
+            <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecording</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>PageSize</maml:name>
+          <maml:description>
+            <maml:para>How many recordings to ask Google for at a time: 1 to 100, 10 by default.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MaxPages</maml:name>
+          <maml:description>
+            <maml:para>The most pages to read: 1 to 10000. Without it, every page.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>Get only this many recordings, the newest ones.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Title</maml:name>
+        <maml:description>
+          <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>RecordingId</maml:name>
+        <maml:description>
+          <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>PageSize</maml:name>
+        <maml:description>
+          <maml:para>How many recordings to ask Google for at a time: 1 to 100, 10 by default.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MaxPages</maml:name>
+        <maml:description>
+          <maml:para>The most pages to read: 1 to 10000. Without it, every page.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>First</maml:name>
+        <maml:description>
+          <maml:para>Get only this many recordings, the newest ones.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleRecorder.GoogleRecording</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecording -First 5</dev:code>
+        <dev:remarks>
+          <maml:para>The five newest recordings.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecording 'Standup*'</dev:code>
+        <dev:remarks>
+          <maml:para>Every recording whose title starts with Standup.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 3 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecording | Where-Object Created -ge (Get-Date).AddDays(-7)</dev:code>
+        <dev:remarks>
+          <maml:para>The recordings of the last week.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-GoogleRecordingTranscript</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>GoogleRecordingTranscript</command:noun>
+      <maml:description>
+        <maml:para>Gets a recording's transcript: one object for each speaker's turn, with its start, end, speaker and text.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Gets a recording's transcript: one object for each speaker's turn, with its start, end, speaker and text. -AsText gives it as one text, and -OutputPath saves that text as a file. A recording without a transcript gives a warning.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecordingTranscript</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Title</maml:name>
+          <maml:description>
+            <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>AsText</maml:name>
+          <maml:description>
+            <maml:para>Return the transcript as one text, a line for each turn, instead of objects.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecordingTranscript</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Title</maml:name>
+          <maml:description>
+            <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>OutputPath</maml:name>
+          <maml:description>
+            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Force</maml:name>
+          <maml:description>
+            <maml:para>Replace a file that exists already.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecordingTranscript</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>RecordingId</maml:name>
+          <maml:description>
+            <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>AsText</maml:name>
+          <maml:description>
+            <maml:para>Return the transcript as one text, a line for each turn, instead of objects.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-GoogleRecordingTranscript</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>RecordingId</maml:name>
+          <maml:description>
+            <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>OutputPath</maml:name>
+          <maml:description>
+            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Force</maml:name>
+          <maml:description>
+            <maml:para>Replace a file that exists already.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Title</maml:name>
+        <maml:description>
+          <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>RecordingId</maml:name>
+        <maml:description>
+          <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>AsText</maml:name>
+        <maml:description>
+          <maml:para>Return the transcript as one text, a line for each turn, instead of objects.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>OutputPath</maml:name>
+        <maml:description>
+          <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Force</maml:name>
+        <maml:description>
+          <maml:para>Replace a file that exists already.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.GoogleRecorder.GoogleRecordingTurn</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecordingTranscript 'My meeting' -AsText</dev:code>
+        <dev:remarks>
+          <maml:para>What was said, with times and speakers.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecording | Get-GoogleRecordingTranscript -OutputPath ./transcripts</dev:code>
+        <dev:remarks>
+          <maml:para>Saves every transcript in the folder transcripts, one .txt file each.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Save-GoogleRecordingAudio</command:name>
+      <command:verb>Save</command:verb>
+      <command:noun>GoogleRecordingAudio</command:noun>
+      <maml:description>
+        <maml:para>Downloads a recording's audio as an .m4a file and returns the file.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Downloads a recording's audio as an .m4a file and returns the file. The file appears only when the download is complete.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Save-GoogleRecordingAudio</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Title</maml:name>
+          <maml:description>
+            <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>OutputPath</maml:name>
+          <maml:description>
+            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Force</maml:name>
+          <maml:description>
+            <maml:para>Replace a file that exists already.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Save-GoogleRecordingAudio</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>RecordingId</maml:name>
+          <maml:description>
+            <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>OutputPath</maml:name>
+          <maml:description>
+            <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Force</maml:name>
+          <maml:description>
+            <maml:para>Replace a file that exists already.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Title</maml:name>
+        <maml:description>
+          <maml:para>The recording's title, or a pattern with * and ?. Every recording that matches is used.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>RecordingId</maml:name>
+        <maml:description>
+          <maml:para>The recording's id (a UUID), from Get-GoogleRecording. It can come from the pipeline.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>OutputPath</maml:name>
+        <maml:description>
+          <maml:para>Where to save: an existing folder, or a file. In a folder, the file is named after the recording's title; a second recording with the same title also gets the start of its id.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Force</maml:name>
+        <maml:description>
+          <maml:para>Replace a file that exists already.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>System.IO.FileInfo</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Save-GoogleRecordingAudio 'My meeting' -OutputPath ./audio</dev:code>
+        <dev:remarks>
+          <maml:para>Saves the recording as ./audio/My meeting.m4a.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-GoogleRecording -First 10 | Save-GoogleRecordingAudio -OutputPath ./audio</dev:code>
+        <dev:remarks>
+          <maml:para>Downloads the ten newest recordings.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>

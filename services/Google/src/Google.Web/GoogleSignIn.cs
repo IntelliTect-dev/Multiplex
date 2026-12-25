@@ -19,4 +19,12 @@ public static class GoogleSignIn
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
         return email.Trim().ToLowerInvariant();
     }
+
+    /// <summary>Whether <paramref name="url"/> is one of Google's own sign-in pages, where a signed-out browser lands.</summary>
+    public static bool IsSignInPage(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)
+        && (uri.AbsolutePath.StartsWith("/ServiceLogin", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.StartsWith("/signin", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.StartsWith("/v3/signin", StringComparison.OrdinalIgnoreCase));
 }
