@@ -327,6 +327,44 @@ public sealed class McpWriteToolsTests
         Assert.Contains("'from' and 'to'", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""["FI 680"]""", "must be a JSON object")]
+    [InlineData("""[{"airline_code":"FI","flight_number":"680","date":"2027-01-18","from":"SEA","to":"KEF","depart_time":"14:35","arrive_date":"2027-01-19","arrive_time":"06:15"}, null]""", "must be a JSON object")]
+    [InlineData("""[{"airline_code":"FI","flight_number":"680","date":"2027-01-18","departure_time":"14:35"}]""", "Unknown leg field(s): departure_time. Valid fields: airline_code")]
+    [InlineData("""[{"airline_code":" ","flight_number":"680","date":"2027-01-18"}]""", "needs airline_code")]
+    [InlineData("""[{"airline_code":"FI","flight_number":"","date":"2027-01-18"}]""", "needs flight_number")]
+    [InlineData("""[{"airline_code":"FI","flight_number":"680","date":""}]""", "needs date")]
+    [InlineData("""[{"airline_code":{"code":"FI"},"flight_number":"680","date":"2027-01-18"}]""", "airline_code must be text or a number")]
+    [InlineData("[]", "at least one leg")]
+    [InlineData("FI 680", "not valid JSON")]
+    public async Task AddFlight_refuses_a_leg_it_cannot_record_and_adds_nothing(string legs, string why)
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => new TripItWriteTools(client).AddFlight(legs));
+
+        Assert.Contains(why, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath == "/api/v2/create");
+    }
+
+    [Fact]
+    public async Task AddFlight_looks_up_what_a_leg_leaves_blank()
+    {
+        var (client, handler, _) = FakeTripIt.Create();
+        handler.OnJson("/api/v2/flightInfo",
+                """{"FlightInfo":{"orig_airport_code":"SEA","dest_airport_code":"KEF","departure_time":"14:35:00","arrival_time":"06:15:00","arrival_date_diff":"1"}}""")
+               .OnJson("/api/v2/create", $$$"""{"AirObject":{"uuid":"{{{Fixtures.AirUuid}}}"}}""");
+
+        await new TripItWriteTools(client).AddFlight(
+            """[{"airline_code":"FI","flight_number":"680","date":"2027-01-18","from":"","to":" ","depart_time":"","seats":""}]""");
+
+        var seg = JsonNode.Parse(handler.Requests[^1].Body!)!["AirObject"]!["Segment"]![0]!;
+        Assert.Equal("SEA", (string?)seg["start_airport_code"]);
+        Assert.Equal("KEF", (string?)seg["end_airport_code"]);
+        Assert.Equal("14:35:00", (string?)seg["StartDateTime"]!["time"]);
+        Assert.Null(seg["seats"]);
+    }
+
     [Fact]
     public async Task DeleteTrip_refuses_when_confirm_name_does_not_match()
     {

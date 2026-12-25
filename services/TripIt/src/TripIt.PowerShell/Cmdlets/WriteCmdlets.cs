@@ -14,9 +14,22 @@ internal static class PSJson
 {
     public static JsonObject ToJsonObject(object? input, string parameterName)
     {
-        var node = ToNode(input is PSObject pso ? pso.BaseObject : input);
+        // Only the whole value may be JSON text. Inside it a string is text: a note may start with "[" or "{".
+        var node = (input is PSObject pso ? pso.BaseObject : input) is string json ? Parse(json, parameterName) : ToNode(input);
         return node as JsonObject
                ?? throw new ArgumentException($"-{parameterName} must be a hashtable, object or JSON object string.");
+    }
+
+    private static JsonNode? Parse(string json, string parameterName)
+    {
+        try
+        {
+            return JsonNode.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException($"-{parameterName} is not valid JSON: {ex.Message}");
+        }
     }
 
     private static JsonNode? ToNode(object? value)
@@ -33,8 +46,6 @@ internal static class PSJson
             }
             case PSObject pso:
                 return ToNode(pso.BaseObject);
-            case string s when s.TrimStart().StartsWith('{') || s.TrimStart().StartsWith('['):
-                return JsonNode.Parse(s);
             case string s:
                 return s;
             case IDictionary dict:
