@@ -1,0 +1,26 @@
+name: diag-463
+on:
+  push:
+    branches: [diag/463-phone-tap]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    env:
+      MULTIPLEX_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet build tests/Multiplex.Tests
+      - run: |
+          for i in $(seq 15); do dotnet test tests/Multiplex.Tests --no-build --filter 'FullyQualifiedName~PhoneBrowserTests.Send_keeps_text|FullyQualifiedName~SignedInAsAnotherAccount_NothingIsCaptured' 2>&1 | grep -E 'Passed!|Failed!|Phone flow|never killed' | sed 's/^/DIAG /'; done
