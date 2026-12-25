@@ -31,8 +31,11 @@ public sealed class FakePushover : HttpMessageHandler
     /// <summary>When set, every request is answered with this status (a block or a rate limit).</summary>
     public HttpStatusCode? Block { get; set; }
 
-    /// <summary>What a request to this path ends with instead of an answer, after the site got it, e.g. a lost connection.</summary>
+    /// <summary>What a request to a path that starts so ends with instead of an answer, e.g. a lost connection.</summary>
     public (string Path, Exception Error)? Failure { get; set; }
+
+    /// <summary>The status that a request to a path that starts so is answered with.</summary>
+    public (string Path, HttpStatusCode Status)? Refusal { get; set; }
 
     public List<string> TakenDeviceNames { get; } = [];
     public List<(HttpMethod Method, string Path, string Body)> Requests { get; } = [];
@@ -50,6 +53,7 @@ public sealed class FakePushover : HttpMessageHandler
         var path = request.RequestUri!.AbsolutePath;
         Requests.Add((request.Method, path, body));
         if (Failure is { } failure && path.StartsWith(failure.Path, StringComparison.Ordinal)) throw failure.Error;
+        if (Refusal is { } refusal && path.StartsWith(refusal.Path, StringComparison.Ordinal)) return Page("<p>refused</p>", status: refusal.Status);
         if (Block is { } blocked) return Page("<p>blocked</p>", status: blocked);
         var cookie = request.Headers.TryGetValues("Cookie", out var c) ? string.Join(";", c) : "";
         var signedIn = cookie.Contains("ps7=" + Session) && !SessionEnded;

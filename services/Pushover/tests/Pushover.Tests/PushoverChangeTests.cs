@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Multiplex.Sites.Pushover.Tests;
 
 /// <summary>What creating an application and registering a device send, refuse and say when the outcome is unclear (#533).</summary>
@@ -75,13 +77,45 @@ public sealed class PushoverChangeTests
         Assert.Single(_site.Requests, r => r.Path == "/apps/create");
     }
 
-    [Fact]
-    public async Task A_created_application_whose_page_cannot_be_read_is_reported_as_created()
+    [Theory]
+    [InlineData(500)]
+    [InlineData(502)]
+    [InlineData(503)]
+    public async Task A_change_answered_with_a_server_error_may_have_been_made(int status)
     {
-        _site.Failure = ("/apps/abc123", new HttpRequestException("reset"));
+        _site.Refusal = ("/apps/create", (HttpStatusCode)status);
+        var created = await CreateFailsAsync();
+        Assert.Equal(PushoverFailureKind.Unexpected, created.Kind);
+        Assert.Contains($"{status}. It may have created the application \"Multiplex\"", created.Message);
+
+        var session = await SignedInAsync();
+        _site.Refusal = ("/devices/register_browser", (HttpStatusCode)status);
+        var registered = await Assert.ThrowsAsync<PushoverException>(() => Client().RegisterDesktopDeviceAsync(session, "Laptop", _ct));
+        Assert.Contains($"{status}. It may have registered the device \"Laptop\"", registered.Message);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task A_refused_create_does_not_claim_that_it_may_have_been_made(HttpStatusCode status)
+    {
+        _site.Refusal = ("/apps/create", status);
         var e = await CreateFailsAsync();
-        Assert.Contains("It created the application \"Multiplex\"", e.Message);
-        Assert.Contains("https://pushover.net/", e.Message);
+        Assert.Equal(PushoverFailureKind.Blocked, e.Kind);
+        Assert.DoesNotContain("may have", e.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_created_application_whose_page_cannot_be_read_is_reported_as_created(bool refused)
+    {
+        if (refused) _site.Refusal = ("/apps/abc123", HttpStatusCode.TooManyRequests);
+        else _site.Failure = ("/apps/abc123", new HttpRequestException("reset"));
+        var e = await CreateFailsAsync();
+        Assert.Contains("created the application \"Multiplex\"", e.Message);
+        Assert.Contains("Do not create it again", e.Message);
+        Assert.DoesNotContain("try again later", e.Message);
         Assert.Single(_site.Apps);
     }
 
@@ -92,6 +126,8 @@ public sealed class PushoverChangeTests
         var session = await SignedInAsync();
         _site.Failure = ("/devices/register_browser", lost);
         var e = await Assert.ThrowsAsync<PushoverException>(() => Client().RegisterDesktopDeviceAsync(session, "Laptop", _ct));
+        Assert.Equal(PushoverFailureKind.Unexpected, e.Kind);
+        Assert.Single(_site.Requests, r => r.Path == "/devices/register_browser");
         Assert.Contains("may have registered the device \"Laptop\"", e.Message);
         Assert.Contains("before you try again", e.Message);
     }
@@ -119,7 +155,7 @@ public sealed class PushoverChangeTests
     public async Task A_page_that_fails_is_not_read_as_an_empty_account()
     {
         var session = await SignedInAsync();
-        _site.Block = System.Net.HttpStatusCode.InternalServerError;
+        _site.Block = HttpStatusCode.InternalServerError;
         var e = await Assert.ThrowsAsync<PushoverException>(() => Client().GetAccountAsync(session, _ct));
         Assert.Contains("500", e.Message);
     }

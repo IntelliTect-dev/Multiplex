@@ -41,8 +41,7 @@ public static class TraktQueries
         string? genre, string? sort, int limit, CancellationToken ct)
     {
         var watched = await client.GetWatchedAsync(session, type, ct).ConfigureAwait(false);
-        // A rating made while the pages are read can put a title on two of them.
-        var mine = (await client.GetRatingsAsync(session, type, ct).ConfigureAwait(false)).DistinctBy(r => r.Key).ToDictionary(r => r.Key, r => r.MyRating);
+        var mine = (await client.GetRatingsAsync(session, type, ct).ConfigureAwait(false)).ToDictionary(r => r.Key, r => r.MyRating);
         var rows = watched.Where(w => TraktTaste.InGenre(w, genre))
             .Select(w => w with { MyRating = mine.GetValueOrDefault(w.Key) });
         rows = (sort ?? "").Trim().ToLowerInvariant() switch

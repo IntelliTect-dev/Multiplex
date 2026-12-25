@@ -232,6 +232,7 @@ public sealed class TraktAnswerTests
         _site.Answer = path => path == "sync/ratings/movies" ? FakeTrakt.Paged(new[] { Rated(FakeTrakt.Movie(1, "Heat", 1995, 8.3), 10) }, 2) : null;
         var page = await TraktQueries.GetWatchedAsync(_client, _session, TraktMediaType.Movies, null, null, 10, _ct);
         Assert.Equal(10, Assert.Single(page.Titles, t => t.Title == "Heat").MyRating);
+        Assert.Equal(1, (await TraktQueries.GetRatingsAsync(_client, _session, TraktMediaType.Movies, null, null, 10, _ct)).Total);
     }
 
     [Fact]
