@@ -34,6 +34,8 @@
     <ProjectReference Include="../../services/GoogleRecorder/src/GoogleRecorder.Multiplex/GoogleRecorder.Multiplex.csproj" />
     <!-- The ChatGPT connector client behind Add to ChatGPT (#316). -->
     <ProjectReference Include="../../services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
+    <!-- The Gemini custom-app client behind Add to Gemini (#316). -->
+    <ProjectReference Include="../../services/Agents/Gemini/src/Gemini/Gemini.csproj" />
   </ItemGroup>
 
 </Project>

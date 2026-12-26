@@ -13,7 +13,7 @@ namespace Multiplex.Sites.GoogleRecorder;
 public sealed record GoogleRecorderSession(string Email, string Cookie, DateTimeOffset? CapturedAt = null)
 {
     /// <summary>The cookie Google's API authorization is computed from.</summary>
-    internal const string AuthorizationCookie = "SAPISID";
+    internal const string AuthorizationCookie = GoogleCookies.Sapisid;
 
     public override string ToString() => $"GoogleRecorderSession {{ Email = {Email}, CapturedAt = {CapturedAt:O} }}";
 
@@ -43,13 +43,6 @@ public sealed record GoogleRecorderSession(string Email, string Cookie, DateTime
             return null;
         }
     }
-
-    /// <summary>The value of one cookie of a Cookie header, or null.</summary>
-    internal static string? CookieValue(string cookie, string name) =>
-        cookie.Split(';', StringSplitOptions.TrimEntries)
-            .Where(pair => pair.StartsWith(name + "=", StringComparison.Ordinal) && pair.Length > name.Length + 1)
-            .Select(pair => pair[(name.Length + 1)..])
-            .FirstOrDefault();
 
     private static string Text(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";

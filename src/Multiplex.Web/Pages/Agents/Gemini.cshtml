@@ -1,0 +1,42 @@
+@page "/agents/gemini"
+@model Multiplex.Web.Pages.Agents.GeminiModel
+@{
+    ViewData["Title"] = "Sign in to Google for Gemini";
+}
+
+<h1>Sign in to Google for Gemini</h1>
+<p>With a Google sign-in kept here, <strong>Add to Gemini</strong> on the home page adds a service to your Gemini, with its name. Multiplex only adds, lists and replaces custom apps. It never sends a chat.</p>
+<p>Use a <strong>personal</strong> Google account. Gemini does not take custom apps on a work or school account.</p>
+
+@if (Model.Message is { } message)
+{
+    <p class="@(Model.MessageIsError ? "warning" : "muted")" role="status">@message</p>
+}
+
+@if (!Model.SignedIn)
+{
+    <p class="warning">Sign in to Multiplex first. Your Google sign-in is kept for you alone, so Multiplex needs to know who you are.</p>
+}
+else
+{
+    @if (Model.Account is { } account)
+    {
+        <p>Signed in to Google as <strong>@account</strong>. <a href="/">Add a service to Gemini</a>.</p>
+        <form method="post" asp-page-handler="Forget">
+            <button type="submit">Forget this Google sign-in</button>
+        </form>
+        <h2>Use another account</h2>
+    }
+    @foreach (var saved in Model.Saved)
+    {
+        <form method="post" asp-page-handler="Continue">
+            <input type="hidden" name="account" value="@saved.AccountId" />
+            <button type="submit">Continue as @saved.AccountId</button>
+        </form>
+    }
+    <form method="post" asp-page-handler="Start">
+        <button type="submit">Sign in to Google</button>
+    </form>
+    <p class="muted">Google's own page opens in a browser on this Multiplex server and is shown to you live. The saved sign-in covers your whole Google account. Multiplex keeps it encrypted for you alone (or in your own Bitwarden project, when you <a href="/account/bitwarden">linked one</a>), and uses it here only for Gemini's custom apps. Google may refuse a browser it thinks is automated.</p>
+}
+<p><a href="/">Back to the services</a></p>

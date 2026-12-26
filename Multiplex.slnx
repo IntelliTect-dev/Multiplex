@@ -5,6 +5,10 @@
     <Project Path="services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
     <Project Path="services/Agents/ChatGpt/tests/ChatGpt.Tests/ChatGpt.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/Agents/Gemini/">
+    <Project Path="services/Agents/Gemini/src/Gemini/Gemini.csproj" />
+    <Project Path="services/Agents/Gemini/tests/Gemini.Tests/Gemini.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/Amazon/">
     <Project Path="services/Amazon/src/Amazon/Amazon.csproj" />
     <Project Path="services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />

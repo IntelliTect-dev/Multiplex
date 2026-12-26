@@ -93,7 +93,7 @@ const connections = (() => {
 
   const isConnected = (slug, name) => agentsOn(slug).some((a) => isNamed(name)(a) && a.connected);
 
-  // Follows one sign-in until Multiplex has it. Only Claude's note is written here; chatgpt-add.js writes ChatGPT's.
+  // Follows one sign-in until Multiplex has it. Only Claude's note is written here; agent-add.js writes the others'.
   async function follow(slug, name, adding) {
     const key = `${slug} ${name}`;
     if (!signedIn || following.has(key)) return;

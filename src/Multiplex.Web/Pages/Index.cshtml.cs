@@ -5,7 +5,7 @@ using Multiplex.Web.Agents;
 namespace Multiplex.Web.Pages;
 
 /// <summary>
-/// The home page: each service's MCP address, with a way to add it to Claude or ChatGPT from the browser,
+/// The home page: each service's MCP address, with a way to add it to Claude, ChatGPT or Gemini from the browser,
 /// on a phone or a laptop alike (#114). A connector added on the account also appears in the phone apps.
 /// </summary>
 public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected, TimeProvider time) : PageModel
@@ -38,8 +38,12 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
     /// </summary>
     public AgentButton ButtonFor(AuthenticatedEndpoint service, string agent)
     {
-        var addPage = agent == Claude ? ClaudeAddLink(service) : ChatGptAddPage;
-        var ownPage = agent == Claude ? ClaudeConnectorsPage : ChatGptAddPage;
+        var (addPage, ownPage) = agent switch
+        {
+            Claude => (ClaudeAddLink(service), ClaudeConnectorsPage),
+            Gemini => (GeminiAddPage, GeminiAppsPage),
+            _ => (ChatGptAddPage, ChatGptAddPage),
+        };
         return AgentsOn(service).FirstOrDefault(a => string.Equals(a.Name, agent, StringComparison.OrdinalIgnoreCase)) switch
         {
             null => new(agent, "add", $"Add to {agent}", addPage, addPage, ownPage),
@@ -50,6 +54,13 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
 
     public const string Claude = "Claude";
     public const string ChatGpt = "ChatGPT";
+    public const string Gemini = "Gemini";
+
+    /// <summary>Gemini's Developer Mode, where a custom app is added by hand. It takes no prefilled address.</summary>
+    public const string GeminiAddPage = "https://gemini.google.com/devmode";
+
+    /// <summary>Gemini's list of the person's connectors, where a custom app is disconnected or deleted.</summary>
+    public const string GeminiAppsPage = "https://gemini.google.com/customize/connectors";
 
     /// <summary>Claude's list of the person's connectors, where one is managed or connected again.</summary>
     public const string ClaudeConnectorsPage = "https://claude.ai/customize/connectors";
@@ -57,7 +68,7 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
     /// <summary>Every service, with its full public address, in registration order.</summary>
     public IReadOnlyList<AuthenticatedEndpoint> Services => endpoints.All;
 
-    /// <summary>The name a connector is given in Claude or ChatGPT: the service's name with "(Multiplex)" after it, so it is told apart from a site's own connector (#331).</summary>
+    /// <summary>The name a connector is given in Claude, ChatGPT or Gemini: the service's name with "(Multiplex)" after it, so it is told apart from a site's own connector (#331).</summary>
     public static string ConnectorName(AuthenticatedEndpoint service) => $"{service.DisplayName} (Multiplex)";
 
     /// <summary>Claude's own "Add custom connector" dialog, with the connector's name and the service's address filled in (as #99 found).</summary>

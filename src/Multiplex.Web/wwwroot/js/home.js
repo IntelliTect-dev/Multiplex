@@ -47,7 +47,7 @@ function say(target, text) {
 }
 
 document.addEventListener('click', async (event) => {
-  // Add to ChatGPT handles its own click when it adds the service itself (chatgpt-add.js).
+  // Add to ChatGPT and Add to Gemini handle their own clicks when they add the service themselves (agent-add.js).
   if (event.defaultPrevented) return;
   const target = event.target instanceof Element ? event.target.closest('[data-copy]') : null;
   // A button that manages a connection has no address to paste (#506).

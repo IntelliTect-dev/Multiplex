@@ -2,10 +2,10 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using Multiplex.Sites.Google.Web;
 using Docs = Multiplex.Sites.GoogleRecorder.GoogleRecorderDocs;
 
 namespace Multiplex.Sites.GoogleRecorder;
@@ -68,7 +68,7 @@ public sealed class GoogleRecorderClient(HttpClient http, SiteGate gate, TimePro
     {
         cookie = cookie.Trim();
         if (cookie.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase)) cookie = cookie["Cookie:".Length..].Trim();
-        if (cookie.Any(char.IsControl) || GoogleRecorderSession.CookieValue(cookie, GoogleRecorderSession.AuthorizationCookie) is null)
+        if (cookie.Any(char.IsControl) || GoogleCookies.Value(cookie, GoogleCookies.Sapisid) is null)
             throw new GoogleRecorderInputException(
                 "That is not the Cookie header of a signed-in recorder.google.com page: it must be one line that holds the SAPISID cookie.");
         var config = await ReadConfigAsync(cookie, ct).ConfigureAwait(false);
@@ -314,13 +314,8 @@ public sealed class GoogleRecorderClient(HttpClient http, SiteGate gate, TimePro
         }
     }
 
-    /// <summary>Google's cookie-based API authorization: a hash of the time, the SAPISID cookie and the site.</summary>
-    internal string Authorization(string cookie)
-    {
-        var secret = GoogleRecorderSession.CookieValue(cookie, GoogleRecorderSession.AuthorizationCookie) ?? throw SignedOut();
-        var now = time.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        return $"SAPISIDHASH {now}_{Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes($"{now} {secret} {WebOrigin}")))}";
-    }
+    /// <summary>Google's cookie-based API authorization, for this site.</summary>
+    internal string Authorization(string cookie) => GoogleCookies.Authorization(cookie, WebOrigin, time.GetUtcNow()) ?? throw SignedOut();
 
     private static bool IsRedirect(HttpResponseMessage response) => (int)response.StatusCode is >= 300 and < 400;
 
