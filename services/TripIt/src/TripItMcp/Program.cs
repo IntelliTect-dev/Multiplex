@@ -11,7 +11,8 @@ builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 
 // The session's Akamai bot cookies last ~2 hours. When TripIt rejects the session the
 // provider first re-reads ~/.tripit-mcp/session.json, then runs the refresher (by default
-// `node tools/extract-session.js`, found beside/above this assembly; override with
+// `node tools/renew-session.js`, found beside/above this assembly, which uses a capture
+// browser that is already open and never opens one; override with
 // TRIPIT_SESSION_REFRESH_COMMAND, or set it to "none" to disable), at most once per
 // cool-down. The client retries only when the cookie actually changed.
 builder.Services.AddSingleton<ITripItSessionProvider>(sp =>

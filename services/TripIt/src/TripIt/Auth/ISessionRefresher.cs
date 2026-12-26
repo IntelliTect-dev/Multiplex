@@ -18,12 +18,12 @@ public interface ISessionRefresher
 }
 
 /// <summary>
-/// Refreshes by running a shell command — normally <c>node tools/extract-session.js</c>,
-/// which re-reads cookies from the signed-in browser profile into
-/// <c>~/.tripit-mcp/session.json</c>.
+/// Refreshes by running a shell command — normally <c>node tools/renew-session.js</c>,
+/// which re-reads cookies from a signed-in capture browser that is already open into
+/// <c>~/.tripit-mcp/session.json</c>. It never opens a browser: nobody asked for one (#556).
 ///
 /// Configure with <c>TRIPIT_SESSION_REFRESH_COMMAND</c>; when unset, <see cref="FromEnvironment"/>
-/// looks for <c>tools/extract-session.js</c> beside or above the running assembly.
+/// looks for <c>tools/renew-session.js</c> beside or above the running assembly.
 /// </summary>
 public sealed class CommandSessionRefresher : ISessionRefresher
 {
@@ -45,7 +45,7 @@ public sealed class CommandSessionRefresher : ISessionRefresher
 
     /// <summary>
     /// Builds a refresher from <c>TRIPIT_SESSION_REFRESH_COMMAND</c>, or from a discovered
-    /// <c>tools/extract-session.js</c>. Returns null when neither is available, or when
+    /// <c>tools/renew-session.js</c>. Returns null when neither is available, or when
     /// <c>TRIPIT_SESSION_REFRESH_COMMAND</c> is set to <c>none</c>.
     /// </summary>
     public static CommandSessionRefresher? FromEnvironment(ILogger? log = null)
@@ -56,7 +56,7 @@ public sealed class CommandSessionRefresher : ISessionRefresher
 
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            var script = Path.Combine(dir.FullName, "tools", "extract-session.js");
+            var script = Path.Combine(dir.FullName, "tools", "renew-session.js");
             if (File.Exists(script))
             {
                 return new CommandSessionRefresher($"node \"{script}\"", dir.FullName, null, log);

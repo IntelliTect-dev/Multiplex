@@ -14,8 +14,10 @@
 //   4. Save to ~/.tripit-mcp/session.json.
 //
 // Re-run this any time the client reports a 302/401 (session expired).
+//
+// A person runs this file, so it may open a browser. The automatic renewal runs
+// renew-session.js instead, which never opens or raises a window (#556).
 
-const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -102,7 +104,24 @@ function portFromProfile(profileDir) {
 // web-api-discovery skill launches its browser on 9333).
 const FALLBACK_PORTS = [9333];
 
-(async () => {
+/**
+ * A TripIt tab opened behind the others, so the window neither comes to the front nor
+ * changes tab.
+ */
+async function openBackgroundPage(browser, ctx) {
+  const opened = ctx.waitForEvent('page', { timeout: 30000 });
+  const cdp = await browser.newBrowserCDPSession();
+  await cdp.send('Target.createTarget', { url: START_URL, background: true });
+  const page = await opened;
+  await page.waitForLoadState('domcontentloaded', { timeout: 60000 }).catch(() => {});
+  return page;
+}
+
+/**
+ * Reads the session and saves it. With `quiet`, only a capture browser that is already open
+ * is used, and no window is opened or brought to the front.
+ */
+async function extractSession({ quiet }) {
   const profileDir = resolveProfileDir();
   let DEBUG_PORT = DEFAULT_DEBUG_PORT;
   let attached = await isCdpUp(DEBUG_PORT);
@@ -116,6 +135,10 @@ const FALLBACK_PORTS = [9333];
     }
   }
 
+  if (!attached && quiet) {
+    throw new Error('No capture browser is open, and the automatic renewal does not open one. ' +
+      'Run `node tools/extract-session.js` to renew the TripIt session.');
+  }
   if (!attached) {
     console.log(`Spawning Chrome on ${profileDir} with --remote-debugging-port=${DEBUG_PORT}`);
     fs.mkdirSync(profileDir, { recursive: true });
@@ -131,6 +154,7 @@ const FALLBACK_PORTS = [9333];
     console.log(`Attaching to Chrome already on port ${DEBUG_PORT}`);
   }
 
+  const { chromium } = require('playwright');
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${DEBUG_PORT}`);
   const ctx = browser.contexts()[0];
   if (!ctx) throw new Error('CDP endpoint exposed no browser context.');
@@ -146,9 +170,12 @@ const FALLBACK_PORTS = [9333];
   ctx.on('request', onRequest);
 
   let page = ctx.pages().find(p => /tripit\.com\/app/.test(p.url()));
+  let ownPage = null;
   if (page) {
-    await page.bringToFront().catch(() => {});
+    if (!quiet) await page.bringToFront().catch(() => {});
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+  } else if (quiet) {
+    ownPage = await openBackgroundPage(browser, ctx);
   } else {
     page = await ctx.newPage();
     await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
@@ -162,6 +189,7 @@ const FALLBACK_PORTS = [9333];
 
   // The cookie jar -- not the intercepted headers -- is the source of truth.
   const jar = await ctx.cookies(ORIGIN);
+  if (ownPage) await ownPage.close().catch(() => {});
   const missing = REQUIRED_COOKIES.filter(n => !jar.some(c => c.name === n));
   if (missing.length) {
     console.error(
@@ -210,4 +238,12 @@ const FALLBACK_PORTS = [9333];
 
   // Detaching from CDP must not close the user's browser.
   await browser.close().catch(() => {});
-})().catch(err => { console.error(err); process.exit(1); });
+}
+
+function run(options) {
+  return extractSession(options).catch(err => { console.error(err); process.exit(1); });
+}
+
+module.exports = { run };
+
+if (require.main === module) run({ quiet: false });
