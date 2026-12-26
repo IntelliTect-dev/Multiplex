@@ -25,6 +25,9 @@ public sealed class TraktClientOptions
     /// </summary>
     public string? ClientSecret { get; set; }
 
+    /// <summary>Renew only a session known to be this app's, not one that does not say whose it is.</summary>
+    public bool OnlyOwnSessions { get; set; }
+
     /// <summary>The redirect URI registered on the Trakt app; Trakt asks for it when a session is renewed.</summary>
     public string RedirectUri { get; set; } = "urn:ietf:wg:oauth:2.0:oob";
 

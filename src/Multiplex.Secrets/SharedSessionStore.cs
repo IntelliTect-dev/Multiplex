@@ -24,6 +24,9 @@ public sealed class SharedSessionStore
 {
     private readonly ISecretVault _vault;
     private readonly string _site;
+
+    /// <summary>One call at a time: every runspace of a process shares this store and the key it uses.</summary>
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _key;
 
     public SharedSessionStore(string site, ISecretVault vault)
@@ -44,7 +47,9 @@ public sealed class SharedSessionStore
     public string Description => $"Bitwarden:{_key ?? SecretKeys.SessionPrefix(_site)}";
 
     /// <summary>The session this store last read or wrote, else the newest one of the site; null when there is none.</summary>
-    public async Task<string?> LoadAsync(CancellationToken ct = default)
+    public Task<string?> LoadAsync(CancellationToken ct = default) => GatedAsync(() => LoadNowAsync(ct), ct);
+
+    private async Task<string?> LoadNowAsync(CancellationToken ct)
     {
         if (_key is { } used && await _vault.GetAsync(used, ct) is { } mine) return mine;
         foreach (var entry in await _vault.ListAsync(SecretKeys.SessionPrefix(_site), ct))
@@ -64,6 +69,7 @@ public sealed class SharedSessionStore
     public async Task SaveAsync(string snapshotJson, Func<string?, string, string>? merge = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
+        using var _ = await EnterAsync(ct);
         // With nothing read, the session is one this holder signed in on its own: it goes to the local key, never over
         // a key that belongs to another account.
         var key = _key ?? SecretKeys.SessionForHash(_site, SecretKeys.LocalAccount);
@@ -79,6 +85,7 @@ public sealed class SharedSessionStore
     public async Task SaveSignInAsync(string accountId, string snapshotJson, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
+        using var _ = await EnterAsync(ct);
         var key = SecretKeys.Session(_site, accountId);
         await _vault.SetAsync(key, snapshotJson, ct);
         _key = key;
@@ -90,10 +97,46 @@ public sealed class SharedSessionStore
     /// </summary>
     public async Task<bool> RemoveAsync(CancellationToken ct = default)
     {
+        using var _ = await EnterAsync(ct);
         if (_key is null) return false;
         var removed = await _vault.RemoveAsync(_key, ct);
         _key = null;
         return removed;
+    }
+
+    /// <summary>
+    /// Removes <paramref name="refused"/>, a session the site just refused, wherever it is still stored. A key that holds any
+    /// other value stays: another holder renewed it, or it is another account's. False when it was stored nowhere.
+    /// </summary>
+    public async Task<bool> RemoveRefusedAsync(string refused, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(refused);
+        using var _ = await EnterAsync(ct);
+        var removed = false;
+        foreach (var entry in await _vault.ListAsync(SecretKeys.SessionPrefix(_site), ct))
+        {
+            if (await _vault.GetAsync(entry.Key, ct) != refused) continue;
+            removed |= await _vault.RemoveAsync(entry.Key, ct);
+            if (_key == entry.Key) _key = null;
+        }
+        return removed;
+    }
+
+    private async Task<T> GatedAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        using var _ = await EnterAsync(ct);
+        return await work();
+    }
+
+    private async Task<Turn> EnterAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        return new Turn(_gate);
+    }
+
+    private sealed class Turn(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
     }
 
     /// <summary>The message when the machine has no access token, with the command that adds one.</summary>

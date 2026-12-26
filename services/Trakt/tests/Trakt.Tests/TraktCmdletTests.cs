@@ -99,6 +99,42 @@ public sealed class TraktCmdletTests : IDisposable
         Assert.Equal([SecretKeys.App("trakt")], vault.Keys);
     }
 
+    [Theory]
+    [InlineData("the-servers-app")]
+    [InlineData(null)] // stored before sessions named their app
+    public async Task The_kept_API_app_never_renews_or_removes_a_session_another_app_made(string? issuer)
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        await vault.SetAsync(SecretKeys.App("trakt"), """{"client_id":"a-pcs-app","client_secret":null}""", CancellationToken.None);
+        var servers = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, _time.GetUtcNow().AddHours(2), "uuid-mark", "mark", ClientId: issuer).ToJson();
+        await vault.SetAsync(SessionKey, servers, CancellationToken.None);
+        _site.RefreshAccepted = false;
+
+        NoErrors(Run("Get-TraktAccount").Errors); // the access token still works
+        _time.Advance(TimeSpan.FromHours(3));
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        Assert.StartsWith("Trakt.OtherApp", Assert.Single(errors).FullyQualifiedErrorId);
+        Assert.Equal(servers, await vault.GetAsync(SessionKey, CancellationToken.None));
+        Assert.DoesNotContain(_site.Requests, r => r.PathAndQuery.StartsWith("/oauth/token", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_session_refused_right_after_its_renewal_is_the_one_removed()
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        TraktCmdlet.Options = FakeTrakt.Options();
+        await vault.SetAsync(SessionKey, new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, _time.GetUtcNow().AddHours(2), "uuid-mark", "mark").ToJson(), CancellationToken.None);
+        _site.Answer = path => path.Contains("users/settings", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") } : null;
+
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        Assert.StartsWith("Trakt.SignedOut", Assert.Single(errors).FullyQualifiedErrorId);
+        Assert.Empty(vault.Keys);
+    }
+
     [Fact]
     public async Task Without_Bitwarden_access_the_API_app_is_written_nowhere()
     {
@@ -115,7 +151,9 @@ public sealed class TraktCmdletTests : IDisposable
         var (output, errors, _) = Run("Get-TraktAccount");
 
         Assert.Empty(output);
-        Assert.Equal("Bitwarden is down.", Assert.Single(errors).Exception.Message);
+        var error = Assert.Single(errors);
+        Assert.StartsWith("Trakt.SharedSignIn", error.FullyQualifiedErrorId);
+        Assert.Equal("Bitwarden is down.", error.Exception.Message);
         Assert.Empty(_site.Requests);
     }
 

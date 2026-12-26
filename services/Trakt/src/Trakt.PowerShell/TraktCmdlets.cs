@@ -100,7 +100,7 @@ public abstract class TraktCmdlet : PSCmdlet
         try
         {
             return JsonSerializer.Deserialize<AppKeys>(json) is { ClientId.Length: > 0 } app
-                ? new TraktClientOptions { ClientId = app.ClientId, ClientSecret = app.ClientSecret }
+                ? new TraktClientOptions { ClientId = app.ClientId, ClientSecret = app.ClientSecret, OnlyOwnSessions = true }
                 : null;
         }
         catch (JsonException)
@@ -222,7 +222,7 @@ public abstract class TraktCmdlet : PSCmdlet
         }
         else if (e.Kind == TraktFailureKind.NotConfigured)
         {
-            message = $"Trakt is not set up: pass the Trakt API app's -ClientId (and -ClientSecret, if Trakt issued one) to Connect-Trakt, or set {ClientIdVariable} (and {ClientSecretVariable}).";
+            message = $"Trakt is not set up: pass the Trakt API app's -ClientId (and -ClientSecret, if Trakt issued one) to Connect-Trakt, or set {ClientIdVariable} (and {ClientSecretVariable}). With Bitwarden access, a Connect-Trakt on another computer also gives this one the app.";
         }
         HadError = true;
         WriteError(new ErrorRecord(e, "Trakt." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(message) });
@@ -284,7 +284,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
             Message = $"Open {code.VerificationUrl} and enter the code {code.UserCode}, then approve it. Waiting until you do (Ctrl+C stops).",
         }, ["PSHOST"]);
 
-        string? lastFailure = null;
+        string? lastFailure = null, appNotKept = null;
         var result = Run(async ct =>
         {
             while (Time.GetUtcNow() < code.ExpiresAt)
@@ -306,7 +306,15 @@ public sealed class ConnectTraktCommand : TraktCmdlet
                 {
                     case TraktDevicePoll.Approved approved:
                         await Sessions.SaveSignInAsync(approved.Session.ToJson(), approved.Session.AccountId, CancellationToken.None).ConfigureAwait(false);
-                        await KeepAppAsync(options).ConfigureAwait(false);
+                        try
+                        {
+                            await KeepAppAsync(options).ConfigureAwait(false);
+                        }
+                        catch (SecretVaultException e)
+                        {
+                            // Signed in all the same. Written below: this runs off the pipeline thread.
+                            appNotKept = e.Message;
+                        }
                         return (object)approved.Session;
                     case TraktDevicePoll.Ended ended:
                         return ended.Message;
@@ -319,6 +327,8 @@ public sealed class ConnectTraktCommand : TraktCmdlet
         switch (result)
         {
             case TraktSession session:
+                if (appNotKept is not null)
+                    WriteWarning("Signed in, but the Trakt API app could not be kept in Bitwarden, so your other computers cannot renew this sign-in. " + appNotKept);
                 WriteObject(new TraktSignedIn(session.Username, session.Name, session.AccountId));
                 break;
             case string message:
