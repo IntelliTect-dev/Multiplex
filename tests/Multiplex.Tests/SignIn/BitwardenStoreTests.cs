@@ -294,6 +294,32 @@ public sealed class BitwardenStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task An_assistant_sign_in_forgotten_while_unlinked_does_not_come_back_with_the_next_link()
+    {
+        await _agent.SetAsync(Owner, "token-1", Ct);
+        await _linking.LinkAsync(Owner, Access, Ct);
+        await _linking.UnlinkAsync(Owner, copySessions: false, Ct); // Bitwarden was not reached, so its copy is still there
+        await _agent.RemoveAsync(Owner, Ct);
+
+        await _linking.LinkAsync(Owner, Access, Ct);
+
+        Assert.Null(await _agent.GetAsync(Owner, Ct));
+    }
+
+    [Fact]
+    public async Task A_read_returns_its_value_when_only_the_clean_up_after_it_fails()
+    {
+        await _store.SetAsync(Owner, "tripit", "ref-1", """{"cookie":"a"}""", Ct);
+        var file = SessionFiles(Owner).Single();
+        var bytes = await File.ReadAllBytesAsync(file);
+        await _linking.LinkAsync(Owner, Access, Ct);
+        await File.WriteAllBytesAsync(file, bytes);
+        _vaults.FailReadsAfter = 1;
+
+        Assert.Equal("""{"cookie":"a"}""", await _store.GetAsync(Owner, "tripit", "ref-1", Ct));
+    }
+
+    [Fact]
     public async Task An_assistant_sign_in_from_before_the_link_still_works_and_goes_to_Bitwarden_when_saved()
     {
         // A person who linked Bitwarden before assistants were covered has the link and the old file (#550).
@@ -362,6 +388,9 @@ public sealed class BitwardenStoreTests : IDisposable
         /// <summary>When set, every vault made fails to remove a secret from then on.</summary>
         public bool FailRemoves { get; set; }
 
+        /// <summary>When set, the vaults made fail every read after this many more.</summary>
+        public int? FailReadsAfter { get; set; }
+
         /// <summary>When set, disposing a vault made blocks until it is set, as Bitwarden's client does during a call.</summary>
         public ManualResetEventSlim? DisposeWaitsFor { get; set; }
 
@@ -375,7 +404,8 @@ public sealed class BitwardenStoreTests : IDisposable
         {
             public ISecretVault Inner => inner;
 
-            public Task<string?> GetAsync(string key, CancellationToken ct) => inner.GetAsync(key, ct);
+            public Task<string?> GetAsync(string key, CancellationToken ct) =>
+                options.FailReadsAfter is { } left && (options.FailReadsAfter = left - 1) < 0 ? throw new SecretVaultException("read failed") : inner.GetAsync(key, ct);
 
             public Task SetAsync(string key, string value, CancellationToken ct) => inner.SetAsync(key, value, ct);
 
