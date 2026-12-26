@@ -40,7 +40,7 @@ public class GeminiLinkModel(GeminiPendingLinks pending, GeminiAccounts accounts
             {
                 await client.AgreeAsync(link.Link, ct);
                 return true;
-            }, null, ct);
+            }, null, ct, onlyAs: link.Account);
             await pending.AgreedAsync(person.Owner, link.Id, ct);
         }
         catch (GeminiException ex)

@@ -5,7 +5,8 @@
 // leaves the click alone; Gemini's opens Multiplex's page for the Google sign-in, which is asked for once.
 
 const form = document.getElementById('chatgpt-agent');
-// How often, and for how long, the row asks whether the sign-in finished. Each ask is two calls to ChatGPT.
+// How often, and for how long, the row asks whether the sign-in finished. For ChatGPT each ask is two calls to it; for
+// Gemini it is none, because Multiplex finishes the add and knows.
 const pollEvery = 5000;
 const pollFor = 5 * 60 * 1000;
 
@@ -109,7 +110,8 @@ function agentAdd(agent) {
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, pollEvery));
       // Multiplex saw the sign-in finish first (connections.js), so the agent need not be asked.
-      if (!before && connections.isConnected(slug, agent.name)) {
+      // Gemini may hold a sign-in with no app saved, so there Multiplex's answer below decides.
+      if (!agent.listDecides && !before && connections.isConnected(slug, agent.name)) {
         markConnected(slug);
         return;
       }
@@ -126,7 +128,7 @@ function agentAdd(agent) {
       }
       if (body.fallback) {
         showConnections(slug);
-        show(slug, `${body.message} Reload this page after you finish the sign-in.`);
+        show(slug, agent.listDecides ? body.message : `${body.message} Reload this page after you finish the sign-in.`);
         return;
       }
     }

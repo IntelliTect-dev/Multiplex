@@ -42,6 +42,9 @@ public sealed class GeminiAgentClient(HttpClient http, GeminiPageTokens pages, T
 
     private static readonly object?[] Provider = ["user_bound_provider", 2100854645, null, null, 3];
 
+    /// <summary>The Google account the calls act as.</summary>
+    public string Email => session.Email;
+
     /// <summary>The handler every host uses: a redirect is an answer to read, and each request carries its own Cookie header.</summary>
     public static SocketsHttpHandler CreateHandler() => new()
     {
