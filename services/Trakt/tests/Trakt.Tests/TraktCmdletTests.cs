@@ -2,6 +2,7 @@ using System.Management.Automation;
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using Multiplex.PowerShell;
+using Multiplex.Secrets;
 using Multiplex.Sites.Trakt.PowerShell;
 using PS = System.Management.Automation.PowerShell;
 
@@ -32,6 +33,7 @@ public sealed class TraktCmdletTests : IDisposable
         TraktCmdlet.Options = FakeTrakt.Options();
         TraktCmdlet.ResetClient();
         TraktCmdlet.Sessions = _sessions;
+        TraktCmdlet.Apps = new InMemorySessionHolder();
         TraktCmdlet.Time = _time;
         // The person approves on Trakt after the second look.
         TraktCmdlet.Delay = (_, _) =>
@@ -46,6 +48,93 @@ public sealed class TraktCmdletTests : IDisposable
         TraktCmdlet.Options = null;
         TraktCmdlet.ResetClient();
         TraktCmdlet.Sessions = new InMemorySessionHolder();
+        TraktCmdlet.Apps = new InMemorySessionHolder();
+    }
+
+    /// <summary>Another PowerShell on another of the person's machines: nothing kept but what the vault holds.</summary>
+    private static void OnAnotherMachine(ISecretVault vault)
+    {
+        TraktCmdlet.Options = null;
+        TraktCmdlet.ResetClient();
+        TraktCmdlet.Sessions = SessionHolders.ForSite("trakt", () => vault);
+        TraktCmdlet.Apps = SessionHolders.ForApp("trakt", () => vault);
+    }
+
+    private static string SessionKey => SecretKeys.Session("trakt", "uuid-mark");
+
+    [Fact]
+    public async Task With_Bitwarden_access_a_sign_in_here_works_and_renews_on_another_machine_without_the_API_app()
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        TraktCmdlet.Options = FakeTrakt.Options();
+        NoErrors(Run("Connect-Trakt").Errors);
+        Assert.Equal([SecretKeys.App("trakt"), SessionKey], vault.Keys.Order());
+
+        OnAnotherMachine(vault);
+        var stored = TraktSession.FromJson(await vault.GetAsync(SessionKey, CancellationToken.None))!;
+        await vault.SetAsync(SessionKey, (stored with { ExpiresAt = _time.GetUtcNow().AddHours(2) }).ToJson(), CancellationToken.None);
+        var (output, errors, _) = Run("Get-TraktAccount");
+
+        NoErrors(errors);
+        Assert.Single(output);
+        // Trakt's refresh tokens work once, so the renewed session is the stored one at once.
+        Assert.Equal(FakeTrakt.NewRefreshToken, TraktSession.FromJson(await vault.GetAsync(SessionKey, CancellationToken.None))!.RefreshToken);
+        Assert.Contains(_site.Requests, r => r.PathAndQuery.StartsWith("/oauth/token", StringComparison.Ordinal) && r.Body.Contains(FakeTrakt.ClientId));
+    }
+
+    [Fact]
+    public async Task With_Bitwarden_access_a_refused_session_is_removed_and_the_API_app_stays()
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        TraktCmdlet.Options = FakeTrakt.Options();
+        await vault.SetAsync(SecretKeys.App("trakt"), "{}", CancellationToken.None);
+        await vault.SetAsync(SessionKey, new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, _time.GetUtcNow().AddHours(-1), "uuid-mark", "mark").ToJson(), CancellationToken.None);
+        _site.RefreshAccepted = false;
+
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        Assert.Contains("Run Connect-Trakt", Assert.Single(errors).ErrorDetails.Message);
+        Assert.Equal([SecretKeys.App("trakt")], vault.Keys);
+    }
+
+    [Fact]
+    public async Task Without_Bitwarden_access_the_API_app_is_written_nowhere()
+    {
+        Run("Connect-Trakt");
+
+        Assert.Null(await TraktCmdlet.Apps.LoadAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public void When_Bitwarden_does_not_answer_the_command_says_so_and_sends_nothing()
+    {
+        OnAnotherMachine(new InMemorySecretVault { Failure = new SecretVaultException("Bitwarden is down.") });
+
+        var (output, errors, _) = Run("Get-TraktAccount");
+
+        Assert.Empty(output);
+        Assert.Equal("Bitwarden is down.", Assert.Single(errors).Exception.Message);
+        Assert.Empty(_site.Requests);
+    }
+
+    [Fact]
+    public async Task When_Trakt_refuses_and_Bitwarden_then_fails_the_error_is_still_Trakts()
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        TraktCmdlet.Options = FakeTrakt.Options();
+        await vault.SetAsync(SessionKey, new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, _time.GetUtcNow().AddHours(-1), "uuid-mark", "mark").ToJson(), CancellationToken.None);
+        _site.RefreshAccepted = false;
+        _site.OnRefresh = () => vault.Failure = new SecretVaultException("Bitwarden is down.");
+
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        var error = Assert.Single(errors);
+        Assert.StartsWith("Trakt.SignedOut", error.FullyQualifiedErrorId);
+        Assert.Contains("Run Connect-Trakt", error.ErrorDetails.Message);
+        Assert.Contains("Bitwarden is down.", error.ErrorDetails.Message);
     }
 
     private static (List<PSObject> Output, List<ErrorRecord> Errors, List<InformationRecord> Information) Run(string script)

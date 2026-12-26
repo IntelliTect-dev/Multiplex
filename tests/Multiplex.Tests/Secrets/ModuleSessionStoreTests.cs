@@ -55,6 +55,24 @@ public sealed class ModuleSessionStoreTests
     }
 
     [Fact]
+    public async Task With_two_accounts_a_holder_stays_on_the_one_it_uses_when_the_other_is_renewed()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var vault = new InMemorySecretVault(time);
+        var other = SecretKeys.Session("tripit", "acct-other");
+        await vault.SetAsync(other, """{"cookie":"other"}""", Ct);
+        var store = new SharedSessionStore("tripit", vault);
+        time.Advance(TimeSpan.FromMinutes(1));
+        await store.SaveSignInAsync("acct-mine", """{"cookie":"mine"}""", Ct);
+        time.Advance(TimeSpan.FromMinutes(1));
+        await vault.SetAsync(other, """{"cookie":"other, renewed by the server"}""", Ct);
+
+        Assert.Equal("""{"cookie":"mine"}""", await store.LoadAsync(Ct));
+        await store.RemoveAsync(Ct);
+        Assert.Equal("""{"cookie":"other, renewed by the server"}""", await store.LoadAsync(Ct));
+    }
+
+    [Fact]
     public async Task A_module_that_signs_in_first_writes_the_local_session_that_other_machines_read()
     {
         var vault = new InMemorySecretVault();

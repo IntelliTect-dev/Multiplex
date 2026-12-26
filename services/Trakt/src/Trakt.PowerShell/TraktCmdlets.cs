@@ -2,7 +2,10 @@ using System.ComponentModel;
 using System.Management.Automation;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Multiplex.PowerShell;
+using Multiplex.Secrets;
 using Docs = Multiplex.Sites.Trakt.TraktDocs;
 
 namespace Multiplex.Sites.Trakt.PowerShell;
@@ -19,14 +22,22 @@ public abstract class TraktCmdlet : PSCmdlet
     private static readonly SemaphoreSlim s_renewal = new(1, 1);
     private static readonly Lock s_clientLock = new();
     private static TraktClient? s_client;
-    private static string? s_inUse;
     private readonly CancellationTokenSource _stopping = new();
+
+    /// <summary>The stored session this command is renewing: the one to forget when Trakt refuses the renewal.</summary>
+    private string? _renewing;
 
     /// <summary>
     /// Where the session lives: the session shared through Bitwarden Secrets Manager when this machine has Bitwarden
     /// access (#485), else this process only.
     /// </summary>
     internal static ISessionHolder Sessions { get; set; } = SessionHolders.ForSite("trakt");
+
+    /// <summary>
+    /// Where the API app's keys live between commands: Bitwarden too, so another machine can renew a session this one signed
+    /// in. Trakt renews a session only for the app it was issued to.
+    /// </summary>
+    internal static ISessionHolder Apps { get; set; } = SessionHolders.ForApp("trakt");
 
     /// <summary>Makes the client for an API app; tests replace it.</summary>
     internal static Func<TraktClientOptions, TraktClient> ClientFactory { get; set; } = options => new TraktClient(options);
@@ -37,7 +48,7 @@ public abstract class TraktCmdlet : PSCmdlet
     /// <summary>The wait between looks at a device sign-in; tests replace it.</summary>
     internal static Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
 
-    /// <summary>The API app Connect-Trakt was given; without it, the environment's.</summary>
+    /// <summary>The API app Connect-Trakt was given; without it, the environment's, else the one kept in Bitwarden.</summary>
     internal static TraktClientOptions? Options { get; set; }
 
     /// <summary>Forgets the client, so the next command makes one for the current API app.</summary>
@@ -53,7 +64,14 @@ public abstract class TraktCmdlet : PSCmdlet
     {
         get
         {
-            lock (s_clientLock) return s_client ??= ClientFactory(Options ?? FromEnvironment(null, null));
+            lock (s_clientLock)
+            {
+                if (s_client is not null) return s_client;
+                var options = CurrentApp();
+                var client = ClientFactory(options);
+                // Without an app it only says so: the next command looks again.
+                return options.IsConfigured ? s_client = client : client;
+            }
         }
     }
 
@@ -68,8 +86,42 @@ public abstract class TraktCmdlet : PSCmdlet
         ClientSecret = clientSecret ?? Environment.GetEnvironmentVariable(ClientSecretVariable),
     };
 
+    /// <summary>The API app an earlier Connect-Trakt was given, else the environment's, else the one kept in Bitwarden.</summary>
+    protected static TraktClientOptions CurrentApp()
+    {
+        if (Options is { } given) return given;
+        var environment = FromEnvironment(null, null);
+        return environment.IsConfigured ? environment : KeptApp() ?? environment;
+    }
+
+    private static TraktClientOptions? KeptApp()
+    {
+        if (Apps.LoadAsync(CancellationToken.None).GetAwaiter().GetResult() is not { } json) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<AppKeys>(json) is { ClientId.Length: > 0 } app
+                ? new TraktClientOptions { ClientId = app.ClientId, ClientSecret = app.ClientSecret }
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Keeps the app a sign-in just worked with, when Bitwarden shares it; else it stays in this process as before.</summary>
+    protected static async Task KeepAppAsync(TraktClientOptions app)
+    {
+        if (!Apps.IsShared) return;
+        var json = JsonSerializer.Serialize(new AppKeys(app.ClientId!, app.ClientSecret));
+        if (await Apps.LoadAsync(CancellationToken.None).ConfigureAwait(false) != json)
+            await Apps.SaveAsync(json, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private sealed record AppKeys([property: JsonPropertyName("client_id")] string ClientId, [property: JsonPropertyName("client_secret")] string? ClientSecret);
+
     /// <summary>A catalogue read, which needs no sign-in.</summary>
-    protected T? Run<T>(Func<CancellationToken, Task<T>> call, object? target) where T : class?
+    protected T? Run<T>(Func<CancellationToken, Task<T>> call, object? target, string? sessionInUse = null) where T : class?
     {
         try
         {
@@ -80,7 +132,11 @@ public abstract class TraktCmdlet : PSCmdlet
         }
         catch (TraktException e)
         {
-            Fail(e, target);
+            Fail(e, target, sessionInUse);
+        }
+        catch (SecretVaultException e)
+        {
+            FailVault(e);
         }
         return null;
     }
@@ -89,15 +145,15 @@ public abstract class TraktCmdlet : PSCmdlet
     protected T? RunSignedIn<T>(Func<TraktSession, CancellationToken, Task<T>> call, object? target) where T : class
     {
         HadError = false;
-        var session = Run(CurrentSessionAsync, target);
-        if (session is null)
+        if (Run(CurrentSessionAsync, target) is not (var session, var held))
         {
             if (!Cancellation.IsCancellationRequested && !HadError)
                 WriteError(new ErrorRecord(new InvalidOperationException("Not signed in to Trakt."), "Trakt.NotSignedIn",
-                    ErrorCategory.AuthenticationError, null) { ErrorDetails = new ErrorDetails("Not signed in to Trakt. Run Connect-Trakt first.") });
+                    ErrorCategory.AuthenticationError, null)
+                { ErrorDetails = new ErrorDetails("Not signed in to Trakt. Run Connect-Trakt first.") });
             return null;
         }
-        return Run(ct => call(session, ct), target);
+        return Run(ct => call(session, ct), target, held);
     }
 
     /// <summary>Whether this command has already written an error, so a second one does not hide it.</summary>
@@ -108,28 +164,26 @@ public abstract class TraktCmdlet : PSCmdlet
     /// cancellation: once Trakt has issued new tokens the old refresh token is dead, so a cancelled save would lose the
     /// sign-in. A failed renewal while the access token still works is not a failure: the call goes on with it.
     /// </summary>
-    private static async Task<TraktSession?> CurrentSessionAsync(CancellationToken ct)
+    private async Task<Tuple<TraktSession, string>?> CurrentSessionAsync(CancellationToken ct)
     {
         await s_renewal.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var held = await Sessions.LoadAsync(ct).ConfigureAwait(false);
-            Volatile.Write(ref s_inUse, held);
-            if (TraktSession.FromJson(held) is not { } session) return null;
+            if (await Sessions.LoadAsync(ct).ConfigureAwait(false) is not { } held || TraktSession.FromJson(held) is not { } session) return null;
+            _renewing = held;
             try
             {
                 var (fresh, renewed) = await Client.EnsureFreshAsync(session, CancellationToken.None).ConfigureAwait(false);
                 if (renewed)
                 {
-                    var json = fresh.ToJson();
-                    await Sessions.SaveAsync(json, CancellationToken.None).ConfigureAwait(false);
-                    Volatile.Write(ref s_inUse, json);
+                    held = fresh.ToJson();
+                    await Sessions.SaveAsync(held, CancellationToken.None).ConfigureAwait(false);
                 }
-                return fresh;
+                return new(fresh, held);
             }
             catch (TraktException e) when (e.Kind != TraktFailureKind.SignedOut && !session.ExpiresWithin(TimeSpan.Zero, Time.GetUtcNow()))
             {
-                return session;
+                return new(session, held);
             }
         }
         finally
@@ -138,18 +192,33 @@ public abstract class TraktCmdlet : PSCmdlet
         }
     }
 
-    private void Fail(TraktException e, object? target)
+    /// <summary>Bitwarden did not answer. Its message says why, in words the person can act on.</summary>
+    private void FailVault(SecretVaultException e)
+    {
+        HadError = true;
+        WriteError(new ErrorRecord(e, "Trakt.SharedSignIn", ErrorCategory.ResourceUnavailable, null));
+    }
+
+    private void Fail(TraktException e, object? target, string? sessionInUse)
     {
         var message = e.Message;
         if (e.Kind == TraktFailureKind.SignedOut)
         {
             // Only the session this command used, and only while it is still the stored one: another machine or the
             // server may already hold a working one, which the next command then uses.
-            var forgotten = Volatile.Read(ref s_inUse) is not { } refused
-                || Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
-            message = forgotten
-                ? "The Trakt sign-in has ended. Run Connect-Trakt to sign in again."
-                : "Trakt refused this sign-in, but a newer one is stored now. Run the command again.";
+            try
+            {
+                var forgotten = (sessionInUse ?? _renewing) is not { } refused
+                    || Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
+                message = forgotten
+                    ? "The Trakt sign-in has ended. Run Connect-Trakt to sign in again."
+                    : "Trakt refused this sign-in, but a newer one is stored now. Run the command again.";
+            }
+            catch (SecretVaultException vault)
+            {
+                // Trakt's refusal is the error to show; that the stored copy could not be checked comes after it.
+                message = "The Trakt sign-in has ended. Run Connect-Trakt to sign in again. (The stored sign-in could not be checked: " + vault.Message + ")";
+            }
         }
         else if (e.Kind == TraktFailureKind.NotConfigured)
         {
@@ -193,7 +262,8 @@ public sealed class ConnectTraktCommand : TraktCmdlet
         // given, else the environment's. A half given here never pairs with the other half of an earlier app.
         var options = ClientId is not null || ClientSecret is not null
             ? FromEnvironment(ClientId, ClientSecret is null ? null : Plain(ClientSecret))
-            : Options ?? FromEnvironment(null, null);
+            : Run(_ => Task.FromResult(CurrentApp()), null);
+        if (options is null) return; // Bitwarden did not answer, and the error says so
         if (!options.IsConfigured)
         {
             ThrowTerminatingError(new ErrorRecord(new InvalidOperationException("No Trakt API app."), "Trakt.NotConfigured", ErrorCategory.InvalidArgument, null)
@@ -204,8 +274,8 @@ public sealed class ConnectTraktCommand : TraktCmdlet
         Options = options;
         ResetClient();
 
-        // A new sign-in replaces the old session, even when it fails: later commands never act as an account by surprise.
-        // A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
+        // A new sign-in replaces a session held only in this process, even when it fails: later commands never act as an
+        // account by surprise. A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
         if (!Sessions.IsShared) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         if (Run(ct => Client.RequestDeviceCodeAsync(ct), null) is not { } code) return;
@@ -236,6 +306,7 @@ public sealed class ConnectTraktCommand : TraktCmdlet
                 {
                     case TraktDevicePoll.Approved approved:
                         await Sessions.SaveSignInAsync(approved.Session.ToJson(), approved.Session.AccountId, CancellationToken.None).ConfigureAwait(false);
+                        await KeepAppAsync(options).ConfigureAwait(false);
                         return (object)approved.Session;
                     case TraktDevicePoll.Ended ended:
                         return ended.Message;
@@ -269,7 +340,12 @@ public sealed class ConnectTraktCommand : TraktCmdlet
 [Description(Docs.DisconnectCommand)]
 public sealed class DisconnectTraktCommand : TraktCmdlet
 {
-    protected override void ProcessRecord() => Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
+    protected override void ProcessRecord() =>
+        Run<object>(async _ =>
+        {
+            await Sessions.RemoveAsync(CancellationToken.None).ConfigureAwait(false);
+            return Sessions;
+        }, null);
 }
 
 [Cmdlet(VerbsCommon.Get, "TraktAccount")]

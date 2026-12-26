@@ -10,7 +10,8 @@ namespace Multiplex.Secrets;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It reads the newest session of the site: one the server signed in (<see cref="SecretKeys.Session"/>) or one a module
+/// It first reads the session it last read or wrote, so with two accounts of one site it stays on the account it uses when
+/// another holder renews the other one (#487). Else it reads the newest session of the site: one the server signed in (<see cref="SecretKeys.Session"/>) or one a module
 /// signed in on its own (<see cref="SecretKeys.LocalAccount"/>). It writes back to the key it read, so a session a module
 /// refreshes is the one the server and the other machines read next. With nothing read yet, it writes the local key.
 /// </para>
@@ -42,9 +43,10 @@ public sealed class SharedSessionStore
     /// <summary>What a person sees in <c>-StoreLocation</c> descriptions; never a value.</summary>
     public string Description => $"Bitwarden:{_key ?? SecretKeys.SessionPrefix(_site)}";
 
-    /// <summary>The newest stored session of the site, or null when there is none.</summary>
+    /// <summary>The session this store last read or wrote, else the newest one of the site; null when there is none.</summary>
     public async Task<string?> LoadAsync(CancellationToken ct = default)
     {
+        if (_key is { } used && await _vault.GetAsync(used, ct) is { } mine) return mine;
         foreach (var entry in await _vault.ListAsync(SecretKeys.SessionPrefix(_site), ct))
         {
             if (await _vault.GetAsync(entry.Key, ct) is not { } value) continue;

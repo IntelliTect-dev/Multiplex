@@ -229,7 +229,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID (and its secret, if Trakt issued one: a newer app that uses PKCE has none), or set Trakt__ClientId (and Trakt__ClientSecret) in the environment. The session lives only in this PowerShell process, and the commands renew it before it expires.</maml:para>
+      <maml:para>Signs in to Trakt with its device sign-in: shows a code, which the person enters at https://trakt.tv/activate and approves, then waits until they have. No password passes through PowerShell. It needs a Trakt API app (https://trakt.tv/oauth/applications/new, redirect URI urn:ietf:wg:oauth:2.0:oob): pass its client ID (and its secret, if Trakt issued one: a newer app that uses PKCE has none), or set Trakt__ClientId (and Trakt__ClientSecret) in the environment. The session lives only in this PowerShell process, or, on a machine with Bitwarden Secrets Manager access, in the person's Bitwarden project with the API app's keys, where their other machines use both. The commands renew it before it expires.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -237,7 +237,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ClientId</maml:name>
           <maml:description>
-            <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.</maml:para>
+            <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable, else the app kept in the person's Bitwarden project.</maml:para>
           </maml:description>
           <command:parameterValue required="true">String</command:parameterValue>
           <dev:type>
@@ -247,7 +247,7 @@
         <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
           <maml:name>ClientSecret</maml:name>
           <maml:description>
-            <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
+            <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable, else the app kept in the person's Bitwarden project.</maml:para>
           </maml:description>
           <command:parameterValue required="true">SecureString</command:parameterValue>
           <dev:type>
@@ -260,7 +260,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ClientId</maml:name>
         <maml:description>
-          <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable.</maml:para>
+          <maml:para>The Trakt API app's client ID. Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientId environment variable, else the app kept in the person's Bitwarden project.</maml:para>
         </maml:description>
         <command:parameterValue required="true">String</command:parameterValue>
         <dev:type>
@@ -270,7 +270,7 @@
       <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
         <maml:name>ClientSecret</maml:name>
         <maml:description>
-          <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable.</maml:para>
+          <maml:para>The Trakt API app's client secret, if Trakt issued one (a newer app that uses PKCE has none). Without -ClientId and -ClientSecret, the API app an earlier Connect-Trakt was given, else the Trakt__ClientSecret environment variable, else the app kept in the person's Bitwarden project.</maml:para>
         </maml:description>
         <command:parameterValue required="true">SecureString</command:parameterValue>
         <dev:type>
@@ -312,7 +312,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>Forgets the Trakt session this PowerShell process holds. Nothing changes on Trakt.</maml:para>
+      <maml:para>Forgets the Trakt session this PowerShell process holds. On a machine with Bitwarden Secrets Manager access that is the shared one, so the Multiplex server and the person's other machines sign in again too. Nothing changes on Trakt.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>

@@ -30,10 +30,9 @@ public sealed class PushoverCmdletTests : IDisposable
         var client = new PushoverClient(_site.Client(), new Uri("https://pushover.test/"));
         PushoverCmdlet.ClientFactory = () => client;
         PushoverCmdlet.Sessions = new InMemorySessionHolder();
-        PushoverCmdlet.Session = null;
     }
 
-    public void Dispose() => PushoverCmdlet.Session = null;
+    public void Dispose() => PushoverCmdlet.Sessions = new InMemorySessionHolder();
 
     private static (List<PSObject> Output, List<ErrorRecord> Errors) Run(string script)
     {
@@ -54,7 +53,7 @@ public sealed class PushoverCmdletTests : IDisposable
         var who = Assert.IsType<PushoverSignedIn>(Assert.Single(output).BaseObject);
         Assert.Equal(FakePushover.Email, who.Email);
         Assert.Equal(PushoverSession.AccountIdOf(FakePushover.UserKey), who.AccountId);
-        Assert.NotNull(PushoverCmdlet.Session);
+        Assert.NotNull(PushoverCmdlet.StoredSession());
     }
 
     [Fact]
@@ -80,11 +79,11 @@ public sealed class PushoverCmdletTests : IDisposable
     public void A_failed_sign_in_forgets_the_earlier_session()
     {
         Run("Connect-Pushover -Credential $credential | Out-Null");
-        Assert.NotNull(PushoverCmdlet.Session);
+        Assert.NotNull(PushoverCmdlet.StoredSession());
 
         Run("Connect-Pushover -Credential ([pscredential]::new('other@example.test', (ConvertTo-SecureString 'wrong' -AsPlainText -Force)))");
 
-        Assert.Null(PushoverCmdlet.Session);
+        Assert.Null(PushoverCmdlet.StoredSession());
     }
 
     [Fact]
@@ -106,7 +105,7 @@ public sealed class PushoverCmdletTests : IDisposable
 
         var (_, asked) = Run("Connect-Pushover -Credential $credential");
         Assert.Contains("-TwoFactorCode", Assert.Single(asked).ErrorDetails.Message);
-        Assert.Null(PushoverCmdlet.Session);
+        Assert.Null(PushoverCmdlet.StoredSession());
 
         var (output, errors) = Run($"Connect-Pushover -Credential $credential -TwoFactorCode {FakePushover.TwoFactorCode}");
         Assert.Empty(errors);
@@ -191,7 +190,7 @@ public sealed class PushoverCmdletTests : IDisposable
         var (_, errors) = Run("Get-PushoverDevice");
 
         Assert.Contains("Sign in to Pushover again", Assert.Single(errors).ErrorDetails.Message);
-        Assert.Null(PushoverCmdlet.Session);
+        Assert.Null(PushoverCmdlet.StoredSession());
     }
 
     [Fact]
@@ -212,6 +211,17 @@ public sealed class PushoverCmdletTests : IDisposable
     }
 
     [Fact]
+    public void When_Bitwarden_does_not_answer_the_command_says_so_in_one_error()
+    {
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => new InMemorySecretVault { Failure = new SecretVaultException("Bitwarden is down.") });
+
+        var (output, errors) = Run("Get-PushoverDevice");
+
+        Assert.Empty(output);
+        Assert.Equal("Bitwarden is down.", Assert.Single(errors).Exception.Message);
+    }
+
+    [Fact]
     public void With_Bitwarden_access_a_failed_sign_in_keeps_the_shared_session()
     {
         var vault = new InMemorySecretVault();
@@ -222,7 +232,7 @@ public sealed class PushoverCmdletTests : IDisposable
         Run("Connect-Pushover -Credential ([pscredential]::new('other@example.test', (ConvertTo-SecureString 'wrong' -AsPlainText -Force)))");
 
         Assert.Equal([stored], vault.Keys);
-        Assert.NotNull(PushoverCmdlet.Session);
+        Assert.NotNull(PushoverCmdlet.StoredSession());
     }
 
     [Fact]
@@ -234,7 +244,7 @@ public sealed class PushoverCmdletTests : IDisposable
         var key = vault.Keys.Single();
         _site.SessionEnded = true;
         // This machine reads the session, then another machine signs in again before Pushover refuses it here.
-        var refused = PushoverCmdlet.Session!;
+        var refused = PushoverCmdlet.StoredSession()!;
         var replacement = refused with { Email = "renewed@example.test" };
         PushoverCmdlet.Sessions = new ReplacedBeforeRefusal(PushoverCmdlet.Sessions, vault, key, replacement.ToJson());
 
