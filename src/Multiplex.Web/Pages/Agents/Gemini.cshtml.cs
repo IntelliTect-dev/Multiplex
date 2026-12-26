@@ -21,6 +21,10 @@ public class GeminiModel(DirectSignIn signIn, GeminiAccounts accounts) : PageMod
     /// <summary>The Google account in use for Gemini, or null.</summary>
     public string? Account { get; private set; }
 
+    /// <summary>Whether the address may be a work or school account's: only gmail.com's are always personal.</summary>
+    public static bool MayBeWorkAccount(string email) =>
+        !email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase) && !email.EndsWith("@googlemail.com", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Other Google accounts the person can use with no new sign-in.</summary>
     public IReadOnlyList<SiteAccount> Saved { get; private set; } = [];
     public string? Message { get; private set; }
@@ -46,7 +50,7 @@ public class GeminiModel(DirectSignIn signIn, GeminiAccounts accounts) : PageMod
         }
         catch (SiteRefreshException)
         {
-            return await ShowAsync("Google did not confirm that account just now. Try again in a minute, or sign in to Google.", true, ct);
+            return await ShowAsync($"Gemini did not open for {account}. If it is a work or school account, use a personal one: Google does not allow custom apps on it. Else choose Sign in to Google.", true, ct);
         }
         catch (SecretVaultException ex)
         {

@@ -29,6 +29,9 @@ public sealed class GeminiSignInDefinitionTests : IAsyncLifetime
         await _page.SetRequestInterceptionAsync(true);
         _page.Request += async (_, e) => await e.Request.RespondAsync(new Uri(e.Request.Url).Host switch
         {
+            // Google's sign-in address sends a signed-in browser on, with the next site's own sign-in done.
+            "accounts.google.com" when e.Request.Url.Contains("/ServiceLogin") => Onward(e.Request.Url),
+            "gemini.google.com" when _geminiNotUsedYet => new ResponseData { ContentType = "text/html", Body = "<title>Google Gemini</title>Sign in" },
             "gemini.google.com" => new ResponseData { ContentType = "text/html", Body = FakeGemini.Page },
             "myaccount.google.com" when _accountSiteLeaves =>
                 new ResponseData { ContentType = "text/html", Body = "<script>location.replace('https://www.google.com/account/about/')</script>" },
@@ -40,6 +43,16 @@ public sealed class GeminiSignInDefinitionTests : IAsyncLifetime
             },
             _ => new ResponseData { ContentType = "text/html", Body = "<p>Google</p>" },
         });
+    }
+
+    /// <summary>When set, Gemini shows its signed-out page until the browser comes through Google's sign-in address.</summary>
+    private bool _geminiNotUsedYet;
+
+    private ResponseData Onward(string url)
+    {
+        _geminiNotUsedYet = false;
+        var to = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(url).Query)["continue"].ToString();
+        return new ResponseData { ContentType = "text/html", Body = $"<script>location.replace({System.Text.Json.JsonSerializer.Serialize(to)})</script>" };
     }
 
     public async Task DisposeAsync()
@@ -65,6 +78,18 @@ public sealed class GeminiSignInDefinitionTests : IAsyncLifetime
         Assert.Contains("SAPISID=sap-1", session.Cookie);
         Assert.DoesNotContain("OSID", session.Cookie);
         Assert.Contains("OSID=account-own", session.AccountCookie);
+    }
+
+    [ChromiumFact]
+    public async Task A_browser_another_Google_service_signed_in_is_signed_in_to_Gemini_by_a_renewal()
+    {
+        _geminiNotUsedYet = true;
+        await SignInAsync();
+
+        await _page.GoToAsync(_definition.RefreshUrl.AbsoluteUri);
+        await _page.WaitForFunctionAsync("() => location.host === 'gemini.google.com'");
+
+        Assert.Equal(FakeGemini.Email, (await _definition.TryGetSignedInAccountAsync(_page, CancellationToken.None))?.AccountId);
     }
 
     [ChromiumFact]
