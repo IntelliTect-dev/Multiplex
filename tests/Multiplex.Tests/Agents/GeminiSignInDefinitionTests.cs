@@ -52,7 +52,7 @@ public sealed class GeminiSignInDefinitionTests : IAsyncLifetime
     {
         _geminiNotUsedYet = false;
         var to = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(url).Query)["continue"].ToString();
-        return new ResponseData { ContentType = "text/html", Body = $"<script>location.replace({System.Text.Json.JsonSerializer.Serialize(to)})</script>" };
+        return new ResponseData { ContentType = "text/html", Body = $"<script>setTimeout(() => location.replace({System.Text.Json.JsonSerializer.Serialize(to)}), 700)</script>" };
     }
 
     public async Task DisposeAsync()

@@ -62,10 +62,11 @@ public sealed class GeminiSignInDefinition(ILogger<GeminiSignInDefinition> logge
         try
         {
             await page.GoToAsync(ThroughSignIn(GeminiAgentClient.AccountOrigin + "/").AbsoluteUri, new NavigationOptions { Timeout = 30_000, WaitUntil = [WaitUntilNavigation.DOMContentLoaded] });
-            // The sign-in address may send the browser on from a page of its own.
-            for (var i = 0; i < 20 && new Uri(page.Url).Host == "accounts.google.com"; i++) await Task.Delay(500, ct);
-            if (page.Url.StartsWith(GeminiAgentClient.AccountOrigin + "/", StringComparison.OrdinalIgnoreCase))
-                accountCookie = await CookiesAsync(page, GeminiAgentClient.AccountOrigin);
+            // The sign-in address may send the browser on by script, over other Google pages.
+            bool Arrived() => page.Url.StartsWith(GeminiAgentClient.AccountOrigin + "/", StringComparison.OrdinalIgnoreCase);
+            for (var i = 0; i < 20 && !Arrived(); i++) await Task.Delay(500, ct);
+            if (Arrived()) accountCookie = await CookiesAsync(page, GeminiAgentClient.AccountOrigin);
+            else logger.LogWarning("Google's account page did not open while capturing a Gemini sign-in.");
         }
         catch (Exception ex) when (ex is PuppeteerException or TimeoutException)
         {
