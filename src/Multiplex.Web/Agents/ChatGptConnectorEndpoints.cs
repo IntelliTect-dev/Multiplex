@@ -34,21 +34,13 @@ public static class ChatGptConnectorEndpoints
     /// Wraps the authorization completer so a sign-in Add to ChatGPT started is finished with ChatGPT by Multiplex
     /// (<see cref="ChatGptSignInCompleter"/>, #360). Call after <c>AddMultiplexServer</c>, which registers the completer.
     /// </summary>
-    public static IServiceCollection AddChatGptSignInCompletion(this IServiceCollection services)
-    {
-        var inner = services.Last(d => d.ServiceType == typeof(Multiplex.Server.Sites.IAuthorizationCompleter));
-        services.Remove(inner);
-        services.AddSingleton<Multiplex.Server.Sites.IAuthorizationCompleter>(sp => new ChatGptSignInCompleter(
-            (Multiplex.Server.Sites.IAuthorizationCompleter)(inner.ImplementationFactory?.Invoke(sp)
-                ?? inner.ImplementationInstance
-                ?? ActivatorUtilities.CreateInstance(sp, inner.ImplementationType!)),
+    public static IServiceCollection AddChatGptSignInCompletion(this IServiceCollection services) =>
+        services.WrapCompleter((sp, inner) => new ChatGptSignInCompleter(inner,
             sp.GetRequiredService<ChatGptPendingSignIns>(),
             sp.GetRequiredService<ChatGptSessions>(),
             sp.GetRequiredService<IHttpClientFactory>(),
             sp.GetRequiredService<IMultiplexAddress>(),
             sp.GetRequiredService<ILogger<ChatGptSignInCompleter>>()));
-        return services;
-    }
 
     public static IEndpointRouteBuilder MapChatGptAgent(this IEndpointRouteBuilder app)
     {

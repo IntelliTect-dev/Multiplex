@@ -162,3 +162,11 @@ body:has(.tools) {
   border-left: 3px solid #b45309;
   padding: 0.1rem 0 0.1rem 0.6rem;
 }
+
+/* Google's own notice, shown before a service is linked to Gemini (#316). */
+.google-notice {
+  max-width: 40rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid #8886;
+  border-radius: 0.5rem;
+}

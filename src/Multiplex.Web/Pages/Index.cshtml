@@ -32,6 +32,7 @@ else
         var nameId = $"service-{service.Slug}";
         var claude = Model.ButtonFor(service, IndexModel.Claude);
         var chatGpt = Model.ButtonFor(service, IndexModel.ChatGpt);
+        var gemini = Model.ButtonFor(service, IndexModel.Gemini);
         <li data-service="@service.Slug">
             <strong id="@nameId">@service.DisplayName</strong>
             @if (service.Stage == ServiceStage.Beta)
@@ -54,26 +55,30 @@ else
             <span class="actions">
                 <a class="button" href="@claude.Href" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-agent="@claude.Agent" data-state="@claude.State" data-add-page="@claude.AddPage" data-own-page="@claude.OwnPage">@claude.Text</a>
                 <a class="button" href="@chatGpt.Href" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-agent="@chatGpt.Agent" data-state="@chatGpt.State" data-add-page="@chatGpt.AddPage" data-own-page="@chatGpt.OwnPage" data-copy="@service.Resource" data-chatgpt-slug="@service.Slug">@chatGpt.Text</a>
+                <a class="button" href="@gemini.Href" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-agent="@gemini.Agent" data-state="@gemini.State" data-add-page="@gemini.AddPage" data-own-page="@gemini.OwnPage" data-copy="@service.Resource" data-gemini-slug="@service.Slug">@gemini.Text</a>
                 <button type="button" aria-describedby="@nameId" data-copy="@service.Resource">Copy address</button>
             </span>
             @* Multiplex cannot see a connector removed at the agent, so a row that is not "Not added" can still add it (#506). *@
             <a class="add-again" hidden="@(claude.State == "add")" href="@claude.AddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-add-again="@claude.Agent">Removed from Claude? Add it again</a>
             <a class="add-again" hidden="@(chatGpt.State == "add")" href="@chatGpt.AddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-add-again="@chatGpt.Agent" data-copy="@service.Resource" data-chatgpt-slug="@service.Slug">Removed from ChatGPT? Add it again</a>
+            <a class="add-again" hidden="@(gemini.State == "add")" href="@gemini.AddPage" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-add-again="@gemini.Agent" data-copy="@service.Resource" data-gemini-slug="@service.Slug">Removed from Gemini? Add it again</a>
             <span class="claude-status" role="status" data-claude-status="@service.Slug"></span>
             @* Add to ChatGPT's outcome for this service (#316): Connected, a step to take, or why it fell back. *@
             <span class="chatgpt-status" role="status" data-chatgpt-status="@service.Slug"></span>
+            <span class="gemini-status" role="status" data-gemini-status="@service.Slug"></span>
         </li>
     }
 </ul>
 <p class="muted"><strong>Claude</strong> opens its own dialog with the name and address filled in: check them, click Continue, then sign in. The row then changes to Connected by itself.</p>
 <p class="muted"><strong>Working</strong> means the last call that assistant made here succeeded. <strong>Sign in again</strong> means its sign-in here has ended: open it there and connect it again.</p>
 <p class="muted"><strong>ChatGPT</strong>: once you <a href="/agents/chatgpt">connect your ChatGPT account</a>, Add to ChatGPT adds the service for you, with its name and icon, and opens its sign-in; the row then shows Connected. Otherwise, or if that fails, it opens ChatGPT's page and copies the address: click Add, choose a custom MCP server, name it after the service with "(Multiplex)" at the end (for example "TripIt (Multiplex)"), paste the address, choose OAuth, then sign in.</p>
-@* The token Add to ChatGPT sends with its request (#316). *@
+<p class="muted"><strong>Gemini</strong>: <a href="/agents/gemini">sign in to Google</a> once with the account you use Gemini with. Add to Gemini then shows you Google's notice, opens the service's sign-in, and adds the service with its name. Gemini takes custom apps only on a personal Google account, not a work or school one. If the add fails, it opens Gemini's page and copies the address, so you can add it there: click Create new and paste the address.</p>
+@* The token Add to ChatGPT and Add to Gemini send with its request (#316). *@
 <form id="chatgpt-agent" hidden data-signed-in="@(person is not null ? "true" : "false")">@Html.AntiForgeryToken()</form>
 <p class="muted">A connector added on your account also appears in the phone apps.</p>
 
 @section Scripts {
     <script src="~/js/home.js" asp-append-version="true"></script>
     <script src="~/js/connections.js" asp-append-version="true"></script>
-    <script src="~/js/chatgpt-add.js" asp-append-version="true"></script>
+    <script src="~/js/agent-add.js" asp-append-version="true"></script>
 }

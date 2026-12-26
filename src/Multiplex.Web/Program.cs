@@ -13,6 +13,8 @@ var builder = WebApplication.CreateBuilder([.. args.Where(a => a != CheckProvide
 builder.Services.AddRazorPages();
 // Add to ChatGPT (#316): the person's stored ChatGPT sign-in and the calls that add a connector with it.
 builder.Services.AddChatGptAgent();
+// Add to Gemini (#316): the same, on the person's own Google sign-in.
+builder.Services.AddGeminiAgent();
 
 // Every service comes from a provider (#186): the built-in ones (Services/BuiltInProviders.cs) and any installed
 // in Multiplex:Providers:Path. One that does not fit stops startup here, naming it and saying why.
@@ -36,6 +38,7 @@ catalog.Register(server);
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
 server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
     Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.SignedInSlug);
+builder.Services.AddGeminiSignInCompletion();
 // Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
 builder.Services.AddChatGptSignInCompletion();
 
@@ -74,6 +77,7 @@ app.UseHttpsRedirection();
 
 app.MapMultiplexServer();
 app.MapChatGptAgent();
+app.MapGeminiAgent();
 app.MapConnectionStatus();
 
 app.MapStaticAssets();

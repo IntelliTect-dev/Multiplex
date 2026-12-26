@@ -246,14 +246,14 @@ public sealed class ConnectionStateTests : IDisposable
     public async Task A_connected_row_can_still_add_the_service_again()
     {
         const string hiddenLink = "<a class=\"add-again\" hidden";
-        Assert.Equal(2, Regex.Count(await RowHtmlAsync(), hiddenLink));
+        Assert.Equal(3, Regex.Count(await RowHtmlAsync(), hiddenLink)); // Claude, ChatGPT and Gemini
 
         await ConnectAsync();
 
         var link = Regex.Match(await RowHtmlAsync(), "<a class=\"add-again\"[^>]*data-add-again=\"Claude\"[^>]*>").Value;
         Assert.Contains("modal=add-custom-connector", link);
         Assert.DoesNotContain("hidden", link);
-        Assert.Equal(1, Regex.Count(await RowHtmlAsync(), hiddenLink));
+        Assert.Equal(2, Regex.Count(await RowHtmlAsync(), hiddenLink));
     }
 
     [Fact]

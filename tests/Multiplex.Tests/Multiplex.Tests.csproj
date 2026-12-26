@@ -90,4 +90,9 @@
     <WriteLinesToFile File="$(OutDir)test-providers/old/old-mcp/ModelContextProtocol.deps.json" Lines="{}" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
+  <ItemGroup>
+    <!-- Google's side of Add to Gemini, faked once for the client's tests and the server's (#316). -->
+    <Compile Include="../../services/Agents/Gemini/tests/Gemini.Tests/FakeGemini.cs" Link="Agents/FakeGemini.cs" />
+  </ItemGroup>
+
 </Project>

@@ -223,7 +223,9 @@ Then:
   the server since #469 (owner, 2026-12-23), at most one read per 15 minutes and none for hours after a refusal; a
   browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Google Recorder:
   Google sign-in and session renewal, approved by the owner 2026-12-25 (#532)**, the same as Google Maps'; every recording is
-  read over plain HTTPS. **Facebook and Instagram are not approved
+  read over plain HTTPS. **Add to Gemini: Google
+  sign-in and session renewal, approved by the owner 2026-12-26 (N144, #316)**, the same as Google Maps'; every call to Gemini is
+  plain HTTPS. **Facebook and Instagram are not approved
   yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
@@ -375,6 +377,11 @@ A missing item is an Important finding for a new or changed tool.
   the person's pasted ChatGPT access token, for the home page's **Add to ChatGPT** (#316;
   `services/Agents/ChatGpt/README.md`). It adds, lists and deletes connectors only; it never sends a chat, and it
   stops at any bot check.
+- gemini.google.com's own custom-app calls, Google's account-linking service (`accountlinking-pa.clients6.google.com`) and its
+  notice on `myaccount.google.com`, with the person's stored Google session, for the home page's **Add to Gemini** (#316;
+  `services/Agents/Gemini/README.md`). It adds, lists and replaces custom apps only; it never sends a chat, it tells Google the
+  person agreed only after they pressed the button under Google's own text, and it stops at any bot check. Live tests that change
+  data use the personal Gmail test account, never the owner's.
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its

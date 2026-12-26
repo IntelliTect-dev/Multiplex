@@ -73,6 +73,13 @@ public static class ConnectEndpoints
 
     private static async Task StartAsync(HttpContext context, string slug, string? p)
     {
+        // "Start again" on a sign-in a page of this server started (DirectSignIn): that page starts it, not a client's authorization.
+        if (DirectSignIn.IsDirect(p) && context.RequestServices.GetRequiredService<LiveSignInRegistry>().FindForPending(p!) is { ReturnTo: { } page } ended
+            && ended.Owner == PersonOf(context)?.Owner)
+        {
+            SeeOther(context, page);
+            return;
+        }
         if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
         if (!await ValidAntiforgeryAsync(context)) return;
         if (site is null)
@@ -468,19 +475,7 @@ public static class ConnectEndpoints
             return stored;
         }
 
-        var saved = new List<SiteAccount>();
-        foreach (var member in paths.SitesSharingSignIn(site.Slug))
-        {
-            foreach (var account in await index.ListAsync(owner, member, ct))
-            {
-                if (saved.Any(a => a.AccountId == account.AccountId)) continue;
-                // The profile first: it is on disk, while the session may be in the person's Bitwarden project (#472).
-                if (Directory.Exists(paths.AccountProfile(owner, site.Slug, account.AccountId))
-                    && await store.ExistsAsync(owner, member, account.AccountId, ct))
-                    saved.Add(account with { Site = site.Slug });
-            }
-        }
-        return saved;
+        return await DirectSignIn.SavedAccountsAsync(store, index, paths, owner, site.Slug, ct);
     }
 
     /// <summary>
