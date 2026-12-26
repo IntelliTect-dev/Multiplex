@@ -108,7 +108,7 @@ public sealed partial class TraktClient : IDisposable
     public async Task<TraktSession> RefreshAsync(TraktSession session, CancellationToken ct)
     {
         RequireConfigured();
-        if (session.ClientId != _options.ClientId && (session.ClientId is not null || _options.OnlyOwnSessions))
+        if (!Owns(session))
             throw new TraktException(TraktFailureKind.OtherApp,
                 "The stored Trakt sign-in was made with another Trakt API app, so it cannot be renewed here. It still works where it was made.");
         var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, WithClient(
@@ -132,6 +132,10 @@ public sealed partial class TraktClient : IDisposable
             ClientId = _options.ClientId,
         };
     }
+
+    /// <summary>Whether the session was issued to this client's API app, as far as the session says (<see cref="TraktClientOptions.OnlyOwnSessions"/>).</summary>
+    public bool Owns(TraktSession session) =>
+        session.ClientId == _options.ClientId || (session.ClientId is null && !_options.OnlyOwnSessions);
 
     /// <summary>The session, renewed first when its access token expires within a day.</summary>
     public async Task<(TraktSession Session, bool Renewed)> EnsureFreshAsync(TraktSession session, CancellationToken ct) =>

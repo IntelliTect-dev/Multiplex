@@ -100,6 +100,8 @@ public sealed class TraktSignInDefinition(TraktClient client, TraktDeviceSignIns
     {
         if (TraktSession.FromJson(snapshotJson) is not { } session) return null;
         if (session.ExpiresWithin(TimeSpan.Zero, time.GetUtcNow())) return null;
+        // One of the person's PCs made it with its own Trakt app: a refusal here would not mean that it has ended (#550).
+        if (!client.Owns(session)) return null;
         try
         {
             await client.GetAccountAsync(session, ct).ConfigureAwait(false);

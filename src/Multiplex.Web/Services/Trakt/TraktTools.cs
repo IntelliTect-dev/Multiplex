@@ -249,6 +249,11 @@ public static class TraktTools
             }
             throw new McpException("The Trakt sign-in has ended. Reconnect the Trakt connector and sign in again.");
         }
+        catch (TraktException e) when (e.Kind == TraktFailureKind.OtherApp)
+        {
+            // A PowerShell module on one of the person's PCs signed in last, with its own API app (#550). Nothing is removed.
+            throw new McpException(e.Message + " Reconnect the Trakt connector to sign in here.");
+        }
         catch (TraktException e)
         {
             throw new McpException(e.Message);

@@ -126,6 +126,9 @@ public sealed class TraktServiceTests
         Assert.Null(await Definition().IsSessionValidAsync(expired, CancellationToken.None));
         var current = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, DateTimeOffset.UtcNow.AddDays(5), "uuid-mark", "mark").ToJson();
         Assert.True(await Definition().IsSessionValidAsync(current, CancellationToken.None));
+        // A PC's own app made it: refused or not, this server cannot tell whether it has ended.
+        var otherApps = new TraktSession("refused-token", FakeTrakt.RefreshToken, DateTimeOffset.UtcNow.AddDays(5), "uuid-mark", "mark", ClientId: "a-pcs-app").ToJson();
+        Assert.Null(await Definition().IsSessionValidAsync(otherApps, CancellationToken.None));
     }
 
     [Fact]
@@ -138,6 +141,19 @@ public sealed class TraktServiceTests
 
         Assert.Contains("Reconnect the Trakt connector", e.Message);
         Assert.Single(services.GetRequiredService<RecordingRefresher>().Calls);
+    }
+
+    [Fact]
+    public async Task A_session_a_PC_made_with_its_own_app_is_kept_and_the_person_is_asked_to_reconnect()
+    {
+        var (http, services, store) = await SignedInAsync(DateTimeOffset.UtcNow.AddHours(-1), "a-pcs-app");
+        var before = await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None);
+
+        var e = await Assert.ThrowsAsync<McpException>(() => TraktTools.GetWatchlist(_client, http, services));
+
+        Assert.Contains("Reconnect the Trakt connector", e.Message);
+        Assert.Equal(before, await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None));
+        Assert.DoesNotContain(_site.Requests, r => r.PathAndQuery.StartsWith("/oauth/token", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -239,9 +255,9 @@ public sealed class TraktServiceTests
         Assert.Contains("movies, shows or all", e.Message);
     }
 
-    private async Task<(IHttpContextAccessor Http, IServiceProvider Services, MemoryStore Store)> SignedInAsync(DateTimeOffset expires)
+    private async Task<(IHttpContextAccessor Http, IServiceProvider Services, MemoryStore Store)> SignedInAsync(DateTimeOffset expires, string? clientId = null)
     {
-        var session = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, expires, "uuid-mark", "mark", "Mark");
+        var session = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, expires, "uuid-mark", "mark", "Mark", clientId);
         var store = new MemoryStore();
         await store.SetAsync(Owner, "trakt", session.AccountId, session.ToJson(), CancellationToken.None);
         var refresher = new RecordingRefresher();
