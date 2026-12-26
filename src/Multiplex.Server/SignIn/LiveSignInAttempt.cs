@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Multiplex.Secrets;
 using Multiplex.Server.Sites;
 using PuppeteerSharp;
 using PuppeteerSharp.Input;
@@ -258,6 +259,12 @@ public sealed class LiveSignInAttempt : IAsyncDisposable
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
             await EndAsync(AttemptState.TimedOut, "The sign-in took too long and was stopped. You can start again.");
+        }
+        catch (SecretVaultException ex)
+        {
+            // Signed in, but the person's Bitwarden did not take the session (#476). The message is written for them.
+            _services.Logger.LogError("The {Site} session could not be kept in the person's Bitwarden.", Slug);
+            await EndAsync(AttemptState.Failed, $"You signed in, but the session could not be saved. {ex.Message} Please start again.");
         }
         catch (Exception ex)
         {

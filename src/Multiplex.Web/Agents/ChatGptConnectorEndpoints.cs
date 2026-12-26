@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Secrets;
 using Multiplex.Server;
 using Multiplex.Server.Auth;
 using Multiplex.Server.Identity;
+using Multiplex.Server.SignIn;
 using Multiplex.Web.Pages;
 
 namespace Multiplex.Web.Agents;
@@ -21,6 +23,7 @@ public static class ChatGptConnectorEndpoints
 
     public static IServiceCollection AddChatGptAgent(this IServiceCollection services)
     {
+        services.AddPersonalSecret(ChatGptSessions.Secret);
         services.AddSingleton<ChatGptSessions>();
         services.AddSingleton<ChatGptPendingSignIns>();
         services.AddHttpClient(HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
@@ -49,10 +52,22 @@ public static class ChatGptConnectorEndpoints
 
     public static IEndpointRouteBuilder MapChatGptAgent(this IEndpointRouteBuilder app)
     {
-        app.MapGet(Base, ListAsync);
-        app.MapGet(Base + "/{slug}", StatusAsync);
+        var connectors = app.MapGroup(Base).AddEndpointFilter(async (context, next) =>
+        {
+            try
+            {
+                return await next(context);
+            }
+            catch (SecretVaultException ex)
+            {
+                // The sign-in is in the person's Bitwarden, which did not answer (#550). The message is written for them.
+                return Fallback("bitwarden", ex.Message);
+            }
+        });
+        connectors.MapGet("", ListAsync);
+        connectors.MapGet("/{slug}", StatusAsync);
         // Antiforgery is checked inside, against the token the home page carries, so a failure is JSON too.
-        app.MapPost(Base + "/{slug}", AddAsync).DisableAntiforgery();
+        connectors.MapPost("/{slug}", AddAsync).DisableAntiforgery();
         return app;
     }
 

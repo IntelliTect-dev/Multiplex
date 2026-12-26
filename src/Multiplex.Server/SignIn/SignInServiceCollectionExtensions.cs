@@ -48,6 +48,17 @@ public static class SignInServiceCollectionExtensions
         return new SiteSignInBuilder(services);
     }
 
+    /// <summary>
+    /// Adds a secret kept per person beside their site sessions, Bitwarden included (#550); get its store as the keyed
+    /// service named <see cref="PersonalSecret.Agent"/>.
+    /// </summary>
+    public static IServiceCollection AddPersonalSecret(this IServiceCollection services, PersonalSecret secret)
+    {
+        services.AddKeyedSingleton(secret.Agent, (sp, _) => ActivatorUtilities.CreateInstance<PersonalSecretStore>(sp, secret));
+        // Also in the plain list, where linking Bitwarden finds every one of them.
+        services.AddSingleton(sp => sp.GetRequiredKeyedService<PersonalSecretStore>(secret.Agent));
+        return services;
+    }
 }
 
 public sealed class SiteSignInBuilder(IServiceCollection services)

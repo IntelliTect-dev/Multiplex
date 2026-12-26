@@ -6,12 +6,14 @@ namespace Multiplex.Server.SignIn;
 /// Links and unlinks a person's Bitwarden Secrets Manager project (#472), moving their current sessions so they do not
 /// sign in again. Linking copies every session file of theirs to the project and deletes the files only after the link
 /// is saved. Unlinking copies the server's sessions back to files and keeps them in Bitwarden too, because the person's
-/// own PCs may still use them. Nothing else of the person's (account lists, browser profiles) moves: those stay on the
+/// own PCs may still use them. Their sign-ins to assistants (<see cref="PersonalSecretStore"/>, #550) move the same way. Nothing else of the person's (account lists, browser profiles) moves: those stay on the
 /// server either way.
 /// </summary>
 public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore store, SignInPaths paths, ISecretVaultFactory factory,
-    ILogger<BitwardenLinking> logger)
+    ILogger<BitwardenLinking> logger, IEnumerable<PersonalSecretStore>? personal = null)
 {
+    private readonly IReadOnlyList<PersonalSecretStore> _personal = [.. personal ?? []];
+
     /// <summary>A secret written and removed again to prove the machine account may write to the project.</summary>
     internal const string WriteCheckKey = "multiplex/link-check";
 
@@ -40,36 +42,41 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
                 await vault.SetAsync(WriteCheckKey, "Multiplex checks it may write here; this secret is removed at once.", ct);
                 await vault.RemoveAsync(WriteCheckKey, ct);
 
-                var moved = new List<(string Site, string Hash)>();
+                var moved = new List<SecretFile>();
                 var kept = 0;
-                foreach (var (site, hash) in paths.SessionFiles(owner).ToList())
+                var files = paths.SessionFiles(owner).ToList()
+                    .Select(s => (Key: SecretKeys.SessionForHash(s.Site, s.AccountHash), File: store.FileOf(owner, s.Site, s.AccountHash)))
+                    .Concat(_personal.Select(p => (p.Key, File: p.FileOf(owner))));
+                foreach (var (key, file) in files)
                 {
-                    if (await store.ReadFileAsync(owner, site, hash, ct) is not { } json) continue;
+                    if (await file.ReadAsync(ct) is not { } value) continue;
                     try
                     {
-                        await vault.SetAsync(SecretKeys.SessionForHash(site, hash), json, ct);
-                        moved.Add((site, hash));
+                        await vault.SetAsync(key, value, ct);
+                        moved.Add(file);
                     }
                     catch (SecretValueTooLargeException)
                     {
-                        // Too large for Secrets Manager: it stays on this server, where the store still finds it.
-                        logger.LogWarning("A {Site} session is too large for Bitwarden Secrets Manager; it stays on this server.", site);
+                        // Too large for Secrets Manager: it stays on this server. A copy an earlier link left in Bitwarden
+                        // goes, because reads prefer Bitwarden and it is older.
+                        logger.LogWarning("A {What} is too large for Bitwarden Secrets Manager; it stays on this server.", file.What);
+                        await vault.RemoveAsync(key, ct);
                         kept++;
                     }
                 }
 
                 await links.SaveAsync(owner, access, ct);
                 var leftover = 0;
-                foreach (var (site, hash) in moved)
+                foreach (var file in moved)
                 {
                     try
                     {
-                        store.DeleteFile(owner, site, hash);
+                        file.Delete();
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // The link holds and Bitwarden has the session; the store prefers Bitwarden's copy.
-                        logger.LogError("A moved {Site} session file could not be deleted ({Error}).", site, ex.GetType().Name);
+                        logger.LogError("The file of a moved {What} could not be deleted ({Error}).", file.What, ex.GetType().Name);
                         leftover++;
                     }
                 }
@@ -104,15 +111,20 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
             var copied = 0;
             if (copySessions && await links.VaultForAsync(owner, ct) is { } vault)
             {
-                var sessions = new List<(string Site, string Hash, string Json)>();
+                var sessions = new List<(SecretFile File, string Value)>();
                 foreach (var entry in await vault.ListAsync(SecretKeys.SessionsPrefix, ct))
                 {
                     if (SecretKeys.ParseServerSession(entry.Key) is not var (site, hash)) continue;
-                    if (await vault.GetAsync(entry.Key, ct) is { } json) sessions.Add((site, hash, json));
+                    if (await vault.GetAsync(entry.Key, ct) is { } json) sessions.Add((store.FileOf(owner, site, hash), json));
+                }
+                foreach (var secret in _personal)
+                {
+                    if (await vault.GetAsync(secret.Key, ct) is { } value) sessions.Add((secret.FileOf(owner), value));
                 }
                 // Read everything first: a failure part way leaves the person linked and nothing half-moved.
-                foreach (var (site, hash, json) in sessions) await store.WriteFileAsync(owner, site, hash, json, ct);
+                foreach (var (file, value) in sessions) await file.WriteAsync(value, ct);
                 copied = sessions.Count;
+                foreach (var secret in _personal) await RemoveQuietlyAsync(vault, secret, ct);
             }
             links.Remove(owner);
             logger.LogInformation("A person unlinked Bitwarden; {Count} sessions copied back to this server.", copied);
@@ -121,6 +133,22 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Only this server uses a sign-in to an assistant, so its copy does not stay in Bitwarden after an unlink: it would come
+    /// back at the next link, also when the person has removed that sign-in here since.
+    /// </summary>
+    private async Task RemoveQuietlyAsync(ISecretVault vault, PersonalSecretStore secret, CancellationToken ct)
+    {
+        try
+        {
+            await vault.RemoveAsync(secret.Key, ct);
+        }
+        catch (SecretVaultException ex)
+        {
+            logger.LogWarning("An assistant sign-in stays in Bitwarden after the unlink ({Error}).", ex.GetType().Name);
         }
     }
 }
