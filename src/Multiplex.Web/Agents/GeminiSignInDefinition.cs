@@ -40,9 +40,12 @@ public sealed class GeminiSignInDefinition(ILogger<GeminiSignInDefinition> logge
             ? AccountOf(await page.EvaluateExpressionAsync<string>(EmailScript).WaitAsync(ct))
             : null;
 
-    /// <summary>Google's sign-in page, or Gemini without Google's session cookie: a positive signed-out signal.</summary>
+    /// <summary>
+    /// Google's sign-in page or Gemini, with Google's session cookie gone. With the cookie still there Google may only want
+    /// something of this account for Gemini (a work account, say), and signing out here would end every Google service's sign-in.
+    /// </summary>
     public async Task<bool> IsSignedOutAsync(IPage page) =>
-        GoogleSignIn.IsSignInPage(page.Url) || (IsGeminiPage(page.Url) && await CookiesAsync(page, GeminiAgentClient.WebOrigin) is null);
+        (GoogleSignIn.IsSignInPage(page.Url) || IsGeminiPage(page.Url)) && await CookiesAsync(page, GeminiAgentClient.WebOrigin) is null;
 
     public async Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct)
     {

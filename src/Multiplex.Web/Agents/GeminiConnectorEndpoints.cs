@@ -76,11 +76,23 @@ public static class GeminiConnectorEndpoints
         return Results.Ok(new { services = endpoints.All.Select(s => StatusOf(s, apps, connected)).ToList() });
     }
 
-    private static async Task<IResult> StatusAsync(string slug, HttpContext context, AuthenticatedEndpoints endpoints, CancellationToken ct)
+    /// <summary>
+    /// How the add under way is going, for the row that follows it. It comes from Multiplex's own record, never from Google:
+    /// only Multiplex finishes the add, and a row that waits would ask Google every few seconds.
+    /// </summary>
+    private static async Task<IResult> StatusAsync(string slug, HttpContext context, AuthenticatedEndpoints endpoints, GeminiPendingLinks pending,
+        CancellationToken ct)
     {
         if (ServiceOf(endpoints, slug) is not { } service) return Results.NotFound();
-        var (owner, refused) = await OwnerAsync(context, ct);
-        return owner is null ? refused! : Results.Ok(StatusOf(service, await AppsAsync(context, owner, ct), await ConnectedAsync(context, owner, ct)));
+        if (MultiplexIdentity.PersonOf(context.User) is not { } person)
+            return Fallback("not-signed-in", "Sign in to Multiplex to add services to Gemini for you.", StatusCodes.Status401Unauthorized);
+        var links = await pending.ForServiceAsync(person.Owner, service.Slug, ct);
+        var name = IndexModel.ConnectorName(service);
+        if (links.Any(l => l.Outcome == Connected)) return Results.Ok(new { slug = service.Slug, name, connected = true });
+        // One of several tabs may still go on, so only when every one has ended is the add over.
+        return links.Count > 0 && links.All(l => l.Outcome is not (null or GeminiPendingLinks.Finishing))
+            ? Fallback(links[^1].Outcome!, $"Not added. {MessageOf(links[^1].Outcome!)}")
+            : Results.Ok(new { slug = service.Slug, name, connected = false });
     }
 
     /// <summary>
@@ -109,9 +121,12 @@ public static class GeminiConnectorEndpoints
         {
             var name = IndexModel.ConnectorName(service);
             var connected = (await ConnectedAsync(context, owner, ct)).Contains(service.Slug);
+            var account = "";
             var link = await accounts.RunAsync(owner, async client =>
-                connected && (await client.ListAppsAsync(ct)).Any(a => IsFor(a, service)) ? null : await client.StartLinkAsync(service.Resource, ct),
-                (step, status) => steps.Add($"{step} {status}"), ct);
+            {
+                account = client.Email;
+                return connected && (await client.ListAppsAsync(ct)).Any(a => IsFor(a, service)) ? null : await client.StartLinkAsync(service.Resource, ct);
+            }, (step, status) => steps.Add($"{step} {status}"), ct);
             if (link is null)
             {
                 ended = "connected";
@@ -122,7 +137,7 @@ public static class GeminiConnectorEndpoints
                 || !string.Equals(authorize.GetLeftPart(UriPartial.Authority), new Uri(service.Resource).GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase)
                 || QueryHelpers.ParseQuery(authorize.Query).GetValueOrDefault("state").ToString() is not { Length: > 0 } state)
                 throw new GeminiException(GeminiFailure.Changed, "Google returned a sign-in address that is not this Multiplex.");
-            var id = await pending.AddAsync(owner, service.Slug, state, link, ct);
+            var id = await pending.AddAsync(owner, service.Slug, state, account, link, ct);
             ended = "notice opened";
             return Results.Ok(new { name, connected = false, authorizeUrl = $"{NoticePath}?id={id}" });
         }
@@ -145,7 +160,7 @@ public static class GeminiConnectorEndpoints
 
     /// <summary>The services Gemini holds a working sign-in to here, from Multiplex's own record.</summary>
     private static async Task<IReadOnlySet<string>> ConnectedAsync(HttpContext context, string owner, CancellationToken ct) =>
-        (await ConnectionStatusEndpoint.AgentsAsync(context.RequestServices.GetRequiredService<ConnectedAgents>(), owner, ct))
+        (await context.RequestServices.GetRequiredService<ConnectedAgents>().ForPersonAsync(owner, ct))
             .Where(s => s.Value.Any(a => a.Connected && a.Name == IndexModel.Gemini)).Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<GeminiApp> apps, IReadOnlySet<string> connected)
@@ -167,6 +182,9 @@ public static class GeminiConnectorEndpoints
             : (person.Owner, null);
     }
 
+    /// <summary>The outcome of an add that worked.</summary>
+    internal const string Connected = "connected";
+
     internal static string ReasonOf(GeminiFailure failure) => failure switch
     {
         GeminiFailure.SignedOut => "signed-out",
@@ -176,12 +194,14 @@ public static class GeminiConnectorEndpoints
         _ => "failed",
     };
 
-    internal static string MessageOf(GeminiFailure failure) => failure switch
+    internal static string MessageOf(GeminiFailure failure) => MessageOf(ReasonOf(failure));
+
+    private static string MessageOf(string reason) => reason switch
     {
-        GeminiFailure.SignedOut => "Google no longer accepts your saved sign-in for Gemini. Sign in to Google again.",
-        GeminiFailure.Blocked => "Google asked for a check that only you can answer. Open Gemini yourself, then try again later.",
-        GeminiFailure.Refused => "Gemini refused it. Custom apps need a personal Google account, not a work or school one.",
-        GeminiFailure.Changed => "Gemini answered in a way Multiplex does not know; it may have changed.",
+        "signed-out" => "Google no longer accepts your saved sign-in for Gemini. Sign in to Google again.",
+        "blocked" => "Google asked for a check that only you can answer. Open Gemini yourself, then try again later.",
+        "refused" => "Gemini refused it. Custom apps need a personal Google account, not a work or school one.",
+        "changed" => "Gemini answered in a way Multiplex does not know; it may have changed.",
         _ => "Gemini could not do it just now.",
     };
 

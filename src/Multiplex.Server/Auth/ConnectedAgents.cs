@@ -26,11 +26,11 @@ public sealed class ConnectedAgents(IAuthStore store, TimeProvider time)
         {
             var live = s.Grants.Values
                 .Where(g => string.Equals(g.Owner, owner, StringComparison.Ordinal) && s.IsLive(g, now))
-                .Select(g => (g.Site, Name: NameOf(s.NameOf(g), g.ClientId), Live: true,
+                .Select(g => (g.Site, Name: NameOf(s, s.NameOf(g), g.ClientId), Live: true,
                     Known: s.Connections.GetValueOrDefault(AgentConnectionRecord.KeyOf(owner, g.Site, g.ClientId))));
             var remembered = s.Connections.Values
                 .Where(c => string.Equals(c.Owner, owner, StringComparison.Ordinal) && !c.IsForgotten(now))
-                .Select(c => (c.Site, Name: NameOf(c.ClientName, c.ClientId), Live: false, Known: (AgentConnectionRecord?)c));
+                .Select(c => (c.Site, Name: NameOf(s, c.ClientName, c.ClientId), Live: false, Known: (AgentConnectionRecord?)c));
             return live.Concat(remembered)
                 .GroupBy(a => a.Site, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
@@ -52,7 +52,15 @@ public sealed class ConnectedAgents(IAuthStore store, TimeProvider time)
             : new AgentConnection(live[0].Name, Connected: true, live.Max(a => a.Known?.LastSuccessAt), live.Max(a => a.Known?.LastFailureAt));
     }
 
-    /// <summary>The kept name; else the host of the client's metadata document.</summary>
-    private static string NameOf(string? name, string clientId) =>
-        Clients.OAuthClient.DisplayNameOr(name, Uri.TryCreate(clientId, UriKind.Absolute, out var uri) ? uri.Host : "An unnamed client");
+    /// <summary>The name of Gemini's custom apps, which register as "Google".</summary>
+    public const string Gemini = "Gemini";
+
+    /// <summary>Where Google sends a person back to for a Gemini custom app, and for nothing else.</summary>
+    private const string GeminiRedirect = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-";
+
+    /// <summary>The name people know the agent by: the kept name; else the host of the client's metadata document.</summary>
+    private static string NameOf(AuthState state, string? name, string clientId) =>
+        state.Clients.GetValueOrDefault(clientId) is { RedirectUris.Count: > 0 } client
+            && client.RedirectUris.All(u => u.StartsWith(GeminiRedirect, StringComparison.Ordinal)) ? Gemini
+        : Clients.OAuthClient.DisplayNameOr(name, Uri.TryCreate(clientId, UriKind.Absolute, out var uri) ? uri.Host : "An unnamed client");
 }

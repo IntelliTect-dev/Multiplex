@@ -54,7 +54,7 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
 
     public const string Claude = "Claude";
     public const string ChatGpt = "ChatGPT";
-    public const string Gemini = "Gemini";
+    public const string Gemini = ConnectedAgents.Gemini;
 
     /// <summary>Gemini's Developer Mode, where a custom app is added by hand. It takes no prefilled address.</summary>
     public const string GeminiAddPage = "https://gemini.google.com/devmode";

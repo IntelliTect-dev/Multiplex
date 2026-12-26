@@ -73,8 +73,8 @@ public sealed class GeminiAddBrowserTests
         Assert.Equal("Not added", await ConnectionsAsync(page)); // nothing is in Gemini yet, so the row still says so
 
         // The person agrees and signs in on that tab.
-        google.Apps.Add(("app-1", host.Get<AuthenticatedEndpoints>().All.Single(e => e.Slug == Slug).Resource, "Amazon (Multiplex)", FakeGemini.ServiceId));
-        await ConnectedAgentsTests.GrantAsync(host, owner, Slug, "Google", "google-client");
+        var links = host.Get<GeminiPendingLinks>();
+        await links.EndedAsync(owner, (await links.ForServiceAsync(owner, Slug, CancellationToken.None)).Single().Id, "connected", CancellationToken.None);
 
         await page.WaitForFunctionAsync($"() => document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent === 'Connected: Gemini'",
             new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
@@ -113,7 +113,7 @@ public sealed class GeminiAddBrowserTests
     [ChromiumFact]
     public async Task A_row_Gemini_no_longer_lists_says_so_and_offers_to_add_it_again()
     {
-        var (host, browser, page, _) = await OpenHomeAsync(new FakeGemini(), seed: (h, owner) => ConnectedAgentsTests.GrantAsync(h, owner, Slug, "Google", "google-client"));
+        var (host, browser, page, _) = await OpenHomeAsync(new FakeGemini(), seed: (h, owner) => GeminiAddTests.GrantGeminiAsync(h, owner, Slug));
         await using var __ = host;
         await using var ___ = browser;
 

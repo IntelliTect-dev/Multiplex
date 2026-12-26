@@ -1,6 +1,5 @@
 using Multiplex.Server.Auth;
 using Multiplex.Server.Identity;
-using Multiplex.Web.Pages;
 
 namespace Multiplex.Web.Agents;
 
@@ -57,18 +56,6 @@ public static class ConnectionStatusEndpoint
     /// <summary>Each service's agents, by slug; a service with none is absent.</summary>
     public static async Task<IReadOnlyDictionary<string, IReadOnlyList<AgentStatus>>> ForPersonAsync(ConnectedAgents connected, string owner,
         DateTimeOffset now, CancellationToken ct) =>
-        (await AgentsAsync(connected, owner, ct)).ToDictionary(s => s.Key,
-            s => (IReadOnlyList<AgentStatus>)[.. s.Value.Select(a => AgentStatus.Of(a, now))], StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The person's agents by service, each under the name people know it by: Gemini registers with a service as "Google".
-    /// </summary>
-    internal static async Task<IReadOnlyDictionary<string, IReadOnlyList<AgentConnection>>> AgentsAsync(ConnectedAgents connected, string owner, CancellationToken ct) =>
         (await connected.ForPersonAsync(owner, ct)).ToDictionary(s => s.Key,
-            s => (IReadOnlyList<AgentConnection>)[.. s.Value
-                .Select(a => string.Equals(a.Name, "Google", StringComparison.OrdinalIgnoreCase) ? a with { Name = IndexModel.Gemini } : a)
-                .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(same => same.OrderByDescending(a => a.Connected).First())
-                .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)],
-            StringComparer.OrdinalIgnoreCase);
+            s => (IReadOnlyList<AgentStatus>)[.. s.Value.Select(a => AgentStatus.Of(a, now))], StringComparer.OrdinalIgnoreCase);
 }

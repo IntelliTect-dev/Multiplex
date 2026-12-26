@@ -44,6 +44,14 @@ public sealed class GeminiSignInCompleter(IAuthorizationCompleter inner, GeminiP
 
         var steps = new List<string>();
         var outcome = await FinishAsync(owner, link, back, steps);
+        try
+        {
+            await pending.EndedAsync(owner, link.Id, outcome, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("How a Gemini add ended could not be kept for the home page ({Error}).", ex.GetType().Name);
+        }
         logger.LogInformation("Finished adding {Site} to Gemini: {Steps}; ended {Outcome}.", link.Slug, string.Join(", ", steps), outcome);
         return new Uri(QueryHelpers.AddQueryString(address.BaseUrl + DonePath,
             new Dictionary<string, string?> { ["service"] = link.Slug, ["outcome"] = outcome }));
@@ -63,11 +71,11 @@ public sealed class GeminiSignInCompleter(IAuthorizationCompleter inner, GeminiP
                 finished = true;
                 // An app of this address that is already there keeps the new link when it has the same one; else it makes way.
                 var there = (await client.ListAppsAsync(CancellationToken.None)).Where(a => GeminiConnectorEndpoints.IsFor(a, service)).ToList();
-                if (there.Any(a => a.ServiceId == link.ServiceId)) return "connected";
+                if (there.Any(a => a.ServiceId == link.ServiceId)) return GeminiConnectorEndpoints.Connected;
                 foreach (var old in there) await client.DeleteAppAsync(old.Id, CancellationToken.None);
                 await client.CreateAppAsync(link, IndexModel.ConnectorName(service), CancellationToken.None);
-                return "connected";
-            }, (step, status) => steps.Add($"{step} {status}"), CancellationToken.None);
+                return GeminiConnectorEndpoints.Connected;
+            }, (step, status) => steps.Add($"{step} {status}"), CancellationToken.None, onlyAs: pendingLink.Account);
         }
         catch (GeminiException ex)
         {

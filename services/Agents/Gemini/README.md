@@ -39,9 +39,10 @@ Google's own page does. A notice that does not read as expected is not shown, an
 
 ## Failures
 
-Each failure falls back to Gemini's own page with the address copied. A bot check is never retried or answered. Each add
+Each failure falls back to Gemini's own page with the address copied. A bot check is never answered, and no call goes to Google for 15 minutes after one. While a row waits for an add, it asks Multiplex, not Google: Multiplex finishes the add, so it knows. Each add
 writes one log line: the service, each call's name and status, and how it ended (no tokens, no account data).
 
 ## Not proven
 
-The first real add is the first test against the real site from a server. The recording came from a browser.
+The first real add is the first test against the real site from a server. The recording came from a browser. Whether Google's
+"Continue as" with a work account shows Gemini, or a page that Multiplex does not know, is not known either.

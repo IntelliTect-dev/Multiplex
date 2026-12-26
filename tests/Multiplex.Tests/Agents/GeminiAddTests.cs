@@ -70,6 +70,26 @@ public sealed class GeminiAddTests : IAsyncDisposable
     private static string TokenOf(string html) => WebUtility.HtmlDecode(Regex.Match(
         Regex.Match(html, "<input[^>]*name=\"__RequestVerificationToken\"[^>]*>").Value, "value=\"([^\"]+)\"").Groups[1].Value);
 
+    /// <summary>Gemini's sign-in here, as its registration makes it: named "Google", known by its return address.</summary>
+    internal static async Task GrantGeminiAsync(SignInTestHost host, string owner, string slug)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await host.Get<Multiplex.Server.Auth.Store.IAuthStore>().WriteAsync(s =>
+        {
+            s.Clients["google-client"] = new("google-client", "Google", [GeminiAgentClient.RedirectPrefix + FakeGemini.ServiceId], now, now);
+            return Multiplex.Server.Auth.Store.StoreWrite.Changed(0);
+        }, CancellationToken.None);
+        await ConnectedAgentsTests.GrantAsync(host, owner, slug, "Google", "google-client");
+    }
+
+    /// <summary>What the home page is told when it opens, from Gemini's own list.</summary>
+    private static async Task<(bool Added, bool Connected)> ListedAsync(ConnectClient client)
+    {
+        var row = JsonDocument.Parse(await client.Http.GetStringAsync(GeminiConnectorEndpoints.Base)).RootElement.GetProperty("services").EnumerateArray()
+            .Single(s => s.GetProperty("slug").GetString() == Slug);
+        return (row.GetProperty("added").GetBoolean(), row.GetProperty("connected").GetBoolean());
+    }
+
     private static async Task<(HttpStatusCode Status, JsonElement Body)> AddAsync(ConnectClient client, bool withToken = true)
     {
         var (_, home) = await client.GetAsync("/");
@@ -79,8 +99,9 @@ public sealed class GeminiAddTests : IAsyncDisposable
         return (response.StatusCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone());
     }
 
+    /// <summary>What the row that follows an add is told.</summary>
     private static async Task<JsonElement> StatusAsync(ConnectClient client) =>
-        JsonDocument.Parse(await client.Http.GetStringAsync($"{GeminiConnectorEndpoints.Base}/{Slug}")).RootElement;
+        JsonDocument.Parse(await (await client.Http.GetAsync($"{GeminiConnectorEndpoints.Base}/{Slug}")).Content.ReadAsStringAsync()).RootElement;
 
     private static async Task<HttpResponseMessage> PressAsync(ConnectClient client, string page, string handler, string html)
     {
@@ -243,17 +264,92 @@ public sealed class GeminiAddTests : IAsyncDisposable
     public async Task The_status_comes_from_Geminis_own_list_and_the_sign_in_here()
     {
         var (client, owner) = await SignedInAsync();
-        var none = await StatusAsync(client);
+        Assert.Equal((false, false), await ListedAsync(client));
         _google.Apps.Add(("app-9", Resource, "Renamed by the person", FakeGemini.ServiceId));
-        var added = await StatusAsync(client);
-        await ConnectedAgentsTests.GrantAsync(_host, owner, Slug, "Google", "google-client");
-        var connected = await StatusAsync(client);
+        Assert.Equal((true, false), await ListedAsync(client));
+        await GrantGeminiAsync(_host, owner, Slug);
 
-        Assert.Equal((false, false), (none.GetProperty("added").GetBoolean(), none.GetProperty("connected").GetBoolean()));
-        Assert.Equal((true, false), (added.GetProperty("added").GetBoolean(), added.GetProperty("connected").GetBoolean()));
-        Assert.Equal((true, true), (connected.GetProperty("added").GetBoolean(), connected.GetProperty("connected").GetBoolean()));
+        Assert.Equal((true, true), await ListedAsync(client));
         Assert.True((await AddAsync(client)).Body.GetProperty("connected").GetBoolean());
         Assert.Contains("Connected: Gemini", (await client.GetAsync("/")).Html); // Google registers as "Google"; people know it as Gemini
+    }
+
+    [Fact]
+    public async Task Another_client_named_Google_is_not_taken_for_Gemini()
+    {
+        var (client, owner) = await SignedInAsync();
+        await ConnectedAgentsTests.GrantAsync(_host, owner, Slug, "Google", "another-client");
+
+        Assert.Contains("Connected: Google", (await client.GetAsync("/")).Html);
+        Assert.Equal((false, false), await ListedAsync(client));
+    }
+
+    [Fact]
+    public async Task The_row_follows_the_add_from_Multiplexs_own_record_and_asks_Google_nothing()
+    {
+        var (client, owner) = await SignedInAsync();
+        await AgreeAsync(client);
+        var calls = _google.Requests.Count;
+
+        Assert.False((await StatusAsync(client)).GetProperty("connected").GetBoolean());
+        Assert.Equal(calls, _google.Requests.Count);
+        await ComeBackAsync(owner);
+        calls = _google.Requests.Count;
+
+        Assert.True((await StatusAsync(client)).GetProperty("connected").GetBoolean());
+        Assert.Equal(calls, _google.Requests.Count);
+    }
+
+    [Fact]
+    public async Task The_row_learns_that_the_add_failed_and_why()
+    {
+        var (client, owner) = await SignedInAsync();
+        await AgreeAsync(client);
+        _google.Override = r => r.RequestUri!.Query.Contains("rpcids=wZoKRb") ? FakeGemini.Text("no", status: HttpStatusCode.Forbidden) : null;
+        await ComeBackAsync(owner);
+
+        var row = await StatusAsync(client);
+
+        Assert.Equal("refused", row.GetProperty("reason").GetString());
+        Assert.StartsWith("Not added.", row.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task A_second_click_does_not_end_an_add_the_person_already_agreed_to()
+    {
+        var (client, owner) = await SignedInAsync();
+        await AgreeAsync(client);
+        await AddAsync(client);
+
+        Assert.Equal("connected", OutcomeOf(await ComeBackAsync(owner)));
+        Assert.Single(_google.Apps);
+        Assert.Equal(Back, await ComeBackAsync(owner)); // and it is finished only once
+    }
+
+    [Fact]
+    public async Task An_add_started_on_one_Google_account_is_not_finished_on_another()
+    {
+        var (client, owner) = await SignedInAsync();
+        await AgreeAsync(client);
+        var other = Account with { AccountId = "other@example.com", Emails = ["other@example.com"] };
+        await _host.Get<SiteAccountIndex>().UpsertAsync(owner, other, Ct);
+        await _host.Get<SiteSessionStore>().SetAsync(owner, other.Site, other.AccountId, (FakeGemini.Session with { Email = other.AccountId }).ToJson(), Ct);
+
+        Assert.Equal("failed", OutcomeOf(await ComeBackAsync(owner)));
+        Assert.Empty(_google.Apps);
+    }
+
+    [Fact]
+    public async Task After_Google_asks_for_a_check_no_call_is_made_for_a_while()
+    {
+        var (client, _) = await SignedInAsync();
+        _google.Override = _ => FakeGemini.Redirect("https://www.google.com/sorry/index");
+        Assert.Equal("blocked", (await AddAsync(client)).Body.GetProperty("reason").GetString());
+        var calls = _google.Requests.Count;
+
+        Assert.Equal("blocked", (await AddAsync(client)).Body.GetProperty("reason").GetString());
+
+        Assert.Equal(calls, _google.Requests.Count);
     }
 
     [Fact]
@@ -382,7 +478,7 @@ public sealed class GeminiAddTests : IAsyncDisposable
         await _host.Get<BitwardenLinking>().LinkAsync(owner, access, Ct);
 
         Assert.NotNull(await _vaults.For(access).GetAsync(SecretKeys.Session("gemini", FakeGemini.Email), Ct));
-        Assert.False((await StatusAsync(client)).GetProperty("added").GetBoolean());
+        Assert.Equal((false, false), await ListedAsync(client));
         _vaults.For(access).Failure = new SecretVaultException("Bitwarden is down.");
         Assert.Equal("bitwarden", (await AddAsync(client)).Body.GetProperty("reason").GetString());
     }
