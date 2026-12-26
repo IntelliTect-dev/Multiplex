@@ -163,9 +163,11 @@ cool-down). The request is retried once, and only when the cookie actually chang
 it; a change answered 302/401 may already have been applied, so it is not resent and
 `TripItWriteOutcomeUnknownException` asks the caller to check first. Sessions
 are immutable snapshots (`TripItSession`), swapped whole, so one request never mixes values. The MCP
-server wires in `CommandSessionRefresher`, which runs `node tools/extract-session.js`
+server wires in `CommandSessionRefresher`, which runs `node tools/renew-session.js`
 (discovered beside or above the server binary) — so as long as the signed-in capture
-browser stays open, the server keeps working past the ~2-hour cookie lifetime.
+browser stays open, the server keeps working past the ~2-hour cookie lifetime. The automatic
+renewal never opens a browser or brings a window to the front. When no capture browser is open,
+the call fails, and you run `node tools/extract-session.js` yourself.
 `TRIPIT_SESSION_REFRESH_COMMAND` overrides the command; `none` disables refreshing.
 
 ## Build & run
@@ -278,6 +280,7 @@ scripts/
 tools/
   capture-cdp.js             Playwright-CDP HAR capture (login + browse + logout)
   extract-session.js         Pulls Cookie + CSRF from a logged-in Chrome
+  renew-session.js           The same for the automatic renewal; never opens a browser
                              (used by Connect-TripIt)
   smoke-test.js              Quick smoke test of the capture pipeline
 ```

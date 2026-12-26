@@ -98,7 +98,8 @@ node tools/extract-session.js      # -> ~/.tripit-mcp/session.json
   changed. A non-GET is retried only after this 403 (the edge stopped it); a non-GET answered
   302/401 is never resent (`TripItWriteOutcomeUnknownException`: it may have been applied).
   Locally `LocalSessionProvider` re-reads the session file and runs
-  `CommandSessionRefresher` (`node tools/extract-session.js`, 30 s cool-down); the Multiplex
+  `CommandSessionRefresher` (`node tools/renew-session.js`, 30 s cool-down), which never opens
+  a browser: it needs a capture browser that is already open (#556); the Multiplex
   host renews through its own browser (`ISiteSessionRefresher`) instead.
   **A 403 with a small HTML body means re-extract the session, not "the client is broken".**
 - A 302 or 401 also means the session rotated: re-run the extractor.

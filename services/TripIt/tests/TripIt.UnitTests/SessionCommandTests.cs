@@ -88,6 +88,40 @@ public sealed class SessionCommandTests : IDisposable
         Assert.True(process.WaitForExit(10_000), "the sign-in script still runs");
     }
 
+    [Fact]
+    public async Task The_automatic_refresh_never_starts_a_browser()
+    {
+        // #556: nobody asked for a window. With no capture browser open, the refresh fails instead of starting one.
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var closedPort = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        var profile = Path.Combine(_dir, "profile");
+        var settings = new Dictionary<string, string>
+        {
+            ["TRIPIT_CDP_PORT"] = closedPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["TRIPIT_CAPTURE_PROFILE"] = profile,
+            ["TRIPIT_CHROME_EXE"] = Path.Combine(_dir, "no-such-browser"),
+            ["TRIPIT_SESSION_FILE"] = Path.Combine(_dir, "session.json"),
+        };
+        foreach (var (name, value) in settings) Environment.SetEnvironmentVariable(name, value);
+        try
+        {
+            var refresher = CommandSessionRefresher.FromEnvironment();
+            Assert.NotNull(refresher);
+
+            var e = await Assert.ThrowsAsync<InvalidOperationException>(() => refresher.RefreshAsync(_ct));
+
+            Assert.Contains("No capture browser is open", e.Message, StringComparison.Ordinal);
+            // The script makes the profile folder just before it starts a browser.
+            Assert.False(Directory.Exists(profile), "the refresh went on to start a browser");
+        }
+        finally
+        {
+            foreach (var name in settings.Keys) Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+
     // ---------------------------------------------------------------- renewal
 
     private static LocalSessionProvider Provider(ISessionRefresher? refresher, MemoryStore store, TimeProvider? time = null) =>
