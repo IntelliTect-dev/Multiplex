@@ -50,7 +50,7 @@ public class GeminiModel(DirectSignIn signIn, GeminiAccounts accounts) : PageMod
         }
         catch (SiteRefreshException)
         {
-            return await ShowAsync($"Gemini did not open for {account}. If it is a work or school account, use a personal one: Google does not allow custom apps on it. Else choose Sign in to Google.", true, ct);
+            return await ShowAsync($"Gemini did not open for {account}. If it is a work or school account, use a personal one: Google does not allow custom apps on it. Else try again in a minute, or choose Sign in to Google.", true, ct);
         }
         catch (SecretVaultException ex)
         {
