@@ -102,11 +102,15 @@ public sealed partial class TraktClient : IDisposable
 
     /// <summary>
     /// Renews the session with its single-use refresh token. The returned session replaces the stored one: the old
-    /// refresh token no longer works. A refused refresh is <see cref="TraktFailureKind.SignedOut"/>.
+    /// refresh token no longer works. A refused refresh is <see cref="TraktFailureKind.SignedOut"/>. A session of another
+    /// API app is <see cref="TraktFailureKind.OtherApp"/> and is not sent: Trakt would refuse it as if it had ended.
     /// </summary>
     public async Task<TraktSession> RefreshAsync(TraktSession session, CancellationToken ct)
     {
         RequireConfigured();
+        if (session.ClientId != _options.ClientId && (session.ClientId is not null || _options.OnlyOwnSessions))
+            throw new TraktException(TraktFailureKind.OtherApp,
+                "The stored Trakt sign-in was made with another Trakt API app, so it cannot be renewed here. It still works where it was made.");
         var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, WithClient(
             ("refresh_token", session.RefreshToken),
             ("redirect_uri", _options.RedirectUri),
@@ -125,6 +129,7 @@ public sealed partial class TraktClient : IDisposable
             AccessToken = Str(root, "access_token") ?? throw Unexpected("Trakt's renewal had no access token."),
             RefreshToken = Str(root, "refresh_token") ?? session.RefreshToken,
             ExpiresAt = ExpiryOf(root),
+            ClientId = _options.ClientId,
         };
     }
 
@@ -138,7 +143,7 @@ public sealed partial class TraktClient : IDisposable
     {
         var access = Str(tokens, "access_token") ?? throw Unexpected("Trakt's sign-in answer had no access token.");
         var account = await GetAccountAsync(access, ct).ConfigureAwait(false);
-        return new TraktSession(access, Str(tokens, "refresh_token") ?? "", ExpiryOf(tokens), account.AccountId, account.Username, account.Name);
+        return new TraktSession(access, Str(tokens, "refresh_token") ?? "", ExpiryOf(tokens), account.AccountId, account.Username, account.Name, _options.ClientId);
     }
 
     private DateTimeOffset ExpiryOf(JsonElement tokens)

@@ -218,7 +218,42 @@ public sealed class PushoverCmdletTests : IDisposable
         var (output, errors) = Run("Get-PushoverDevice");
 
         Assert.Empty(output);
-        Assert.Equal("Bitwarden is down.", Assert.Single(errors).Exception.Message);
+        var error = Assert.Single(errors);
+        Assert.StartsWith("Pushover.SharedSignIn", error.FullyQualifiedErrorId);
+        Assert.Equal("Bitwarden is down.", error.Exception.Message);
+    }
+
+    [Fact]
+    public void When_Pushover_refuses_and_Bitwarden_then_fails_the_error_is_still_Pushovers()
+    {
+        var vault = new InMemorySecretVault();
+        PushoverCmdlet.Sessions = SessionHolders.ForSite("pushover", () => vault);
+        Run("Connect-Pushover -Credential $credential | Out-Null");
+        _site.SessionEnded = true;
+        PushoverCmdlet.Sessions = new FailsAfterLoad(PushoverCmdlet.Sessions, vault);
+
+        var (_, errors) = Run("Get-PushoverDevice");
+
+        var error = Assert.Single(errors);
+        Assert.StartsWith("Pushover.SignedOut", error.FullyQualifiedErrorId);
+        Assert.Contains("Bitwarden is down.", error.ErrorDetails.Message);
+    }
+
+    /// <summary>Bitwarden answers the read of the session, and nothing after it.</summary>
+    private sealed class FailsAfterLoad(ISessionHolder inner, InMemorySecretVault vault) : ISessionHolder
+    {
+        public bool IsShared => true;
+
+        public async Task<string?> LoadAsync(CancellationToken ct)
+        {
+            var held = await inner.LoadAsync(ct);
+            vault.Failure = new SecretVaultException("Bitwarden is down.");
+            return held;
+        }
+
+        public Task SaveAsync(string session, CancellationToken ct) => inner.SaveAsync(session, ct);
+        public Task RemoveAsync(CancellationToken ct) => inner.RemoveAsync(ct);
+        public Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct) => inner.ForgetRefusedAsync(refused, ct);
     }
 
     [Fact]

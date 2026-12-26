@@ -35,12 +35,7 @@ public sealed class SharedSessionHolder(SharedSessionStore store) : ISessionHold
             await _store.RemoveAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct)
-    {
-        // The load reads the key in use, so only that one goes, and only when it still holds the refused value.
-        if (await _store.LoadAsync(ct).ConfigureAwait(false) != refused) return false;
-        return await _store.RemoveAsync(ct).ConfigureAwait(false);
-    }
+    public Task<bool> ForgetRefusedAsync(string refused, CancellationToken ct) => _store.RemoveRefusedAsync(refused, ct);
 
     /// <summary>A bound on sign-out's loop, so a vault that keeps answering cannot spin it.</summary>
     private const int MaxSessionsPerSite = 32;

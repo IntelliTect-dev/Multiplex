@@ -73,6 +73,38 @@ public sealed class ModuleSessionStoreTests
     }
 
     [Fact]
+    public async Task Commands_refused_at_the_same_time_remove_only_the_refused_session()
+    {
+        var vault = new InMemorySecretVault();
+        var other = SecretKeys.Session("tripit", "acct-other");
+        await vault.SetAsync(other, """{"cookie":"other"}""", Ct);
+        var store = new SharedSessionStore("tripit", new Slow(vault));
+        await store.SaveSignInAsync("acct-mine", """{"cookie":"ended"}""", Ct);
+
+        // As ForEach-Object -Parallel does: every runspace shares the store, and commands go on reading meanwhile.
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(i => i % 3 == 0 ? store.LoadAsync(Ct) : (Task)store.RemoveRefusedAsync("""{"cookie":"ended"}""", Ct)));
+
+        Assert.Equal([other], vault.Keys);
+        Assert.False(await store.RemoveRefusedAsync("""{"cookie":"ended"}""", Ct));
+        Assert.Equal("""{"cookie":"other"}""", await store.LoadAsync(Ct));
+    }
+
+    /// <summary>A vault that takes a moment for each call, as Bitwarden does.</summary>
+    private sealed class Slow(ISecretVault inner) : ISecretVault
+    {
+        public async Task<string?> GetAsync(string key, CancellationToken ct)
+        {
+            var value = await inner.GetAsync(key, ct);
+            await Task.Delay(5, ct);
+            return value;
+        }
+
+        public Task SetAsync(string key, string value, CancellationToken ct) => inner.SetAsync(key, value, ct);
+        public Task<bool> RemoveAsync(string key, CancellationToken ct) => inner.RemoveAsync(key, ct);
+        public Task<IReadOnlyList<SecretEntry>> ListAsync(string keyPrefix, CancellationToken ct) => inner.ListAsync(keyPrefix, ct);
+    }
+
+    [Fact]
     public async Task A_module_that_signs_in_first_writes_the_local_session_that_other_machines_read()
     {
         var vault = new InMemorySecretVault();
