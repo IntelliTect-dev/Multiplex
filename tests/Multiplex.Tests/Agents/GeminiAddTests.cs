@@ -436,6 +436,27 @@ public sealed class GeminiAddTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_page_says_what_Google_allows_and_a_failed_Continue_says_what_to_do()
+    {
+        const string work = "someone@company.example";
+        var (client, owner) = await SignedInAsync(withGoogle: false);
+        await _host.Get<SiteAccountIndex>().UpsertAsync(owner, new SiteAccount("googlemaps", work, [work], ""), Ct);
+        await _host.Get<SiteSessionStore>().SetAsync(owner, "googlemaps", work, "{}", Ct);
+        Directory.CreateDirectory(_host.Get<SignInPaths>().AccountProfile(owner, "googlemaps", work));
+        _refresher.Failure = new SiteRefreshException("neither");
+
+        var (_, html) = await client.GetAsync("/agents/gemini");
+        var failed = await client.Http.PostAsync("/agents/gemini?handler=Continue",
+            new FormUrlEncodedContent([new("__RequestVerificationToken", TokenOf(html)), new("account", work)]));
+        var message = WebUtility.HtmlDecode(await failed.Content.ReadAsStringAsync());
+
+        Assert.Contains("not available on a work or school account", html);
+        Assert.Contains("Only if this is a personal account", html);
+        Assert.Contains($"Gemini did not open for {work}", message);
+        Assert.Contains("use a personal one", message);
+    }
+
+    [Fact]
     public async Task Forget_keeps_the_Google_profile_another_service_still_uses()
     {
         var (client, owner) = await SignedInAsync();

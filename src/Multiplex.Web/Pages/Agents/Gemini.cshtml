@@ -6,7 +6,7 @@
 
 <h1>Sign in to Google for Gemini</h1>
 <p>With a Google sign-in kept here, <strong>Add to Gemini</strong> on the home page adds a service to your Gemini, with its name. Multiplex only adds, lists and replaces custom apps. It never sends a chat.</p>
-<p>Use a <strong>personal</strong> Google account. Gemini does not take custom apps on a work or school account.</p>
+<p>Use a <strong>personal</strong> Google account. Google says that custom apps are, for now, <a href="https://support.google.com/gemini/answer/17209137?hl=en" target="_blank" rel="noopener noreferrer">not available on a work or school account</a>. Multiplex cannot change that.</p>
 
 @if (Model.Message is { } message)
 {
@@ -22,6 +22,10 @@ else
     @if (Model.Account is { } account)
     {
         <p>Signed in to Google as <strong>@account</strong>. <a href="/">Add a service to Gemini</a>.</p>
+        @if (GeminiModel.MayBeWorkAccount(account))
+        {
+            <p class="warning">If @account is a work or school account, Gemini refuses the add.</p>
+        }
         <form method="post" asp-page-handler="Forget">
             <button type="submit">Forget this Google sign-in</button>
         </form>
@@ -32,6 +36,10 @@ else
         <form method="post" asp-page-handler="Continue">
             <input type="hidden" name="account" value="@saved.AccountId" />
             <button type="submit">Continue as @saved.AccountId</button>
+            @if (GeminiModel.MayBeWorkAccount(saved.AccountId))
+            {
+                <span class="muted">Only if this is a personal account, not a work or school one.</span>
+            }
         </form>
     }
     <form method="post" asp-page-handler="Start">
