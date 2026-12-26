@@ -102,12 +102,12 @@ internal sealed class LinkedSecrets(BitwardenLinks? links, ILogger logger)
     private async Task DropLeftoverAsync(string owner, string key, SecretFile file, CancellationToken ct)
     {
         using var _ = await GateAsync(owner, ct);
-        if ((await VaultGetAsync(owner, key, ct)).Value is null) return;
         try
         {
-            file.Delete();
+            if ((await VaultGetAsync(owner, key, ct)).Value is not null) file.Delete();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        // The caller already has the value: a clean-up that fails is tried again at the next read.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecretVaultException)
         {
             logger.LogWarning("A {What} that is in Bitwarden is still on this server too ({Error}).", file.What, ex.GetType().Name);
         }

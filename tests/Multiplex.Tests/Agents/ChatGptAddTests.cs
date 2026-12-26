@@ -212,6 +212,12 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         Assert.Empty(_chatGpt.Requests);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains("Bitwarden is down.", html);
+        var (saved, saveHtml) = await PostFormAsync(client, "/agents/chatgpt", html, ("session", """{"accessToken":"new-token"}"""));
+        var (forgot, forgetHtml) = await PostFormAsync(client, "/agents/chatgpt?handler=Forget", html);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("Bitwarden is down.", saveHtml);
+        Assert.Equal(HttpStatusCode.OK, forgot.StatusCode);
+        Assert.Contains("Bitwarden is down.", forgetHtml);
         _vaults.For(Bitwarden).Failure = null;
         Assert.NotNull(await _host.Get<ChatGptSessions>().GetAsync(TestPeople.OwnerOf(), CancellationToken.None));
     }

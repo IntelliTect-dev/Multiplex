@@ -93,7 +93,7 @@ public static class BitwardenEndpoints
             var copied = await context.RequestServices.GetRequiredService<BitwardenLinking>().UnlinkAsync(person.Owner, copy, context.RequestAborted);
             await WriteAsync(context, 200, nonce => ConnectHtml.Message(nonce, "Bitwarden unlinked", copy
                     ? $"This server keeps your site sessions again. {Sessions(copied)} copied back. Site sessions are still in Bitwarden too, for your PCs."
-                    : "This server keeps your site sessions again. Nothing was copied back, so sign in to each site again when you use it.",
+                    : "This server keeps your site sessions again. Nothing was copied back, so sign in to each site, and connect ChatGPT, again when you use it.",
                 Path, "Back to Bitwarden settings"));
         }
         catch (SecretVaultException ex)

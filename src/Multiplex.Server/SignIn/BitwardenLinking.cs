@@ -65,6 +65,9 @@ public sealed class BitwardenLinking(BitwardenLinks links, SiteSessionStore stor
                     }
                 }
 
+                // An assistant sign-in an earlier link left in Bitwarden, which this server has not held since, must not come back.
+                foreach (var secret in _personal.Where(p => !p.FileOf(owner).Exists)) await vault.RemoveAsync(secret.Key, ct);
+
                 await links.SaveAsync(owner, access, ct);
                 var leftover = 0;
                 foreach (var file in moved)
