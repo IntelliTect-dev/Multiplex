@@ -102,13 +102,16 @@ public sealed class SessionCommandTests : IDisposable
             ["TRIPIT_CDP_PORT"] = closedPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["TRIPIT_CAPTURE_PROFILE"] = profile,
             ["TRIPIT_CHROME_EXE"] = Path.Combine(_dir, "no-such-browser"),
-            ["TRIPIT_SESSION_FILE"] = Path.Combine(_dir, "session.json"),
         };
+        const string Override = "TRIPIT_SESSION_REFRESH_COMMAND";
+        var originalOverride = Environment.GetEnvironmentVariable(Override);
+        Environment.SetEnvironmentVariable(Override, null);
         foreach (var (name, value) in settings) Environment.SetEnvironmentVariable(name, value);
         try
         {
             var refresher = CommandSessionRefresher.FromEnvironment();
             Assert.NotNull(refresher);
+            Assert.Contains("renew-session.js", refresher.Command, StringComparison.Ordinal);
 
             var e = await Assert.ThrowsAsync<InvalidOperationException>(() => refresher.RefreshAsync(_ct));
 
@@ -119,7 +122,74 @@ public sealed class SessionCommandTests : IDisposable
         finally
         {
             foreach (var name in settings.Keys) Environment.SetEnvironmentVariable(name, null);
+            Environment.SetEnvironmentVariable(Override, originalOverride);
         }
+    }
+
+    [Theory]
+    [InlineData(false, "createTarget background=true;closeTarget T1", "")]
+    [InlineData(true, "createTarget background=true;closeTarget T1", "cookies failed")]
+    public async Task The_automatic_refresh_uses_only_a_background_tab_and_always_closes_it(bool cookiesFail, string expected, string error)
+    {
+        var (calls, message) = await RenewWithFakeBrowserAsync(windows: 1, cookiesFail);
+
+        // No reload, bringToFront or newPage: those would touch what the person sees.
+        Assert.Equal(expected, calls);
+        Assert.Contains(error, message, StringComparison.Ordinal);
+        Assert.Equal(!cookiesFail, File.Exists(Path.Combine(_dir, "session.json")));
+    }
+
+    [Fact]
+    public async Task The_automatic_refresh_opens_nothing_in_a_browser_without_a_window()
+    {
+        var (calls, message) = await RenewWithFakeBrowserAsync(windows: 0, cookiesFail: false);
+        Assert.Equal("", calls);
+        Assert.Contains("no window open", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs the real renewal script with a stand-in for Playwright, and returns what it asked of the browser.</summary>
+    private async Task<(string Calls, string Error)> RenewWithFakeBrowserAsync(int windows, bool cookiesFail)
+    {
+        var tools = new DirectoryInfo(AppContext.BaseDirectory);
+        while (tools is not null && !File.Exists(Path.Combine(tools.FullName, "tools", "renew-session.js"))) tools = tools.Parent;
+        Assert.NotNull(tools);
+        static string Js(string value) => System.Text.Json.JsonSerializer.Serialize(value);
+        var refresher = Refresher($$"""
+            const fs = require('fs'), http = require('http'), path = require('path'), Module = require('module');
+            const calls = [], dir = {{Js(_dir)}};
+            process.on('exit', () => fs.writeFileSync(path.join(dir, 'calls.txt'), calls.join(';')));
+            const touch = name => async () => { calls.push(name); return page; };
+            const page = { url: () => 'https://www.tripit.com/app/trips', bringToFront: touch('bringToFront'), reload: touch('reload'), goto: touch('goto') };
+            let onRequest;
+            const ctx = {
+              pages: () => Array({{windows}}).fill(page), newPage: touch('newPage'), off() {}, on(_, handler) { onRequest = handler; },
+              async cookies() {
+                if ({{(cookiesFail ? "true" : "false")}}) throw new Error('cookies failed');
+                return ['session_id', 'it_session_id', 'it_wa_csrf'].map(name => ({ name, value: 'fake' }));
+              },
+            };
+            const cdp = { async send(method, args) {
+              if (method === 'Target.createTarget') {
+                calls.push('createTarget background=' + args.background);
+                onRequest({ url: () => 'https://www.tripit.com/api/v2/get/profile', headers: () => ({}) });
+                return { targetId: 'T1' };
+              }
+              calls.push('closeTarget ' + args.targetId);
+            } };
+            const browser = { contexts: () => [ctx], newBrowserCDPSession: async () => cdp, close: async () => {} };
+            const load = Module._load;
+            Module._load = function (name, ...rest) {
+              return name === 'playwright' ? { chromium: { connectOverCDP: async () => browser } } : load.call(this, name, ...rest);
+            };
+            const server = http.createServer((_, answer) => answer.end('{}')).listen(0, '127.0.0.1', () => {
+              server.unref();
+              process.env.TRIPIT_CDP_PORT = String(server.address().port);
+              process.env.TRIPIT_SESSION_FILE = path.join(dir, 'session.json');
+              require({{Js(Path.Combine(tools.FullName, "tools", "renew-session.js"))}});
+            });
+            """, TimeSpan.FromSeconds(30));
+        var failure = await Record.ExceptionAsync(() => refresher.RefreshAsync(_ct));
+        return (await File.ReadAllTextAsync(Path.Combine(_dir, "calls.txt")), failure?.Message ?? "");
     }
 
     // ---------------------------------------------------------------- renewal
