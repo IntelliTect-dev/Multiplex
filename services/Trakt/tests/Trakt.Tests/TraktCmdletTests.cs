@@ -121,6 +121,22 @@ public sealed class TraktCmdletTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refused_call_does_not_remove_a_session_another_app_made()
+    {
+        var vault = new InMemorySecretVault();
+        OnAnotherMachine(vault);
+        await vault.SetAsync(SecretKeys.App("trakt"), """{"client_id":"a-pcs-app","client_secret":null}""", CancellationToken.None);
+        var servers = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, _time.GetUtcNow().AddDays(6), "uuid-mark", "mark", ClientId: "the-servers-app").ToJson();
+        await vault.SetAsync(SessionKey, servers, CancellationToken.None);
+        _site.Answer = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") };
+
+        var (_, errors, _) = Run("Get-TraktAccount");
+
+        Assert.StartsWith("Trakt.OtherApp", Assert.Single(errors).FullyQualifiedErrorId);
+        Assert.Equal(servers, await vault.GetAsync(SessionKey, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_session_refused_right_after_its_renewal_is_the_one_removed()
     {
         var vault = new InMemorySecretVault();

@@ -208,7 +208,16 @@ public abstract class TraktCmdlet : PSCmdlet
             // server may already hold a working one, which the next command then uses.
             try
             {
-                var forgotten = (sessionInUse ?? _renewing) is not { } refused
+                var used = sessionInUse ?? _renewing;
+                if (TraktSession.FromJson(used) is { } theirs && !Client.Owns(theirs))
+                {
+                    // Trakt may refuse it only because this command calls with another app: it stays for its own.
+                    e = new TraktException(TraktFailureKind.OtherApp,
+                        "Trakt refused the stored sign-in here. It was made with another Trakt API app, so it is kept for that one. Run Connect-Trakt to sign in with this one.", e);
+                    WriteFailure(e, e.Message, target);
+                    return;
+                }
+                var forgotten = used is not { } refused
                     || Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
                 message = forgotten
                     ? "The Trakt sign-in has ended. Run Connect-Trakt to sign in again."
@@ -224,6 +233,11 @@ public abstract class TraktCmdlet : PSCmdlet
         {
             message = $"Trakt is not set up: pass the Trakt API app's -ClientId (and -ClientSecret, if Trakt issued one) to Connect-Trakt, or set {ClientIdVariable} (and {ClientSecretVariable}). With Bitwarden access, a Connect-Trakt on another computer also gives this one the app.";
         }
+        WriteFailure(e, message, target);
+    }
+
+    private void WriteFailure(TraktException e, string message, object? target)
+    {
         HadError = true;
         WriteError(new ErrorRecord(e, "Trakt." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(message) });
     }
@@ -232,7 +246,7 @@ public abstract class TraktCmdlet : PSCmdlet
     {
         TraktFailureKind.InvalidArgument => ErrorCategory.InvalidArgument,
         TraktFailureKind.NotConfigured => ErrorCategory.NotSpecified,
-        TraktFailureKind.SignedOut => ErrorCategory.AuthenticationError,
+        TraktFailureKind.SignedOut or TraktFailureKind.OtherApp => ErrorCategory.AuthenticationError,
         TraktFailureKind.NotFound => ErrorCategory.ObjectNotFound,
         TraktFailureKind.Blocked => ErrorCategory.LimitsExceeded,
         _ => ErrorCategory.InvalidResult,
