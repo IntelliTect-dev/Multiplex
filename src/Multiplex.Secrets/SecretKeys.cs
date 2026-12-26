@@ -20,6 +20,12 @@ public static partial class SecretKeys
     public static string Agent(string agent) => "multiplex/agents/" + CheckSite(agent);
 
     /// <summary>
+    /// Where the keys of the person's own API app for a site are kept, e.g. <c>multiplex/apps/trakt</c> (#550): what a
+    /// module needs, besides the session, to renew it on another of the person's machines.
+    /// </summary>
+    public static string App(string site) => "multiplex/apps/" + CheckSite(site);
+
+    /// <summary>
     /// The account part of a session a PowerShell module signed in to on its own, when it does not know the site's
     /// account id. The server never reads it; every module on the person's machines does.
     /// </summary>

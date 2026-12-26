@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Management.Automation;
 using System.Net;
 using Multiplex.PowerShell;
+using Multiplex.Secrets;
 using Docs = Multiplex.Sites.Pushover.PushoverDocs;
 
 namespace Multiplex.Sites.Pushover.PowerShell;
@@ -24,32 +25,12 @@ public abstract class PushoverCmdlet : PSCmdlet
     /// </summary>
     internal static ISessionHolder Sessions { get; set; } = SessionHolders.ForSite("pushover");
 
-    private static string? s_inUse;
+    /// <summary>The stored session this command uses, as it was read: the one to forget when Pushover refuses it.</summary>
+    private string? _inUse;
 
-    /// <summary>
-    /// Forgets the session Pushover just refused, only while it is still the stored one: another machine or the server
-    /// may already hold a working one.
-    /// </summary>
-    private static void ForgetRefused()
-    {
-        if (Volatile.Read(ref s_inUse) is { } refused) Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
-    }
-
-    /// <summary>The session <c>Connect-Pushover</c> made, or null; null removes it.</summary>
-    internal static PushoverSession? Session
-    {
-        get
-        {
-            var held = Sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
-            Volatile.Write(ref s_inUse, held);
-            return PushoverSession.FromJson(held);
-        }
-        set
-        {
-            if (value is null) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
-            else Sessions.SaveAsync(value.ToJson(), CancellationToken.None).GetAwaiter().GetResult();
-        }
-    }
+    /// <summary>The session <c>Connect-Pushover</c> made, or null. It reads the store, which may be Bitwarden.</summary>
+    internal static PushoverSession? StoredSession() =>
+        PushoverSession.FromJson(Sessions.LoadAsync(CancellationToken.None).GetAwaiter().GetResult());
 
     protected static PushoverClient Client => ClientFactory();
 
@@ -60,9 +41,19 @@ public abstract class PushoverCmdlet : PSCmdlet
     /// <summary>The signed-in session, or an error that says to run Connect-Pushover first.</summary>
     protected PushoverSession? RequireSession()
     {
-        if (Session is { } session) return session;
+        try
+        {
+            _inUse = Sessions.LoadAsync(Cancellation).GetAwaiter().GetResult();
+        }
+        catch (SecretVaultException e)
+        {
+            FailVault(e);
+            return null;
+        }
+        if (PushoverSession.FromJson(_inUse) is { } session) return session;
         WriteError(new ErrorRecord(new InvalidOperationException("Not signed in to Pushover."), "Pushover.NotSignedIn",
-            ErrorCategory.AuthenticationError, null) { ErrorDetails = new ErrorDetails("Not signed in to Pushover. Run Connect-Pushover first.") });
+            ErrorCategory.AuthenticationError, null)
+        { ErrorDetails = new ErrorDetails("Not signed in to Pushover. Run Connect-Pushover first.") });
         return null;
     }
 
@@ -78,11 +69,32 @@ public abstract class PushoverCmdlet : PSCmdlet
         }
         catch (PushoverException e)
         {
-            if (e.Kind == PushoverFailureKind.SignedOut) ForgetRefused();
-            WriteError(new ErrorRecord(e, "Pushover." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(e.Message) });
+            var message = e.Message;
+            if (e.Kind == PushoverFailureKind.SignedOut && _inUse is { } refused)
+            {
+                // Only while it is still the stored one: another machine or the server may already hold a working one.
+                try
+                {
+                    Sessions.ForgetRefusedAsync(refused, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (SecretVaultException vault)
+                {
+                    // Pushover's refusal is the error to show; that the stored copy could not be checked comes after it.
+                    message += " (The stored sign-in could not be checked: " + vault.Message + ")";
+                }
+            }
+            WriteError(new ErrorRecord(e, "Pushover." + e.Kind, CategoryOf(e.Kind), target) { ErrorDetails = new ErrorDetails(message) });
+        }
+        catch (SecretVaultException e)
+        {
+            FailVault(e);
         }
         return null;
     }
+
+    /// <summary>Bitwarden did not answer. Its message says why, in words the person can act on.</summary>
+    protected void FailVault(SecretVaultException e) =>
+        WriteError(new ErrorRecord(e, "Pushover.SharedSignIn", ErrorCategory.ResourceUnavailable, null));
 
     private static ErrorCategory CategoryOf(PushoverFailureKind kind) => kind switch
     {
@@ -125,15 +137,23 @@ public sealed class ConnectPushoverCommand : PushoverCmdlet
             if (credential is null) return;
         }
 
-        // A new sign-in replaces the old session, even when it fails: later commands never act as an account by surprise.
-        // A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
-        if (!Sessions.IsShared) Session = null;
+        // A new sign-in replaces a session held only in this process, even when it fails: later commands never act as an
+        // account by surprise. A shared session stays until the new sign-in succeeds: removing it would sign out the server and every machine.
+        if (!Sessions.IsShared) Sessions.RemoveAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         var result = Run(ct => Client.SignInAsync(credential.UserName, credential.GetNetworkCredential().Password, TwoFactorCode, ct), credential.UserName);
         switch (result)
         {
             case PushoverSignInResult.SignedIn signedIn:
-                Sessions.SaveSignInAsync(signedIn.Session.ToJson(), signedIn.Session.AccountId, CancellationToken.None).GetAwaiter().GetResult();
+                try
+                {
+                    Sessions.SaveSignInAsync(signedIn.Session.ToJson(), signedIn.Session.AccountId, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (SecretVaultException e)
+                {
+                    FailVault(e);
+                    break;
+                }
                 WriteObject(new PushoverSignedIn(signedIn.Session.Email, signedIn.Session.AccountId));
                 break;
             case PushoverSignInResult.NeedsTwoFactorCode more:
@@ -143,7 +163,8 @@ public sealed class ConnectPushoverCommand : PushoverCmdlet
                 break;
             case PushoverSignInResult.Failed failed:
                 WriteError(new ErrorRecord(new InvalidOperationException(failed.Message), "Pushover.SignInFailed",
-                    ErrorCategory.AuthenticationError, credential.UserName) { ErrorDetails = new ErrorDetails(failed.Message) });
+                    ErrorCategory.AuthenticationError, credential.UserName)
+                { ErrorDetails = new ErrorDetails(failed.Message) });
                 break;
         }
     }
