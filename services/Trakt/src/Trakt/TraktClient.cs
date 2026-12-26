@@ -188,11 +188,20 @@ public sealed partial class TraktClient : IDisposable
 
     /// <summary>The person's favorites, in their own order.</summary>
     public Task<IReadOnlyList<TraktTitle>> GetFavoritesAsync(TraktSession session, TraktMediaType type, CancellationToken ct) =>
-        PerTypeAsync(type, t => $"sync/favorites/{t}/rank/asc", Q(("extended", "full")), session, ct);
+        GetRankedSyncListAsync("favorites", session, type, ct);
 
     /// <summary>The person's watchlist, in their own order.</summary>
     public Task<IReadOnlyList<TraktTitle>> GetWatchlistAsync(TraktSession session, TraktMediaType type, CancellationToken ct) =>
-        PerTypeAsync(type, t => $"sync/watchlist/{t}/rank/asc", Q(("extended", "full")), session, ct);
+        GetRankedSyncListAsync("watchlist", session, type, ct);
+
+    private async Task<IReadOnlyList<TraktTitle>> GetRankedSyncListAsync(string list, TraktSession session,
+        TraktMediaType type, CancellationToken ct)
+    {
+        var rows = await PerTypeAsync(type, t => $"sync/{list}/{t}/rank/asc",
+            Q(("extended", "full")), session, ct).ConfigureAwait(false);
+        // Rank is shared across movies and shows. Restore it after concatenating the filtered responses.
+        return type == TraktMediaType.All ? [.. rows.OrderBy(row => row.Rank ?? int.MaxValue)] : rows;
+    }
 
     /// <summary>The person's own lists (not the watchlist).</summary>
     public async Task<IReadOnlyList<TraktList>> GetListsAsync(TraktSession session, CancellationToken ct)
