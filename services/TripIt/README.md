@@ -168,7 +168,8 @@ server wires in `CommandSessionRefresher`, which runs `node tools/renew-session.
 browser stays open, the server keeps working past the ~2-hour cookie lifetime. The automatic
 renewal never opens a browser or brings a window to the front. When no capture browser is open,
 the call fails, and you run `node tools/extract-session.js` yourself.
-`TRIPIT_SESSION_REFRESH_COMMAND` overrides the command; `none` disables refreshing.
+`TRIPIT_SESSION_REFRESH_COMMAND` overrides the command; `none` disables refreshing. An override that runs
+`extract-session.js` still opens a browser.
 
 ## Build & run
 
@@ -280,8 +281,8 @@ scripts/
 tools/
   capture-cdp.js             Playwright-CDP HAR capture (login + browse + logout)
   extract-session.js         Pulls Cookie + CSRF from a logged-in Chrome
-  renew-session.js           The same for the automatic renewal; never opens a browser
                              (used by Connect-TripIt)
+  renew-session.js           The same for the automatic renewal; never opens a browser
   smoke-test.js              Quick smoke test of the capture pipeline
 ```
 

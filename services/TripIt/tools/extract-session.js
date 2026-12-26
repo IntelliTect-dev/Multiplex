@@ -105,16 +105,20 @@ function portFromProfile(profileDir) {
 const FALLBACK_PORTS = [9333];
 
 /**
- * A TripIt tab opened behind the others, so the window neither comes to the front nor
- * changes tab.
+ * Runs `read` while a TripIt tab of its own loads behind the person's tabs, then closes that
+ * tab, also when something fails. The person's own TripIt tab is left alone: a reload could
+ * lose what they typed. The waits end well within the 120 s the .NET side allows.
  */
-async function openBackgroundPage(browser, ctx) {
-  const opened = ctx.waitForEvent('page', { timeout: 30000 });
+async function withBackgroundPage(browser, ctx, read) {
+  // With no window at all, a new tab would have to open one.
+  if (!ctx.pages().length) throw new Error('The capture browser has no window open.');
   const cdp = await browser.newBrowserCDPSession();
-  await cdp.send('Target.createTarget', { url: START_URL, background: true });
-  const page = await opened;
-  await page.waitForLoadState('domcontentloaded', { timeout: 60000 }).catch(() => {});
-  return page;
+  const { targetId } = await cdp.send('Target.createTarget', { url: START_URL, background: true });
+  try {
+    return await read();
+  } finally {
+    await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+  }
 }
 
 /**
@@ -139,6 +143,7 @@ async function extractSession({ quiet }) {
     throw new Error('No capture browser is open, and the automatic renewal does not open one. ' +
       'Run `node tools/extract-session.js` to renew the TripIt session.');
   }
+  const { chromium } = require('playwright');
   if (!attached) {
     console.log(`Spawning Chrome on ${profileDir} with --remote-debugging-port=${DEBUG_PORT}`);
     fs.mkdirSync(profileDir, { recursive: true });
@@ -154,7 +159,6 @@ async function extractSession({ quiet }) {
     console.log(`Attaching to Chrome already on port ${DEBUG_PORT}`);
   }
 
-  const { chromium } = require('playwright');
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${DEBUG_PORT}`);
   const ctx = browser.contexts()[0];
   if (!ctx) throw new Error('CDP endpoint exposed no browser context.');
@@ -169,27 +173,30 @@ async function extractSession({ quiet }) {
   };
   ctx.on('request', onRequest);
 
-  let page = ctx.pages().find(p => /tripit\.com\/app/.test(p.url()));
-  let ownPage = null;
-  if (page) {
-    if (!quiet) await page.bringToFront().catch(() => {});
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-  } else if (quiet) {
-    ownPage = await openBackgroundPage(browser, ctx);
-  } else {
-    page = await ctx.newPage();
-    await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-  }
-
-  const deadline = Date.now() + 25000;
-  while (!observed && Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 250));
-  }
-  ctx.off('request', onRequest);
-
   // The cookie jar -- not the intercepted headers -- is the source of truth.
-  const jar = await ctx.cookies(ORIGIN);
-  if (ownPage) await ownPage.close().catch(() => {});
+  const readJar = async () => {
+    const deadline = Date.now() + 25000;
+    while (!observed && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 250));
+    }
+    ctx.off('request', onRequest);
+    return ctx.cookies(ORIGIN);
+  };
+
+  let jar;
+  if (quiet) {
+    jar = await withBackgroundPage(browser, ctx, readJar);
+  } else {
+    let page = ctx.pages().find(p => /tripit\.com\/app/.test(p.url()));
+    if (page) {
+      await page.bringToFront().catch(() => {});
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    } else {
+      page = await ctx.newPage();
+      await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    }
+    jar = await readJar();
+  }
   const missing = REQUIRED_COOKIES.filter(n => !jar.some(c => c.name === n));
   if (missing.length) {
     console.error(
