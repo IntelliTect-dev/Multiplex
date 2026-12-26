@@ -14,6 +14,12 @@ public static partial class SecretKeys
     public const string SessionsPrefix = "multiplex/sessions/";
 
     /// <summary>
+    /// Where a person's sign-in to an assistant is kept, e.g. <c>multiplex/agents/chatgpt</c> (#550). It is apart from
+    /// <see cref="SessionsPrefix"/>, so no module takes it for a site's session.
+    /// </summary>
+    public static string Agent(string agent) => "multiplex/agents/" + CheckSite(agent);
+
+    /// <summary>
     /// The account part of a session a PowerShell module signed in to on its own, when it does not know the site's
     /// account id. The server never reads it; every module on the person's machines does.
     /// </summary>

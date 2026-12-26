@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Antiforgery;
+using Multiplex.Secrets;
 using Multiplex.Server.Auth;
 using Multiplex.Server.Sites;
 
@@ -19,7 +20,22 @@ public static class ConnectEndpoints
 {
     public static IEndpointRouteBuilder MapConnectPages(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/connect/{slug}");
+        var group = endpoints.MapGroup("/connect/{slug}").AddEndpointFilter(async (context, next) =>
+        {
+            try
+            {
+                return await next(context);
+            }
+            catch (SecretVaultException ex) when (!context.HttpContext.Response.HasStarted)
+            {
+                // The person's sessions are in their Bitwarden, which did not answer (#476). The message is written for them.
+                Logger(context.HttpContext).LogWarning("A connect page could not use the person's Bitwarden.");
+                await WriteHtmlAsync(context.HttpContext, 502, nonce => ConnectHtml.Message(nonce, "Bitwarden did not answer",
+                    ex.Message + " Your saved sign-ins are kept there. Try again in a minute, or check the link on the Bitwarden page.",
+                    BitwardenEndpoints.Path, "Bitwarden settings"));
+                return Results.Empty;
+            }
+        });
         group.MapGet("", ShowAsync);
         group.MapPost("/start", StartAsync);
         group.MapPost("/continue", ContinueAsync);

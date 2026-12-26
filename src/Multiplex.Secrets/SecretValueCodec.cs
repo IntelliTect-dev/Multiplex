@@ -20,10 +20,14 @@ public static class SecretValueCodec
     public const int MaxDecodedLength = 2_000_000;
 
     /// <summary>The value to store for <paramref name="value"/>.</summary>
-    /// <exception cref="SecretValueTooLargeException">Even compressed, the value is longer than <see cref="MaxLength"/>.</exception>
+    /// <exception cref="SecretValueTooLargeException">Even compressed, the value is longer than <see cref="MaxLength"/>, or it is longer than <see cref="MaxDecodedLength"/>.</exception>
     public static string Encode(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        // What Decode would refuse to read back is never written.
+        if (value.Length > MaxDecodedLength)
+            throw new SecretValueTooLargeException(
+                $"The value is too large for Bitwarden Secrets Manager: {value.Length:N0} characters, the limit is {MaxDecodedLength:N0} before compression.");
         if (value.Length <= MaxLength && !value.StartsWith(CompressedPrefix, StringComparison.Ordinal)) return value;
 
         using var buffer = new MemoryStream();

@@ -175,6 +175,25 @@ public sealed class BitwardenPageTests : IAsyncLifetime
         Assert.DoesNotContain("Link your own Bitwarden", settings);
     }
 
+    [Fact]
+    public async Task A_connect_page_says_that_Bitwarden_did_not_answer_instead_of_failing()
+    {
+        var account = new Multiplex.Hosting.SiteAccount(StubSignInDefinition.SiteSlug, StubLoginSite.AccountId, [StubLoginSite.Email], StubLoginSite.DisplayName);
+        await _host.Get<SiteAccountIndex>().UpsertAsync(s_owner, account, CancellationToken.None);
+        await _host.Get<SiteSessionStore>().SetAsync(s_owner, account.Site, account.AccountId, """{"cookie":"mine"}""", CancellationToken.None);
+        Directory.CreateDirectory(_host.Get<SignInPaths>().AccountProfile(s_owner, account.Site, account.AccountId));
+        var client = await LinkedAsync();
+        _host.Completer.Add("p1", "stub");
+        _vaults.For(new BitwardenAccess(Token, Guid.NewGuid())).Failure = new SecretVaultException("Bitwarden is down.");
+
+        var (response, html) = await client.GetAsync("/connect/stub?p=p1");
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Contains("Bitwarden is down.", html);
+        Assert.Contains("Your saved sign-ins are kept there", html);
+        Assert.Contains($"href=\"{BitwardenEndpoints.Path}\"", html);
+    }
+
     private async Task<ConnectClient> LinkedAsync()
     {
         var client = _host.NewClient();

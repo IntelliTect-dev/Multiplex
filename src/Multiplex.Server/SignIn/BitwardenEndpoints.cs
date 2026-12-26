@@ -67,7 +67,7 @@ public static class BitwardenEndpoints
             var kept = result.KeptOnServer == 0 ? ""
                 : $" {Sessions(result.KeptOnServer)} too large for Secrets Manager stayed on this server.";
             await WriteAsync(context, 200, nonce => ConnectHtml.Message(nonce, "Bitwarden linked",
-                $"Your site sessions are now kept in your Bitwarden Secrets Manager project. {Sessions(result.Moved)} moved there from this server.{kept}",
+                $"Your site sessions and assistant sign-ins are now kept in your Bitwarden Secrets Manager project. {Sessions(result.Moved)} moved there from this server.{kept}",
                 Path, "Back to Bitwarden settings"));
         }
         catch (Exception ex) when (ex is SecretVaultException or InvalidOperationException)
@@ -92,7 +92,7 @@ public static class BitwardenEndpoints
         {
             var copied = await context.RequestServices.GetRequiredService<BitwardenLinking>().UnlinkAsync(person.Owner, copy, context.RequestAborted);
             await WriteAsync(context, 200, nonce => ConnectHtml.Message(nonce, "Bitwarden unlinked", copy
-                    ? $"This server keeps your site sessions again. {Sessions(copied)} copied back. They are still in Bitwarden too, for your PCs."
+                    ? $"This server keeps your site sessions again. {Sessions(copied)} copied back. Site sessions are still in Bitwarden too, for your PCs."
                     : "This server keeps your site sessions again. Nothing was copied back, so sign in to each site again when you use it.",
                 Path, "Back to Bitwarden settings"));
         }
@@ -121,7 +121,7 @@ internal static class BitwardenHtml
     public static string NotLinked(string nonce, string email, FormToken token, string? error = null) =>
         ConnectHtml.Page(nonce, "Bitwarden", $"""
             <h1>Keep your sessions in Bitwarden</h1>
-            <p>This server keeps the site sessions of <strong>{E(email)}</strong>. Link your own Bitwarden Secrets Manager project to keep them there instead. Your PowerShell modules then use the same sessions, so you sign in to each site once.</p>
+            <p>This server keeps the site sessions and assistant sign-ins (such as ChatGPT's) of <strong>{E(email)}</strong>. Link your own Bitwarden Secrets Manager project to keep them there instead. Your PowerShell modules then use the same sessions, so you sign in to each site once.</p>
             {(error is null ? "" : $"""<p class="warning" role="alert">{E(error)}</p>""")}
             <ol>
               <li>In your own Bitwarden organization, open Secrets Manager and make a project, such as <em>sessions</em>.</li>
@@ -140,13 +140,13 @@ internal static class BitwardenHtml
     public static string Linked(string nonce, string email, BitwardenAccess? access, FormToken token, string? error = null) =>
         ConnectHtml.Page(nonce, "Bitwarden", $"""
             <h1>Your sessions are in Bitwarden</h1>
-            <p>The site sessions of <strong>{E(email)}</strong> are kept in your Bitwarden Secrets Manager project{(access is null ? "" : $" (organization {E(access.OrganizationId.ToString())}{(access.ProjectId is { } p ? $", project {E(p.ToString())}" : "")})")}.</p>
+            <p>The site sessions and assistant sign-ins of <strong>{E(email)}</strong> are kept in your Bitwarden Secrets Manager project{(access is null ? "" : $" (organization {E(access.OrganizationId.ToString())}{(access.ProjectId is { } p ? $", project {E(p.ToString())}" : "")})")}.</p>
             {(error is null ? "" : $"""<p class="warning" role="alert">{E(error)}</p>""")}
             <form method="post" action="{BitwardenEndpoints.Path}/unlink">
               {token.Html}
               <button type="submit">Unlink Bitwarden</button>
             </form>
-            <p class="muted">Unlinking copies your sessions back to this server and leaves them in Bitwarden for your PCs.</p>
+            <p class="muted">Unlinking copies them back to this server. Your site sessions also stay in Bitwarden for your PCs.</p>
             """);
 
     public static string UnlinkFailed(string nonce, FormToken token, string error) =>

@@ -75,7 +75,7 @@ public sealed class BitwardenLinks(IDataProtectionProvider provider, SignInPaths
         if (_vaults.TryGetValue(owner, out var cached) && cached.Fingerprint == fingerprint) return cached.Vault;
         var vault = factory.Create(access);
         _vaults[owner] = (fingerprint, vault);
-        if (cached.Vault is IDisposable old) old.Dispose();
+        Retire(cached.Vault);
         return vault;
     }
 
@@ -101,7 +101,24 @@ public sealed class BitwardenLinks(IDataProtectionProvider provider, SignInPaths
 
     private void Forget(string owner)
     {
-        if (_vaults.TryRemove(owner, out var cached) && cached.Vault is IDisposable vault) vault.Dispose();
+        if (_vaults.TryRemove(owner, out var cached)) Retire(cached.Vault);
+    }
+
+    /// <summary>Signs a vault out in the background: it first waits for a Bitwarden call in flight, which no request should.</summary>
+    private void Retire(ISecretVault? vault)
+    {
+        if (vault is not IDisposable old) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                old.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("A Bitwarden client did not close cleanly ({Error}).", ex.GetType().Name);
+            }
+        });
     }
 
     private static string Fingerprint(BitwardenAccess access) =>

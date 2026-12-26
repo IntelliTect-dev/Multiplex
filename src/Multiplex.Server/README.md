@@ -105,7 +105,7 @@ uses the group `google` (`GoogleSignIn` in Google.Web).
 
 ## Sessions in a person's own Bitwarden
 
-A person can keep their site sessions in their own Bitwarden Secrets Manager project instead of on the server (#472).
+A person can keep their site sessions, and their sign-ins to assistants, in their own Bitwarden Secrets Manager project instead of on the server (#472).
 It is an option per person, at `/account/bitwarden`. Everyone else keeps the server's store; nothing changes for them.
 
 - The person makes a project and a machine account with read and write access to it, in their own Bitwarden
@@ -120,6 +120,10 @@ It is an option per person, at `/account/bitwarden`. Everyone else keeps the ser
 - Unlinking copies the sessions back to the server and leaves them in Bitwarden, where the person's PCs may use them.
   If Bitwarden cannot be reached, the person can unlink without copying and sign in to each site again.
 - A value over Secrets Manager's 25,000-character limit is stored gzip-compressed (`multiplex-gzip:` and Base64).
+- A sign-in that is not a site session, such as the one to an assistant (#550), is kept the same way: register it with
+  `AddPersonalSecret` and read it with the keyed `PersonalSecretStore`. In Bitwarden it is `multiplex/agents/{agent}`,
+  which no PowerShell module reads. Unlinking copies it back and removes it from Bitwarden, because no PC uses it.
+
 ## Configuration
 
 | Key | Description |

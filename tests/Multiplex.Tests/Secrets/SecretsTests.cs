@@ -11,6 +11,16 @@ public sealed class SecretsTests
     private static CancellationToken Ct => CancellationToken.None;
 
     [Fact]
+    public void A_value_that_could_not_be_read_back_is_refused_when_written()
+    {
+        // It compresses well under the stored limit, but Decode would not expand it.
+        var value = new string('a', SecretValueCodec.MaxDecodedLength + 1);
+
+        Assert.Throws<SecretValueTooLargeException>(() => SecretValueCodec.Encode(value));
+        Assert.Equal(SecretValueCodec.MaxDecodedLength, SecretValueCodec.Decode(SecretValueCodec.Encode(value[1..])).Length);
+    }
+
+    [Fact]
     public void A_value_that_fits_is_stored_as_it_is()
     {
         const string json = """{"cookie":"a=b"}""";
