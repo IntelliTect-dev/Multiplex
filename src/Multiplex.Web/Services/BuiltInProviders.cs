@@ -4,6 +4,7 @@ using Multiplex.Web.Services.Delta;
 using Multiplex.Web.Services.GoogleFlights;
 using Multiplex.Web.Services.GoogleMaps;
 using Multiplex.Web.Services.GoogleRecorder;
+using Multiplex.Web.Services.GoogleTakeout;
 using Multiplex.Web.Services.Grammarly;
 using Multiplex.Web.Services.LinkedIn;
 using Multiplex.Web.Services.Pushover;
@@ -23,6 +24,7 @@ using Multiplex.Web.Services.TripIt;
 [assembly: MultiplexProvider(typeof(PushoverProvider))]
 [assembly: MultiplexProvider(typeof(TraktProvider))]
 [assembly: MultiplexProvider(typeof(GoogleRecorderProvider))]
+[assembly: MultiplexProvider(typeof(GoogleTakeoutProvider))]
 
 namespace Multiplex.Web.Services;
 

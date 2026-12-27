@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Google Takeout's client (#558): the products an account can export, and the exports it has, over takeout.google.com's
+    own calls; and GoogleTakeoutDocs, the one source of every description. No ASP.NET Core.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.GoogleTakeout</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GoogleTakeout</AssemblyName>
+    <Description>Google Takeout over takeout.google.com's own API: products, exports and their state.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GoogleTakeout.Multiplex" />
+    <InternalsVisibleTo Include="GoogleTakeout.Tests" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+    <ProjectReference Include="../../../Google/src/Google.Web/Google.Web.csproj" />
+  </ItemGroup>
+
+</Project>

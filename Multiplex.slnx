@@ -41,6 +41,11 @@
     <Project Path="services/GoogleRecorder/src/GoogleRecorder/GoogleRecorder.csproj" />
     <Project Path="services/GoogleRecorder/tests/GoogleRecorder.Tests/GoogleRecorder.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/GoogleTakeout/">
+    <Project Path="services/GoogleTakeout/src/GoogleTakeout.Multiplex/GoogleTakeout.Multiplex.csproj" />
+    <Project Path="services/GoogleTakeout/src/GoogleTakeout/GoogleTakeout.csproj" />
+    <Project Path="services/GoogleTakeout/tests/GoogleTakeout.Tests/GoogleTakeout.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/Grammarly/">
     <Project Path="services/Grammarly/src/Grammarly/Grammarly.csproj" />
     <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
