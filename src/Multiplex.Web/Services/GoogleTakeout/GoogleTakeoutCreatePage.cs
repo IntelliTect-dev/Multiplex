@@ -149,13 +149,14 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
                 {
                     if (_pressed && e.Request.Method != HttpMethod.Get && e.Request.Url.StartsWith(GoogleTakeoutClient.WebOrigin + "/", StringComparison.Ordinal))
                     {
+                        // Set before the state is read, so that an outcome decided at this moment sees it or stops it.
+                        _unread = true;
                         if (_state == Closed)
                         {
-                            // The outcome is already told, so nothing more may leave.
+                            // "Nothing was started" is already told, so it must stay true.
                             await e.Request.AbortAsync().ConfigureAwait(false);
                             return;
                         }
-                        _unread = true;
                     }
                     await Pass(e.Request).ConfigureAwait(false);
                     return;
