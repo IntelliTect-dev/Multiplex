@@ -66,7 +66,7 @@ public static class GoogleTakeoutTools
         [Description(Docs.ConfirmToken)] string? confirm_token = null,
         CancellationToken ct = default)
     {
-        var arguments = new Dictionary<string, string?> { ["exportId"] = exportId.Trim() };
+        var arguments = new Dictionary<string, string?> { ["exportId"] = exportId.Trim().ToLowerInvariant() };
         if (string.IsNullOrWhiteSpace(confirm_token))
         {
             var export = await account.RunAsync(async s =>

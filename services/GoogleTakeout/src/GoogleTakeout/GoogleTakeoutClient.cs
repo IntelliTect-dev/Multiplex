@@ -119,8 +119,9 @@ public sealed class GoogleTakeoutClient(HttpClient http, SiteGate gate, TimeProv
             }
         }
         // From here on every error must say what may have happened. An ended session is one of them: the caller would
-        // otherwise renew it and send the cancellation again.
-        catch (SiteException ex) when (accepted || ex is not SiteRpcException)
+        // otherwise renew it and send the cancellation again. Two errors already say it: Google's own refusal, and a gate
+        // that never let the cancellation out.
+        catch (SiteException ex) when (accepted || ex is not (SiteRpcException or SiteBusyException))
         {
             _log.LogWarning("Google Takeout: a cancellation could not be checked ({Reason}).", ex.GetType().Name);
             throw new GoogleTakeoutCancelUncheckedException(accepted);
