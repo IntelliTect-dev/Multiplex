@@ -71,7 +71,7 @@ sends the request itself (`src/Multiplex.Web/Services/GoogleTakeout/GoogleTakeou
    only if it names exactly the confirmed products, whole, once, as `.zip`, in that size, with a link by email, and holds the
    recorded values in the positions whose meaning is unknown. Any other is stopped. After the press, so is a call that the
    form was not seen to make. If the page posts anything else to Takeout after the press and no answer comes, the error says
-   that the export may have started. Requests of a pop-up or a worker would not be held; the form was not seen to use either.
+   that the export may have started. A post to another host, and requests of a pop-up or a worker, would not be noticed; the form was not seen to start an export with any of them.
 
 - **The request** is `["ac.t.st", [[[productId], ...], "ZIP", null, 5, null, fileBytes, 1, null, 1, null, "0"], null, token]`,
   and the answer is `["ac.t.star", export]`.
