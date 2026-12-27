@@ -146,7 +146,7 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
     [InlineData("destination = 1;", "other than what was confirmed")]
     [InlineData("rpc = address = 'newId1';", "other than what was confirmed")]
     [InlineData("rpc = address = 'newId1'; kind = 'ac.t.new';", "did not send the request")]
-    [InlineData("$('[aria-label=\"Next step\"]').addEventListener('click', () => $('#two button').onclick());", "other than what was confirmed")]
+    [InlineData("$('li[data-value=\"53687091200\"]').addEventListener('click', () => $('#two button').onclick());", "other than what was confirmed")]
     [InlineData("rpc = 'hrIifb';", "other than what was confirmed")]
     [InlineData("products = () => [['tasks'], ['contacts'], ['photos']];", "other than what was confirmed")]
     [InlineData("$('#two button').onclick = () => {};", "did not send the request")]
@@ -187,6 +187,30 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         await CreateAsync();
 
         Assert.Single(_left);
+    }
+
+    [ChromiumFact]
+    public async Task Only_known_reads_leave_once_the_button_is_pressed()
+    {
+        _twist = """
+            const start = $('#two button').onclick;
+            const read = (address, id) => fetch('/_/TakeoutUi/data/batchexecute?rpcids=' + address,
+              { method: 'POST', body: new URLSearchParams({ 'f.req': JSON.stringify([[[id, '[]', null, 'generic']]]) }) }).catch(() => {});
+            read('newId1', 'newId1');
+            $('#two button').onclick = async () => { await read('RN3tcc', 'RN3tcc'); await read('RN3tcc', 'newId2'); await read('newId3', 'newId3'); start(); };
+            """;
+
+        await CreateAsync();
+
+        Assert.Equal(["newId1", "RN3tcc", "U5lrKc"], _left.Select(form => new[] { "newId1", "newId2", "newId3", "RN3tcc", "U5lrKc" }.Single(form.Contains)));
+    }
+
+    [ChromiumFact]
+    public async Task Something_else_sent_to_Takeout_after_the_press_may_have_started_it()
+    {
+        _twist = "$('#two button').onclick = () => fetch('/settings/takeout/start', { method: 'POST', body: 'x' });";
+
+        await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync());
     }
 
     [ChromiumFact]

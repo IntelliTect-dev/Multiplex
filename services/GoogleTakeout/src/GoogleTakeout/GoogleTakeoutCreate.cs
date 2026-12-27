@@ -70,9 +70,21 @@ public static class GoogleTakeoutCreate
         new[] { StartOnce, StartSchedule, StartKind }.Any(sign =>
             url.Contains(sign, StringComparison.Ordinal) || form?.Contains(sign, StringComparison.Ordinal) == true);
 
-    /// <summary>Whether a call names only reads that the form is known to make.</summary>
-    public static bool IsKnownRead(string url) =>
-        Field(url[(url.IndexOf('?', StringComparison.Ordinal) + 1)..], "rpcids") is { } ids && ids.Split(',').All(s_reads.Contains);
+    /// <summary>Whether a call names only reads that the form is known to make, in its address and in what it holds.</summary>
+    public static bool IsKnownRead(string url, string? form)
+    {
+        if (Field(url[(url.IndexOf('?', StringComparison.Ordinal) + 1)..], "rpcids") is not { } ids || !ids.Split(',').All(s_reads.Contains)) return false;
+        try
+        {
+            using var envelope = JsonDocument.Parse(Field(form, "f.req") ?? "null");
+            var calls = envelope.RootElement.Items(0).ToList();
+            return calls.Count > 0 && calls.All(c => s_reads.Contains(c.Raw(0) ?? ""));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Whether the page is about to send exactly what the person confirmed: these whole products, .zip, this size, a link

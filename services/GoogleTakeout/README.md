@@ -67,10 +67,11 @@ sends the request itself (`src/Multiplex.Web/Services/GoogleTakeout/GoogleTakeou
 1. It opens `/settings/takeout/custom/<ids>?hl=en`, which ticks those products. With only unknown ids the form ticks all
    of them, so the account and the ticked products (`div[data-id]`) are compared with what was confirmed.
 2. It presses **Next step**, sets the file size, and presses **Create export** once.
-3. Every call of the page is held in the browser and read. One request to start an export leaves, only after that press, and
+3. Every call of the page (`batchexecute`) is held in the browser and read. One request to start an export leaves, only after that press, and
    only if it names exactly the confirmed products, whole, once, as `.zip`, in that size, with a link by email, and holds the
    recorded values in the positions whose meaning is unknown. Any other is stopped. After the press, so is a call that the
-   form was not seen to make. Requests of a pop-up or a worker would not be held; the form was not seen to use either.
+   form was not seen to make. If the page posts anything else to Takeout after the press and no answer comes, the error says
+   that the export may have started. Requests of a pop-up or a worker would not be held; the form was not seen to use either.
 
 - **The request** is `["ac.t.st", [[[productId], ...], "ZIP", null, 5, null, fileBytes, 1, null, 1, null, "0"], null, token]`,
   and the answer is `["ac.t.star", export]`.

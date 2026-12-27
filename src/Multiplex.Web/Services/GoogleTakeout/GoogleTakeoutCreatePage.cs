@@ -104,6 +104,9 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
     /// <summary>Whether Create export was pressed: only from then on may a request to start an export leave.</summary>
     private volatile bool _pressed;
 
+    /// <summary>Whether the page sent Takeout something else after that press, which could be a start of a new kind.</summary>
+    private volatile bool _unread;
+
     public static Uri Address(TakeoutExportRequest request) =>
         new($"{GoogleTakeoutClient.WebOrigin}/settings/takeout/custom/{string.Join(',', request.ProductIds)}?hl=en");
 
@@ -126,7 +129,7 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
             await create.ClickAsync().WaitAsync(ct).ConfigureAwait(false);
             return await AnswerAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not SiteException && Interlocked.CompareExchange(ref _state, Closed, Waiting) == Left)
+        catch (Exception ex) when (ex is not SiteException && (Interlocked.CompareExchange(ref _state, Closed, Waiting) == Left || _unread))
         {
             // The browser failed or the caller gave up once the request was out.
             log.LogWarning("Google Takeout: a started export could not be followed ({Error}).", ex.GetType().Name);
@@ -144,6 +147,8 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
             {
                 if (!GoogleTakeoutCreate.IsCall(e.Request.Url))
                 {
+                    if (_pressed && e.Request.Method != HttpMethod.Get && e.Request.Url.StartsWith(GoogleTakeoutClient.WebOrigin + "/", StringComparison.Ordinal))
+                        _unread = true;
                     await Pass(e.Request).ConfigureAwait(false);
                     return;
                 }
@@ -151,7 +156,7 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
                 if (!GoogleTakeoutCreate.MayStart(e.Request.Url, form))
                 {
                     // Once Create export is pressed, a call nobody has seen could be a start under a new name.
-                    if (!_pressed || GoogleTakeoutCreate.IsKnownRead(e.Request.Url)) await Pass(e.Request).ConfigureAwait(false);
+                    if (!_pressed || GoogleTakeoutCreate.IsKnownRead(e.Request.Url, form)) await Pass(e.Request).ConfigureAwait(false);
                     else await e.Request.AbortAsync().ConfigureAwait(false);
                     return;
                 }
@@ -236,6 +241,7 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
         {
             if (Interlocked.CompareExchange(ref _state, Closed, Waiting) == Left) throw new GoogleTakeoutStartUncheckedException();
             if (_answer.Task.IsCompleted) return await _answer.Task.ConfigureAwait(false);
+            if (_unread) throw new GoogleTakeoutStartUncheckedException();
             throw GoogleTakeoutSignInDefinition.IsTakeoutPage(page.Url)
                 ? new GoogleTakeoutNotStartedException("Google's form did not send the request.")
                 : Stopped();
