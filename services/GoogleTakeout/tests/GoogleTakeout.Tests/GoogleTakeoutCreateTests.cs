@@ -11,12 +11,12 @@ public sealed class GoogleTakeoutCreateTests
 
     /// <summary>The form with which Takeout's page starts an export, as recorded, with a made-up bot-check token.</summary>
     private static string Form(object[]? products = null, object? type = null, object? destination = null, object? bytes = null,
-        string rpc = "U5lrKc", string kind = "ac.t.st") =>
+        string rpc = "U5lrKc", string kind = "ac.t.st", object?[]? rest = null, object? extra = null) =>
         BatchExecute.Body(rpc, JsonSerializer.Serialize(new object?[]
         {
             kind,
-            new[] { products ?? [s_tasks], type ?? "ZIP", null, destination ?? 5, null, bytes ?? 53687091200, 1, null, 1, null, "0" },
-            null,
+            new[] { products ?? [s_tasks], type ?? "ZIP", null, destination ?? 5, null, bytes ?? 53687091200 }.Concat(rest ?? [1, null, 1, null, "0"]).ToArray(),
+            extra,
             "fake-bot-check-token",
         }), "fake-at");
 
@@ -27,8 +27,6 @@ public sealed class GoogleTakeoutCreateTests
     {
         Assert.True(GoogleTakeoutCreate.IsWhatWasAsked(Form(), Asked()));
         Assert.True(GoogleTakeoutCreate.IsWhatWasAsked(Form([new object[] { "tasks" }, new object[] { "photos" }]), Asked("photos", "tasks")));
-        Assert.True(GoogleTakeoutCreate.IsWhatWasAsked(
-            Form([new object[] { "tasks", new object[] { new object?[] { "ac.t.c.ec", "text", null, "application/json" } } }]), Asked()));
     }
 
     public static TheoryData<string, string?> Others() => new()
@@ -37,6 +35,11 @@ public sealed class GoogleTakeoutCreateTests
         { "one product more", Form([new object[] { "tasks" }, new object[] { "photos" }]) },
         { "no product", Form([]) },
         { "only a part of the product", Form([new object?[] { "tasks", null, new object[] { "one-list" } }]) },
+        { "another format", Form([new object[] { "tasks", new object[] { new object?[] { "ac.t.c.ec", "text", null, "application/json" } } }]) },
+        { "another number in an unknown position", Form(rest: [6, null, 1, null, "0"]) },
+        { "only new and updated items", Form(rest: [1, null, 2, null, "0"]) },
+        { "an option more", Form(rest: [1, null, 1, null, "0", 1]) },
+        { "something beside the options", Form(extra: "x") },
         { "Drive instead of a link", Form(destination: 1) },
         { "no destination", Form(destination: "") },
         { "another file size", Form(bytes: 2147483648) },
@@ -52,6 +55,21 @@ public sealed class GoogleTakeoutCreateTests
     [MemberData(nameof(Others))]
     public void Any_other_request_may_not(string what, string? form) =>
         Assert.False(GoogleTakeoutCreate.IsWhatWasAsked(form, Asked()), what);
+
+    [Theory]
+    [InlineData("?rpcids=U5lrKc", "", true, false)]
+    [InlineData("?rpcids=hrIifb&rt=c", "", true, false)]
+    [InlineData("?rpcids=newId1", "f.req=%5B%5B%5B%22newId1%22%2C%22%5B%5C%22ac.t.st%5C%22", true, false)]
+    [InlineData("?rpcids=jODH4c", "", false, true)]
+    [InlineData("?rpcids=RN3tcc%2CzKAP2e", "", false, true)]
+    [InlineData("?rpcids=jODH4c,newId1", "", false, false)]
+    [InlineData("?rt=c", "", false, false)]
+    public void A_call_that_can_start_an_export_is_told_from_a_read(string query, string form, bool mayStart, bool knownRead)
+    {
+        var url = "https://takeout.google.com/_/TakeoutUi/data/batchexecute" + query;
+
+        Assert.Equal((mayStart, knownRead), (GoogleTakeoutCreate.MayStart(url, form), GoogleTakeoutCreate.IsKnownRead(url)));
+    }
 
     [Fact]
     public async Task Googles_answer_names_the_export_it_started()

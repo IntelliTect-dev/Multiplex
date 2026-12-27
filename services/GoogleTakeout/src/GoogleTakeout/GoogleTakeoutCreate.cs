@@ -53,9 +53,31 @@ public static class GoogleTakeoutCreate
 
     private const int LinkByEmail = 5;
 
+    /// <summary>What a request to start an export says it is.</summary>
+    private const string StartKind = "ac.t.st";
+
+    /// <summary>
+    /// The calls Takeout's form was seen to make that start nothing: products and their parts, history, status and its text,
+    /// polling settings, and the bot check's challenge.
+    /// </summary>
+    private static readonly HashSet<string> s_reads = ["oQ9NBc", "OIek4b", "fhjYTc", "jODH4c", "lFYxZd", "RN3tcc", "zKAP2e"];
+
+    /// <summary>Whether <paramref name="url"/> is one of the page's own calls, which can start an export.</summary>
+    public static bool IsCall(string url) => url.Contains("/batchexecute", StringComparison.Ordinal);
+
+    /// <summary>Whether a call can start an export, once or repeating, by its address or by what it holds.</summary>
+    public static bool MayStart(string url, string? form) =>
+        new[] { StartOnce, StartSchedule, StartKind }.Any(sign =>
+            url.Contains(sign, StringComparison.Ordinal) || form?.Contains(sign, StringComparison.Ordinal) == true);
+
+    /// <summary>Whether a call names only reads that the form is known to make.</summary>
+    public static bool IsKnownRead(string url) =>
+        Field(url[(url.IndexOf('?', StringComparison.Ordinal) + 1)..], "rpcids") is { } ids && ids.Split(',').All(s_reads.Contains);
+
     /// <summary>
     /// Whether the page is about to send exactly what the person confirmed: these whole products, .zip, this size, a link
-    /// by email. Anything else, or anything unreadable, is false, and the request must not leave.
+    /// by email. The positions whose meaning is unknown must hold what the page was recorded to send. Anything else, or
+    /// anything unreadable, is false, and the request must not leave.
     /// </summary>
     public static bool IsWhatWasAsked(string? form, TakeoutExportRequest asked)
     {
@@ -67,11 +89,14 @@ public static class GoogleTakeoutCreate
             if (calls is not [var call] || call.Raw(0) != StartOnce || call.Str(1) is not { } json) return false;
             using var inner = JsonDocument.Parse(json);
             var root = inner.RootElement;
-            if (root.Raw(0) != "ac.t.st" || root.At(1) is not { ValueKind: JsonValueKind.Array } options) return false;
+            if (root.Raw(0) != StartKind || root.At(1) is not { ValueKind: JsonValueKind.Array } options || root.At(2) is not null || root.GetArrayLength() != 4) return false;
             var products = options.Items(0).ToList();
-            return products.All(p => p.At(2) is null) // position 2 holds chosen parts; without it the product is whole
+            // A product's entry also holds chosen formats and parts when there are any; without them it is only the id.
+            return products.All(p => p.ValueKind == JsonValueKind.Array && p.GetArrayLength() == 1)
                 && products.Select(p => p.Raw(0) ?? "").Order(StringComparer.Ordinal).SequenceEqual(asked.ProductIds, StringComparer.Ordinal)
-                && options.Str(1) == "ZIP" && options.Int(3) == LinkByEmail && options.Long(5) == asked.FileBytes;
+                && options.Str(1) == "ZIP" && options.Int(3) == LinkByEmail && options.Long(5) == asked.FileBytes
+                && options.GetArrayLength() == 11 && options.At(2) is null && options.At(4) is null
+                && JsonSerializer.Serialize(options.EnumerateArray().Skip(6)) == """[1,null,1,null,"0"]""";
         }
         catch (JsonException)
         {
