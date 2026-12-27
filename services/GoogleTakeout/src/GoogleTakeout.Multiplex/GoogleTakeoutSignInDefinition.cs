@@ -50,7 +50,7 @@ public sealed class GoogleTakeoutSignInDefinition : ISiteSignInDefinition
         return new GoogleTakeoutSession(account.AccountId, cookie, DateTimeOffset.UtcNow).ToJson();
     }
 
-    internal static bool IsTakeoutPage(string url) =>
+    public static bool IsTakeoutPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.GetLeftPart(UriPartial.Authority) == GoogleTakeoutClient.WebOrigin;
 
     /// <summary>The account Takeout's own page names, or null while it names none.</summary>

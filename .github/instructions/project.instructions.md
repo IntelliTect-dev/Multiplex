@@ -366,6 +366,8 @@ A missing item is an Important finding for a new or changed tool.
   session, for `/googlerecorder/mcp` and the GoogleRecorder PowerShell module (`services/GoogleRecorder/README.md`).
 - Google Takeout's own web calls (`takeout.google.com`, the page and its `batchexecute` calls), with the person's stored Google
   session, for `/googletakeout/mcp` (`services/GoogleTakeout/README.md`). A cancellation is never retried.
+  Starting an export happens only in Google's own form in the server's browser, and only the confirmed request may leave it.
+  Before it, `api.pushover.net` gets a notice for the owner's phone, with the keys of the scheduled jobs (`~/multiplex/pushover.env`).
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps

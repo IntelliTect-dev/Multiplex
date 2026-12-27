@@ -5,7 +5,7 @@ namespace Multiplex.Web.Services.GoogleTakeout;
 
 /// <summary>
 /// Google Takeout (#558), as the person's own Google account: its tools list what the person can export, follow their
-/// exports and cancel one.
+/// exports, start one and cancel one.
 /// </summary>
 public sealed class GoogleTakeoutProvider : IMultiplexProvider
 {
@@ -42,6 +42,10 @@ public static class GoogleTakeoutServiceRegistration
             return new GoogleTakeoutClient(new HttpClient(GoogleTakeoutClient.CreateHandler()), GoogleTakeoutClient.CreateGate(time), time,
                 sp.GetRequiredService<ILogger<GoogleTakeoutClient>>());
         });
+        services.TryAddSingleton(sp => new OwnerNotice(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<ILogger<OwnerNotice>>()));
+        // The host replaces this one when it runs site browsers.
+        services.TryAddSingleton<IGoogleTakeoutCreatePage, NoGoogleTakeoutCreatePage>();
         services.TryAddSingleton<GoogleTakeoutRenewals>();
         services.TryAddScoped<GoogleTakeoutAccount>();
         return services;

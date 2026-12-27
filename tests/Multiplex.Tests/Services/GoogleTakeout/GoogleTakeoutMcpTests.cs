@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using System.Web;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Multiplex.Sites.GoogleTakeout;
 using Multiplex.Sites.GoogleTakeout.Tests;
 using Multiplex.Tests.Auth;
@@ -54,16 +57,17 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
     private static List<string?> Ids(JsonElement answer) => [.. answer.GetProperty("exports").EnumerateArray().Select(e => e.GetProperty("exportId").GetString())];
 
     [Fact]
-    public async Task It_offers_four_tools_and_only_canceling_changes_anything()
+    public async Task It_offers_five_tools_and_only_two_change_anything()
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["googletakeout_cancel_export", "googletakeout_get_export", "googletakeout_list_exports", "googletakeout_list_products"],
+        Assert.Equal(["googletakeout_cancel_export", "googletakeout_create_export", "googletakeout_get_export", "googletakeout_list_exports", "googletakeout_list_products"],
             tools.Select(t => t.GetProperty("name").GetString()!).Order(StringComparer.Ordinal));
         Assert.All(tools, t =>
         {
             var cancels = t.GetProperty("name").GetString() == Tool + "cancel_export";
-            Assert.Equal(!cancels, t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+            var changes = cancels || t.GetProperty("name").GetString() == Tool + "create_export";
+            Assert.Equal(!changes, t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
             Assert.Equal(cancels, t.GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
         });
     }
@@ -193,6 +197,77 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task Starting_an_export_shows_it_first_tells_the_owner_and_happens_once_confirmed()
+    {
+        var preview = await GoodAsync("create_export", new { productIds = new[] { "Tasks", "photos" } });
+        Assert.True(preview.GetProperty("nothing_changed").GetBoolean());
+        Assert.Equal(["Google Photos", "Tasks"], preview.GetProperty("products").EnumerateArray().Select(p => p.GetProperty("name").GetString()));
+        Assert.Equal(50, preview.GetProperty("fileSizeGb").GetInt32());
+        Assert.Empty(_app.CreatePage.Started);
+        Assert.Empty(_app.Phone.Notices);
+
+        var token = preview.GetProperty("confirm_token").GetString();
+        var done = await GoodAsync("create_export", new { productIds = new[] { "photos", "tasks" }, confirm_token = token });
+
+        Assert.Equal("in_progress", done.GetProperty("export").GetProperty("status").GetString());
+        var (_, account, request) = Assert.Single(_app.CreatePage.Started);
+        Assert.Equal((Email, "photos,tasks", 50), (account, string.Join(',', request.ProductIds), request.FileSizeGb));
+        var notice = HttpUtility.ParseQueryString(Assert.Single(_app.Phone.Notices));
+        Assert.Equal(("app-token", "user-key"), (notice["token"], notice["user"]));
+        Assert.Contains("Google Photos, Tasks", notice["message"]);
+        Assert.DoesNotContain(Email, notice.ToString());
+        Assert.Contains("already been used", await ErrorAsync("create_export", new { productIds = new[] { "photos", "tasks" }, confirm_token = token }));
+    }
+
+    [Theory]
+    [InlineData("photos", 50)]
+    [InlineData("tasks", 2)]
+    public async Task A_confirmation_is_only_for_the_export_that_was_described(string product, int size)
+    {
+        var token = (await GoodAsync("create_export", new { productIds = new[] { "tasks" } })).GetProperty("confirm_token").GetString();
+
+        Assert.Contains("different request", await ErrorAsync("create_export", new { productIds = new[] { product }, fileSizeGb = size, confirm_token = token }));
+        Assert.Empty(_app.CreatePage.Started);
+        Assert.Empty(_app.Phone.Notices);
+    }
+
+    [Fact]
+    public async Task Without_a_phone_notice_no_export_starts()
+    {
+        var token = (await GoodAsync("create_export", new { productIds = new[] { "tasks" } })).GetProperty("confirm_token").GetString();
+        _app.Phone.Accepts = false;
+
+        Assert.Contains("no export was started", await ErrorAsync("create_export", new { productIds = new[] { "tasks" }, confirm_token = token }));
+        _app.NoticesSetUp = false;
+        Assert.Contains("pushover.env", await ErrorAsync("create_export", new { productIds = new[] { "tasks" } }));
+        Assert.Empty(_app.CreatePage.Started);
+    }
+
+    [Fact]
+    public async Task A_product_the_account_does_not_have_or_no_product_is_refused()
+    {
+        Assert.Contains("no product notaproduct", await ErrorAsync("create_export", new { productIds = new[] { "tasks", "notaproduct" } }));
+        Assert.Contains("Name each product", await ErrorAsync("create_export", new { productIds = Array.Empty<string>() }));
+    }
+
+    [Fact]
+    public async Task A_server_without_a_browser_window_starts_nothing()
+    {
+        _app.CreatePage.Available = false;
+
+        Assert.Contains("runs no browser", await ErrorAsync("create_export", new { productIds = new[] { "tasks" } }));
+    }
+
+    [Fact]
+    public async Task An_export_that_may_have_started_is_reported_as_such()
+    {
+        var token = (await GoodAsync("create_export", new { productIds = new[] { "tasks" } })).GetProperty("confirm_token").GetString();
+        _app.CreatePage.Fails = new GoogleTakeoutStartUncheckedException();
+
+        Assert.Contains("may or may not have started", await ErrorAsync("create_export", new { productIds = new[] { "tasks" }, confirm_token = token }));
+    }
+
+    [Fact]
     public async Task Each_person_reads_only_their_own_account()
     {
         const string other = "other@example.test";
@@ -276,6 +351,11 @@ internal sealed class GoogleTakeoutTestApp : AuthTestApp
     public FakeGoogleTakeout Google { get; } = new();
     public GoogleMapsSignedInTestApp.SessionStore Store { get; } = new();
     public ScriptedRefresher Refresher { get; }
+    public ScriptedCreatePage CreatePage { get; } = new();
+    public FakePhone Phone { get; } = new();
+
+    /// <summary>Whether the server has the Pushover keys; read for each notice.</summary>
+    public bool NoticesSetUp { get; set; } = true;
 
     public GoogleTakeoutTestApp() => Refresher = new ScriptedRefresher(Store);
 
@@ -293,6 +373,12 @@ internal sealed class GoogleTakeoutTestApp : AuthTestApp
             services.AddSingleton<ISiteSessionStore>(Store);
             services.RemoveAll<ISiteSessionRefresher>();
             services.AddSingleton<ISiteSessionRefresher>(Refresher);
+            services.RemoveAll<IGoogleTakeoutCreatePage>();
+            services.AddSingleton<IGoogleTakeoutCreatePage>(CreatePage);
+            services.RemoveAll<OwnerNotice>();
+            services.AddTransient(sp => new OwnerNotice(new HttpClient(Phone, disposeHandler: false), new ConfigurationBuilder()
+                .AddInMemoryCollection(NoticesSetUp ? new Dictionary<string, string?> { ["PUSHOVER_APP_TOKEN"] = "app-token", ["PUSHOVER_USER_KEY"] = "user-key" } : [])
+                .Build(), sp.GetRequiredService<ILogger<OwnerNotice>>()));
         });
     }
 
@@ -303,6 +389,37 @@ internal sealed class GoogleTakeoutTestApp : AuthTestApp
                 (await new OAuthDriver(this, person).ConnectAsync(OAuthDriver.Account(email, GoogleTakeoutServiceRegistration.Slug),
                     BaseUrl + "/googletakeout/mcp", GoogleTakeoutServiceRegistration.Slug)).AccessToken),
             "/googletakeout/mcp");
+
+    /// <summary>The server's browser on Google's form, as the tool sees it.</summary>
+    public sealed class ScriptedCreatePage : IGoogleTakeoutCreatePage
+    {
+        public List<(string Owner, string AccountId, TakeoutExportRequest Request)> Started { get; } = [];
+        public Exception? Fails { get; set; }
+        public bool Available { get; set; } = true;
+
+        public Task<TakeoutExport> CreateAsync(string owner, string accountId, TakeoutExportRequest request, CancellationToken ct)
+        {
+            if (Fails is not null) throw Fails;
+            Started.Add((owner, accountId, request));
+            return Task.FromResult(new TakeoutExport(FakeGoogleTakeout.Running, TakeoutExportStatus.InProgress, 0, FakeGoogleTakeout.Made, null, null, 0,
+                request.FileBytes, true, [], []));
+        }
+    }
+
+    /// <summary>Pushover: it keeps each notice's form.</summary>
+    public sealed class FakePhone : HttpMessageHandler
+    {
+        public List<string> Notices { get; } = [];
+        public bool Accepts { get; set; } = true;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal(OwnerNotice.Messages, request.RequestUri);
+            if (!Accepts) return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"status":0}""") };
+            Notices.Add(await request.Content!.ReadAsStringAsync(ct));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"status":1}""") };
+        }
+    }
 
     /// <summary>The host's refresher as Google Takeout sees it: a new session stored and returned, null for signed out, or an error.</summary>
     public sealed class ScriptedRefresher(ISiteSessionStore store) : ISiteSessionRefresher

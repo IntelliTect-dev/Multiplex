@@ -1,10 +1,11 @@
 # Google Takeout
 
 Follows the exports of a [Google Takeout](https://takeout.google.com/) account: the copies of a person's own Google data
-that Google prepares as files to download. An assistant can list what can be exported, follow an export and cancel one.
+that Google prepares as files to download. An assistant can list what can be exported, start an export, follow it and cancel it.
 
 **Beta: unproven until the owner signs in once.** The calls below come from a capture of the site's own page with a
-test account (2026-12). The tests use invented data in the same shapes. No call has been made outside a browser yet.
+test account (2026-12). The tests use invented data in the same shapes. No call has been made outside a browser yet, and
+Google's page has not yet started an export in the server's browser.
 
 ## Tools
 
@@ -16,12 +17,12 @@ At `/googletakeout/mcp`, for the signed-in person's own account:
 | `googletakeout_list_exports` | Lists the exports of about the last 30 days, and the exports that Google repeats by itself |
 | `googletakeout_get_export` | One export: status, progress, dates, products, sizes, and its files with the downloads used |
 | `googletakeout_cancel_export` | Cancels an export that is still in progress, after a confirm step |
+| `googletakeout_create_export` | Starts one export of the products named, after a confirm step and a notice on the owner's phone |
 
 Not built:
 
-- **Starting an export** is the next part of [issue #558](https://github.com/IntelliTect-dev/Multiplex/issues/558). Google's
-  page sends a bot-check token (BotGuard) with that call. This service never computes or copies that token, so only
-  Google's own page in the server's browser can start an export.
+- **Choosing albums, folders or formats** for an export. Each product is exported whole, in Google's default formats.
+- **Repeating exports, and delivery to Drive, Dropbox or Box**, on purpose: an export must not leave the account unseen.
 - **Canceling a schedule** is not built. The person does that on Takeout's own page.
 - **Downloading** stays with the person. Google asks for their passkey or password first. The tools give the address of
   Takeout's own page, `https://takeout.google.com/manage`.
@@ -52,10 +53,31 @@ The calls are `POST /_/TakeoutUi/data/batchexecute?rpcids=<id>`, with the header
   exports left is unknown. The tools return only the id and the date.
 - **Limits of Google's:** an export's files can be downloaded for about 7 days, 5 times each.
 - Cookies go only to `takeout.google.com`, over HTTPS. A cancellation is sent once and never repeated: if its
-  result cannot be read, the error says that it was sent.
+  result cannot be read, the error says that it may have reached Google.
 - Every request goes through one `SiteGate` (at most one or two a second, 300 an hour, 2,000 a day). A `429` or a
   "sorry" page pauses every call.
 - Google's answers also hold the person's account number and network address. The tools return neither.
+
+## Starting an export
+
+Google's page sends a bot-check token (BotGuard) with the call that starts an export (`U5lrKc`). This service never computes,
+copies or replays that token. Google's own form runs in the server's windowed Chrome, on the person's saved profile, and
+sends the request itself (`src/Multiplex.Web/Services/GoogleTakeout/GoogleTakeoutCreatePage.cs`):
+
+1. It opens `/settings/takeout/custom/<ids>?hl=en`, which ticks those products. With only unknown ids the form ticks all
+   of them, so the account and the ticked products (`div[data-id]`) are compared with what was confirmed.
+2. It presses **Next step**, sets the file size, and presses **Create export** once.
+3. Every request that starts an export is held in the browser and read. One request leaves, and only if it names exactly
+   the confirmed products, whole, once, as `.zip`, in that size, with a link by email. Any other is stopped.
+
+- **The request** is `["ac.t.st", [[[productId], ...], "ZIP", null, 5, null, fileBytes, 1, null, 1, null, "0"], null, token]`,
+  and the answer is `["ac.t.star", export]`.
+- **A sign-in, a passkey or a check** that Google asks for on the way ends the call, with nothing started. Nothing answers it.
+- **If no usable answer comes** once the request has left, the error says that the export may have started. It is never sent again.
+- **The phone notice** goes to the server's owner through Pushover before the export starts, and names the products, not the
+  account. If it cannot be sent, nothing starts. It uses `PUSHOVER_APP_TOKEN` and `PUSHOVER_USER_KEY`, which the scheduled jobs
+  already read from `~/multiplex/pushover.env`. On a server with several people, the owner gets the notice for everyone's exports.
+- **The browser** must have a window (`Multiplex:Sites:googletakeout:Headless` is `false`).
 
 ## Sign-in
 
