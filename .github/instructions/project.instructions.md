@@ -70,7 +70,7 @@ with the catalog of services, is `spec/product.md`.
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
-  Amazon, Google Maps, Google Recorder and Grammarly are laid out this way; Multiplex.Web references their projects and names
+  Amazon, Google Maps, Google Recorder, Google Takeout and Grammarly are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights, Delta and Pushover have their
   libraries here and their host pieces still in the web app.
@@ -223,7 +223,10 @@ Then:
   the server since #469 (owner, 2026-12-23), at most one read per 15 minutes and none for hours after a refusal; a
   browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Google Recorder:
   Google sign-in and session renewal, approved by the owner 2026-12-25 (#532)**, the same as Google Maps'; every recording is
-  read over plain HTTPS. **Add to Gemini: Google
+  read over plain HTTPS. **Google Takeout: Google sign-in and session renewal, and starting exports, approved by the owner
+  2026-12-27 (#558)**: exports are listed, followed and canceled over plain HTTPS; only Google's own page in the server's browser
+  may start one, when the person asks for it, because that call carries a BotGuard token, which the service never computes, copies or
+  replays. Downloads stay with the person, because Google asks for their passkey. **Add to Gemini: Google
   sign-in and session renewal, approved by the owner 2026-12-26 (N144, #316)**, the same as Google Maps'; every call to Gemini is
   plain HTTPS. **Facebook and Instagram are not approved
   yet** for any browser use.
@@ -361,6 +364,8 @@ A missing item is an Important finding for a new or changed tool.
 - Google Recorder's own web calls (`recorder.google.com/clientconfig`, the PlaybackService at
   `pixelrecorder-pa.clients6.google.com` and the audio at `usercontent.recorder.google.com`), with the person's stored Google
   session, for `/googlerecorder/mcp` and the GoogleRecorder PowerShell module (`services/GoogleRecorder/README.md`).
+- Google Takeout's own web calls (`takeout.google.com`, the page and its `batchexecute` calls), with the person's stored Google
+  session, for `/googletakeout/mcp` (`services/GoogleTakeout/README.md`). A cancellation is never retried.
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps

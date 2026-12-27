@@ -1,0 +1,69 @@
+# Google Takeout
+
+Follows the exports of a [Google Takeout](https://takeout.google.com/) account: the copies of a person's own Google data
+that Google prepares as files to download. An assistant can list what can be exported, follow an export and cancel one.
+
+**Beta: unproven until the owner signs in once.** The calls below come from a capture of the site's own page with a
+test account (2026-12). The tests use invented data in the same shapes. No call has been made outside a browser yet.
+
+## Tools
+
+At `/googletakeout/mcp`, for the signed-in person's own account:
+
+| Tool | What it does |
+|---|---|
+| `googletakeout_list_products` | Lists the Google products that can be exported. With a `productId`, lists that product's parts, such as Google Photos albums |
+| `googletakeout_list_exports` | Lists the exports of about the last 30 days, and the exports that Google repeats by itself |
+| `googletakeout_get_export` | One export: status, progress, dates, products, sizes, and its files with the downloads used |
+| `googletakeout_cancel_export` | Cancels an export that is still in progress, after a confirm step |
+
+Not built:
+
+- **Starting an export** is the next part of [issue #558](https://github.com/IntelliTect-dev/Multiplex/issues/558). Google's
+  page sends a bot-check token (BotGuard) with that call. This service never computes or copies that token, so only
+  Google's own page in the server's browser can start an export.
+- **Downloading** stays with the person. Google asks for their passkey or password first. The tools give the address of
+  Takeout's own page, `https://takeout.google.com/manage`.
+
+## How it works
+
+Each tool call opens `https://takeout.google.com/` once, with the person's stored cookies. The page names the signed-in
+account (`WIZ_global_data.oPEP7c`), and holds the token the calls need (`SNlM0e`) and the product list. If the page names
+another account than the stored one, nothing is read or changed.
+
+The calls are `POST /_/TakeoutUi/data/batchexecute?rpcids=<id>`, with the headers `x-same-domain: 1` and
+`x-goog-ext-525002608-jspb: [215]`:
+
+| Call | Arguments | Answer |
+|---|---|---|
+| `OIek4b`, the products' parts | `[[listId]]` | `["ac.t.lcr", [[listId, productId, [[choiceId, name], ...]], ...] or null, done]`; asked again until `done` |
+| `fhjYTc`, the exports | `[]` | `[[[null, export], ...], null, [schedule, ...] or null, accountId, ...]` |
+| `jODH4c`, one export | `["ac.t.saq", exportId]` | `[export]` |
+| `PYuuZe`, cancel | `["ac.t.ct", exportId]` | `["ac.t.ctr", 2]` |
+
+- **The product list** is in the page, in an `AF_initDataCallback` block: the products at `[0][0]`, the list id at
+  `[0][2][0][0]`. Each product is `[productId, name, icon, categories, ...]`, and position 10 is 1 when Takeout leaves it
+  unticked.
+- **An export** has 34 positions: 1 id, 6 bytes, 7 products, 8 files, 9 percent, 18 destination code, 21 canceled,
+  22 created, 23 finished, 24 expires, 27 the report file (in the list only), 29 in progress, 32 the largest file size.
+  A canceled export also says 100 percent, so position 21 is read first.
+- **A schedule** is `[scheduleId, 6, 6, 1, date]`. The capture had one, before its first export, so which number counts the
+  exports left is unknown. The tools return only the id and the date.
+- **Limits of Google's:** an export's files can be downloaded for about 7 days, 5 times each.
+- Cookies go only to `takeout.google.com`, over HTTPS. A cancellation is sent once and never repeated.
+- Every request goes through one `SiteGate` (at most one or two a second, 300 an hour, 2,000 a day). A `429` or a
+  "sorry" page pauses every call.
+- Google's answers also hold the person's account number and network address. The tools return neither.
+
+## Sign-in
+
+The connector signs in on Google's own page in the mirrored live browser, and the server renews the session in its
+browser when Google ends it. The owner approved both for this service on 2026-12-27, and also approved Google's own page
+in the server's browser for starting exports. It shares the one Google sign-in (#439), so a person already signed in for
+Google Maps can continue as that account. The saved cookies cover the whole Google account; they are stored encrypted
+and never logged.
+
+## Icon
+
+`src/Multiplex.Web/wwwroot/icons/googletakeout.png` (256x256, at most 10 KB) is the only icon that Takeout's page links
+to, `https://www.google.com/favicon.ico`, scaled up from 32x32 and reduced to a palette.
