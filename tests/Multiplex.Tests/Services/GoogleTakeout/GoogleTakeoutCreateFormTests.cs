@@ -46,6 +46,9 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         if (_browser is not null) await _browser.DisposeAsync();
     }
 
+    /// <summary>Runs when the form posts something that is not one of its usual calls.</summary>
+    private Action _onOther = () => { };
+
     private static ResponseData Good()
     {
         var export = FakeGoogleTakeout.Export(FakeGoogleTakeout.Running, progress: 0, running: true, finished: null, bytes: 0);
@@ -80,6 +83,7 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         else
         {
             await request.RespondAsync(new ResponseData { Status = HttpStatusCode.NotFound, Body = "" });
+            if (request.Method == HttpMethod.Post) _onOther();
         }
     }
 
@@ -205,12 +209,21 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         Assert.Equal(["newId1", "RN3tcc", "U5lrKc"], _left.Select(form => new[] { "newId1", "newId2", "newId3", "RN3tcc", "U5lrKc" }.Single(form.Contains)));
     }
 
-    [ChromiumFact]
-    public async Task Something_else_sent_to_Takeout_after_the_press_may_have_started_it()
+    [ChromiumTheory]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("destination = 1; start();", false)]
+    public async Task Something_else_sent_to_Takeout_after_the_press_may_have_started_it(string then, bool givesUp)
     {
-        _twist = "$('#two button').onclick = () => fetch('/settings/takeout/start', { method: 'POST', body: 'x' });";
+        using var stop = new CancellationTokenSource();
+        _onOther = () => { if (givesUp) stop.Cancel(); };
+        _twist = $$"""
+            const start = $('#two button').onclick;
+            $('#two button').onclick = async () => { await fetch('/settings/takeout/start', { method: 'POST', body: 'x' }); {{then}} };
+            """;
 
-        await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync());
+        await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync(ct: stop.Token));
+        Assert.Empty(_left);
     }
 
     [ChromiumFact]
