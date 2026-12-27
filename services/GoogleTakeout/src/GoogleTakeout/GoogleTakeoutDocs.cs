@@ -12,7 +12,7 @@ public static class GoogleTakeoutDocs
 
     private const string WhatAnExportHas =
         "exportId, status (in_progress, ready, canceled, expired or unknown), progressPercent while it runs, when it was made, " +
-        "finished and expires (UTC), linkByEmail (false when Google sends the files to a storage service instead), total bytes, its " +
+        "finished and expires (UTC), linkByEmail (false when Google delivers the files another way, such as to a storage service), total bytes, its " +
         "products with their bytes, and its files with their bytes and downloads used out of maxDownloads. unknown means that it " +
         "ended without a file to download here, as when the files went to a storage service. A file with isReport true is " +
         "Google's own small report, not the person's data";

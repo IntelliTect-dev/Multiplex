@@ -32,7 +32,7 @@ public sealed record TakeoutFile(string Name, long Bytes, int Downloads, int? Ma
 public sealed record TakeoutExportedProduct(string ProductId, string Name, long Bytes);
 
 /// <summary>One export the account asked for.</summary>
-/// <param name="LinkByEmail">Whether its files are downloaded from Takeout, rather than sent to a storage service.</param>
+/// <param name="LinkByEmail">Whether its files are downloaded from Takeout, rather than delivered another way.</param>
 public sealed record TakeoutExport(
     string ExportId,
     TakeoutExportStatus Status,

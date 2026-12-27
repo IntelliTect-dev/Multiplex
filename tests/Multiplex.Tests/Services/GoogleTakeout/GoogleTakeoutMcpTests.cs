@@ -149,6 +149,20 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_confirmation_holds_for_the_same_export_in_either_letter_case()
+    {
+        var preview = await GoodAsync("cancel_export", new { exportId = FakeGoogleTakeout.Running.ToUpperInvariant() });
+
+        var done = await GoodAsync("cancel_export", new
+        {
+            exportId = preview.GetProperty("export").GetProperty("exportId").GetString(),
+            confirm_token = preview.GetProperty("confirm_token").GetString(),
+        });
+
+        Assert.True(done.GetProperty("canceled").GetBoolean());
+    }
+
+    [Fact]
     public async Task An_export_that_has_ended_gets_no_confirmation()
     {
         Assert.Contains("nothing to cancel", await ErrorAsync("cancel_export", new { exportId = FakeGoogleTakeout.Done }));

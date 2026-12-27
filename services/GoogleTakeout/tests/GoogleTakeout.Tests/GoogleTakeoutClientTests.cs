@@ -187,6 +187,14 @@ public sealed class GoogleTakeoutClientTests
     }
 
     [Fact]
+    public async Task A_cancellation_that_never_got_its_turn_does_not_say_it_may_have_been_sent()
+    {
+        _site.Instead = r => r.Name == "PYuuZe" ? throw new SiteBusyException("Busy.") : null;
+
+        await Assert.ThrowsAsync<SiteBusyException>(() => _client.CancelExportAsync(_session, FakeGoogleTakeout.Running, None));
+    }
+
+    [Fact]
     public async Task An_id_is_read_in_either_letter_case() =>
         Assert.Equal(FakeGoogleTakeout.Done, (await _client.GetExportAsync(_session, FakeGoogleTakeout.Done.ToUpperInvariant(), None)).ExportId);
 
