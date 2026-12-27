@@ -151,6 +151,7 @@ internal sealed class GoogleTakeoutCreateForm(IPage page, GoogleTakeoutSignInDef
                     {
                         // Set before the state is read, so that an outcome decided at this moment sees it or stops it.
                         _unread = true;
+                        Interlocked.MemoryBarrier();
                         if (_state == Closed)
                         {
                             // "Nothing was started" is already told, so it must stay true.
