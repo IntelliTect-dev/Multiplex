@@ -239,8 +239,27 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
 
         Assert.Contains("no export was started", await ErrorAsync("create_export", new { productIds = new[] { "tasks" }, confirm_token = token }));
         _app.NoticesSetUp = false;
-        Assert.Contains("pushover.env", await ErrorAsync("create_export", new { productIds = new[] { "tasks" } }));
+        Assert.Contains("phone notices", await ErrorAsync("create_export", new { productIds = new[] { "tasks" } }));
         Assert.Empty(_app.CreatePage.Started);
+    }
+
+    [Fact]
+    public async Task The_owner_is_told_before_the_export_starts()
+    {
+        var token = (await GoodAsync("create_export", new { productIds = new[] { "tasks" } })).GetProperty("confirm_token").GetString();
+        _app.CreatePage.Fails = new GoogleTakeoutNotStartedException("Google's form did not send the request.");
+
+        Assert.Contains("No export was started", await ErrorAsync("create_export", new { productIds = new[] { "tasks" }, confirm_token = token }));
+        Assert.Single(_app.Phone.Notices);
+    }
+
+    [Fact]
+    public void The_host_gives_it_a_browser_with_a_window()
+    {
+        using var host = new AuthTestApp();
+
+        var page = Assert.IsType<GoogleTakeoutCreatePage>(host.Services.GetRequiredService<IGoogleTakeoutCreatePage>());
+        Assert.True(page.Available);
     }
 
     [Fact]

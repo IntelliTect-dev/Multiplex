@@ -31,7 +31,8 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         {
             HeadlessMode = HeadlessMode.True,
             ExecutablePath = ChromiumLocator.Path,
-            Args = ["--no-first-run", "--no-default-browser-check"],
+            // Also what a page's requests do not cover, such as an early connection: no name resolves, and no proxy is used.
+            Args = ["--no-first-run", "--no-default-browser-check", "--no-proxy-server", "--host-resolver-rules=\"MAP * ~NOTFOUND\""],
         });
         _page = await _browser.NewPageAsync();
         await _page.SetViewportAsync(GoogleTakeoutCreatePage.Viewport);
@@ -106,7 +107,7 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
             <script>
               const $ = s => document.querySelector(s);
               let products = () => [...document.querySelectorAll('[data-id]')].filter(r => r.querySelector('input').checked).map(r => [r.dataset.id]);
-              let rpc = 'U5lrKc', destination = 5, presses = 1;
+              let kind = 'ac.t.st', rpc = 'U5lrKc', destination = 5, presses = 1, address = null;
               $('[aria-label="Next step"]').onclick = () => { $('#one').style.display = 'none'; $('#two').style.display = ''; };
               $('[role=combobox]').onclick = () => { $('#sizes').style.display = ''; };
               for (const li of document.querySelectorAll('li')) li.onclick = () => {
@@ -115,9 +116,9 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
               };
               $('#two button').onclick = () => {
                 const size = Number($('li[aria-selected=true]').dataset.value);
-                const call = JSON.stringify(['ac.t.st', [products(), 'ZIP', null, destination, null, size, 1, null, 1, null, '0'], null, 'fake-bot-check-token']);
+                const call = JSON.stringify([kind, [products(), 'ZIP', null, destination, null, size, 1, null, 1, null, '0'], null, 'fake-bot-check-token']);
                 const body = new URLSearchParams({ 'f.req': JSON.stringify([[[rpc, call, null, 'generic']]]), at: 'x' });
-                for (let i = 0; i < presses; i++) fetch('/_/TakeoutUi/data/batchexecute?rpcids=' + rpc, { method: 'POST', body }).catch(() => {});
+                for (let i = 0; i < presses; i++) fetch('/_/TakeoutUi/data/batchexecute?rpcids=' + (address ?? rpc), { method: 'POST', body }).catch(() => {});
               };
               {{_twist}}
             </script></body></html>
@@ -143,6 +144,9 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
 
     [ChromiumTheory]
     [InlineData("destination = 1;", "other than what was confirmed")]
+    [InlineData("rpc = address = 'newId1';", "other than what was confirmed")]
+    [InlineData("rpc = address = 'newId1'; kind = 'ac.t.new';", "did not send the request")]
+    [InlineData("$('[aria-label=\"Next step\"]').addEventListener('click', () => $('#two button').onclick());", "other than what was confirmed")]
     [InlineData("rpc = 'hrIifb';", "other than what was confirmed")]
     [InlineData("products = () => [['tasks'], ['contacts'], ['photos']];", "other than what was confirmed")]
     [InlineData("$('#two button').onclick = () => {};", "did not send the request")]
@@ -186,27 +190,43 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
     }
 
     [ChromiumFact]
-    public async Task Googles_refusal_is_reported_as_not_started()
+    public async Task Giving_up_after_it_left_says_it_may_have_started()
     {
-        _answer = () => Answer(null);
+        using var stop = new CancellationTokenSource();
+        _answer = () =>
+        {
+            stop.Cancel();
+            Thread.Sleep(500);
+            return Good();
+        };
 
-        Assert.Contains("refused", (await Assert.ThrowsAsync<GoogleTakeoutNotStartedException>(() => CreateAsync())).Message);
+        await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync(ct: stop.Token));
     }
 
     [ChromiumTheory]
     [InlineData("lost")]
     [InlineData("failed")]
     [InlineData("other")]
+    [InlineData("an error of Google's")]
+    [InlineData("late")]
     public async Task No_usable_answer_after_it_left_says_it_may_have_started(string how)
     {
         _answer = () => how switch
         {
             "lost" => null,
             "failed" => new ResponseData { Status = HttpStatusCode.BadGateway, Body = "" },
+            "an error of Google's" => Answer(null),
+            "late" => Late(),
             _ => Answer("""["ac.t.other"]"""),
         };
 
         await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync());
         Assert.Single(_left);
+
+        static ResponseData Late()
+        {
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+            return Good();
+        }
     }
 }

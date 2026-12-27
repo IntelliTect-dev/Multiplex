@@ -55,8 +55,9 @@ public static class GoogleTakeoutDocs
         "or folders, repeat an export, or send it to Drive, Dropbox or another service. Only for an export that the person " +
         "asked for. Two-step: the first call (no confirm_token) changes nothing and returns the products and a confirm_token; " +
         "show them to the person, and only if they agree call again with the confirm_token. That call sends a notice to the " +
-        "server owner's phone, starts the export in Google's own page, which can take a minute or two, and returns it. If an error says " +
-        "that the export may have started, list the exports before anything else." + Download + Unproven;
+        "server owner's phone, starts the export in Google's own page, which can take a minute or two, and returns started, the export and manageUrl; " +
+        "follow it with googletakeout_get_export. If an error says that the export may have started, use " +
+        "googletakeout_list_exports before anything else." + Download + Unproven;
 
     public const string ProductIds =
         "The ids of the products to export, from googletakeout_list_products, such as [\"photos\"]. There is no \"everything\".";

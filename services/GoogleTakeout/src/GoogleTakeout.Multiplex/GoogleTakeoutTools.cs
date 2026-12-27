@@ -120,7 +120,7 @@ public static class GoogleTakeoutTools
         if (!page.Available) throw new McpException("This server cannot start an export: it runs no browser with a window. Nothing was started.");
         // An export that nobody hears of is the risk here, so without a phone notice nothing starts.
         if (!notice.IsSetUp)
-            throw new McpException("This server cannot start an export yet, because its phone notices are not set up (~/multiplex/pushover.env). Nothing was started.");
+            throw new McpException("This server cannot start an export yet, because phone notices to its owner are not set up. Nothing was started.");
 
         var arguments = new Dictionary<string, string?>
         {
@@ -158,7 +158,7 @@ public static class GoogleTakeoutTools
 
         if (!await notice.SendAsync("Google Takeout export", $"Multiplex is starting an export of {string.Join(", ", products.Select(p => p.Name))}. " +
                 "If you did not ask for it, cancel it on Google's page.", new Uri(GoogleTakeoutClient.ManageUrl), ct).ConfigureAwait(false))
-            throw new McpException("The notice to the owner's phone could not be sent, so no export was started. Try again in a few minutes.");
+            throw new McpException("The notice to the owner's phone could not be sent, so no export was started. In a few minutes, call again without confirm_token for a fresh preview.");
         var (owner, accountId) = account.Person;
         var export = await account.RunAsync(_ => page.CreateAsync(owner, accountId, request, ct), ct).ConfigureAwait(false);
         return Answer(new { started = true, export = View(export), GoogleTakeoutClient.ManageUrl });
