@@ -101,7 +101,7 @@ internal static partial class GoogleTakeoutResponses
         if (root.Raw(0) != "ac.t.ctr") throw Changed("the answer to a cancellation");
     }
 
-    private static TakeoutExport Export(JsonElement e, DateTimeOffset now)
+    internal static TakeoutExport Export(JsonElement e, DateTimeOffset now)
     {
         if (e.Raw(0) != "ac.t.ta" || e.Raw(1) is not { Length: > 0 } id) throw Changed("an export");
         var (finished, expires) = (Time(e, 23), Time(e, 24));

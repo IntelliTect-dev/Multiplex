@@ -14,7 +14,7 @@ public static class GoogleTakeoutDocs
         "exportId, status (in_progress, ready, canceled, expired or unknown), progressPercent while it runs, when it was made, " +
         "finished and expires (UTC), linkByEmail (false when Google delivers the files another way, such as to a storage service), total bytes, its " +
         "products with their bytes, and its files with their bytes and downloads used out of maxDownloads. unknown means that it " +
-        "ended without a file to download here, as when the files went to a storage service. A file with isReport true is " +
+        "ended without a file to download here. A file with isReport true is " +
         "Google's own small report, not the person's data";
 
     /// <summary>What no tool can do, so an assistant does not promise it.</summary>
@@ -46,8 +46,27 @@ public static class GoogleTakeoutDocs
         "schedule, and an export that has already ended is an error. Two-step: the first call (no confirm_token) changes nothing " +
         "and returns the export and a confirm_token; show it to the person, and only if they agree call again with the " +
         "confirm_token. That call returns canceled and the export as Google then shows it; canceled false, with a note, means " +
-        "that it is not canceled, or not yet. If an error says that the cancellation was sent, read the export with " +
+        "that it is not canceled, or not yet. If an error says that the cancellation may have reached Google, read the export with " +
         "googletakeout_get_export before anything else." + Unproven;
+
+    public const string CreateExport =
+        "Starts one Google Takeout export of the products you name, once, as .zip files. Google emails the signed-in person a " +
+        "link when it is ready, which can take hours or days. Each product is exported whole; it cannot take only some albums " +
+        "or folders, repeat an export, or send it to Drive, Dropbox or another service. Only for an export that the person " +
+        "asked for. Two-step: the first call (no confirm_token) changes nothing and returns the products and a confirm_token; " +
+        "show them to the person, and only if they agree call again with the confirm_token. That call sends a notice to the " +
+        "server owner's phone, starts the export in Google's own page, which can take a minute or two, and returns it. If an error says " +
+        "that the export may have started, list the exports before anything else." + Download + Unproven;
+
+    public const string ProductIds =
+        "The ids of the products to export, from googletakeout_list_products, such as [\"photos\"]. There is no \"everything\".";
+
+    public const string FileSizeGb =
+        "The largest size of one .zip file, in GB: 1, 2, 4, 10 or 50. Google splits a larger export into several files. Default 50.";
+
+    public const string CreateConfirmToken =
+        "Leave empty on the first call: nothing starts and you get the products plus a confirm_token. Show them to the person; " +
+        "only if they agree, call again with the same productIds and fileSizeGb and that confirm_token (valid 5 minutes).";
 
     public const string ProductId =
         "A product's id from this tool, such as photos, to list its parts. Leave out to list the products.";

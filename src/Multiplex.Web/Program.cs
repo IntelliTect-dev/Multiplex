@@ -3,6 +3,7 @@ using Multiplex.Server.Auth;
 using Multiplex.Server.Mcp;
 using Multiplex.Web.Agents;
 using Multiplex.Web.Providers;
+using Multiplex.Web.Services.GoogleTakeout;
 
 // --check-providers (#186): load and check every provider, say what was found, and exit without serving.
 // Add-MultiplexProvider.ps1 and every deploy run it against the new build before they change the running server.
@@ -33,6 +34,8 @@ builder.Services.AddSingleton(catalog);
 
 // The host machinery (#231): OAuth for MCP clients, sign-in to Multiplex and to each site, and MCP routing.
 var server = builder.AddMultiplexServer();
+// Starting a Google Takeout export runs in the server's browser (#558), which only the host has.
+builder.Services.AddGoogleTakeoutCreatePage();
 catalog.Register(server);
 // #371: the signed-in Google Maps connector moved from /googlemaps-signedin/mcp to /googlemaps/mcp; its people's stored
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.

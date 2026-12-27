@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Multiplex.Sites.GoogleTakeout;
@@ -10,13 +11,14 @@ using Docs = Multiplex.Sites.GoogleTakeout.GoogleTakeoutDocs;
 
 namespace Multiplex.Web.Services.GoogleTakeout;
 
-/// <summary>Google Takeout, <c>/googletakeout/mcp</c>: what the signed-in person can export, their exports, and canceling one.</summary>
+/// <summary>Google Takeout, <c>/googletakeout/mcp</c>: what the signed-in person can export, their exports, and starting and canceling one.</summary>
 [McpServerToolType]
 [McpEndpoint(GoogleTakeoutServiceRegistration.Slug)]
 public static class GoogleTakeoutTools
 {
     private const string Prefix = GoogleTakeoutServiceRegistration.Slug + "_";
     private const string CancelTool = Prefix + "cancel_export";
+    private const string CreateTool = Prefix + "create_export";
 
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web)
     {
@@ -99,6 +101,67 @@ public static class GoogleTakeoutTools
             },
             export = View(after),
         });
+    }
+
+    [McpServerTool(Name = CreateTool, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true),
+     Description(Docs.CreateExport)]
+    public static async Task<CallToolResult> CreateExport(
+        GoogleTakeoutClient takeout,
+        GoogleTakeoutAccount account,
+        IGoogleTakeoutCreatePage page,
+        OwnerNotice notice,
+        ConfirmTokens confirmTokens,
+        [Description(Docs.ProductIds)] string[] productIds,
+        [Description(Docs.FileSizeGb)] int fileSizeGb = 50,
+        [Description(Docs.CreateConfirmToken)] string? confirm_token = null,
+        CancellationToken ct = default)
+    {
+        var request = await account.RunAsync(_ => Task.FromResult(TakeoutExportRequest.Of(productIds, fileSizeGb)), ct).ConfigureAwait(false);
+        if (!page.Available) throw new McpException("This server cannot start an export: it runs no browser with a window. Nothing was started.");
+        // An export that nobody hears of is the risk here, so without a phone notice nothing starts.
+        if (!notice.IsSetUp)
+            throw new McpException("This server cannot start an export yet, because its phone notices are not set up (~/multiplex/pushover.env). Nothing was started.");
+
+        var arguments = new Dictionary<string, string?>
+        {
+            ["productIds"] = string.Join(',', request.ProductIds),
+            ["fileSizeGb"] = request.FileSizeGb.ToString(CultureInfo.InvariantCulture),
+        };
+        var confirmed = !string.IsNullOrWhiteSpace(confirm_token);
+        if (confirmed) confirmTokens.Redeem(confirm_token!, account.ConfirmKey, CreateTool, arguments);
+
+        // Also after the confirmation: it renews an ended session before the browser opens.
+        var products = await account.RunAsync(async s =>
+        {
+            var all = (await takeout.ListProductsAsync(s, ct).ConfigureAwait(false)).ToDictionary(p => p.ProductId, StringComparer.Ordinal);
+            var unknown = request.ProductIds.Where(id => !all.ContainsKey(id)).ToList();
+            return unknown.Count == 0
+                ? request.ProductIds.Select(id => all[id]).ToList()
+                : throw new GoogleTakeoutInputException($"This account has no product {string.Join(", ", unknown)} in Google Takeout. List the products to see their ids. Nothing was started.");
+        }, ct).ConfigureAwait(false);
+
+        if (!confirmed)
+        {
+            return Answer(new
+            {
+                confirmation_required = true,
+                nothing_changed = true,
+                products = products.Select(p => new { p.ProductId, p.Name }),
+                request.FileSizeGb,
+                delivery = "a download link that Google emails to the account",
+                confirm_token = confirmTokens.Issue(account.ConfirmKey, CreateTool, arguments),
+                expires_in_seconds = (int)ConfirmTokens.Lifetime.TotalSeconds,
+                next_step = $"Show the products to the person and ask whether to start this export. Only if they agree, call {CreateTool} again " +
+                            "with the same productIds and fileSizeGb plus this confirm_token.",
+            });
+        }
+
+        if (!await notice.SendAsync("Google Takeout export", $"Multiplex is starting an export of {string.Join(", ", products.Select(p => p.Name))}. " +
+                "If you did not ask for it, cancel it on Google's page.", new Uri(GoogleTakeoutClient.ManageUrl), ct).ConfigureAwait(false))
+            throw new McpException("The notice to the owner's phone could not be sent, so no export was started. Try again in a few minutes.");
+        var (owner, accountId) = account.Person;
+        var export = await account.RunAsync(_ => page.CreateAsync(owner, accountId, request, ct), ct).ConfigureAwait(false);
+        return Answer(new { started = true, export = View(export), GoogleTakeoutClient.ManageUrl });
     }
 
     private static object View(TakeoutExport e) => new

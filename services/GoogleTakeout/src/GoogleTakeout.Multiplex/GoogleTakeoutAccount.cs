@@ -50,6 +50,9 @@ public sealed class GoogleTakeoutAccount(
     /// <summary>What a confirm token is bound to: this person's use of this Google account.</summary>
     public string ConfirmKey => $"{Current.Owner}/{Current.AccountId}";
 
+    /// <summary>The person and the Google account this request acts for.</summary>
+    public (string Owner, string AccountId) Person => Current;
+
     private (string Owner, string AccountId) Current => SiteClaims.AccountOf(httpContext.HttpContext?.User) is { } a && a.Site == Slug
         ? (a.Owner, a.AccountId)
         // The access gate authenticates every request to this address before it gets here.

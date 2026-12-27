@@ -44,6 +44,10 @@ services:
       # Trakt__ClientId and Trakt__ClientSecret. Optional, so the server starts without it.
       - path: identity.env
         required: false
+      # The owner's Pushover keys, which the scheduled jobs already use (#396): for the notice that Google Takeout sends
+      # before it starts an export (#558).
+      - path: pushover.env
+        required: false
     volumes:
       - multiplex-data:/data
       # Installed providers (#186): Add-MultiplexProvider.ps1 and Remove-MultiplexProvider.ps1 change this folder
