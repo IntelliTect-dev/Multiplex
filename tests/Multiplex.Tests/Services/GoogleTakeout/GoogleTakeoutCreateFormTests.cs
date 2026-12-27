@@ -227,6 +227,23 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
     }
 
     [ChromiumFact]
+    public async Task Nothing_leaves_for_Takeout_once_nothing_was_started_is_told()
+    {
+        var left = false;
+        _onOther = () => left = true;
+        _twist = """
+            const start = $('#two button').onclick;
+            destination = 1;
+            $('#two button').onclick = () => { start(); setTimeout(() => fetch('/settings/takeout/start', { method: 'POST', body: 'x' }).catch(() => { document.title = 'stopped'; }), 500); };
+            """;
+
+        await Assert.ThrowsAsync<GoogleTakeoutNotStartedException>(() => CreateAsync());
+
+        await _page.WaitForFunctionAsync("() => document.title === 'stopped'", new WaitForFunctionOptions { Timeout = 5000 });
+        Assert.False(left);
+    }
+
+    [ChromiumFact]
     public async Task Giving_up_after_it_left_says_it_may_have_started()
     {
         using var stop = new CancellationTokenSource();
