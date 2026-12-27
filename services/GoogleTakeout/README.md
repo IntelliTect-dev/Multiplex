@@ -22,6 +22,7 @@ Not built:
 - **Starting an export** is the next part of [issue #558](https://github.com/IntelliTect-dev/Multiplex/issues/558). Google's
   page sends a bot-check token (BotGuard) with that call. This service never computes or copies that token, so only
   Google's own page in the server's browser can start an export.
+- **Canceling a schedule** is not built. The person does that on Takeout's own page.
 - **Downloading** stays with the person. Google asks for their passkey or password first. The tools give the address of
   Takeout's own page, `https://takeout.google.com/manage`.
 
@@ -44,13 +45,14 @@ The calls are `POST /_/TakeoutUi/data/batchexecute?rpcids=<id>`, with the header
 - **The product list** is in the page, in an `AF_initDataCallback` block: the products at `[0][0]`, the list id at
   `[0][2][0][0]`. Each product is `[productId, name, icon, categories, ...]`, and position 10 is 1 when Takeout leaves it
   unticked.
-- **An export** has 34 positions: 1 id, 6 bytes, 7 products, 8 files, 9 percent, 18 destination code, 21 canceled,
+- **An export** has 34 positions: 1 id, 6 bytes, 7 products, 8 files, 9 percent, 18 destination code (5 is a link by email, the only one seen), 21 canceled,
   22 created, 23 finished, 24 expires, 27 the report file (in the list only), 29 in progress, 32 the largest file size.
   A canceled export also says 100 percent, so position 21 is read first.
 - **A schedule** is `[scheduleId, 6, 6, 1, date]`. The capture had one, before its first export, so which number counts the
   exports left is unknown. The tools return only the id and the date.
 - **Limits of Google's:** an export's files can be downloaded for about 7 days, 5 times each.
-- Cookies go only to `takeout.google.com`, over HTTPS. A cancellation is sent once and never repeated.
+- Cookies go only to `takeout.google.com`, over HTTPS. A cancellation is sent once and never repeated: if its
+  result cannot be read, the error says that it was sent.
 - Every request goes through one `SiteGate` (at most one or two a second, 300 an hour, 2,000 a day). A `429` or a
   "sorry" page pauses every call.
 - Google's answers also hold the person's account number and network address. The tools return neither.

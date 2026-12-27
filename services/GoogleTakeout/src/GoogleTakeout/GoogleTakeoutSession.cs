@@ -51,5 +51,12 @@ public sealed record GoogleTakeoutSession(string Email, string Cookie, DateTimeO
 /// <summary>Google did not show this session as signed in to its account: renew it, or sign in again.</summary>
 public sealed class GoogleTakeoutSignedOutException(string message) : SiteException(message);
 
+/// <summary>A cancellation was sent, and whether the export is canceled could not be read. It must not be sent again unread.</summary>
+public sealed class GoogleTakeoutCancelUncheckedException(bool accepted) : SiteException(
+    (accepted
+        ? "Google accepted the cancellation, but the export could not be read afterwards."
+        : "The cancellation was sent, but Google's answer did not arrive, so the export may or may not be canceled.")
+    + " Read the export again to see its status before you cancel it again.");
+
 /// <summary>An input the client refuses before any request, in words the caller can act on.</summary>
 public sealed class GoogleTakeoutInputException(string message) : SiteException(message);

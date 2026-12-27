@@ -64,7 +64,7 @@ public sealed class GoogleTakeoutClientTests
 
         Assert.Equal([TakeoutExportStatus.InProgress, TakeoutExportStatus.Canceled, TakeoutExportStatus.Ready], history.Exports.Select(e => e.Status));
         var done = history.Exports[2];
-        Assert.Equal((FakeGoogleTakeout.Done, 53069L, "Download link by email"), (done.ExportId, done.TotalBytes, done.Destination));
+        Assert.Equal((FakeGoogleTakeout.Done, 53069L, true), (done.ExportId, done.TotalBytes, done.LinkByEmail));
         Assert.Equal(FakeGoogleTakeout.Made, done.Created);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_798_983_084_147), done.Expires);
         Assert.Equal([new TakeoutExportedProduct("tasks", "Tasks", 348)], done.Products);
@@ -164,6 +164,41 @@ public sealed class GoogleTakeoutClientTests
     }
 
     [Theory]
+    [InlineData("PYuuZe", HttpStatusCode.BadGateway, "may or may not be canceled")]
+    [InlineData("PYuuZe", HttpStatusCode.Unauthorized, "may or may not be canceled")]
+    [InlineData("jODH4c", HttpStatusCode.BadGateway, "accepted the cancellation")]
+    [InlineData("jODH4c", HttpStatusCode.Unauthorized, "accepted the cancellation")]
+    public async Task An_error_after_a_cancellation_was_sent_says_so(string failing, HttpStatusCode status, string said)
+    {
+        _site.Instead = r => r.Name == failing && _site.Calls("PYuuZe").Count > 0 ? new HttpResponseMessage(status) : null;
+
+        var error = await Assert.ThrowsAsync<GoogleTakeoutCancelUncheckedException>(() => _client.CancelExportAsync(_session, FakeGoogleTakeout.Running, None));
+
+        Assert.Contains(said, error.Message);
+        Assert.Single(_site.Calls("PYuuZe"));
+    }
+
+    [Fact]
+    public async Task A_cancellation_Google_refuses_is_reported_as_refused()
+    {
+        _site.Instead = r => r.Name == "PYuuZe" ? FakeGoogleTakeout.Answer("PYuuZe", null) : null;
+
+        await Assert.ThrowsAsync<Multiplex.Sites.Google.Web.SiteRpcException>(() => _client.CancelExportAsync(_session, FakeGoogleTakeout.Running, None));
+    }
+
+    [Fact]
+    public async Task An_id_is_read_in_either_letter_case() =>
+        Assert.Equal(FakeGoogleTakeout.Done, (await _client.GetExportAsync(_session, FakeGoogleTakeout.Done.ToUpperInvariant(), None)).ExportId);
+
+    [Fact]
+    public async Task The_exports_come_newest_first_whatever_Googles_order()
+    {
+        _site.Exports[FakeGoogleTakeout.Done][22] = FakeGoogleTakeout.Made.AddMinutes(1).ToUnixTimeMilliseconds();
+
+        Assert.Equal(FakeGoogleTakeout.Done, (await _client.ListExportsAsync(_session, None)).Exports[0].ExportId);
+    }
+
+    [Theory]
     [InlineData(FakeGoogleTakeout.Done)]
     [InlineData(FakeGoogleTakeout.Stopped)]
     public async Task An_export_that_has_ended_is_not_canceled(string id)
@@ -250,6 +285,16 @@ public sealed class GoogleTakeoutClientTests
         _site.Instead = _ => FakeGoogleTakeout.Html(html);
 
         await Assert.ThrowsAsync(error, () => _client.ListProductsAsync(_session, None));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, null)]
+    [InlineData(HttpStatusCode.Found, "https://accounts.google.com/ServiceLogin")]
+    public async Task A_session_that_ends_between_the_page_and_the_call_is_signed_out(HttpStatusCode status, string? to)
+    {
+        _site.Instead = r => r.Name == "page" ? null : to is null ? new HttpResponseMessage(status) : FakeGoogleTakeout.Redirect(to);
+
+        await Assert.ThrowsAsync<GoogleTakeoutSignedOutException>(() => _client.ListExportsAsync(_session, None));
     }
 
     [Fact]

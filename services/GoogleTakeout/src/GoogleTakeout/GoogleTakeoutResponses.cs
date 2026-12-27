@@ -17,6 +17,9 @@ internal static partial class GoogleTakeoutResponses
 {
     public const string Site = "Google Takeout";
 
+    /// <summary>The destination code of a download link by email, the only one seen in an export.</summary>
+    private const int LinkByEmail = 5;
+
     public static GoogleTakeoutPage ParsePage(string html)
     {
         var (listId, products) = Products(html);
@@ -84,7 +87,7 @@ internal static partial class GoogleTakeoutResponses
         // An account that never exported anything has no list; the account id is always there.
         if (root.ValueKind != JsonValueKind.Array || root.At(3) is null) throw Changed("the list of exports");
         return new TakeoutHistory(
-            [.. root.Items(0).Select(e => e.At(1) is { } export ? Export(export, now) : throw Changed("an export in the list"))],
+            [.. root.Items(0).Select(e => e.At(1) is { } export ? Export(export, now) : throw Changed("an export in the list")).OrderByDescending(e => e.Created)],
             [.. root.Items(2).Select(s => new TakeoutSchedule(s.Raw(0) ?? throw Changed("a scheduled export"), s.Str(4)))]);
     }
 
@@ -114,7 +117,7 @@ internal static partial class GoogleTakeoutResponses
             : files.Any(f => !f.IsReport) ? TakeoutExportStatus.Ready
             : TakeoutExportStatus.Unknown;
         return new TakeoutExport(id, status, status == TakeoutExportStatus.InProgress ? progress : null, Time(e, 22), finished, expires, e.Long(6) ?? 0,
-            e.Long(32), e.Int(18),
+            e.Long(32), e.Int(18) == LinkByEmail,
             [.. e.Items(7).Where(p => p.Raw(0) is not null).Select(p => new TakeoutExportedProduct(p.Raw(0)!, p.Str(1) ?? p.Raw(0)!, p.Long(4) ?? 0))],
             files);
     }

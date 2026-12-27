@@ -105,7 +105,7 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
         Assert.Equal("Tasks", done.GetProperty("products")[0].GetProperty("name").GetString());
         var file = done.GetProperty("files")[0];
         Assert.Equal((1, 5), (file.GetProperty("downloads").GetInt32(), file.GetProperty("maxDownloads").GetInt32()));
-        Assert.Equal("February 27, 2027", answer.GetProperty("schedules")[0].GetProperty("nextDate").GetString());
+        Assert.Equal("February 27, 2027", answer.GetProperty("schedules")[0].GetProperty("date").GetString());
         Assert.Equal("https://takeout.google.com/manage", answer.GetProperty("manageUrl").GetString());
         // Google's answer also holds the person's network address and account number.
         Assert.DoesNotContain("192.0.2.1", answer.GetRawText());
@@ -152,6 +152,18 @@ public sealed class GoogleTakeoutMcpTests : IDisposable
     public async Task An_export_that_has_ended_gets_no_confirmation()
     {
         Assert.Contains("nothing to cancel", await ErrorAsync("cancel_export", new { exportId = FakeGoogleTakeout.Done }));
+    }
+
+    [Fact]
+    public async Task A_session_that_ends_after_the_cancellation_does_not_send_it_again()
+    {
+        var token = (await GoodAsync("cancel_export", new { exportId = FakeGoogleTakeout.Running })).GetProperty("confirm_token").GetString();
+        _app.Refresher.Next = () => FakeGoogleTakeout.Cookie + "; renewed=1";
+        _app.Google.SlowCancel = 100;
+        _app.Google.Instead = r => r.Name == "jODH4c" && _app.Google.Calls("PYuuZe").Count > 0 ? new HttpResponseMessage(HttpStatusCode.Unauthorized) : null;
+
+        Assert.Contains("Google accepted the cancellation", await ErrorAsync("cancel_export", new { exportId = FakeGoogleTakeout.Running, confirm_token = token }));
+        Assert.Single(_app.Google.Calls("PYuuZe"));
     }
 
     [Fact]

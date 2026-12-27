@@ -104,14 +104,26 @@ public sealed class GoogleTakeoutClient(HttpClient http, SiteGate gate, TimeProv
         var id = RequireExportId(exportId);
         var page = await OpenAsync(session, ct).ConfigureAwait(false);
         RequireInProgress(await StatusAsync(session, page, id, ct).ConfigureAwait(false));
-        using (var answer = await CallAsync(session, page, "PYuuZe", new object[] { "ac.t.ct", id }, ct).ConfigureAwait(false))
-            GoogleTakeoutResponses.RequireCancelAnswer(answer.RootElement);
-
-        for (var check = 1; ; check++)
+        var accepted = false;
+        try
         {
-            var export = await StatusAsync(session, page, id, ct).ConfigureAwait(false);
-            if (export.Status != TakeoutExportStatus.InProgress || check == MaxCancelChecks) return export;
-            await Task.Delay(PollDelay, time, ct).ConfigureAwait(false);
+            using (var answer = await CallAsync(session, page, "PYuuZe", new object[] { "ac.t.ct", id }, ct).ConfigureAwait(false))
+                GoogleTakeoutResponses.RequireCancelAnswer(answer.RootElement);
+            accepted = true;
+
+            for (var check = 1; ; check++)
+            {
+                var export = await StatusAsync(session, page, id, ct).ConfigureAwait(false);
+                if (export.Status != TakeoutExportStatus.InProgress || check == MaxCancelChecks) return export;
+                await Task.Delay(PollDelay, time, ct).ConfigureAwait(false);
+            }
+        }
+        // From here on every error must say what may have happened. An ended session is one of them: the caller would
+        // otherwise renew it and send the cancellation again.
+        catch (SiteException ex) when (accepted || ex is not SiteRpcException)
+        {
+            _log.LogWarning("Google Takeout: a cancellation could not be checked ({Reason}).", ex.GetType().Name);
+            throw new GoogleTakeoutCancelUncheckedException(accepted);
         }
     }
 
@@ -135,7 +147,7 @@ public sealed class GoogleTakeoutClient(HttpClient http, SiteGate gate, TimeProv
 
     private static string RequireExportId(string? value) =>
         Required(value, "an export id") is { Length: <= 100 } id && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
-            ? id
+            ? id.ToLowerInvariant()
             : throw new GoogleTakeoutInputException("An export id is a UUID, such as 0a1b2c3d-0000-4000-8000-000000000000. List the exports to find it.");
 
     private async Task<GoogleTakeoutPage> OpenProductsAsync(GoogleTakeoutSession session, CancellationToken ct) =>

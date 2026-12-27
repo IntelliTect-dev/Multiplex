@@ -56,7 +56,7 @@ public static class GoogleTakeoutTools
         CancellationToken ct = default) =>
         Answer(new { export = View(await account.RunAsync(s => takeout.GetExportAsync(s, exportId, ct), ct).ConfigureAwait(false)), GoogleTakeoutClient.ManageUrl });
 
-    [McpServerTool(Name = CancelTool, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = true),
+    [McpServerTool(Name = CancelTool, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true),
      Description(Docs.CancelExport)]
     public static async Task<CallToolResult> CancelExport(
         GoogleTakeoutClient takeout,
@@ -109,7 +109,7 @@ public static class GoogleTakeoutTools
         created = Utc(e.Created),
         finished = Utc(e.Finished),
         expires = Utc(e.Expires),
-        e.Destination,
+        e.LinkByEmail,
         e.TotalBytes,
         e.MaxFileBytes,
         e.Products,
