@@ -32,6 +32,7 @@ public sealed record TakeoutFile(string Name, long Bytes, int Downloads, int? Ma
 public sealed record TakeoutExportedProduct(string ProductId, string Name, long Bytes);
 
 /// <summary>One export the account asked for.</summary>
+/// <param name="LinkByEmail">Whether its files are downloaded from Takeout, rather than sent to a storage service.</param>
 public sealed record TakeoutExport(
     string ExportId,
     TakeoutExportStatus Status,
@@ -41,24 +42,13 @@ public sealed record TakeoutExport(
     DateTimeOffset? Expires,
     long TotalBytes,
     long? MaxFileBytes,
-    int? DestinationCode,
+    bool LinkByEmail,
     IReadOnlyList<TakeoutExportedProduct> Products,
-    IReadOnlyList<TakeoutFile> Files)
-{
-    /// <summary>Where the export's files are sent, or null for a destination not seen yet.</summary>
-    public string? Destination => DestinationCode switch
-    {
-        1 => "Google Drive",
-        3 => "Dropbox",
-        5 => "Download link by email",
-        6 => "Box",
-        _ => null,
-    };
-}
+    IReadOnlyList<TakeoutFile> Files);
 
 /// <summary>An export that Google repeats by itself.</summary>
-/// <param name="NextDate">As Google writes it, such as <c>December 27, 2026</c>.</param>
-public sealed record TakeoutSchedule(string ScheduleId, string? NextDate);
+/// <param name="Date">The date Google shows for it, such as <c>December 27, 2026</c>; for a new schedule, its first export.</param>
+public sealed record TakeoutSchedule(string ScheduleId, string? Date);
 
 /// <summary>What Takeout's own page lists: the exports of about the last 30 days, newest first, and the schedules.</summary>
 public sealed record TakeoutHistory(IReadOnlyList<TakeoutExport> Exports, IReadOnlyList<TakeoutSchedule> Schedules);

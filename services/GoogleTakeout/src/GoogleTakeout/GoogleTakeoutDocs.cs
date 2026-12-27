@@ -12,8 +12,10 @@ public static class GoogleTakeoutDocs
 
     private const string WhatAnExportHas =
         "exportId, status (in_progress, ready, canceled, expired or unknown), progressPercent while it runs, when it was made, " +
-        "finished and expires (UTC), destination, total bytes, its products with their bytes, and its files with their bytes and " +
-        "downloads used out of maxDownloads";
+        "finished and expires (UTC), linkByEmail (false when Google sends the files to a storage service instead), total bytes, its " +
+        "products with their bytes, and its files with their bytes and downloads used out of maxDownloads. unknown means that it " +
+        "ended without a file to download here, as when the files went to a storage service. A file with isReport true is " +
+        "Google's own small report, not the person's data";
 
     /// <summary>What no tool can do, so an assistant does not promise it.</summary>
     private const string Download =
@@ -30,8 +32,8 @@ public static class GoogleTakeoutDocs
 
     public const string ListExports =
         "Lists the signed-in person's Google Takeout exports of about the last 30 days, newest first. Each one has its " +
-        WhatAnExportHas + ". It also lists the exports Google repeats by itself (schedules), with the date of " +
-        "the next one." + Download + " Read-only." + Unproven;
+        WhatAnExportHas + ". It also lists the exports Google repeats by itself (schedules), with the date " +
+        "Google shows for each." + Download + " Read-only." + Unproven;
 
     public const string GetExport =
         "Gets one of the signed-in person's Google Takeout exports by exportId, from googletakeout_list_exports: its " +
@@ -41,9 +43,11 @@ public static class GoogleTakeoutDocs
     public const string CancelExport =
         "Cancels one of the signed-in person's Google Takeout exports that is still in progress, by exportId from " +
         "googletakeout_list_exports. A canceled export cannot be resumed: the person must start it again. It cannot cancel a " +
-        "schedule, and it does not change an export that has ended. Two-step: the first call (no confirm_token) changes nothing " +
+        "schedule, and an export that has already ended is an error. Two-step: the first call (no confirm_token) changes nothing " +
         "and returns the export and a confirm_token; show it to the person, and only if they agree call again with the " +
-        "confirm_token." + Unproven;
+        "confirm_token. That call returns canceled and the export as Google then shows it; canceled false, with a note, means " +
+        "that it is not canceled, or not yet. If an error says that the cancellation was sent, read the export with " +
+        "googletakeout_get_export before anything else." + Unproven;
 
     public const string ProductId =
         "A product's id from this tool, such as photos, to list its parts. Leave out to list the products.";
