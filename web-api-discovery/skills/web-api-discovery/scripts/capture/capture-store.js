@@ -476,7 +476,11 @@ function recordedIdentity(session) {
     return {
         captureId: text(session && session.captureId),
         runId,
-        runBasis: runId ? text(run.basis) : null
+        runBasis: runId ? text(run.basis) : null,
+        // A FOLLOW-UP CAPTURE (#307) names the capture whose coverage list it
+        // came from: that capture's captureId, and the item it pursues.
+        parentSession: text(session && session.parentSession),
+        followUp: text(session && session.followUp && session.followUp.title)
     };
 }
 

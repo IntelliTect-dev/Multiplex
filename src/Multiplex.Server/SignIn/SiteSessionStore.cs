@@ -1,59 +1,48 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Multiplex.Secrets;
 using Multiplex.Server.Sites;
 
 namespace Multiplex.Server.SignIn;
 
 /// <summary>
-/// <see cref="ISiteSessionStore"/> on disk: one Data Protection-encrypted file per person and account at
-/// <c>DataPath\users\{owner}\sites\{slug}\sessions\{sha256(accountId)}.bin</c>, written atomically. The
-/// encryption is bound to the owner too, so a file copied into another person's folder does not decrypt.
-/// Snapshot values are never logged.
+/// <see cref="ISiteSessionStore"/>, chosen per person on every call (#472). A person who linked Bitwarden
+/// (<see cref="BitwardenLinks"/>) keeps their sessions in their own Bitwarden Secrets Manager project, under
+/// <see cref="SecretKeys.Session"/>, where their PowerShell modules read and refresh the same sessions. Everyone else keeps
+/// them on disk: one Data Protection-encrypted file per person and account at
+/// <c>DataPath\users\{owner}\sites\{slug}\sessions\{sha256(accountId)}.bin</c>, written atomically. The encryption is
+/// bound to the owner too, so a file copied into another person's folder does not decrypt. Snapshot values are never logged.
 /// </summary>
-public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPaths paths, ILogger<SiteSessionStore> logger)
+/// <remarks>
+/// A person's Bitwarden project that cannot be reached is an error (<see cref="SecretVaultException"/>), not a missing
+/// session: reading it as missing would send them to sign in again for nothing.
+/// </remarks>
+public sealed class SiteSessionStore(IDataProtectionProvider provider, SignInPaths paths, ILogger<SiteSessionStore> logger,
+    BitwardenLinks? links = null)
     : ISiteSessionStore
 {
     private readonly IDataProtector _protector = provider.CreateProtector("Multiplex.SignIn.SiteSession.v2");
 
-    private IDataProtector ProtectorFor(string owner) => _protector.CreateProtector(SignInPaths.CheckOwner(owner));
+    private readonly LinkedSecrets _secrets = new(links, logger);
 
-    public async Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct)
-    {
-        var path = paths.SessionFile(owner, site, accountId);
-        if (!File.Exists(path)) return null;
-        try
-        {
-            var bytes = ProtectorFor(owner).Unprotect(await File.ReadAllBytesAsync(path, ct));
-            return Encoding.UTF8.GetString(bytes);
-        }
-        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or IOException)
-        {
-            // Logged without the value; a session that cannot be read is treated as absent.
-            logger.LogError("Stored {Site} session for an account could not be read ({Error}); treating it as missing.",
-                site, ex.GetType().Name);
-            return null;
-        }
-    }
+    public Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        _secrets.GetAsync(owner, SecretKeys.Session(site, accountId), FileOf(owner, site, SignInPaths.HashName(accountId)), ct);
 
-    public Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(snapshotJson);
-        var bytes = ProtectorFor(owner).Protect(Encoding.UTF8.GetBytes(snapshotJson));
-        return AtomicFile.WriteAsync(paths.SessionFile(owner, site, accountId), bytes, ct);
-    }
+    public Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct) =>
+        _secrets.SetAsync(owner, SecretKeys.Session(site, accountId), FileOf(owner, site, SignInPaths.HashName(accountId)), snapshotJson, ct);
 
-    public Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct)
-    {
-        var path = paths.SessionFile(owner, site, accountId);
-        if (File.Exists(path)) File.Delete(path);
-        return Task.CompletedTask;
-    }
+    public Task RemoveAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        _secrets.RemoveAsync(owner, SecretKeys.Session(site, accountId), FileOf(owner, site, SignInPaths.HashName(accountId)), ct);
 
-    /// <summary>Whether a snapshot is stored, without decrypting it.</summary>
-    public bool Exists(string owner, string site, string accountId) => File.Exists(paths.SessionFile(owner, site, accountId));
+    /// <summary>Whether a snapshot is stored for the account, in the person's own store.</summary>
+    public Task<bool> ExistsAsync(string owner, string site, string accountId, CancellationToken ct) =>
+        _secrets.ExistsAsync(owner, SecretKeys.Session(site, accountId), FileOf(owner, site, SignInPaths.HashName(accountId)), ct);
+
+    /// <summary>The account's session on disk, by the hash its file is named by (also for moving to and from Bitwarden).</summary>
+    internal SecretFile FileOf(string owner, string site, string accountHash) => new($"{site} session",
+        paths.SessionFileForHash(owner, site, accountHash), _protector.CreateProtector(SignInPaths.CheckOwner(owner)), logger);
 }
 
 /// <summary>

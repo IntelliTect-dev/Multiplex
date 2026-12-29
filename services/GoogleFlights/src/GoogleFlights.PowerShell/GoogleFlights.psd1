@@ -5,8 +5,8 @@
     Author                 = 'Mark Michaelis'
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
-    Description            = 'Google Flights from PowerShell, over Google Flights'' own web endpoints (direct HTTP, no browser). Read-only: nothing is booked.'
-    PowerShellVersion      = '7.5'
+    Description            = 'Google Flights from PowerShell, over Google Flights'' own web endpoints (direct HTTP). The Date grid and Price graph are not available here: only the Multiplex server reads them, in its own Chrome. Read-only: nothing is booked.'
+    PowerShellVersion      = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     FormatsToProcess       = @('GoogleFlights.Format.ps1xml')
@@ -14,7 +14,8 @@
         'Find-Flight',
         'Get-FlightReturn',
         'Get-FlightBookingOption',
-        'Get-FlightPriceCalendar',
+        'Get-FlightDateGrid',
+        'Get-FlightPriceGraph',
         'Find-Airport',
         'Get-Airline'
     )

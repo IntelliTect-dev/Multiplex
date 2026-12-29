@@ -11,10 +11,14 @@ namespace Multiplex.Server.Auth;
 /// <param name="WebsiteUrl">The website the service wraps, which it names in its <c>serverInfo</c> (#135).</param>
 /// <param name="Stage">Whether it is proven, or in Beta and warns everyone who connects it (#172).</param>
 /// <param name="Warning">A Beta service's own warning, said after <see cref="BetaNotice"/>; null for none.</param>
+/// <param name="UsesOtherSites">Whether its tools use the person's sign-ins to other services' sites (<see cref="MultiplexService.UsesSites"/>).</param>
 public sealed record AuthenticatedEndpoint(
     string Slug, string DisplayName, string Resource, string ResourceMetadataUrl, bool NeedsSiteAccount = true, string? WebsiteUrl = null,
-    ServiceStage Stage = ServiceStage.Production, string? Warning = null)
+    ServiceStage Stage = ServiceStage.Production, string? Warning = null, bool UsesOtherSites = false)
 {
+    /// <summary>Whether its tools act on any site account of a person's, so that no call may come without a token.</summary>
+    public bool ActsForPerson => NeedsSiteAccount || UsesOtherSites;
+
     /// <summary>What every Beta service says first.</summary>
     public const string BetaNotice = "This service is in Beta and may have problems.";
 
@@ -41,7 +45,8 @@ public sealed class AuthenticatedEndpoints
                 e.NeedsSiteAccount,
                 e.WebsiteUrl,
                 e.Stage,
-                e.Warning))
+                e.Warning,
+                e.UsesOtherSites))
             .ToList());
     }
 

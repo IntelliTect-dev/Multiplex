@@ -40,7 +40,8 @@ covers its tools and details. The health check is at `/healthz`.
 
 ## Quick Start
 
-Requires the .NET 10 SDK.
+Requires the .NET 11 SDK. The tests also need the .NET 10 runtime: the PowerShell modules and
+the libraries they load stay on .NET 10, which PowerShell 7.6 runs on.
 
 ```powershell
 git clone https://github.com/IntelliTect-dev/Multiplex.git
@@ -257,6 +258,28 @@ does not fit is refused with the reason, for example:
 
 `dotnet Multiplex.Web.dll --check-providers` prints what is loaded: each
 built-in provider, each installed one and each one removed.
+
+## PowerShell modules
+
+Nine services also ship a PowerShell module: Amazon, Delta, GoogleFlights,
+GoogleMaps, GoogleRecorder, Grammarly, Pushover, Trakt and TripIt. Each needs PowerShell 7.6 or later. On a push to `main`,
+[`psmodule-packages.yml`](.github/workflows/psmodule-packages.yml) publishes each
+module whose sources or build settings changed since its last successful run to
+the `IntelliTect-dev` GitHub Packages feed, versioned
+`<major>.<minor>.<run number>` from its manifest. CI packs every module on each
+pull request without publishing.
+
+The feed needs a token with `read:packages`, even to read:
+
+```powershell
+$token = gh auth token   # after: gh auth refresh -s read:packages
+$cred = [pscredential]::new('token', (ConvertTo-SecureString $token -AsPlainText -Force))
+Register-PSResourceRepository -Name IntelliTect-dev -Uri https://nuget.pkg.github.com/IntelliTect-dev/index.json -Trusted -Priority 10
+Install-PSResource -Name TripIt -Repository IntelliTect-dev -Credential $cred
+```
+
+To pack them locally: `./scripts/Publish-MultiplexPSModules.ps1 -BuildNumber 0`
+(writes `out/psmodules`).
 
 ## Hosting Multiplex.Server in your own app
 

@@ -14,8 +14,10 @@
 //   4. Save to ~/.tripit-mcp/session.json.
 //
 // Re-run this any time the client reports a 302/401 (session expired).
+//
+// A person runs this file, so it may open a browser. The automatic renewal runs
+// renew-session.js instead, which never opens or raises a window (#556).
 
-const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -102,7 +104,28 @@ function portFromProfile(profileDir) {
 // web-api-discovery skill launches its browser on 9333).
 const FALLBACK_PORTS = [9333];
 
-(async () => {
+/**
+ * Runs `read` while a TripIt tab of its own loads behind the person's tabs, then closes that
+ * tab, also when something fails. The person's own TripIt tab is left alone: a reload could
+ * lose what they typed. The waits end well within the 120 s the .NET side allows.
+ */
+async function withBackgroundPage(browser, ctx, read) {
+  // With no window at all, a new tab would have to open one.
+  if (!ctx.pages().length) throw new Error('The capture browser has no window open.');
+  const cdp = await browser.newBrowserCDPSession();
+  const { targetId } = await cdp.send('Target.createTarget', { url: START_URL, background: true });
+  try {
+    return await read();
+  } finally {
+    await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+  }
+}
+
+/**
+ * Reads the session and saves it. With `quiet`, only a capture browser that is already open
+ * is used, and no window is opened or brought to the front.
+ */
+async function extractSession({ quiet }) {
   const profileDir = resolveProfileDir();
   let DEBUG_PORT = DEFAULT_DEBUG_PORT;
   let attached = await isCdpUp(DEBUG_PORT);
@@ -116,6 +139,11 @@ const FALLBACK_PORTS = [9333];
     }
   }
 
+  if (!attached && quiet) {
+    throw new Error('No capture browser is open, and the automatic renewal does not open one. ' +
+      'Run `node tools/extract-session.js` to renew the TripIt session.');
+  }
+  const { chromium } = require('playwright');
   if (!attached) {
     console.log(`Spawning Chrome on ${profileDir} with --remote-debugging-port=${DEBUG_PORT}`);
     fs.mkdirSync(profileDir, { recursive: true });
@@ -145,23 +173,30 @@ const FALLBACK_PORTS = [9333];
   };
   ctx.on('request', onRequest);
 
-  let page = ctx.pages().find(p => /tripit\.com\/app/.test(p.url()));
-  if (page) {
-    await page.bringToFront().catch(() => {});
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-  } else {
-    page = await ctx.newPage();
-    await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
-  }
-
-  const deadline = Date.now() + 25000;
-  while (!observed && Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 250));
-  }
-  ctx.off('request', onRequest);
-
   // The cookie jar -- not the intercepted headers -- is the source of truth.
-  const jar = await ctx.cookies(ORIGIN);
+  const readJar = async () => {
+    const deadline = Date.now() + 25000;
+    while (!observed && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 250));
+    }
+    ctx.off('request', onRequest);
+    return ctx.cookies(ORIGIN);
+  };
+
+  let jar;
+  if (quiet) {
+    jar = await withBackgroundPage(browser, ctx, readJar);
+  } else {
+    let page = ctx.pages().find(p => /tripit\.com\/app/.test(p.url()));
+    if (page) {
+      await page.bringToFront().catch(() => {});
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    } else {
+      page = await ctx.newPage();
+      await page.goto(START_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    }
+    jar = await readJar();
+  }
   const missing = REQUIRED_COOKIES.filter(n => !jar.some(c => c.name === n));
   if (missing.length) {
     console.error(
@@ -210,4 +245,12 @@ const FALLBACK_PORTS = [9333];
 
   // Detaching from CDP must not close the user's browser.
   await browser.close().catch(() => {});
-})().catch(err => { console.error(err); process.exit(1); });
+}
+
+function run(options) {
+  return extractSession(options).catch(err => { console.error(err); process.exit(1); });
+}
+
+module.exports = { run };
+
+if (require.main === module) run({ quiet: false });

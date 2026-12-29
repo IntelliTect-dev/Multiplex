@@ -12,13 +12,20 @@ internal sealed class RefusalGate(TimeSpan initial, TimeSpan max, TimeProvider t
     private DateTimeOffset _until = DateTimeOffset.MinValue;
     private int _inARow;
 
+    /// <summary>When the cool-down in force ends, or null when there is none.</summary>
+    public DateTimeOffset? CoolingDownUntil
+    {
+        get
+        {
+            lock (_lock)
+                return time.GetUtcNow() < _until ? _until : null;
+        }
+    }
+
     /// <exception cref="GoogleFlightsThrottledException">A cool-down is in force.</exception>
     public void ThrowIfCoolingDown()
     {
-        DateTimeOffset until;
-        lock (_lock)
-            until = _until;
-        if (time.GetUtcNow() < until)
+        if (CoolingDownUntil is { } until)
         {
             throw new GoogleFlightsThrottledException(
                 $"Not asking Google Flights again until {until:u}: it refused a request, and asking again sooner could get this network blocked for hours.",
@@ -42,6 +49,19 @@ internal sealed class RefusalGate(TimeSpan initial, TimeSpan max, TimeProvider t
             _until = until > _until ? until : _until;
             return _until;
         }
+    }
+
+    /// <summary>When the last cool-down ends or ended, and the refusals in a row, for <see cref="Restore"/>.</summary>
+    public (DateTimeOffset Until, int InARow) Snapshot()
+    {
+        lock (_lock)
+            return (_until, _inARow);
+    }
+
+    public void Restore(DateTimeOffset until, int inARow)
+    {
+        lock (_lock)
+            (_until, _inARow) = (until, Math.Clamp(inARow, 0, 32));
     }
 
     public void Answered()

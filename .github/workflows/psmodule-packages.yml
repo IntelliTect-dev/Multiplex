@@ -1,0 +1,85 @@
+name: psmodule-packages
+
+# Publishes the PowerShell modules this repository builds (services/<Service>/src/*.PowerShell) to GitHub
+# Packages under IntelliTect-dev (#470), so every machine can install and update them with PSResourceGet. A push
+# to main publishes each module changed since the last successful run of this workflow, so a cancelled or failed
+# run's changes go out with the next one; a manual run, or the first run, publishes them all. The version is the
+# manifest's <major>.<minor> plus this workflow's run number, so each publish is new (hosting-package.yml's rule).
+#
+# Reading the feed needs a token with read:packages, even though this repository is public: GitHub's NuGet
+# registry always asks for one.
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/*/src/**
+      - services/*/Directory.Build.props
+      - services/*/Directory.Build.targets
+      - services/*/Directory.Packages.props
+      - services/*/global.json
+      - global.json
+      - Directory.Build.props
+      - Directory.Build.targets
+      - Directory.Packages.props
+      - NuGet.config
+      - nuget.config
+      - src/Multiplex.PowerShell/**
+      - src/Multiplex.Core/**
+      - scripts/Multiplex.PSModules.psm1
+      - scripts/Publish-MultiplexPSModules.ps1
+      - .github/workflows/psmodule-packages.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read     # to find the last successful run
+  contents: read
+  packages: write
+
+concurrency:
+  group: psmodule-packages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: psmodule-packages / pack and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      # The packages declare PowerShell 7.6, and Compress-PSResource comes with it.
+      - name: Check pwsh
+        shell: pwsh
+        run: '$PSVersionTable.PSVersion; if ($PSVersionTable.PSVersion -lt [version]"7.6") { throw "pwsh 7.6 or later is needed" }'
+
+      # The base is the commit the last successful run of this workflow published; a shallow checkout lacks it,
+      # so it is fetched. With no such run, or one that cannot be fetched (history rewritten), every module goes.
+      # Re-running an old run after a newer one succeeded can publish older code under its lower run number;
+      # installs and updates still take the newer version.
+      - name: Pack and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUGET_API_KEY: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $publish = @{ BuildNumber = ${{ github.run_number }}; ApiKey = $env:NUGET_API_KEY }
+          if ('${{ github.event_name }}' -eq 'push') {
+            $base = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/psmodule-packages.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not list the earlier runs of this workflow.' }
+            if (-not $base) { Write-Information 'No earlier successful run: publishing every module.' -InformationAction Continue }
+            else {
+              git fetch --no-tags --depth=1 origin $base
+              if ($LASTEXITCODE -ne 0) { Write-Information "Could not fetch $base, the last published commit: publishing every module." -InformationAction Continue }
+              else {
+                $publish.ChangedPath = @(git diff --no-renames --name-only $base HEAD)
+                if ($LASTEXITCODE -ne 0) { throw "Could not diff $base..HEAD." }
+              }
+            }
+          }
+          ./scripts/Publish-MultiplexPSModules.ps1 @publish

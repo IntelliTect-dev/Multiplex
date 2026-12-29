@@ -173,8 +173,25 @@ public sealed class LinkedInInvitationsTests
     }
 
     [Fact]
-    public async Task Sent_invitations_are_not_connected_yet()
-        => await Assert.ThrowsAsync<LinkedInApiException>(() => Client().ListInvitationsAsync(InvitationDirection.Sent, CancellationToken.None));
+    public async Task Sent_invitations_are_not_connected_yet_and_nothing_is_read()
+    {
+        var error = await Assert.ThrowsAsync<LinkedInApiException>(() => Client().ListInvitationsAsync(InvitationDirection.Sent, CancellationToken.None));
+
+        Assert.Contains("not connected", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was read", error.Message, StringComparison.Ordinal);
+        Assert.Empty(_http.Requests);
+    }
+
+    // #141: the tool's own text must not offer 'sent' as working while the client refuses it
+    // (the LinkedIn README marks direction = sent as "not connected yet").
+    [Fact]
+    public void The_list_tool_text_offers_received_invitations_only_and_says_sent_is_not_connected()
+    {
+        Assert.Contains("received", LinkedInDocs.ListInvitations, StringComparison.Ordinal);
+        Assert.DoesNotContain("or sent", LinkedInDocs.ListInvitations, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("waiting for the other person", LinkedInDocs.ListInvitations, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("'sent' is not connected yet", LinkedInDocs.Direction, StringComparison.Ordinal);
+    }
 
     // ── Fixtures: pages shaped like the recorded one, with made-up people ───
 

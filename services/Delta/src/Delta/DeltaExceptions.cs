@@ -11,8 +11,8 @@ public class DeltaException : Exception
 /// <summary>
 /// The request breaks one of the form's own rules (docs/protocol.md). Nothing was sent to Delta.
 /// </summary>
-public sealed class DeltaValidationException(IReadOnlyList<string> problems)
-    : DeltaException("The reimbursement request is not valid: " + string.Join(" ", problems))
+public sealed class DeltaValidationException(IReadOnlyList<string> problems, string subject = "reimbursement request")
+    : DeltaException($"The {subject} is not valid: " + string.Join(" ", problems))
 {
     /// <summary>Every problem found, one sentence each.</summary>
     public IReadOnlyList<string> Problems { get; } = problems;

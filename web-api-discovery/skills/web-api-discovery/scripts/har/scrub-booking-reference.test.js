@@ -88,7 +88,7 @@ function code(length, style) {
 const BOOKING_FIELDS = [
     'recordLocatorId', 'recordLocator', 'record_locator', 'confirmationNumber', 'confirmationCode',
     'pnr', 'PNR', 'pnrCode', 'pnrNbr', 'bookingReference', 'booking-reference', 'bookingRef',
-    'reservationCode',
+    'reservationCode', 'deepLinkRecordLocator',
 ];
 const STYLES = ['mixed', 'letters', 'digitFirst'];
 const LENGTHS = [6, 5, 8, 6, 7, 6];
@@ -376,7 +376,7 @@ const wordEntries = WORDS.flatMap((w) => [
     entry(`https://www.a.test/w/${w}`, { resText: JSON.stringify({ confirmationNumber: w }) }),
     entry(`https://www.a.test/s/${w}`, { resText: JSON.stringify({ status: w, kind: `${w}_REVIEW` }) }),
     entry(`https://www.a.test/q?status=${w}`, { queryString: [{ name: 'status', value: w }] }),
-    entry(`https://www.a.test/l/${w}`, { resText: JSON.stringify([`STATUS_${w}`, `NOT${w}X`]) }),
+    entry(`https://www.a.test/l/${w}`, { resText: JSON.stringify({ states: [`STATUS_${w}`, `NOT${w}X`] }) }),
 ]);
 
 // The SCRUB declines such a value -- no echo is rewritten, so a word is never

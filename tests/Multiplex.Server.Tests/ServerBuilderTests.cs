@@ -85,6 +85,52 @@ public sealed class ServerBuilderTests
     }
 
     [Fact]
+    public void A_used_site_that_no_service_serves_stops_the_app_at_startup()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.AddMultiplexServer().AddService(Sample, typeof(SampleTools)).AddService(Composite("sample", "nowhere"));
+        var app = builder.Build();
+
+        var error = Assert.Throws<InvalidOperationException>(() => app.MapMultiplexServer());
+
+        Assert.Contains("service 'both' uses the site 'nowhere', which no service serves", error.Message);
+        Assert.DoesNotContain("'sample', which", error.Message);
+    }
+
+    [Fact]
+    public void A_used_site_without_a_sign_in_is_refused()
+    {
+        var open = new MultiplexService("open", "Open", "https://www.example.com/") { NeedsSiteAccount = false };
+
+        Assert.Equal(["service 'both' uses the site 'open', which has no sign-in"], ServiceRules.UsedSiteProblemsOf([open, Composite("open")]));
+    }
+
+    [Fact]
+    public void A_service_that_uses_sites_has_no_site_account_of_its_own()
+    {
+        var error = Assert.Throws<ArgumentException>(() => Server().AddService(Sample with { UsesSites = ["other", "sample", "other"] }));
+
+        Assert.Contains("so it has none of its own (NeedsSiteAccount = false)", error.Message);
+        Assert.Contains("names itself as a site it uses", error.Message);
+        Assert.Contains("names 'other' twice", error.Message);
+    }
+
+    [Fact]
+    public void A_service_that_uses_sites_acts_for_a_person()
+    {
+        var server = Server().AddService(Sample).AddService(Composite("sample"));
+        server.Services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        var registered = server.Services.BuildServiceProvider()
+            .GetRequiredService<Microsoft.Extensions.Options.IOptions<Auth.AuthenticatedEndpointOptions>>().Value.Endpoints;
+
+        Assert.True(registered.Single(e => e.Slug == "both").UsesOtherSites);
+        Assert.False(registered.Single(e => e.Slug == "sample").UsesOtherSites);
+    }
+
+    private static MultiplexService Composite(params string[] sites) =>
+        new("both", "Both", "https://www.example.com/") { NeedsSiteAccount = false, UsesSites = sites };
+
+    [Fact]
     public void An_icon_file_that_is_missing_or_not_a_png_is_refused()
     {
         var server = Server().AddService(Sample, typeof(SampleTools));

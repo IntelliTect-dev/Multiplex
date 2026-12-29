@@ -2,6 +2,7 @@
 // Behavior tests for issue #264 -- WHICH Chrome profile a native launch opens.
 // Zero-dep; runs with `node capture-chrome-profile.test.js`.
 //
+// Without a profile chosen by its Google account (#419; capture-profiles.test.js),
 // `launchNativeChrome` passes `--user-data-dir` and no `--profile-directory`, so
 // Chrome opens whichever profile in that folder was LAST USED. A capture
 // user-data-dir holding two profiles (one Google account in `Default`, another

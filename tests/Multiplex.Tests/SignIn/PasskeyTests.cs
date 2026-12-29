@@ -1,4 +1,6 @@
 using Multiplex.Server.SignIn;
+using Multiplex.Sites.GoogleFlights.Browser;
+using Multiplex.Web.Services.GoogleFlights;
 using PuppeteerSharp;
 
 namespace Multiplex.Tests.SignIn;
@@ -95,5 +97,42 @@ public sealed class PasskeyTests
         {
             await manager.CloseAsync(browser);
         }
+    }
+
+    /// <summary>
+    /// #469: no one signs in with the browser that reads Google Flights' Date grid and Price graph, so its pages keep
+    /// Chrome's own credential functions, and it is made for a desktop page, not the sign-in browsers' phone size.
+    /// </summary>
+    [ChromiumFact]
+    public async Task The_Google_Flights_reader_keeps_passkeys_and_has_a_desktop_page()
+    {
+        await using var site = await StubLoginSite.StartAsync();
+        // Headless here only: the shipped setting is a window, and CI has no display.
+        await using var host = new SignInTestHost(new SignInTestOptions { Settings = { ["Multiplex:Sites:google-flights:Headless"] = "true" } });
+        var manager = host.Get<SiteBrowserManager>();
+        Assert.True(manager.IsHeadless(GoogleFlightsServiceRegistration.Site));
+        var open = await GoogleFlightsServiceRegistration.OpenBrowserAsync(manager, CancellationToken.None);
+        try
+        {
+            var page = await open.Browser.NewPageAsync();
+            await page.GoToAsync(new Uri(site.BaseUrl, "/login").ToString());
+
+            Assert.Equal(1366, await page.EvaluateExpressionAsync<int>("window.innerWidth"));
+            Assert.Equal("function", await page.EvaluateExpressionAsync<string>("typeof window.PublicKeyCredential"));
+            foreach (var name in new[] { "get", "create" })
+                Assert.Contains("[native code]", await page.EvaluateExpressionAsync<string>($"CredentialsContainer.prototype.{name}.toString()"));
+        }
+        finally
+        {
+            await open.CloseAsync();
+        }
+    }
+
+    [Fact]
+    public void A_browsers_window_is_made_for_its_page_size()
+    {
+        var args = SiteBrowserManager.LaunchArguments(Path.GetTempPath(), headless: false, new SignInOptions(), BrowserCalendarPage.Viewport);
+
+        Assert.Contains("--window-size=1406,1040", args);
     }
 }

@@ -200,7 +200,7 @@ User-Agent form followed by its own name (the owner's decision):
 | A round trip's returns | the search page with the outbound pinned in `tfs` (leg field 4), full list in `tfu`: **yes** | H2, H9 |
 | Booking options | the booking page carries **none**; the page loads them with `GetBookingResults` | H3 |
 | A multi-city trip | the search page carries **no flights**; the page loads them with `GetShoppingResults` | H4 |
-| Price calendars | no page carries one; the page loads them with the calendar RPCs | section 5 |
+| Price calendars | no page carries one; the page loads them with the calendar RPCs. Since #464 the client reads the round-trip Date grid and Price graph from the page itself, in a browser (owner's decision 2026-12-20), and still never sends the RPCs | section 5 |
 | Airport lookup | batchexecute `H028ib`: **yes**, no token needed | P10, H5 |
 
 What a page carries no flights for is reported as not available, with the

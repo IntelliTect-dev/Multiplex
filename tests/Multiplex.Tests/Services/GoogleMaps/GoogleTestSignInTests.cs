@@ -487,6 +487,28 @@ public sealed class GoogleTestSignInBrowserTests : IAsyncLifetime
         Assert.False(Directory.Exists(signIn.ProfileDirectory), "The fresh profile is deleted after the browser closed.");
     }
 
+    /// <summary>
+    /// On Linux, .NET can miss the exit of a program it started once the <c>Process</c> that started it is
+    /// garbage-collected: a second one, looked up by id and first asked after that, does not see the exit (#531).
+    /// </summary>
+    [ChromiumFact]
+    public async Task WhenGarbageIsCollectedDuringTheSignIn_ItStillSeesTheBrowserExit()
+    {
+        var person = PersonSigningInAs(StubLoginSite.Email, StubLoginSite.Password);
+        var signIn = SignIn(async page =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            await person(page);
+        });
+
+        var result = await signIn.RunAsync(StubLoginSite.Email, CancellationToken.None);
+
+        Assert.Null(result.Failure);
+        AssertExitedByItself(signIn);
+        Assert.DoesNotContain("has not exited yet", _log.ToString());
+    }
+
     [ChromiumFact]
     public async Task WhenThePersonStepFails_ItsErrorSurfaces_AndTheBrowserStillCloses()
     {
@@ -543,7 +565,8 @@ public sealed class GoogleMapsLiveWorkflowTests
     {
         var text = string.Join('\n', s_lines);
         Assert.Contains("LogFileName=googlemaps-live.trx", text);
-        Assert.Contains("No signed-in Google Maps live test passed", text);
+        Assert.Contains("for name in googlemaps-live; do", text);
+        Assert.Contains("No $name test passed", text);
     }
 
     [Fact]

@@ -13,13 +13,14 @@ public class GoogleFlightsToolTests : IDisposable
         ["search_flights"] = GoogleFlightsDocs.SearchFlights,
         ["get_return_flights"] = GoogleFlightsDocs.GetReturnFlights,
         ["get_booking_options"] = GoogleFlightsDocs.GetBookingOptions,
-        ["get_price_calendar"] = GoogleFlightsDocs.GetPriceCalendar,
+        ["get_date_grid"] = GoogleFlightsDocs.GetDateGrid,
+        ["get_price_graph"] = GoogleFlightsDocs.GetPriceGraph,
         ["lookup_airport"] = GoogleFlightsDocs.LookupAirport,
         ["lookup_airline"] = GoogleFlightsDocs.LookupAirline,
     };
 
     [Fact]
-    public async Task The_endpoint_serves_the_six_tools_described_once_in_the_client()
+    public async Task The_endpoint_serves_the_seven_tools_described_once_in_the_client()
     {
         var tools = await _app.Mcp().ListToolsAsync();
 
@@ -50,6 +51,9 @@ public class GoogleFlightsToolTests : IDisposable
         Assert.Equal(1, search.GetProperty("leg").GetInt32());
         Assert.Equal(2, search.GetProperty("of_legs").GetInt32());
         Assert.Contains("get_return_flights", search.GetProperty("next_step").GetString());
+        // #466: the person compares nearby dates on Google's own page, through the search's link.
+        Assert.Contains("press \"Date grid\"", search.GetProperty("compare_dates").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", search.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
         var flights = search.GetProperty("flights").EnumerateArray().ToArray();
         Assert.Equal(13, flights.Length);
         // Every flight fits in the answer, so nothing says there are more.
@@ -61,6 +65,7 @@ public class GoogleFlightsToolTests : IDisposable
 
         var returns = await CallAsync(mcp, "get_return_flights", new { selection = delta.GetProperty("selection").GetString() });
         Assert.Equal(21, returns.GetProperty("flights").GetArrayLength());
+        Assert.False(returns.TryGetProperty("compare_dates", out _));
         // On the last leg the next step is the person's: booking options are not available here (H3).
         var lastStep = returns.GetProperty("next_step").GetString();
         Assert.Contains("google_flights_url", lastStep, StringComparison.Ordinal);
@@ -96,6 +101,7 @@ public class GoogleFlightsToolTests : IDisposable
 
         var flights = search.GetProperty("flights").EnumerateArray().ToArray();
         Assert.Equal(30, flights.Length);
+        Assert.False(search.TryGetProperty("compare_dates", out _));
         Assert.Equal(98, search.GetProperty("total_flights").GetInt32());
         // Google's order: its 4 best flights first.
         Assert.Equal([true, true, true, true, false], flights.Take(5).Select(f => f.GetProperty("best").GetBoolean()));
@@ -187,45 +193,144 @@ public class GoogleFlightsToolTests : IDisposable
         Assert.Contains("Do not retry before", text);
     }
 
-    [Fact]
-    public async Task A_round_trip_price_calendar_answers_not_available_with_the_search_link_and_sends_nothing()
+    private static readonly object Grid = new
     {
-        // #140: a normal answer saying plainly that nothing is available, never a tool error and never an empty price list.
-        var calendar = await CallAsync(_app.Mcp(), "get_price_calendar", new
-        {
-            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2026-12-20", trip_length_days = 7,
-        });
+        origin = "SEA", destination = "DEN",
+        departure_date_from = "2026-12-12", departure_date_to = "2026-12-18",
+        return_date_from = "2026-12-19", return_date_to = "2026-12-25",
+    };
 
-        AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
-        Assert.Contains("search_flights", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
+    private static readonly object Graph = new
+    {
+        origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2026-12-20", trip_length_days = 7,
+    };
+
+    [Fact]
+    public async Task The_date_grid_lists_the_prices_Googles_own_page_showed()
+    {
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Answered(RecordedGoogle.RecordedAnswer("calendar-grid-and-graph-2026-11-19", 0)));
+
+        var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
+
+        Assert.True(grid.GetProperty("available").GetBoolean());
+        Assert.Equal("USD", grid.GetProperty("currency").GetString());
+        Assert.Equal(49, grid.GetProperty("prices").GetArrayLength());
+        Assert.False(grid.TryGetProperty("note", out _));
+        var cheapest = grid.GetProperty("cheapest");
+        Assert.Equal(grid.GetProperty("prices").EnumerateArray().Min(p => p.GetProperty("price").GetDecimal()), cheapest.GetProperty("price").GetDecimal());
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", grid.GetProperty("google_flights_url").GetString(), StringComparison.Ordinal);
         Assert.Empty(_app.Google.SentInnerRequests);
     }
 
     [Fact]
-    public async Task A_one_way_price_calendar_answers_the_same_way_as_a_round_trip()
+    public async Task The_price_graph_lists_a_price_per_departure()
     {
-        // #140: a one-way call failed validation ("round trips only") instead of giving the link.
-        var calendar = await CallAsync(_app.Mcp(), "get_price_calendar", new
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Answered(RecordedGoogle.RecordedAnswer("calendar-grid-and-graph-2026-11-19", 1)));
+
+        var graph = await CallAsync(_app.Mcp(), "get_price_graph", Graph);
+
+        Assert.True(graph.GetProperty("available").GetBoolean());
+        Assert.Equal("USD", graph.GetProperty("currency").GetString());
+        Assert.Equal(11, graph.GetProperty("prices").GetArrayLength());
+        Assert.All(graph.GetProperty("prices").EnumerateArray(), p => Assert.Equal(
+            7, DateOnly.Parse(p.GetProperty("return").GetString()!).DayNumber - DateOnly.Parse(p.GetProperty("departure").GetString()!).DayNumber));
+    }
+
+    [Fact]
+    public async Task A_graph_that_stopped_before_the_last_date_asked_says_where_and_how_to_get_the_rest()
+    {
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Answered(RecordedGoogle.RecordedAnswer("calendar-grid-and-graph-2026-11-19", 1)));
+
+        var graph = await CallAsync(_app.Mcp(), "get_price_graph", new
+        {
+            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2027-02-08", trip_length_days = 7,
+        });
+
+        Assert.Equal("2027-01-31", graph.GetProperty("shown_through").GetString());
+        Assert.Contains("Ask again from 2027-02-01", graph.GetProperty("note").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("get_date_grid")]
+    [InlineData("get_price_graph")]
+    public async Task Without_a_browser_each_view_answers_not_available_with_the_search_link_and_sends_nothing(string tool)
+    {
+        // #140: a normal answer saying plainly that nothing is available, never a tool error and never an empty price list.
+        var calendar = await CallAsync(_app.Mcp(), tool, tool == "get_date_grid" ? Grid : Graph);
+
+        AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("search_flights", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
+        Assert.Contains("pressing \"" + (tool == "get_date_grid" ? "Date grid" : "Price graph") + "\"", calendar.GetProperty("next_step").GetString(), StringComparison.Ordinal);
+        Assert.Empty(_app.Google.SentInnerRequests);
+    }
+
+    [Fact]
+    public async Task A_page_that_does_not_show_the_view_is_not_available_never_an_empty_price_list()
+    {
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.NotShown);
+
+        var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
+
+        AssertUnavailable(grid, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("did not show its Date grid", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_one_way_price_graph_answers_not_available_even_with_a_browser()
+    {
+        var page = new RecordedCalendarPage(CalendarPageResult.NotShown);
+        _app.CalendarPage = page;
+
+        var graph = await CallAsync(_app.Mcp(), "get_price_graph", new
         {
             origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2026-12-20",
         });
 
-        AssertUnavailable(calendar, "https://www.google.com/travel/flights/search?tfs=");
-        Assert.Empty(_app.Google.SentInnerRequests);
+        AssertUnavailable(graph, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("#102", graph.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, page.Reads);
     }
 
     [Fact]
-    public async Task A_price_calendar_request_that_cannot_be_searched_is_still_a_tool_error()
+    public async Task A_bot_check_in_the_browser_is_not_available_and_leaves_flight_search_working()
+    {
+        // #466: a browser's bot check is that read's own trouble, never the cool-down flight search shares.
+        _app.CalendarPage = new RecordedCalendarPage(CalendarPageResult.Challenged);
+        _app.Google.AnswerPage("one-way-full-2026-11-24");
+
+        var grid = await CallAsync(_app.Mcp(), "get_date_grid", Grid);
+
+        AssertUnavailable(grid, "https://www.google.com/travel/flights/search?tfs=");
+        Assert.Contains("did not pause flight search", grid.GetProperty("reason").GetString(), StringComparison.Ordinal);
+        var flights = await CallAsync(_app.Mcp(), "search_flights", new { origin = "SEA", destination = "DEN", departure_date = "2026-12-15" });
+        Assert.NotEqual(0, flights.GetProperty("flights").GetArrayLength());
+        Assert.Single(_app.Google.SentInnerRequests);
+    }
+
+    [Fact]
+    public async Task A_calendar_request_that_cannot_be_searched_is_still_a_tool_error()
     {
         // Only a valid request answers normally: a range wider than the page's own is the caller's mistake to fix.
-        var (isError, text) = await _app.Mcp().CallAsync("get_price_calendar", new
+        var (isError, text) = await _app.Mcp().CallAsync("get_price_graph", new
         {
-            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2027-03-10",
+            origin = "SEA", destination = "DEN", departure_date_from = "2026-12-10", departure_date_to = "2027-03-10", trip_length_days = 7,
         });
 
         Assert.True(isError);
         Assert.Contains("at most", text, StringComparison.Ordinal);
         Assert.Empty(_app.Google.SentInnerRequests);
+    }
+
+    /// <summary>A browser reader that gives one recorded result.</summary>
+    private sealed class RecordedCalendarPage(CalendarPageResult result) : IGoogleFlightsCalendarPage
+    {
+        public int Reads { get; private set; }
+
+        public Task<CalendarPageResult> ReadAsync(Uri searchPage, CalendarView view, CancellationToken ct)
+        {
+            Reads++;
+            return Task.FromResult(result);
+        }
     }
 
     [Fact]

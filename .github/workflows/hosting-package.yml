@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - src/Multiplex.Hosting/**
+      - src/Multiplex.Core/**
       - .github/workflows/hosting-package.yml
   workflow_dispatch:
 
@@ -42,6 +43,9 @@ jobs:
         run: |
           prefix=$(sed -n 's:.*<VersionPrefix>\([0-9]*\.[0-9]*\)\.[0-9]*</VersionPrefix>.*:\1:p' src/Multiplex.Hosting/Multiplex.Hosting.csproj)
           dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Release -o out -p:Version="$prefix.${{ github.run_number }}"
+          # Multiplex.Hosting depends on Multiplex.Core (#473). The version above reaches Core's reference too, so the
+          # dependency asks for Core at the same package version: publish Core at it.
+          dotnet pack src/Multiplex.Core/Multiplex.Core.csproj -c Release -o out -p:Version="$prefix.${{ github.run_number }}"
 
       - name: Publish to GitHub Packages
         run: >

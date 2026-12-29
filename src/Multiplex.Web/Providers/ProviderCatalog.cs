@@ -95,6 +95,7 @@ public sealed class ProviderCatalog
 
         foreach (var provider in providers) problems.AddRange(Check(provider).Select(p => $"{provider.Description}: {p}"));
         problems.AddRange(Duplicates(providers));
+        problems.AddRange(UsedSiteProblemsOf(providers));
 
         if (problems.Count > 0) throw Failure(problems);
         return new ProviderCatalog(providers, [.. removed.SelectMany(p => p.Provider.Services.Select(s => s.Slug))], path);
@@ -108,6 +109,10 @@ public sealed class ProviderCatalog
 
     /// <summary>Every slug and tool name that more than one of <paramref name="providers"/> serves.</summary>
     internal static IEnumerable<string> DuplicatesOf(IReadOnlyList<LoadedProvider> providers) => Duplicates(providers);
+
+    /// <summary>Every site a service of <paramref name="providers"/> uses that none of them signs in to (#367).</summary>
+    internal static IEnumerable<string> UsedSiteProblemsOf(IReadOnlyList<LoadedProvider> providers) =>
+        ServiceRules.UsedSiteProblemsOf([.. providers.SelectMany(p => p.Provider.Services ?? [])]);
 
     /// <summary>
     /// What only the built server can show: each service's sign-in definition is created (from DI, so it may need

@@ -249,6 +249,52 @@ public class AmazonProductPageTests
         Assert.Empty(Popular.Warnings);
     }
 
+    /// <summary>
+    /// The popular product with its star breakdown as Amazon has shown it since December 2026 (#536), trimmed from the live
+    /// page. Every row also holds hidden copies of all the labels and percentages, so a row's whole text can't be read.
+    /// </summary>
+    private static string WithTodaysBreakdown()
+    {
+        var rows = string.Concat(new[] { (5, 87), (4, 8), (3, 2), (2, 1), (1, 2) }.Select(r =>
+            $"""
+            <a href="/product-reviews/B088NRLMPV/ref=acr_dp_hist_{r.Item1}" aria-label="{r.Item1} {(r.Item1 == 1 ? "star represents" : "stars represent")} {r.Item2}% of ratings">
+            <div><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div>
+            <span data-testid="ratings-histogram-row-label-{r.Item1}">{r.Item1}</span>
+            <div><span>87%</span><span>8%</span><span>2%</span><span>1%</span><span>2%</span></div>
+            <span data-testid="ratings-histogram-row-percentage-{r.Item1}">{r.Item2}%</span></a>
+            """));
+        return Regex.Replace(AmazonFixture.Read("product-popular.html"), """<ul id="histogramTable">.*?</ul>""",
+            $"""<div data-testid="ratings-histogram-view"><div data-testid="ratings-histogram-rows">{rows}</div></div>""", RegexOptions.Singleline);
+    }
+
+    [Fact]
+    public void ReadsTheHistogram_InTodaysLayout()
+    {
+        var html = WithTodaysBreakdown();
+        Assert.DoesNotContain("histogramTable", html);
+
+        var product = AmazonProductPage.Parse(html, At);
+
+        Assert.Equal(new Dictionary<string, int> { ["5"] = 87, ["4"] = 8, ["3"] = 2, ["2"] = 1, ["1"] = 2 }, product.RatingHistogram);
+        Assert.Empty(product.Warnings);
+    }
+
+    [Fact]
+    public void ATrimmedRecording_KeepsTodaysHistogram() =>
+        Assert.Equal(Popular.RatingHistogram, AmazonProductPage.Parse(FixtureTrimmer.TrimProduct(WithTodaysBreakdown()), At).RatingHistogram);
+
+    [Fact]
+    public void ARatedProductWithNoReadableHistogram_AddsAWarning()
+    {
+        var html = AmazonFixture.Read("product-popular.html").Replace("percent of reviews have", "of the reviews gave");
+
+        var product = AmazonProductPage.Parse(html, At);
+
+        Assert.Null(product.RatingHistogram);
+        Assert.Contains(product.Warnings, w => w.Contains("star breakdown could not be read"));
+        Assert.Empty(AmazonProductPage.Parse(AmazonFixture.Read("product-no-ratings.html"), At).Warnings);
+    }
+
     [Fact]
     public void WhoseHistogramDoesNotAddUp_AddsAWarning()
     {

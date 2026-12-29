@@ -445,7 +445,20 @@ function createContext(policy, subs, salt) {
         // parsing is wrong by construction (issue #475). Held in memory only --
         // this is the same plaintext the table is, and it is never printed.
         originals: new Map(),
-        formFieldRe: new RegExp(`\\b(${alternation})=([^&\\s"';,]+)`, 'gi'),
+        // A backslash is taken only with the character it escapes, and never
+        // when that character is a quote: inside JSON text the pair's value
+        // ends at the string's escaped quote `\"`, and a value that swallowed
+        // the backslash wrote its fake without it, so the quote closed the
+        // string and the body no longer parsed (#468). Any other escape (`\/`,
+        // `\\`) is part of the value and is replaced with it -- unless the
+        // backslash run it starts ends at a quote, so the escape level of a
+        // JSON string nested in a JSON string survives too. A value opened by
+        // an escaped quote `\"` keeps the quote and is replaced after it. A
+        // bare `"` is NOT taken as an opener: in raw JSON text it is the
+        // string's own closing quote. Quoted values that hold separators are a
+        // known gap of this pass and of the gate (follow-up to #468).
+        formFieldRe: new RegExp(
+            `\\b(${alternation})=(\\\\")?((?:[^&\\s"';,\\\\]|\\\\(?!\\\\*")[^"&\\s';,])+)`, 'gi'),
         // Escape-aware: a value holding `\"` runs to the closing quote, not to
         // the escaped one, or the fake is spliced mid-string (#280 review).
         jsonFieldRe: new RegExp(`("(?:${alternation})"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, 'gi'),
@@ -604,9 +617,9 @@ function fieldReplacement(name, value, ctx) {
 }
 
 function scrubKnownFields(s, ctx) {
-    let out = s.replace(ctx.formFieldRe, (m, name, val) => {
+    let out = s.replace(ctx.formFieldRe, (m, name, open, val) => {
         if (alreadySubstituted(val, ctx)) return m;
-        return `${name}=${substitute('field', name, val, ctx)}`;
+        return `${name}=${open || ''}${substitute('field', name, val, ctx)}`;
     });
     out = out.replace(ctx.jsonFieldRe, (m, pre, val, post) => {
         if (val === '' || alreadySubstituted(val, ctx)) return m;
@@ -1145,6 +1158,9 @@ function rememberItems(harvestRun, runEntries, literals, sessionLiterals, policy
     const items = [];
     for (const [value, fake] of harvestRun.values) {
         const fields = harvestRun.fields && harvestRun.fields.get(value);
+        // Text found only where no field names it (#546) is ordinary words. Carried
+        // into later captures it would rewrite them there, on a public list too.
+        if (!(fields && fields.size) && harvestRun.unnamedValues.has(value)) continue;
         for (const field of fields && fields.size ? fields : [null]) {
             items.push({ category: 'identity', value, field, replacement: fake });
         }
@@ -1405,7 +1421,7 @@ function main() {
     for (const l of profile.literals) runFakes.add(l.sentinel);
     for (const f of harvestRun.produced) runFakes.add(f);
     for (const r of rememberedReplacement.values()) runFakes.add(r);
-    const parityOptions = { isReplacement: (t) => runFakes.has(t) };
+    const parityOptions = { isReplacement: (t) => runFakes.has(t) || ctx2.produced.has(t) };
 
     // The harvest SWEEP (#197): every distinctive harvested value, in every
     // spelling the literal pass knows, wherever else it travels -- and the
@@ -1426,12 +1442,18 @@ function main() {
     // the stored one when the value was already remembered.
     for (const item of runCredentials) sweepValues.set(item.value, item.replacement);
     for (const l of profile.literals) if (!l.remembered) sweepValues.set(l.literal, l.sentinel);
-    for (const [v, f] of harvestRun.values) sweepValues.set(v, f);
+    const fitsSweep = harvest.unnamedSweepBudget();
+    let unnamedNotSwept = 0;
+    for (const [v, f] of harvestRun.values) {
+        const unnamedOnly = harvestRun.unnamedValues.has(v) && !harvestRun.fields.has(v);
+        if (unnamedOnly && harvest.isDistinctive(v) && !fitsSweep(v)) { unnamedNotSwept++; continue; }
+        sweepValues.set(v, f);
+    }
     const harvestSweeper = harvest.compileSweeper(sweepValues, runFakes, harvestRun.keyNames);
     const harvestNumbers = jsonNumbers.numericNeedles([...sweepValues]
         .filter(([original, fake]) => harvest.isDistinctive(original) && !/^-?\d+(?:\.\d+)?$/.test(fake))
         .map(([needle, replacement]) => ({ needle, replacement })));
-    const harvestStats = { leaves: harvestRun.leaves, distinct: harvestRun.values.size };
+    const harvestStats = { leaves: harvestRun.leaves, unnamed: harvestRun.unnamed, distinct: harvestRun.values.size };
     harvestRun.values.clear();
     harvestRun.keyNames.clear();
     runEntries.length = 0;
@@ -1531,6 +1553,8 @@ function main() {
                 // completeness a checked property rather than a claim.
                 sweeper.survivorsInEntry(entry, index, survivors);
             }
+            // A fake that a sweep above wrote into a plain list reads as words.
+            harvestRun2.harvestUnnamed(entry);
             // The same post-condition for the harvest sweep (#197).
             if (harvestSweeper) harvestSweeper.survivorsInEntry(entry, index, survivors);
             // The FLOOR (issue #511). Whatever the leak gate would still block
@@ -1655,7 +1679,8 @@ function main() {
         }
         console.error(
             'sanitize-har: this is a defect in the scrub, not in the capture -- please file it ' +
-            'with this report. Places and counts only: a report that quoted the body would ' +
+            'with this report. Places, counts and a masked shape only -- every letter, digit ' +
+            'and non-structural character is hidden in it: a report that quoted the body would ' +
             'relocate whatever it carries into the log that reports it.');
         process.exit(EXIT_PARSE_PARITY);
     }
@@ -1852,7 +1877,8 @@ function main() {
         const swept = harvestSweeper ? harvestSweeper.counts : { values: 0, occurrences: 0, leaves: 0 };
         console.log(`sanitize-har: harvested: ${harvestStats.leaves} leaf/leaves under harvest ` +
             `fields, ${harvestStats.distinct} distinct value(s); swept ${swept.values} distinctive ` +
-            `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`);
+            `value(s), ${swept.occurrences} occurrence(s) at ${swept.leaves} location(s)`
+            + (harvestStats.unnamed ? `; ${harvestStats.unnamed} of the leaves were text with no field name` : ''));
     }
 
     // What the sweep declined, counts only (#197 review round 2): matches glued
@@ -1862,6 +1888,10 @@ function main() {
         console.error(`sanitize-har: NOTE -- the harvest sweep declined ${harvestSweeper.counts.edgeRefused} ` +
             'match(es) not standing at a token edge (an all-digit or all-letter value inside a longer ' +
             'token); those spellings were left in place.');
+    }
+    if (unnamedNotSwept) {
+        console.error(`sanitize-har: NOTE -- ${unnamedNotSwept} text(s) with no field name were replaced where they stand ` +
+            'and not swept from the rest of the capture, because they are too long or too many.');
     }
     if (harvestSweeper && harvestSweeper.counts.excludedAsName) {
         console.error(`sanitize-har: NOTE -- ${harvestSweeper.counts.excludedAsName} harvested value(s) ` +
@@ -1874,7 +1904,7 @@ function main() {
     // but never a silent one -- the gate reports the same bodies as advisory.
     if (harvestRun2.unwalked) {
         console.error(`sanitize-har: NOTE -- ${harvestRun2.unwalked} body/bodies not structurally ` +
-            'walked that contain a harvest key; the values under it were not harvested.');
+            'walked that contain a harvest key or unnamed lists; their values were not harvested.');
     }
 
     // Hit counts name the sentinel only. Echoing the literal would relocate

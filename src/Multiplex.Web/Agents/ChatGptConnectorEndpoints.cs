@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Secrets;
 using Multiplex.Server;
 using Multiplex.Server.Auth;
 using Multiplex.Server.Identity;
+using Multiplex.Server.SignIn;
 using Multiplex.Web.Pages;
 
 namespace Multiplex.Web.Agents;
@@ -21,6 +23,7 @@ public static class ChatGptConnectorEndpoints
 
     public static IServiceCollection AddChatGptAgent(this IServiceCollection services)
     {
+        services.AddPersonalSecret(ChatGptSessions.Secret);
         services.AddSingleton<ChatGptSessions>();
         services.AddSingleton<ChatGptPendingSignIns>();
         services.AddHttpClient(HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
@@ -31,28 +34,32 @@ public static class ChatGptConnectorEndpoints
     /// Wraps the authorization completer so a sign-in Add to ChatGPT started is finished with ChatGPT by Multiplex
     /// (<see cref="ChatGptSignInCompleter"/>, #360). Call after <c>AddMultiplexServer</c>, which registers the completer.
     /// </summary>
-    public static IServiceCollection AddChatGptSignInCompletion(this IServiceCollection services)
-    {
-        var inner = services.Last(d => d.ServiceType == typeof(Multiplex.Server.Sites.IAuthorizationCompleter));
-        services.Remove(inner);
-        services.AddSingleton<Multiplex.Server.Sites.IAuthorizationCompleter>(sp => new ChatGptSignInCompleter(
-            (Multiplex.Server.Sites.IAuthorizationCompleter)(inner.ImplementationFactory?.Invoke(sp)
-                ?? inner.ImplementationInstance
-                ?? ActivatorUtilities.CreateInstance(sp, inner.ImplementationType!)),
+    public static IServiceCollection AddChatGptSignInCompletion(this IServiceCollection services) =>
+        services.WrapCompleter((sp, inner) => new ChatGptSignInCompleter(inner,
             sp.GetRequiredService<ChatGptPendingSignIns>(),
             sp.GetRequiredService<ChatGptSessions>(),
             sp.GetRequiredService<IHttpClientFactory>(),
             sp.GetRequiredService<IMultiplexAddress>(),
             sp.GetRequiredService<ILogger<ChatGptSignInCompleter>>()));
-        return services;
-    }
 
     public static IEndpointRouteBuilder MapChatGptAgent(this IEndpointRouteBuilder app)
     {
-        app.MapGet(Base, ListAsync);
-        app.MapGet(Base + "/{slug}", StatusAsync);
+        var connectors = app.MapGroup(Base).AddEndpointFilter(async (context, next) =>
+        {
+            try
+            {
+                return await next(context);
+            }
+            catch (SecretVaultException ex)
+            {
+                // The sign-in is in the person's Bitwarden, which did not answer (#550). The message is written for them.
+                return Fallback("bitwarden", ex.Message);
+            }
+        });
+        connectors.MapGet("", ListAsync);
+        connectors.MapGet("/{slug}", StatusAsync);
         // Antiforgery is checked inside, against the token the home page carries, so a failure is JSON too.
-        app.MapPost(Base + "/{slug}", AddAsync).DisableAntiforgery();
+        connectors.MapPost("/{slug}", AddAsync).DisableAntiforgery();
         return app;
     }
 
@@ -64,9 +71,10 @@ public static class ChatGptConnectorEndpoints
         return await GuardAsync(context, async () =>
         {
             var connectors = await client.ListConnectorsAsync(ct);
+            var ended = await EndedAsync(context, ct);
             return Results.Ok(new
             {
-                services = endpoints.All.Select(s => StatusOf(s, connectors)).ToList(),
+                services = endpoints.All.Select(s => StatusOf(s, connectors, ended)).ToList(),
             });
         });
     }
@@ -76,7 +84,7 @@ public static class ChatGptConnectorEndpoints
         if (ServiceOf(endpoints, slug) is not { } service) return Results.NotFound();
         var (client, refused) = await ClientAsync(context, ct);
         if (client is null) return refused!;
-        return await GuardAsync(context, async () => Results.Ok(StatusOf(service, await client.ListConnectorsAsync(ct))));
+        return await GuardAsync(context, async () => Results.Ok(StatusOf(service, await client.ListConnectorsAsync(ct), await EndedAsync(context, ct))));
     }
 
     /// <summary>
@@ -109,7 +117,7 @@ public static class ChatGptConnectorEndpoints
         {
             var name = IndexModel.ConnectorName(service);
             var existing = (await client.ListConnectorsAsync(ct)).FirstOrDefault(c => c.Name == name);
-            if (existing is { Connected: true }) return Results.Ok(new { name, connected = true });
+            if (existing is { Connected: true } && !(await EndedAsync(context, ct)).Contains(service.Slug)) return Results.Ok(new { name, connected = true });
 
             string connectorId;
             if (existing is not null)
@@ -155,11 +163,23 @@ public static class ChatGptConnectorEndpoints
         _ => "unknown",
     };
 
-    private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors)
+    /// <summary>
+    /// The services whose ChatGPT sign-in here has ended (#506). ChatGPT goes on reporting such a connector as connected
+    /// until it next calls it, so Multiplex's own record decides.
+    /// </summary>
+    private static async Task<IReadOnlySet<string>> EndedAsync(HttpContext context, CancellationToken ct)
+    {
+        var agents = await context.RequestServices.GetRequiredService<ConnectedAgents>()
+            .ForPersonAsync(MultiplexIdentity.PersonOf(context.User)!.Owner, ct);
+        return agents.Where(s => s.Value.Any(a => !a.Connected && string.Equals(a.Name, IndexModel.ChatGpt, StringComparison.OrdinalIgnoreCase)))
+            .Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static object StatusOf(AuthenticatedEndpoint service, IReadOnlyList<ChatGptConnector> connectors, IReadOnlySet<string> ended)
     {
         var name = IndexModel.ConnectorName(service);
         var match = connectors.FirstOrDefault(c => c.Name == name);
-        return new { slug = service.Slug, name, added = match is not null, connected = match?.Connected ?? false };
+        return new { slug = service.Slug, name, added = match is not null, connected = match is { Connected: true } && !ended.Contains(service.Slug) };
     }
 
     private static AuthenticatedEndpoint? ServiceOf(AuthenticatedEndpoints endpoints, string slug) =>

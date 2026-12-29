@@ -3,7 +3,11 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Secrets;
+using Multiplex.Server.Auth.Store;
+using Multiplex.Server.SignIn;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.SignIn;
 using Multiplex.Web.Agents;
@@ -20,14 +24,18 @@ public sealed class ChatGptAddTests : IAsyncDisposable
     private const string Slug = "amazon";
     private const string Name = "Amazon (Multiplex)";
     private readonly FakeChatGptSite _chatGpt = new();
+    private readonly BitwardenStoreTests.FakeVaults _vaults = new();
     private readonly SignInTestHost _host;
 
     public ChatGptAddTests()
     {
         _host = new SignInTestHost(new SignInTestOptions
         {
-            Services = services => services.AddHttpClient(ChatGptConnectorEndpoints.HttpClientName)
-                .ConfigurePrimaryHttpMessageHandler(() => _chatGpt),
+            Services = services =>
+            {
+                services.AddHttpClient(ChatGptConnectorEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => _chatGpt);
+                services.Replace(ServiceDescriptor.Singleton<ISecretVaultFactory>(_vaults));
+            },
         });
     }
 
@@ -102,6 +110,30 @@ public sealed class ChatGptAddTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_connector_ChatGPT_calls_connected_is_signed_in_again_when_its_sign_in_here_has_ended()
+    {
+        // ChatGPT reports a connector as connected until it next calls it; Multiplex knows its sign-in is over (#506).
+        _chatGpt
+            .On("GET", "/backend-api/ps/plugins/list", PluginListWith("asdk_app_1"))
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[{"connector_id":"asdk_app_1","auth_status":"ACTIVE"}]}""")
+            .On("POST", "/backend-api/aip/connectors/links/oauth", JsonSerializer.Serialize(new { redirect_url = AuthorizeUrl("?state=s") }));
+        var client = await SignedInAsync();
+        await _host.Get<IAuthStore>().WriteAsync(s =>
+        {
+            const string chatGpt = "https://chatgpt.com/oauth/client.json";
+            var ended = new AgentConnectionRecord(TestPeople.OwnerOf(), Slug, chatGpt, DateTimeOffset.UtcNow, "ChatGPT");
+            s.Connections[AgentConnectionRecord.KeyOf(ended.Owner, Slug, chatGpt)] = ended;
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None);
+
+        var status = JsonDocument.Parse(await client.Http.GetStringAsync($"{ChatGptConnectorEndpoints.Base}/{Slug}")).RootElement;
+        var (_, body) = await AddAsync(client);
+
+        Assert.False(status.GetProperty("connected").GetBoolean());
+        Assert.Equal(AuthorizeUrl("?state=s"), body.GetProperty("authorizeUrl").GetString());
+    }
+
+    [Fact]
     public async Task A_connected_connector_of_the_same_name_is_left_as_it_is()
     {
         _chatGpt
@@ -143,6 +175,51 @@ public sealed class ChatGptAddTests : IAsyncDisposable
         Assert.True(body.GetProperty("fallback").GetBoolean());
         Assert.Equal("no-session", body.GetProperty("reason").GetString());
         Assert.Empty(_chatGpt.Requests);
+    }
+
+    private static readonly BitwardenAccess Bitwarden = new("0.token.secret:key", Guid.NewGuid());
+
+    [Fact]
+    public async Task A_linked_persons_ChatGPT_sign_in_is_kept_in_their_Bitwarden_and_the_button_uses_it()
+    {
+        NoConnectorsYet();
+        var client = await SignedInAsync(withChatGpt: false);
+        await _host.Get<BitwardenLinking>().LinkAsync(TestPeople.OwnerOf(), Bitwarden, CancellationToken.None);
+        var (_, page) = await client.GetAsync("/agents/chatgpt");
+
+        await PostFormAsync(client, "/agents/chatgpt", page, ("session", """{"accessToken":"pasted-token-123","account":{"id":"acct-7"}}"""));
+        var list = await client.Http.GetAsync(ChatGptConnectorEndpoints.Base);
+
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.All(_chatGpt.Requests, r => Assert.Equal("Bearer pasted-token-123", r.Authorization));
+        Assert.Contains("pasted-token-123", await _vaults.For(Bitwarden).GetAsync("multiplex/agents/chatgpt", CancellationToken.None));
+        Assert.False(File.Exists(Path.Combine(_host.DataPath, "users", TestPeople.OwnerOf(), "agents", "chatgpt", "session.bin")));
+    }
+
+    [Fact]
+    public async Task When_Bitwarden_does_not_answer_the_button_and_the_page_say_so_and_the_sign_in_is_kept()
+    {
+        var client = await SignedInAsync();
+        await _host.Get<BitwardenLinking>().LinkAsync(TestPeople.OwnerOf(), Bitwarden, CancellationToken.None);
+        _vaults.For(Bitwarden).Failure = new SecretVaultException("Bitwarden is down.");
+
+        var (status, body) = await AddAsync(client);
+        var (page, html) = await client.GetAsync("/agents/chatgpt");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal("bitwarden", body.GetProperty("reason").GetString());
+        Assert.Equal("Bitwarden is down.", body.GetProperty("message").GetString());
+        Assert.Empty(_chatGpt.Requests);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Bitwarden is down.", html);
+        var (saved, saveHtml) = await PostFormAsync(client, "/agents/chatgpt", html, ("session", """{"accessToken":"new-token"}"""));
+        var (forgot, forgetHtml) = await PostFormAsync(client, "/agents/chatgpt?handler=Forget", html);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Contains("Bitwarden is down.", saveHtml);
+        Assert.Equal(HttpStatusCode.OK, forgot.StatusCode);
+        Assert.Contains("Bitwarden is down.", forgetHtml);
+        _vaults.For(Bitwarden).Failure = null;
+        Assert.NotNull(await _host.Get<ChatGptSessions>().GetAsync(TestPeople.OwnerOf(), CancellationToken.None));
     }
 
     [Fact]

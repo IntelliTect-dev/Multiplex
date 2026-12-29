@@ -9,12 +9,28 @@ public static class GoogleFlightsDocs
     private const string VerifyNote =
         " Answers are cached for about 12 minutes; set verify to true when the user asks to verify, confirm, double-check or refresh.";
 
+    // Which connector answers a flight question is the owner's decision (#492); DeltaDocs and TripItDocs say the same.
+    private const string SearchRouting =
+        "Use it for cash fares and to compare airlines. For prices in miles, award seats, upgrade certificates (GUC or " +
+        "RUC) or a search of Delta alone, use the Delta SkyMiles connector's delta_skymiles_search_flights instead, when " +
+        "it is connected, or else the Delta connector's delta_search_flights (no sign-in). Basic Economy is left out " +
+        "unless the person asks for it. ";
+
+    private const string FlexibleDatesFallback =
+        " When this view is not available, Delta's own fares come from the Delta SkyMiles connector's " +
+        "delta_skymiles_flexible_dates (3 days either way) and delta_skymiles_price_calendar (about five weeks) when it " +
+        "is connected, or else the Delta connector's delta_flexible_dates and delta_price_calendar (no sign-in); say " +
+        "that they cover Delta only. For prices in miles, use those first.";
+
     public const string SearchFlights =
         "Searches Google Flights for one-way or round-trip flights and lists the options for the first leg, with prices, " +
-        "times, stops, layovers and airlines. A round trip's prices are for the whole trip. Each option has a selection: " +
+        "times, stops, layovers and airlines. " + SearchRouting + "A round trip's prices are for the whole trip. Each option has a selection: " +
         "pass a round trip's outbound choice to get_return_flights (Get-FlightReturn). Multi-city trips are not available: " +
         "Google loads them only through its page's own script; search each leg as one way instead (one-way prices). " +
-        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport)." + VerifyNote;
+        "Airports are three-letter IATA codes; look them up first with lookup_airport (Find-Airport). For flexible " +
+        "dates on a round trip, use get_date_grid (Get-FlightDateGrid) or get_price_graph (Get-FlightPriceGraph) first, " +
+        "then search the dates chosen. When those are not available, a person opens google_flights_url (GoogleFlightsUrl) " +
+        "and presses \"Date grid\" or \"Price graph\" above the results." + VerifyNote;
 
     public const string GetReturnFlights =
         "Lists a round trip's return flights after its outbound is chosen, with round-trip prices. Pass the selection of " +
@@ -24,13 +40,32 @@ public static class GoogleFlightsDocs
         "Not available: Google Flights lists sellers and fares only through its booking page's own script. Given the " +
         "selection of a return flight, this answers that booking options are not available (available: false; an error " +
         "in PowerShell) with the Google Flights booking page's link, for the person to open and buy from there. Nothing " +
-        "is sent to Google and nothing is booked; verify changes nothing here.";
+        "is sent to Google and nothing is booked; verify changes nothing here. A Delta flight is bought from Delta itself " +
+        "(delta.com), not through this link; every other airline's flight is bought through the link.";
 
-    public const string GetPriceCalendar =
-        "Not available: Google Flights prices dates only through its page's own script. For a one-way or round trip, this " +
-        "answers that price calendars are not available (available: false; an error in PowerShell) with the Google " +
-        "Flights search page's link, whose Date grid the person can open; to compare dates here, search each date with " +
-        "search_flights (Find-Flight). Nothing is sent to Google; verify changes nothing here.";
+    private const string BrowserNote =
+        " Google shows this view only through its search page's own script, so the Multiplex server opens that page in its " +
+        "own Chrome, at most once every 15 minutes for both views together: ask for the one view that answers the question. verify within " +
+        "those 15 minutes gives the kept answer for the same dates, with from_cache and its time. " +
+        "If Google turns the browser away, the views stop for some hours. Then the answer says it is not available " +
+        "(available: false) with the reason and the search page's link, where a person presses the view's button to see it. " +
+        "The PowerShell commands open no browser and always say so, as an error. Not available never means no prices: " +
+        "search the dates that matter one at a time with search_flights (Find-Flight) instead.";
+
+    public const string GetDateGrid =
+        "Lists a round trip's prices for each departure date by each return date, as Google Flights' Date grid shows them: " +
+        "up to 7 departure dates by 7 return dates, with the cheapest pair. Give the departure and return date ranges; a " +
+        "pair Google did not price is missing. Then search the chosen dates with search_flights (Find-Flight). The first choice for flexible dates a few days either way." +
+        FlexibleDatesFallback +
+        BrowserNote + VerifyNote;
+
+    public const string GetPriceGraph =
+        "Lists a round trip's price for each departure date, for a fixed trip length, as Google Flights' Price graph shows " +
+        "them: up to 61 departure dates, with the cheapest. Give the departure date range and the trip length in days; a " +
+        "date Google did not price is missing; shown_through says how far the page's graph went (about six weeks), so ask " +
+        "again from the next day, 15 minutes later, for later dates. A one-way Price graph is not available yet: without a trip length this " +
+        "answers that it is not available, with the search page's link. Then search the chosen dates with search_flights " +
+        "(Find-Flight). The first choice for the cheapest dates across some weeks." + FlexibleDatesFallback + BrowserNote + VerifyNote;
 
     public const string LookupAirport =
         "Finds airports for a place name, city or code, as Google Flights' own airport box does, e.g. 'Denver', 'Paris' or " +
@@ -98,13 +133,13 @@ public static class GoogleFlightsDocs
 
     public const string DepartureDateFrom = "First departure date to price, yyyy-MM-dd.";
 
-    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd.";
+    public const string DepartureDateTo = "Last departure date to price, yyyy-MM-dd: at most 6 days after the first for the Date grid (7 dates), 60 for the Price graph (61 dates).";
 
-    public const string TripLengthDays = "Days between departure and return for a round trip. Give this or the return date range; neither for one way.";
+    public const string TripLengthDays = "Days between departure and return for a round trip's Price graph, e.g. 7. Omit for one way, which is not available yet.";
 
-    public const string ReturnDateFrom = "For a round trip's date grid: first return date, yyyy-MM-dd.";
+    public const string ReturnDateFrom = "First return date of the Date grid, yyyy-MM-dd.";
 
-    public const string ReturnDateTo = "For a round trip's date grid: last return date, yyyy-MM-dd.";
+    public const string ReturnDateTo = "Last return date of the Date grid, yyyy-MM-dd; at most 6 days after the first (7 dates).";
 
     public const string AirportQuery = "What to look up: a city, airport name or code, e.g. 'Denver'.";
 

@@ -12,6 +12,9 @@ public enum TraktFailureKind
     /// <summary>The session no longer works and cannot be renewed: sign in again.</summary>
     SignedOut,
 
+    /// <summary>The session belongs to another Trakt API app, so this one must not renew it. The session itself may be fine.</summary>
+    OtherApp,
+
     /// <summary>Trakt has nothing at that address (an unknown title, list or user).</summary>
     NotFound,
 

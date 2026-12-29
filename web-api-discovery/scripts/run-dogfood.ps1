@@ -68,7 +68,7 @@ function Invoke-SessionProbe {
     $req = [System.Net.HttpWebRequest]::Create('https://api.tripit.com/v1/list/trip/format/json')
     $req.Method = 'GET'
     $req.Headers.Add('Cookie', $cookieHeader)
-    $req.UserAgent = 'web-api-discovery-dogfood-probe/0.1 (+https://github.com/IntelliTect-Samples/web-api-discovery)'
+    $req.UserAgent = 'web-api-discovery-dogfood-probe/0.1 (+https://github.com/IntelliTect-dev/Multiplex)'
     $req.Accept = 'application/json'
     $req.Timeout = 8000
     try {
@@ -262,7 +262,7 @@ $scriptsDir = Join-Path $repoRoot 'skills/web-api-discovery/scripts'
 $runAgent   = Join-Path $scriptsDir 'codegen/run-agent.js'
 
 if (-not (Test-Path $runAgent)) {
-    throw "run-agent.js not found at $runAgent (run from a clone of IntelliSDLC.ai)"
+    throw "run-agent.js not found at $runAgent (run from a clone of Multiplex, https://github.com/IntelliTect-dev/Multiplex)"
 }
 if (-not (Test-Path $Reference)) {
     throw "Reference project not found: $Reference"

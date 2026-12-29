@@ -116,7 +116,7 @@ public sealed class ToolsPageTests(ToolsTestApp app) : IClassFixture<ToolsTestAp
         var session = McpEndpointRouting.ToolsFor(app.Services.GetRequiredService<IOptions<McpServerOptions>>().Value.ToolCollection, "echo")
             .Select(t => t.ProtocolTool.Name).ToList();
         Assert.Equal(session.Order(), shown.Order());
-        Assert.Equal(["echo_delete", "echo_shapes", "echo_whoami"], shown.Order());
+        Assert.Equal(["echo_delete", "echo_fail", "echo_shapes", "echo_whoami"], shown.Order());
         Assert.DoesNotContain("echo_open_whoami", page.Html);
     }
 

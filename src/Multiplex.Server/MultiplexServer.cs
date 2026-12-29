@@ -59,7 +59,9 @@ public static class MultiplexServerExtensions
             {
                 options.Stateless = true;
                 options.ConfigureSessionOptions = McpEndpointRouting.ConfigureForEndpoint;
-            });
+            })
+            // The home page shows whether each connected agent's calls work (#506).
+            .WithRequestFilters(filters => filters.AddCallToolFilter(McpEndpointRouting.NoteCall));
 
         var served = new ServedServices();
         services.AddSingleton(served);
@@ -75,12 +77,12 @@ public static class MultiplexServerExtensions
     /// Adds the server's middleware and maps its endpoints. The middleware is WebSockets (the live sign-in mirror),
     /// routing, the sign-in cookie, rate limits, the access gate (<see cref="AccessGate"/>) and authorization. The
     /// endpoints are <see cref="HealthPath"/>, the OAuth endpoints and metadata, sign-out, each service's
-    /// <c>/{slug}/mcp</c>, the service icons, the connect pages and the hand-over pages. Call it after the app's own
+    /// <c>/{slug}/mcp</c>, the service icons, the connect pages, the Bitwarden settings pages (#472) and the hand-over pages. Call it after the app's own
     /// exception handler and HTTPS redirection, and before mapping its own pages, which are then behind the access
     /// gate: a page needs a person signed in, except from this machine. A request counts as from this machine when it
     /// comes over loopback with no <c>X-Forwarded-For</c> or <c>Forwarded</c> header, so a reverse proxy on the same
     /// machine must add one. Fails at startup when a service is served without sign-in or its sign-in definition
-    /// signs in to another site, or, outside Development, when <c>Multiplex:PublicBaseUrl</c> is not set.
+    /// signs in to another site, a site it uses is not served, or, outside Development, when <c>Multiplex:PublicBaseUrl</c> is not set.
     /// </summary>
     public static WebApplication MapMultiplexServer(this WebApplication app)
     {
@@ -89,6 +91,7 @@ public static class MultiplexServerExtensions
         McpEndpointRouting.EnsureEveryEndpointRequiresSignIn(served.All,
             app.Services.GetRequiredService<IOptions<AuthenticatedEndpointOptions>>());
         EnsureEverySignInIsForItsService(served.All, app.Services.GetServices<ISiteSignInDefinition>());
+        EnsureUsedSitesAreServed(served.All);
         EnsureSiteDataMovesFit(served.All, app.Services.GetServices<SiteDataMove>());
 
         app.UseWebSockets();
@@ -102,6 +105,7 @@ public static class MultiplexServerExtensions
         app.MapMcpEndpoints();
         app.MapServiceIcons();
         app.MapConnectPages();
+        app.MapBitwardenPages();
         app.MapSiteHandOverPages();
         return app;
     }
@@ -113,6 +117,16 @@ public static class MultiplexServerExtensions
     private static void EnsureSiteDataMovesFit(IEnumerable<MultiplexService> services, IEnumerable<SiteDataMove> moves)
     {
         var problems = SiteDataMover.ProblemsOf(moves, services.Select(s => s.Slug));
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"The server cannot start: {string.Join("; ", problems)}.");
+        }
+    }
+
+    /// <summary>Fails when a service uses a site (<see cref="MultiplexService.UsesSites"/>) that no served service signs in to.</summary>
+    private static void EnsureUsedSitesAreServed(IReadOnlyCollection<MultiplexService> services)
+    {
+        var problems = ServiceRules.UsedSiteProblemsOf(services).ToList();
         if (problems.Count > 0)
         {
             throw new InvalidOperationException($"The server cannot start: {string.Join("; ", problems)}.");
@@ -208,7 +222,8 @@ public sealed class MultiplexServerBuilder
         }
 
         _served.Add(service);
-        Auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning);
+        Auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning,
+            service.UsesSites.Count > 0);
         if (service.SignIn is { } definition) SignIn.AddSite(definition);
         // As IEnumerable<Type>: a List<Type> would bind to the SDK's WithTools<T>(T target) and register the list itself,
         // which has no tools.
@@ -275,5 +290,29 @@ public static class ServiceRules
             yield return $"service '{service.Slug}' acts for no one, so it takes no sign-in definition";
         if (service.SignIn is { } signIn && !(typeof(ISiteSignInDefinition).IsAssignableFrom(signIn) && signIn is { IsClass: true, IsAbstract: false }))
             yield return $"service '{service.Slug}': {signIn.FullName} is not an ISiteSignInDefinition class";
+
+        if (service.NeedsSiteAccount && service.UsesSites.Count > 0)
+            yield return $"service '{service.Slug}' uses other sites' sign-ins, so it has none of its own (NeedsSiteAccount = false)";
+        if (service.UsesSites.Contains(service.Slug, StringComparer.Ordinal))
+            yield return $"service '{service.Slug}' names itself as a site it uses";
+        foreach (var repeated in service.UsesSites.GroupBy(s => s, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            yield return $"service '{service.Slug}' names '{repeated.Key}' twice as a site it uses";
+    }
+
+    /// <summary>
+    /// Every site one of <paramref name="services"/> uses (<see cref="MultiplexService.UsesSites"/>) that none of them
+    /// signs in to. Needs them all, so it is checked once every service is known.
+    /// </summary>
+    public static IEnumerable<string> UsedSiteProblemsOf(IReadOnlyCollection<MultiplexService> services)
+    {
+        foreach (var service in services)
+        {
+            foreach (var site in service.UsesSites.Where(s => s != service.Slug).Distinct(StringComparer.Ordinal))
+            {
+                var used = services.FirstOrDefault(s => string.Equals(s.Slug, site, StringComparison.Ordinal));
+                if (used is null) yield return $"service '{service.Slug}' uses the site '{site}', which no service serves";
+                else if (!used.NeedsSiteAccount) yield return $"service '{service.Slug}' uses the site '{site}', which has no sign-in";
+            }
+        }
     }
 }

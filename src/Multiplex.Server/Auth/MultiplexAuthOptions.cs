@@ -53,7 +53,8 @@ public sealed class AuthenticatedEndpointOptions
 
     /// <summary>One <see cref="MultiplexAuthBuilder.RequireAuthFor"/> call, as given.</summary>
     internal sealed record Registration(
-        string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl, ServiceStage Stage, string? Warning);
+        string Slug, string DisplayName, bool NeedsSiteAccount, string? WebsiteUrl, ServiceStage Stage, string? Warning,
+        bool UsesOtherSites = false);
 }
 
 /// <summary>Fixed protocol lifetimes (not configurable: clients depend on them being short).</summary>
@@ -63,6 +64,12 @@ internal static class AuthLifetimes
     public static readonly TimeSpan AuthorizationCode = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan AccessToken = TimeSpan.FromHours(1);
     public static readonly TimeSpan UnusedClient = TimeSpan.FromDays(90);
+
+    /// <summary>How long a connection is remembered after its sign-in ran out or was revoked, so the home page can ask for a new sign-in (#506).</summary>
+    public static readonly TimeSpan EndedConnection = TimeSpan.FromDays(90);
+
+    /// <summary>A tool call that went like the one before is saved at most this often per connection, so busy agents don't rewrite the store.</summary>
+    public static readonly TimeSpan CallNoteGranularity = TimeSpan.FromMinutes(5);
 
     /// <summary>Last-used stamps are written at most this often per client, so busy clients don't rewrite the store.</summary>
     public static readonly TimeSpan ClientTouchGranularity = TimeSpan.FromHours(1);

@@ -149,7 +149,7 @@ async function main() {
     const playwright = require(resolved.path);
 
     const projectUA = process.env.CAPTURE_USER_AGENT
-        || 'web-api-discovery/0.1 (+https://github.com/IntelliTect-Samples/web-api-discovery)';
+        || 'web-api-discovery/0.1 (+https://github.com/IntelliTect-dev/Multiplex)';
 
     const browser = await playwright.chromium.launch({ headless: !!args.headless });
     const contextOptions = {

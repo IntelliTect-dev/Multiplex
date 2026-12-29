@@ -64,6 +64,9 @@ public static class EchoTools
     public static string WhoAmI(IHttpContextAccessor http, [Description("Said back.")] string note) =>
         JsonSerializer.Serialize(new { caller = Caller(http), note });
 
+    [McpServerTool(Name = "echo_fail"), Description("Always fails.")]
+    public static string Fail() => throw new InvalidOperationException("broken");
+
     [McpServerTool(Name = "echo_shapes"), Description("Says its arguments back.")]
     public static string Shapes(
         [Description("Some text.")] string text,

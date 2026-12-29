@@ -17,7 +17,10 @@
     "cityLocalityName -- the provider's city field; its tail word `name` keeps it out",
     "of the typed-PII city kind, so only its key can catch it.",
     "storedFOPList -- the provider's stored forms of payment: every leaf of a saved",
-    "card (its nickname, last four, expiry, holder) is the cardholder's own data."
+    "card (its nickname, last four, expiry, holder) is the cardholder's own data.",
+    "",
+    "publicLists (issue #546): where text with no field name is public, so the scrub",
+    "keeps it and the leak gate passes it. One host, one path, and why."
   ],
   "schemaVersion": 1,
   "secretHeaders": ["x-goog-batchexecute-bgr", "x-client-data"],
@@ -33,5 +36,12 @@
     "caseNumber",
     "cityLocalityName",
     "storedFOPList"
+  ],
+  "publicLists": [
+    {
+      "host": "www.google.com",
+      "pathPrefix": "/_/FlightsFrontendUi/",
+      "reason": "Google Flights answers: airports, cities, airlines and fares."
+    }
   ]
 }

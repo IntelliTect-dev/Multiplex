@@ -6,7 +6,7 @@
     CompanyName            = 'IntelliTect'
     Copyright              = '(c) Mark Michaelis. All rights reserved.'
     Description            = 'Delta Air Lines reimbursement requests from PowerShell, over delta.com''s own form endpoints (direct HTTP, no browser, no sign-in). Request-DeltaReimbursement files a real claim.'
-    PowerShellVersion      = '7.5'
+    PowerShellVersion      = '7.6'
     DotNetFrameworkVersion = '10.0'
     CompatiblePSEditions   = @('Core')
     FormatsToProcess       = @('Delta.Format.ps1xml')

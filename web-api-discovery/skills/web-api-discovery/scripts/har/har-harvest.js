@@ -81,6 +81,30 @@ const MAX_WALK_DEPTH = 40;
 // Alternatives per compiled matcher, as in subs-survivors.js.
 const MATCHER_CHUNK_SIZE = 2000;
 
+// Unnamed values (#546) swept from the rest of a capture. The sweep's matcher
+// holds every spelling of every value, and a list can hold a hundred thousand
+// texts or a whole transcript: unbounded, it exhausts the memory. So a bound on
+// how many, on how long one is, and on the bytes of all of them together.
+// Every text is still replaced where it stands, and the scrub says how many it
+// did not sweep.
+const MAX_UNNAMED_SWEPT = 5000;
+const MAX_UNNAMED_SWEPT_CHARS = 200;
+const MAX_UNNAMED_SWEPT_TOTAL = 200000;
+
+/** A test that says, value by value, whether an unnamed text still fits the sweep. */
+function unnamedSweepBudget() {
+    let count = 0;
+    let total = 0;
+    return (value) => {
+        if (value.length > MAX_UNNAMED_SWEPT_CHARS || count >= MAX_UNNAMED_SWEPT) return false;
+        const size = Buffer.byteLength(value);
+        if (total + size > MAX_UNNAMED_SWEPT_TOTAL) return false;
+        count++;
+        total += size;
+        return true;
+    };
+}
+
 function requireSalt(salt) {
     if (typeof salt !== 'string' || salt === '') {
         throw new Error('har-harvest: a salt is required -- a fake without one would be a reversible digest');
@@ -149,15 +173,22 @@ function isDistinctive(text) {
 function createHarvest(policy, salt, options) {
     const harvestKey = harPolicy.harvestKeyTest(policy);
     const off = !policy || harShapes.settingFor(policy, 'identity', KIND) === 'off';
-    if (harvestKey) requireSalt(salt);
+    // Text no field name describes (#546) is replaced by the same walk, under
+    // its own policy class: either control works with the other one off.
+    const unnamedOff = !policy || harShapes.settingFor(policy, 'identity', harShapes.UNNAMED_KIND) === 'off';
+    const named = harvestKey && !off ? harvestKey : null;
+    if (harvestKey || !unnamedOff) requireSalt(salt);
     const run = {
-        active: Boolean(harvestKey) && !off,
+        active: Boolean(named) || !unnamedOff,
         values: new Map(),
         // The scrub passes ITS identity set, so every other pass sees a harvest
         // fake as already substituted and never rewrites it (a quoted cookie
         // fake is 17 characters, which the cookie control would take as a token).
         produced: (options && options.produced) || new Set(),
         leaves: 0,
+        // Of those, the ones replaced for having no field name (#546).
+        unnamed: 0,
+        unnamedValues: new Set(),
         // Bodies the structural walk could not finish that NAME a harvest key:
         // their leaves were not replaced, and the run says so (#197).
         unwalked: 0,
@@ -166,6 +197,7 @@ function createHarvest(policy, salt, options) {
         // rename that key across the capture (#197 review I3).
         keyNames: new Set(),
         harvestEntry,
+        harvestUnnamed,
     };
     const noteName = (name) => {
         if (typeof name === 'string' && name.length >= SWEEP_MIN_WITH_DIGIT && name.length <= 128) {
@@ -205,29 +237,35 @@ function createHarvest(policy, salt, options) {
     };
 
     // The replacement TOKEN for one leaf the scanner found under a harvest key.
-    const rewrite = (value, isString, keyPath) => {
+    const rewrite = (value, isString, keyPath, unnamed) => {
         if (value === '') return null;
+        if (unnamed) {
+            run.unnamed++;
+            run.unnamedValues.add(value);
+            return JSON.stringify(record(value, null));
+        }
         if (!isString && (value === 'true' || value === 'false' || value === 'null')) return null;
         const fake = record(value, fieldOf(keyPath));
         if (isString) return JSON.stringify(fake);
         return readsAsNumber(fake) ? fake : JSON.stringify(fake);
     };
 
-    const walk = (node, depth, set) => {
+    const walk = (node, depth, set, unnamedText, key = named) => {
         if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return;
         if (typeof node === 'string') {
             const status = { unwalked: false };
-            const next = harShapes.rewriteJsonBody(node, harvestKey, rewrite, { onKey: noteName, status });
-            if (status.unwalked && harShapes.harvestKeyInRawText(node, harvestKey)) run.unwalked++;
+            const next = harShapes.rewriteJsonBody(node, key, rewrite, { onKey: noteName, status, unnamedText });
+            if ((unnamedText && harShapes.unreadUnnamedText(node, status))
+                || (status.unwalked && harShapes.harvestKeyInRawText(node, named))) run.unwalked++;
             if (next !== node) set(next);
             return;
         }
         if (Array.isArray(node)) {
-            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; });
+            for (let i = 0; i < node.length; i++) walk(node[i], depth + 1, (v) => { node[i] = v; }, unnamedText, key);
             return;
         }
         if (typeof node === 'object') {
-            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; });
+            for (const k of Object.keys(node)) walk(node[k], depth + 1, (v) => { node[k] = v; }, unnamedText, key);
         }
     };
 
@@ -235,11 +273,38 @@ function createHarvest(policy, salt, options) {
         if (!run.active || !entry || typeof entry !== 'object') return;
         // Name/value pairs outside JSON first -- headers, cookies, query and
         // form parameters -- so the walk below sees a fake and leaves it.
-        harShapes.harvestPairs(entry, harvestKey, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
+        if (named) harShapes.harvestPairs(entry, named, (value, _at, name) => (value === '' ? null : record(value, name)), noteName);
+        walkEntry(entry, named);
+    }
+
+    /**
+     * Unnamed text once more, after the passes that write a fake where a value
+     * is ECHOED. One of those fakes reads as words -- a made-up city -- so in a
+     * plain list the gate could not tell it from a real one, and the floor
+     * blunted the whole body over it (#546).
+     */
+    function harvestUnnamed(entry) {
+        if (unnamedOff || !entry || typeof entry !== 'object') return;
+        const { unwalked } = run;
+        walkEntry(entry, null);
+        run.unwalked = unwalked;    // counted by the first pass
+    }
+
+    function walkEntry(entry, key) {
+        const unnamedText = harShapes.readsUnnamedText(entry, policy);
+        if (!key && !unnamedText) return;
+        if (unnamedText) {
+            harShapes.encodedJsonValues(entry, (text) => {
+                const status = {};
+                const next = harShapes.rewriteJsonBody(text, null, rewrite, { onKey: noteName, unnamedText, status });
+                if (harShapes.unreadUnnamedText(text, status)) run.unwalked++;
+                return next;
+            });
+        }
         // Every string of the entry but the few WE wrote, as the gate walks it.
         for (const k of Object.keys(entry)) {
             if (harShapes.ENTRY_OWN_FIELDS.has(k)) continue;
-            walk(entry[k], 0, (v) => { entry[k] = v; });
+            walk(entry[k], 0, (v) => { entry[k] = v; }, unnamedText, key);
         }
     }
 
@@ -261,7 +326,13 @@ function escapeRegExp(s) {
 function chunked(needles, flags) {
     const regexes = [];
     for (let i = 0; i < needles.length; i += MATCHER_CHUNK_SIZE) {
-        regexes.push(new RegExp(needles.slice(i, i + MATCHER_CHUNK_SIZE).map(escapeRegExp).join('|'), flags));
+        const source = needles.slice(i, i + MATCHER_CHUNK_SIZE).map(escapeRegExp).join('|');
+        try {
+            regexes.push(new RegExp(source, flags));
+        } catch {
+            // The engine's own message quotes the pattern, which is the values.
+            throw new Error(`har-harvest: a matcher of ${source.length} characters for the values to sweep was refused as too large`);
+        }
     }
     return regexes;
 }
@@ -455,6 +526,9 @@ module.exports = {
     KIND,
     SWEEP_MIN_WITH_DIGIT,
     SWEEP_MIN_ANY,
+    MAX_UNNAMED_SWEPT,
+    MAX_UNNAMED_SWEPT_CHARS,
+    unnamedSweepBudget,
     fakeFor,
     isDistinctive,
     createHarvest,

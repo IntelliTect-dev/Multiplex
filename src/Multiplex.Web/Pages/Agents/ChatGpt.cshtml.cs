@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Secrets;
 using Multiplex.Server.Identity;
 using Multiplex.Web.Agents;
 
@@ -29,7 +30,7 @@ public class ChatGptModel(ChatGptSessions sessions) : PageModel
             await sessions.SetAsync(person.Owner, ChatGptSession.Parse(session ?? "", existing?.DeviceId), ct);
             Message = "ChatGPT is connected. Add to ChatGPT on the home page now adds services for you.";
         }
-        catch (FormatException ex)
+        catch (Exception ex) when (ex is FormatException or SecretVaultException)
         {
             Message = ex.Message;
             MessageIsError = true;
@@ -41,8 +42,16 @@ public class ChatGptModel(ChatGptSessions sessions) : PageModel
     public async Task<IActionResult> OnPostForgetAsync(CancellationToken ct)
     {
         if (MultiplexIdentity.PersonOf(User) is not { } person) return Forbid();
-        await sessions.RemoveAsync(person.Owner);
-        Message = "Multiplex no longer holds your ChatGPT sign-in.";
+        try
+        {
+            await sessions.RemoveAsync(person.Owner);
+            Message = "Multiplex no longer holds your ChatGPT sign-in.";
+        }
+        catch (SecretVaultException ex)
+        {
+            Message = ex.Message;
+            MessageIsError = true;
+        }
         await LoadAsync(ct);
         return Page();
     }
@@ -51,6 +60,15 @@ public class ChatGptModel(ChatGptSessions sessions) : PageModel
     {
         var person = MultiplexIdentity.PersonOf(User);
         SignedIn = person is not null;
-        Session = person is null ? null : await sessions.GetAsync(person.Owner, ct);
+        try
+        {
+            Session = person is null ? null : await sessions.GetAsync(person.Owner, ct);
+        }
+        catch (SecretVaultException ex)
+        {
+            // The person's Bitwarden did not answer (#550); a message already set says what just failed.
+            Message ??= ex.Message;
+            MessageIsError = true;
+        }
     }
 }

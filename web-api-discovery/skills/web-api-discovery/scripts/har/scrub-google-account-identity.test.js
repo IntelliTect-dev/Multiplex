@@ -182,7 +182,8 @@ test('the guarded body keeps its guard line and its JSON still parses', () => {
 test('the avatar keeps its host and size suffix, and the id keeps its width', () => {
     const doc = JSON.parse(first.entries[0].response.content.text.split('\n')[1]);
     const [name, avatar, id] = doc[0][3];
-    assert.strictEqual(name, OWNER_NAME, 'the tuple moved or the name slot changed shape');
+    // A name with no field name is replaced as unnamed text (#546).
+    assert.ok(/^hv-[a-p]{12}$/.test(name), 'the tuple moved, or the owner name survived');
     assert.ok(avatar.startsWith('https://lh3.googleusercontent.com/a-/'), 'the avatar lost its host or path');
     assert.ok(avatar.endsWith('=s64-c'), 'the avatar lost its size suffix');
     assert.ok(/^\d{21}$/.test(id), 'the account id fake is not 21 digits');

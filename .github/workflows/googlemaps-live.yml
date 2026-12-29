@@ -40,11 +40,12 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
 
       # The tests read the session from a file, as on the owner's PC. The secret goes to the file through the
       # environment, never on a command line, and the file is readable by the runner's user only.
       - name: Write the test session to a file
+        id: session
         env:
           GOOGLEMAPS_TEST_SESSION: ${{ secrets.GOOGLEMAPS_TEST_SESSION }}
           GOOGLEMAPS_TEST_ACCOUNT: ${{ secrets.GOOGLEMAPS_TEST_ACCOUNT }}
@@ -66,15 +67,18 @@ jobs:
           --logger "console;verbosity=normal" --logger "trx;LogFileName=googlemaps-live.trx" --results-directory "$RUNNER_TEMP/live-results"
 
       # A run where every live test skipped (a setting missing) proves nothing: it fails.
+      # Google Photos' live test moved to the MemoryVault repository with the service (#445).
       - name: Require a live test to have passed
         run: |
-          trx="$RUNNER_TEMP/live-results/googlemaps-live.trx"
-          passed=$(grep -o '<Counters [^>]*' "$trx" | grep -o ' passed="[0-9]*"' | grep -o '[0-9]\+' || echo 0)
-          if [ "${passed:-0}" -lt 1 ]; then
-            echo "::error::No signed-in Google Maps live test passed (all skipped?). Check the secrets and settings."
-            exit 1
-          fi
-          echo "$passed live test(s) passed."
+          for name in googlemaps-live; do
+            trx="$RUNNER_TEMP/live-results/$name.trx"
+            passed=$(grep -o '<Counters [^>]*' "$trx" | grep -o ' passed="[0-9]*"' | grep -o '[0-9]\+' || echo 0)
+            if [ "${passed:-0}" -lt 1 ]; then
+              echo "::error::No $name test passed (all skipped?). Check the secrets and settings."
+              exit 1
+            fi
+            echo "$name: $passed live test(s) passed."
+          done
 
       - name: Remove the test session file
         if: always()

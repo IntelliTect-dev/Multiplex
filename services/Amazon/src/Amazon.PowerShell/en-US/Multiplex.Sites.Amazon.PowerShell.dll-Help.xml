@@ -1,0 +1,445 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Find-AmazonProduct</command:name>
+      <command:verb>Find</command:verb>
+      <command:noun>AmazonProduct</command:noun>
+      <maml:description>
+        <maml:para>Searches amazon.com and writes each product found: its ASIN, title, link, price, stars, number of ratings and weightedRating.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Searches amazon.com and writes each product found: its ASIN, title, link, price, stars, number of ratings and weightedRating. It reads amazon.com (US) signed out, as any visitor would: no Amazon account, cart, orders or personal data are involved, and nothing is changed. Sponsored results are dropped, and nothing rated below 3 stars is written. When more pages are left, an information message names the -StartPage to continue from; Amazon's notes and warnings are written as warnings. Pipe the products to Get-AmazonProduct to read each one in full. If Amazon shows a robot check, the command fails: this module cannot show the check to a person, so wait until the time the error gives and run the command again.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Find-AmazonProduct</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Query</maml:name>
+          <maml:description>
+            <maml:para>What to search for, as typed into Amazon's search box. 1 to 200 characters.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Filter</maml:name>
+          <maml:description>
+            <maml:para>Filter codes from Get-AmazonSearchFilter, such as p_123:3271. At most 10, one per group. Price and stars are set with -MinPrice, -MaxPrice and -MinRating, not here.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String[]</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinPrice</maml:name>
+          <maml:description>
+            <maml:para>Lowest price in US dollars, 0 to 100,000. Default: no lower limit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Decimal</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Decimal</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MaxPrice</maml:name>
+          <maml:description>
+            <maml:para>Highest price in US dollars, 0 to 100,000. Default: no upper limit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Decimal</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Decimal</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinRating</maml:name>
+          <maml:description>
+            <maml:para>Lowest star rating, 3 to 5. Default 3 (4 for sort 'price'). When given, products with no rating are dropped.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Double</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Double</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinRatingsCount</maml:name>
+          <maml:description>
+            <maml:para>Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'. Sorts 'price' and 'rating' never return a product with no rating, even at 0.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Sort</maml:name>
+          <maml:description>
+            <maml:para>Relevance (default) is Amazon's own order and keeps products with no rating yet. Price is cheapest first among products with 4+ stars and 20+ ratings. Rating is best first by weightedRating, among products with 20+ ratings.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">AmazonSort</command:parameterValue>
+          <dev:type>
+            <maml:name>Multiplex.Web.Services.Amazon.AmazonSort</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Pages</maml:name>
+          <maml:description>
+            <maml:para>How many result pages to read in this call, 1 to 10. Default 1.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>StartPage</maml:name>
+          <maml:description>
+            <maml:para>The first page to read, 1 to 20 (Amazon shows no more than 20). Default 1. Pass an earlier answer's nextPage to continue.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Query</maml:name>
+        <maml:description>
+          <maml:para>What to search for, as typed into Amazon's search box. 1 to 200 characters.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Filter</maml:name>
+        <maml:description>
+          <maml:para>Filter codes from Get-AmazonSearchFilter, such as p_123:3271. At most 10, one per group. Price and stars are set with -MinPrice, -MaxPrice and -MinRating, not here.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String[]</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinPrice</maml:name>
+        <maml:description>
+          <maml:para>Lowest price in US dollars, 0 to 100,000. Default: no lower limit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Decimal</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Decimal</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MaxPrice</maml:name>
+        <maml:description>
+          <maml:para>Highest price in US dollars, 0 to 100,000. Default: no upper limit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Decimal</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Decimal</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinRating</maml:name>
+        <maml:description>
+          <maml:para>Lowest star rating, 3 to 5. Default 3 (4 for sort 'price'). When given, products with no rating are dropped.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Double</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Double</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinRatingsCount</maml:name>
+        <maml:description>
+          <maml:para>Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'. Sorts 'price' and 'rating' never return a product with no rating, even at 0.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Sort</maml:name>
+        <maml:description>
+          <maml:para>Relevance (default) is Amazon's own order and keeps products with no rating yet. Price is cheapest first among products with 4+ stars and 20+ ratings. Rating is best first by weightedRating, among products with 20+ ratings.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">AmazonSort</command:parameterValue>
+        <dev:type>
+          <maml:name>Multiplex.Web.Services.Amazon.AmazonSort</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Pages</maml:name>
+        <maml:description>
+          <maml:para>How many result pages to read in this call, 1 to 10. Default 1.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>StartPage</maml:name>
+        <maml:description>
+          <maml:para>The first page to read, 1 to 20 (Amazon shows no more than 20). Default 1. Pass an earlier answer's nextPage to continue.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Web.Services.Amazon.AmazonSearchResult</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Find-AmazonProduct 'usb c charging cable' -Sort Rating</dev:code>
+        <dev:remarks>
+          <maml:para>The best-rated cables with 20 or more ratings.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Find-AmazonProduct 'desk lamp' -Sort Price -MaxPrice 40 -Pages 3</dev:code>
+        <dev:remarks>
+          <maml:para>The cheapest well-rated desk lamps under 40 US dollars, from three result pages.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-AmazonProduct</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>AmazonProduct</command:noun>
+      <maml:description>
+        <maml:para>Reads one amazon.com product page: price, list price and deal, availability and seller, stars, number of ratings and the star breakdown, Amazon's AI 'Customers say' summary, features, description, details, Best Sellers Rank, variations and image links.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Reads one amazon.com product page: price, list price and deal, availability and seller, stars, number of ratings and the star breakdown, Amazon's AI 'Customers say' summary, features, description, details, Best Sellers Rank, variations and image links. It reads amazon.com (US) signed out, as any visitor would: no Amazon account, cart, orders or personal data are involved, and nothing is changed. Individual reviews are not included: Amazon shows them only to signed-in visitors. FetchedAt says when the page was read; prices change often. If Amazon shows a robot check, the command fails: this module cannot show the check to a person, so wait until the time the error gives and run the command again.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-AmazonProduct</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+          <maml:name>Product</maml:name>
+          <maml:description>
+            <maml:para>A 10-character ASIN such as B088NRLMPV, or a www.amazon.com product link. Find-AmazonProduct results can be piped in.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByValue)" position="0">
+        <maml:name>Product</maml:name>
+        <maml:description>
+          <maml:para>A 10-character ASIN such as B088NRLMPV, or a www.amazon.com product link. Find-AmazonProduct results can be piped in.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Web.Services.Amazon.AmazonProduct</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-AmazonProduct B088NRLMPV</dev:code>
+        <dev:remarks>
+          <maml:para>One product in full.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Find-AmazonProduct 'air fryer' -Sort Rating | Select-Object -First 3 | Get-AmazonProduct</dev:code>
+        <dev:remarks>
+          <maml:para>The three best-rated air fryers in full.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-AmazonSearchFilter</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>AmazonSearchFilter</command:noun>
+      <maml:description>
+        <maml:para>Lists Amazon's own filters for a search (brand, size and so on), each with its group and code.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Lists Amazon's own filters for a search (brand, size and so on), each with its group and code. Pass a code to Find-AmazonProduct -Filter, one code per group. It reads amazon.com (US) signed out, as any visitor would: no Amazon account, cart, orders or personal data are involved, and nothing is changed. If Amazon shows a robot check, the command fails: this module cannot show the check to a person, so wait until the time the error gives and run the command again.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-AmazonSearchFilter</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Query</maml:name>
+          <maml:description>
+            <maml:para>What to search for, as typed into Amazon's search box. 1 to 200 characters.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Filter</maml:name>
+          <maml:description>
+            <maml:para>Filter codes from Get-AmazonSearchFilter, such as p_123:3271. At most 10, one per group. Price and stars are set with -MinPrice, -MaxPrice and -MinRating, not here.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String[]</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinPrice</maml:name>
+          <maml:description>
+            <maml:para>Lowest price in US dollars, 0 to 100,000. Default: no lower limit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Decimal</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Decimal</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MaxPrice</maml:name>
+          <maml:description>
+            <maml:para>Highest price in US dollars, 0 to 100,000. Default: no upper limit.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Decimal</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Decimal</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinRating</maml:name>
+          <maml:description>
+            <maml:para>Lowest star rating, 3 to 5. Default 3 (4 for sort 'price'). When given, products with no rating are dropped.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Double</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Double</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>MinRatingsCount</maml:name>
+          <maml:description>
+            <maml:para>Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'. Sorts 'price' and 'rating' never return a product with no rating, even at 0.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Query</maml:name>
+        <maml:description>
+          <maml:para>What to search for, as typed into Amazon's search box. 1 to 200 characters.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Filter</maml:name>
+        <maml:description>
+          <maml:para>Filter codes from Get-AmazonSearchFilter, such as p_123:3271. At most 10, one per group. Price and stars are set with -MinPrice, -MaxPrice and -MinRating, not here.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String[]</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinPrice</maml:name>
+        <maml:description>
+          <maml:para>Lowest price in US dollars, 0 to 100,000. Default: no lower limit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Decimal</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Decimal</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MaxPrice</maml:name>
+        <maml:description>
+          <maml:para>Highest price in US dollars, 0 to 100,000. Default: no upper limit.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Decimal</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Decimal</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinRating</maml:name>
+        <maml:description>
+          <maml:para>Lowest star rating, 3 to 5. Default 3 (4 for sort 'price'). When given, products with no rating are dropped.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Double</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Double</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>MinRatingsCount</maml:name>
+        <maml:description>
+          <maml:para>Fewest ratings a product may have, 0 or more. Default 20 for sort 'price' and 'rating', none for 'relevance'. Sorts 'price' and 'rating' never return a product with no rating, even at 0.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.Amazon.PowerShell.AmazonSearchFilter</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-AmazonSearchFilter 'running shoes' | Where-Object Group -eq Brands</dev:code>
+        <dev:remarks>
+          <maml:para>The brand filters for a search, with the code to pass to Find-AmazonProduct -Filter.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>

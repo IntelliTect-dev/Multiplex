@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Multiplex.Server.Auth;
@@ -86,7 +87,8 @@ public sealed class ConnectedAgentsTests : IAsyncDisposable
         var html = await HomeAsync();
 
         Assert.Equal("Connected: ChatGPT, Claude", StatusOf(html, "tripit").Text);
-        Assert.Contains("data-connections=\"[&quot;ChatGPT&quot;,&quot;Claude&quot;]\"", StatusOf(html, "tripit").Tag);
+        var agents = JsonDocument.Parse(WebUtility.HtmlDecode(Regex.Match(StatusOf(html, "tripit").Tag, "data-connections=\"([^\"]*)\"").Groups[1].Value));
+        Assert.Equal(["ChatGPT", "Claude"], agents.RootElement.EnumerateArray().Select(a => a.GetProperty("name").GetString()));
         Assert.Equal("Not added", StatusOf(html, "amazon").Text);
     }
 

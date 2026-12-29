@@ -1,0 +1,74 @@
+@page "/agents/gemini/link"
+@model Multiplex.Web.Pages.Agents.GeminiLinkModel
+@using Multiplex.Agents.Gemini
+@{
+    ViewData["Title"] = Model.Name is { } n ? $"Add {n} to Gemini" : "Add to Gemini";
+}
+
+@if (Model.Pending is not { } pending)
+{
+    <h1>@(Model.Cancelled ? "Not added" : "Start again")</h1>
+    <p>@Model.Message</p>
+    <p><a href="/">Back to the services</a></p>
+}
+else
+{
+    <h1>Add @Model.Name to Gemini</h1>
+    <p>Google asks you to agree to this before Gemini can use the service. The text in the box is Google's. It names this Multiplex server <strong>@pending.Link.Notice.AppName</strong>.</p>
+    @if (Model.Message is { } message)
+    {
+        <p class="warning" role="alert">@message</p>
+    }
+    <section class="google-notice" aria-label="Google's notice" lang="en">
+        @foreach (var block in pending.Link.Notice.Blocks)
+        {
+            @switch (block.Kind)
+            {
+                case GeminiNoticeBlockKind.Title:
+                    <h2>@{ Runs(block); }</h2>
+                    break;
+                case GeminiNoticeBlockKind.Heading:
+                    <h3>@{ Runs(block); }</h3>
+                    break;
+                case GeminiNoticeBlockKind.Permission:
+                    <details>
+                        <summary>@{ Runs(block); }</summary>
+                        <ul>
+                            @foreach (var detail in block.Details)
+                            {
+                                <li>@detail</li>
+                            }
+                        </ul>
+                    </details>
+                    break;
+                default:
+                    <p>@{ Runs(block); }</p>
+                    break;
+            }
+        }
+    </section>
+    <p>When you agree, Multiplex tells Google so, and you sign in to the service next. Google keeps this open for about 8 minutes.</p>
+    <form method="post" asp-page-handler="Agree" asp-route-id="@pending.Id">
+        <button type="submit">@GeminiLinkModel.AgreeLabel</button>
+    </form>
+    <form method="post" asp-page-handler="Cancel" asp-route-id="@pending.Id">
+        <button type="submit" class="link">Cancel</button>
+    </form>
+}
+
+@functions {
+    void Runs(GeminiNoticeBlock block)
+    {
+        foreach (var run in block.Text)
+        {
+            if (run.Href is { } href)
+            {
+                <a href="@href" target="_blank" rel="noopener noreferrer">@run.Text</a>
+            }
+            else
+            {
+                @run.Text
+            }
+        }
+    }
+}

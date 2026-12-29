@@ -51,6 +51,29 @@ public sealed class FormSignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Connect_page_with_no_fields_shows_no_warning_that_a_password_goes_through_this_server()
+    {
+        // A device-flow sign-in (Trakt): nothing is typed here, so the page must not say a password passes through (#504).
+        _form.Fields = [];
+
+        var (_, page) = await ConnectPageAsync();
+
+        Assert.DoesNotContain("goes through this Multiplex server", page);
+        Assert.DoesNotContain("type=\"password\"", page);
+    }
+
+    [Fact]
+    public async Task Connect_page_with_no_password_field_warns_without_naming_a_password()
+    {
+        _form.Fields = [new("code", "Code", SiteFormFieldKind.Code)];
+
+        var (_, page) = await ConnectPageAsync();
+
+        Assert.Contains("What you type here goes through this Multiplex server on its way to Stub Form Site.", page);
+        Assert.DoesNotContain("including your password", page);
+    }
+
+    [Fact]
     public async Task Right_values_store_the_session_and_complete_the_connection()
     {
         var (client, page) = await ConnectPageAsync();
@@ -237,7 +260,7 @@ public sealed class StubFormSignIn : ISiteFormSignIn
     public string Slug => SiteSlug;
     public string DisplayName => "Stub Form Site";
     public Uri RefreshUrl => new("https://stubform.example.test/");
-    public IReadOnlyList<SiteFormField> Fields { get; } = [EmailField, PasswordField];
+    public IReadOnlyList<SiteFormField> Fields { get; set; } = [EmailField, PasswordField];
 
     public Task<SiteFormSignInResult> SignInAsync(IReadOnlyDictionary<string, string> values, CancellationToken ct)
     {

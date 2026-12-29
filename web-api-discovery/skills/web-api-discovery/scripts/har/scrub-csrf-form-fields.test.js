@@ -193,6 +193,24 @@ test('a secret JSON field holding an escaped quote is replaced whole', () => {
     assert.ok(!text.includes('SyntheticEscapedCsrf0123'), 'the tail of an escaped-quote secret survived');
 });
 
+// #184: a value class of [^"]* stops at the backslash of \" and closes the string
+// early, so the body no longer parses and the tail survives. Every JSON string
+// escape (\" \\ \uXXXX) must stay inside the replaced value.
+test('a secret JSON field with \\" \\\\ and \\u escapes still parses after the scrub, and none of it survives', () => {
+    const har = makeHar('x=1');
+    const body = '{"lsd":"SynthHeadLsd0123 \\"q\\" SynthMidLsd4567 \\\\ \\u0041 SynthTailLsd89ab","n":1}';
+    assert.doesNotThrow(() => JSON.parse(body), 'fixture is not valid JSON');
+    har.log.entries[0].response.content = { size: body.length, mimeType: 'application/json', text: body };
+    const { text } = scrub('escaped-all', har);
+    const content = JSON.parse(text).log.entries[0].response.content.text;
+    let parsed;
+    assert.doesNotThrow(() => { parsed = JSON.parse(content); }, 'the scrubbed body no longer parses');
+    assert.strictEqual(parsed.n, 1, 'a neighbouring field changed');
+    for (const part of ['SynthHeadLsd0123', 'SynthMidLsd4567', 'SynthTailLsd89ab']) {
+        assert.ok(!text.includes(part), 'part of the escaped secret value survived');
+    }
+});
+
 for (const field of GENERAL_CSRF_FIELDS) {
     test(`the ${field} form field is replaced`, () => {
         const token = `SyntheticCsrfFixture-${field}-0123456789`;

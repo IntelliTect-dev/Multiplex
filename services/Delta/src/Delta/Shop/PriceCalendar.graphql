@@ -1,0 +1,106 @@
+query ($offerSearchCriteria: OfferSearchCriteriaInput!) {
+  gqlSearchOffers(offerSearchCriteria: $offerSearchCriteria) {
+    offerResponseId
+    gqlOffersSets {
+      offers {
+        offerId
+        offerItems {
+          retailItems {
+            retailItemMetaData {
+              fareInformation {
+                priceCalendar {
+                  priceCalendarDate
+                }
+              }
+            }
+          }
+        }
+        additionalOfferProperties {
+          offered
+          totalTripStopCnt
+          dayOfMonthText
+          monthText
+          lowestFareInCalendar
+          discountAvailable
+        }
+        soldOut
+        offerPricing {
+          discountsApplied {
+            code
+            pct
+            amount {
+              currencyEquivalentPrice {
+                roundedCurrencyAmt
+                formattedCurrencyAmt
+              }
+              milesEquivalentPrice {
+                mileCnt
+              }
+            }
+          }
+          totalAmt {
+            currencyEquivalentPrice {
+              roundedCurrencyAmt
+              formattedCurrencyAmt
+            }
+            milesEquivalentPrice {
+              mileCnt
+            }
+          }
+          originalTotalAmt {
+            currencyEquivalentPrice {
+              roundedCurrencyAmt
+              formattedCurrencyAmt
+            }
+            milesEquivalentPrice {
+              mileCnt
+            }
+          }
+          promotionalPrices {
+            pct
+            code
+            price {
+              currencyEquivalentPrice {
+                roundedCurrencyAmt
+                formattedCurrencyAmt
+              }
+              milesEquivalentPrice {
+                mileCnt
+              }
+            }
+          }
+        }
+      }
+      additionalOfferSetProperties {
+        discountInfo {
+          discountPct
+          discountTypeCode
+          nonDiscountedOffersAvailable
+        }
+        promotionsInfo {
+          promotionalCode
+          promotionalPct
+        }
+      }
+    }
+    offerDataList {
+      pricingOptions {
+        pricingOptionDetail {
+          currencyCode
+        }
+      }
+      responseProperties {
+        discountInfo {
+          discountPct
+          discountTypeCode
+        }
+        promotionsInfo {
+          promotionalCode
+          promotionalPct
+        }
+        tripTypeText
+        calendarMonthText
+      }
+    }
+  }
+}

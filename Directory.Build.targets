@@ -1,0 +1,21 @@
+<Project>
+  <!-- Issue #524: every test process gets a temp folder of its own and deletes those that earlier runs left. -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests\Shared\TestRunTempFolder.cs" Link="Shared\TestRunTempFolder.cs" />
+  </ItemGroup>
+
+  <!--
+    Tells every test process of one `dotnet test` which run it belongs to, so that TestRunTempFolder deletes
+    earlier runs' folders but not those of the same run. `dotnet test` gives all projects of a run the same
+    VSTestSessionCorrelationId, "<its process id>_<guid>". An IDE's test runner does not run this target.
+    TargetFramework is empty in the outer build of a multi-targeted project, which has no output folder.
+  -->
+  <Target Name="WriteTestRunId"
+          BeforeTargets="VSTest"
+          Condition="'$(IsTestProject)' == 'true' and '$(TargetFramework)' != '' and '$(VSTestSessionCorrelationId)' != ''">
+    <WriteLinesToFile File="$(TargetDir)multiplex-test-run-id.txt"
+                      Lines="$(VSTestSessionCorrelationId)"
+                      Overwrite="true"
+                      ContinueOnError="true" />
+  </Target>
+</Project>

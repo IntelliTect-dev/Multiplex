@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="../../../../src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
     <ProjectReference Include="../GoogleMaps/GoogleMaps.csproj" />
+    <ProjectReference Include="../../../Google/src/Google.Web/Google.Web.csproj" />
   </ItemGroup>
 
 </Project>

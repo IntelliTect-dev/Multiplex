@@ -262,9 +262,11 @@
                   this" and "this column did not render", and an operator
                   deciding what to keep needs to know which. The object keeps
                   $null, so a script still tests the honest datum.
+                  A follow-up (#307) is marked with an arrow: it came from the
+                  coverage list of the capture its ParentSession names.
               -->
               <TableColumnItem>
-                <ScriptBlock>if ([string]::IsNullOrWhiteSpace($_.Description)) { '(no description)' } else { $_.Description }</ScriptBlock>
+                <ScriptBlock>$text = if ([string]::IsNullOrWhiteSpace($_.Description)) { '(no description)' } else { $_.Description }; if ($_.ParentSession) { "&#x21B3; $text" } else { $text }</ScriptBlock>
               </TableColumnItem>
             </TableColumnItems>
           </TableRowEntry>
@@ -291,7 +293,7 @@
               </ListItem>
               <ListItem>
                 <Label>Description</Label>
-                <ScriptBlock>if ([string]::IsNullOrWhiteSpace($_.Description)) { '(no description)' } else { $_.Description }</ScriptBlock>
+                <ScriptBlock>$text = if ([string]::IsNullOrWhiteSpace($_.Description)) { '(no description)' } else { $_.Description }; if ($_.ParentSession) { "&#x21B3; $text" } else { $text }</ScriptBlock>
               </ListItem>
               <ListItem>
                 <Label>RunId</Label>
@@ -303,6 +305,10 @@
               <ListItem>
                 <Label>CaptureId</Label>
                 <ScriptBlock>if (-not $_.RecorderOutput) { '--' } elseif ($_.CaptureId) { $_.CaptureId } else { '(none recorded)' }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>FollowUpOf</Label>
+                <ScriptBlock>if ($_.ParentSession) { "$($_.ParentSession): $($_.FollowUp)" } else { '--' }</ScriptBlock>
               </ListItem>
               <ListItem>
                 <PropertyName>Bytes</PropertyName>

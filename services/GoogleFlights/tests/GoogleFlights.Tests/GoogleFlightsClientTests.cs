@@ -461,12 +461,12 @@ public class GoogleFlightsClientTests
     }
 
     [Fact]
-    public async Task Calendar_spans_wider_than_the_page_asks_for_are_refused_before_any_request()
+    public async Task Calendar_spans_wider_than_the_page_shows_are_refused_before_any_request()
     {
         using var client = Client();
 
-        await Assert.ThrowsAsync<ArgumentException>(() => client.GetCalendarAsync(new CalendarRequest(SeaDen, Dec15, Dec15.AddDays(61))));
-        await Assert.ThrowsAsync<ArgumentException>(() => client.GetCalendarAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetPriceGraphAsync(new CalendarRequest(SeaDen, Dec15, Dec15.AddDays(61))));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetDateGridAsync(
             new CalendarRequest(SeaDen, Dec15, Dec15.AddDays(7)) { ReturnFrom = Dec22, ReturnTo = Dec22.AddDays(2) }));
         Assert.Empty(_google.Sent);
     }
@@ -492,26 +492,13 @@ public class GoogleFlightsClientTests
     }
 
     [Fact]
-    public async Task A_one_way_calendar_is_not_available_like_a_round_trip_and_nothing_is_sent()
-    {
-        // #140: no calendar is fetched for any trip, so a one-way one gets the same answer and link as a round trip,
-        // not a validation error. Nothing is sent: the one form tried was refused by Google (live 2026-11-20).
-        using var client = Client();
-
-        var e = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
-            client.GetCalendarAsync(new CalendarRequest(FlightSearchRequest.OneWay("SEA", "DEN", Dec15), Dec15, Dec22)));
-
-        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", e.GoogleFlightsUrl!.AbsoluteUri, StringComparison.Ordinal);
-        Assert.Empty(_google.Sent);
-    }
-
-    [Fact]
     public async Task A_multi_city_trip_has_no_calendar()
     {
         using var client = Client();
         var multi = FlightSearchRequest.MultiCity(new FlightLeg("SEA", "DEN", Dec15), new FlightLeg("DEN", "LAX", Dec22));
 
-        await Assert.ThrowsAsync<ArgumentException>(() => client.GetCalendarAsync(new CalendarRequest(multi, Dec15, Dec22)));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetPriceGraphAsync(new CalendarRequest(multi, Dec15, Dec22)));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.GetDateGridAsync(new CalendarRequest(multi, Dec15, Dec22) { ReturnFrom = Dec22, ReturnTo = Dec22 }));
         Assert.Empty(_google.Sent);
     }
 

@@ -13,7 +13,7 @@
 // expectation is still there to fail.
 //
 // Attribute property names (Name, ReadOnly, Destructive, Idempotent, OpenWorld)
-// are those of ModelContextProtocol 2.4.0's McpServerToolAttribute, read from
+// are those of ModelContextProtocol 2.5.0's McpServerToolAttribute, read from
 // the package's XML documentation rather than recalled. Its defaults are
 // Destructive = true, ReadOnly = false, Idempotent = false, OpenWorld = true;
 // every tool sets all four, so no hint on the wire is an accident of a default.

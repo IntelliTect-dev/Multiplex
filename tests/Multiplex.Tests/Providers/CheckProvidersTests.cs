@@ -43,6 +43,16 @@ public sealed class CheckProvidersTests
         Assert.DoesNotContain("built in: linkedin", output);
     }
 
+    /// <summary>A provider built for the .NET this server runs on fits (#508); the fake one in <c>good</c> is built for the .NET before it.</summary>
+    [Fact]
+    public async Task A_provider_built_for_net11_fits()
+    {
+        var (exitCode, output, error) = await CheckAsync(Path.Combine(AppContext.BaseDirectory, "test-providers", "net11"));
+
+        Assert.True(exitCode == 0, $"exit {exitCode}: {error}");
+        Assert.Contains("installed 'fake': fake (Beta)", output);
+    }
+
     [Fact]
     public async Task A_provider_that_does_not_fit_fails_the_check_and_says_why()
     {

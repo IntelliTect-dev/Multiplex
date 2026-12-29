@@ -192,16 +192,39 @@ record on #121 whether the pass held for the requests after it.
 
 ## Files
 
+The client is its own library, `../Amazon/` (assembly `Multiplex.Sites.Amazon`, no ASP.NET Core), so the tools here and the PowerShell module in `../Amazon.PowerShell/` share it (#473).
+
 | File | What it holds |
 |---|---|
 | `AmazonTools.cs` | The two tools |
-| `AmazonClient.cs` | The request pipeline: robots.txt, the gate, the pause, the one retry, the cache, the picture |
-| `AmazonSearch.cs` | Input rules, the request address, merging pages, our filters, the three sorts |
-| `AmazonSearchPage.cs`, `AmazonProductPage.cs` | Everything the service knows about Amazon's markup |
-| `AmazonPageClassifier.cs` | What an answer is |
-| `AmazonClient.HandOver.cs`, `AmazonRobotCheckPage.cs` | The open robot check, its session's cookies, reading Amazon's check form, sending a person's answer |
-| `AmazonText.cs`, `AmazonModels.cs` | Reading numbers out of text; the answer shapes |
-| `src/Multiplex.Hosting/` (pages in `src/Multiplex.Server/HtmlSites/`) | The gate, robots.txt rules, the pause, the errors and the hand-over pages, which know nothing about Amazon |
+| `AmazonServiceRegistration.cs` | What the server registers: the gate, the HTTP client, the client, its hand-over |
+| `../Amazon/AmazonDocs.cs` | Every description the tools and the commands show |
+| `../Amazon/AmazonHttp.cs` | The HTTP handler, time limit and gate every host of the client sets up the same way |
+| `../Amazon/AmazonClient.cs` | The request pipeline: robots.txt, the gate, the pause, the one retry, the cache, the picture |
+| `../Amazon/AmazonSearch.cs` | Input rules, the request address, merging pages, our filters, the three sorts |
+| `../Amazon/AmazonSearchPage.cs`, `../Amazon/AmazonProductPage.cs` | Everything the service knows about Amazon's markup |
+| `../Amazon/AmazonPageClassifier.cs` | What an answer is |
+| `../Amazon/AmazonClient.HandOver.cs`, `../Amazon/AmazonRobotCheckPage.cs` | The open robot check, its session's cookies, reading Amazon's check form, sending a person's answer |
+| `../Amazon/AmazonText.cs`, `../Amazon/AmazonModels.cs` | Reading numbers out of text; the answer shapes |
+| `src/Multiplex.Core/` (pages in `src/Multiplex.Server/HtmlSites/`) | The gate, robots.txt rules, the pause, the errors and the hand-over contract, which know nothing about Amazon |
+
+## PowerShell
+
+`../Amazon.PowerShell/` is a PowerShell 7.6+ module over the same client. It needs no sign-in.
+
+```powershell
+Import-Module ./Amazon.psd1
+Find-AmazonProduct 'usb c charging cable' -Sort Rating | Select-Object -First 3 | Get-AmazonProduct
+Get-AmazonSearchFilter 'running shoes'
+```
+
+| Command | Tool |
+|---|---|
+| `Find-AmazonProduct` | `amazon_search`: writes the results; more pages and Amazon's notes come as information and warnings |
+| `Get-AmazonSearchFilter` | `amazon_search`'s `availableFilters` |
+| `Get-AmazonProduct` | `amazon_get_product`, without the image |
+
+The module has no server, so it cannot show Amazon's robot check to a person: a command that meets one fails and says when to try again.
 
 ## Tests
 

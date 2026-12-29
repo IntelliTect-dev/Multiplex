@@ -46,6 +46,35 @@ public interface ISiteSessionRefresher
         RefreshAsync(owner, site, accountId, ct);
 }
 
+/// <summary>
+/// Implemented by the host. What a service that uses other services' sign-ins (<see cref="MultiplexService.UsesSites"/>,
+/// #367) may see of them: the accounts and sessions of the person a call is for, on the sites the service declares, and
+/// nothing else. It never stores a session: only a sign-in or a refresh on the site does. Since 1.5.
+/// </summary>
+/// <remarks>
+/// The person and the service both come from <c>user</c>, the validated principal of the MCP request
+/// (<see cref="SiteClaims.Owner"/> and <see cref="SiteClaims.Site"/>), never from a tool's arguments. A background job
+/// started by a call keeps that call's principal. An account the person signed out of, or whose sign-in was removed, is
+/// gone from here at once.
+/// </remarks>
+public interface IUsedSiteSessions
+{
+    /// <summary>The person's accounts on <paramref name="site"/> with a stored session; none when they have not signed in to it.</summary>
+    /// <exception cref="InvalidOperationException">The service does not declare <paramref name="site"/>.</exception>
+    Task<IReadOnlyList<SiteAccount>> ListAccountsAsync(ClaimsPrincipal user, string site, CancellationToken ct);
+
+    /// <summary>The stored session snapshot of one of the person's accounts, in the site's own shape; null when they have none.</summary>
+    /// <exception cref="InvalidOperationException">The service does not declare <paramref name="site"/>.</exception>
+    Task<string?> GetSessionAsync(ClaimsPrincipal user, string site, string accountId, CancellationToken ct);
+
+    /// <summary>
+    /// Renews a session the site rejected (<see cref="ISiteSessionRefresher"/>). Returns the new snapshot; null when the
+    /// person has no such account or is signed out of the site.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The service does not declare <paramref name="site"/>.</exception>
+    Task<string?> RefreshSessionAsync(ClaimsPrincipal user, string site, string accountId, CancellationToken ct);
+}
+
 /// <summary>Why the host captures a session, so a site may read more on some captures than on others.</summary>
 public enum SiteCaptureKind
 {

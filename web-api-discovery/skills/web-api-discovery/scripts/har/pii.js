@@ -290,6 +290,7 @@ function disabledIdentityClasses(policy) {
 // The field-name matcher lives in pii-fields.js so the gate consumes the same
 // one (issue #195); re-exported below unchanged.
 const { DEFAULT_DICTIONARIES, keyWords, fieldTypeFor } = require('./pii-fields.js');
+const piiFields = require('./pii-fields.js');
 
 // Retained for the callers that still read it directly; derived from the
 // policy so there is one source rather than two that can disagree.
@@ -662,7 +663,8 @@ function detectInValue(value, key, entryIndex, loc, out, policy) {
     // the run-wide detection array, the way the walk counters travel, and
     // decided in `planPiiReplacements` once every entry has been seen.
     if (fType !== 'booking-reference' && BOOKING_REFERENCE.valueOk(value)
-        && BOOKING_REFERENCE.contradictable(value)) {
+        && BOOKING_REFERENCE.contradictable(value)
+        && !piiFields.heldByBookingReference(loc && loc.jsonPath, policy)) {
         if (!out.bookingCounterEvidence) out.bookingCounterEvidence = new Set();
         out.bookingCounterEvidence.add(value);
     }

@@ -9,7 +9,7 @@ namespace Multiplex.Server.Auth;
 /// authorization codes and its pending authorizations. They were issued for an address no longer served, so a client
 /// holding one connects again at the new address (#371). Never stops the server from starting.
 /// </summary>
-public sealed partial class MovedSiteGrantRevoker(IEnumerable<SiteDataMove> moves, IAuthStore store, ILogger<MovedSiteGrantRevoker> logger)
+public sealed partial class MovedSiteGrantRevoker(IEnumerable<SiteDataMove> moves, IAuthStore store, TimeProvider time, ILogger<MovedSiteGrantRevoker> logger)
     : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -22,7 +22,7 @@ public sealed partial class MovedSiteGrantRevoker(IEnumerable<SiteDataMove> move
             var revoked = await store.WriteAsync(s =>
             {
                 var grants = s.Grants.Values.Where(g => former.Contains(g.Site)).Select(g => g.Id).ToList();
-                foreach (var id in grants) s.RevokeGrant(id);
+                foreach (var id in grants) s.RevokeGrant(id, time.GetUtcNow());
                 var removed = grants.Count
                               + RemoveWhere(s.AccessTokens, t => former.Contains(t.Site))
                               + RemoveWhere(s.AuthorizationCodes, c => former.Contains(c.Site))

@@ -43,10 +43,51 @@ public sealed class SignInOptions
 /// <summary>
 /// Where the sign-in machinery keeps its files, all under <c>Multiplex:DataPath</c>. Everything a person
 /// signs in to is kept under their own folder, <c>users/{owner}/sites/{slug}</c>, so one person's site
-/// sessions and browser profiles are never read for another.
+/// sessions and browser profiles are never read for another. A site in a sign-in group
+/// (<see cref="ISiteSignInDefinition.SignInGroup"/>, #439) keeps its browser profiles in the group's folder,
+/// <c>users/{owner}/signin-groups/{group}/profiles</c>, shared by every site of the group; its sessions and
+/// account list stay in its own folder.
 /// </summary>
-public sealed partial class SignInPaths(IConfiguration config)
+public sealed partial class SignInPaths(IConfiguration config, IEnumerable<ISiteSignInDefinition>? definitions = null)
 {
+    private readonly Dictionary<string, string> _groups = GroupsOf(definitions);
+
+    /// <summary>Each grouped site's slug, lower case, to its group; a site in no group is not listed.</summary>
+    private static Dictionary<string, string> GroupsOf(IEnumerable<ISiteSignInDefinition>? definitions)
+    {
+        var groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // A form sign-in keeps no browser profile, so it has nothing to share: its group is ignored.
+        foreach (var definition in definitions ?? [])
+            if (definition is not ISiteFormSignIn && !string.IsNullOrWhiteSpace(definition.SignInGroup))
+                groups[CheckSlug(definition.Slug)] = CheckSlug(definition.SignInGroup);
+        return groups;
+    }
+
+    /// <summary>The sign-in group of <paramref name="site"/>, or null when it keeps its own sign-in.</summary>
+    public string? GroupOf(string site) => _groups.GetValueOrDefault(CheckSlug(site));
+
+    /// <summary>
+    /// The sites that share <paramref name="site"/>'s browser profiles: every site of its group, itself included,
+    /// or itself alone when it is in no group.
+    /// </summary>
+    public IReadOnlyList<string> SitesSharingSignIn(string site)
+    {
+        var slug = CheckSlug(site);
+        return GroupOf(slug) is { } group
+            ? [slug, .. _groups.Where(g => g.Value == group && g.Key != slug).Select(g => g.Key).Order(StringComparer.Ordinal)]
+            : [slug];
+    }
+
+    /// <summary>
+    /// What a site's browser profiles are keyed by: its group, so the sites of one group share one profile (and one lock)
+    /// per account, else the site itself.
+    /// </summary>
+    public string ProfileOwnerKey(string site) => GroupOf(site) is { } group ? "group:" + group : "site:" + CheckSlug(site);
+
+    /// <summary>The folder a sign-in group keeps its shared browser profiles in.</summary>
+    public string GroupProfilesDirectory(string owner, string group) =>
+        Path.Combine(UserDirectory(owner), "signin-groups", CheckSlug(group), "profiles");
+
     /// <summary><c>Multiplex:DataPath</c>, default <c>%LOCALAPPDATA%\Multiplex\data</c>.</summary>
     public string DataPath => Resolve(config);
 
@@ -79,9 +120,44 @@ public sealed partial class SignInPaths(IConfiguration config)
     public string SessionFile(string owner, string site, string accountId) =>
         Path.Combine(SessionsDirectory(owner, site), HashName(accountId) + ".bin");
 
+    /// <summary>A session file named by its account's hash (<see cref="HashName"/>), as found on disk.</summary>
+    public string SessionFileForHash(string owner, string site, string accountHash) =>
+        Path.Combine(SessionsDirectory(owner, site),
+            (HashPattern().IsMatch(accountHash) ? accountHash : throw new ArgumentException("Invalid account hash.", nameof(accountHash))) + ".bin");
+
+    /// <summary>
+    /// Every session file the person has on disk, as its site and account hash; the hash is the file's name, so the
+    /// sessions can move to and from Bitwarden without knowing the account ids (#472).
+    /// </summary>
+    public IEnumerable<(string Site, string AccountHash)> SessionFiles(string owner)
+    {
+        var sites = Path.Combine(UserDirectory(owner), "sites");
+        if (!Directory.Exists(sites)) yield break;
+        foreach (var siteDir in Directory.GetDirectories(sites))
+        {
+            var site = Path.GetFileName(siteDir);
+            if (!SlugPattern().IsMatch(site)) continue;
+            var sessions = Path.Combine(siteDir, "sessions");
+            if (!Directory.Exists(sessions)) continue;
+            foreach (var file in Directory.GetFiles(sessions, "*.bin"))
+            {
+                var hash = Path.GetFileNameWithoutExtension(file);
+                if (HashPattern().IsMatch(hash)) yield return (site.ToLowerInvariant(), hash);
+            }
+        }
+    }
+
+    /// <summary>Where a person's Bitwarden Secrets Manager link is kept, when they made one (#472).</summary>
+    public string BitwardenLinkFile(string owner) => Path.Combine(UserDirectory(owner), "bitwarden.bin");
+
     public string AccountIndexFile(string owner, string site) => Path.Combine(SiteDirectory(owner, site), "accounts.bin");
 
-    public string ProfilesDirectory(string owner, string site) => Path.Combine(SiteDirectory(owner, site), "profiles");
+    /// <summary>Where the site's browser profiles are kept: its group's shared folder, else its own.</summary>
+    public string ProfilesDirectory(string owner, string site) =>
+        GroupOf(site) is { } group ? GroupProfilesDirectory(owner, group) : SiteProfilesDirectory(owner, site);
+
+    /// <summary>The site's own profile folder, used by a site in no group (and by a grouped site before #439).</summary>
+    public string SiteProfilesDirectory(string owner, string site) => Path.Combine(SiteDirectory(owner, site), "profiles");
 
     /// <summary>The persistent browser profile of one person's signed-in account.</summary>
     public string AccountProfile(string owner, string site, string accountId) =>
@@ -96,7 +172,7 @@ public sealed partial class SignInPaths(IConfiguration config)
         Directory.Exists(UsersDirectory)
             ? Directory.GetDirectories(UsersDirectory)
                 .Where(dir => OwnerPattern().IsMatch(Path.GetFileName(dir)))
-                .Select(dir => Path.Combine(dir, "sites", CheckSlug(site), "profiles"))
+                .Select(dir => ProfilesDirectory(Path.GetFileName(dir), site))
                 .Where(Directory.Exists)
             : [];
 
@@ -157,6 +233,9 @@ public sealed partial class SignInPaths(IConfiguration config)
 
     [GeneratedRegex("^[A-Za-z0-9-]{1,40}$")]
     private static partial Regex SlugPattern();
+
+    [GeneratedRegex("^[0-9a-f]{64}$")]
+    private static partial Regex HashPattern();
 
     [GeneratedRegex("^u[0-9a-f]{32}$")]
     private static partial Regex OwnerPattern();

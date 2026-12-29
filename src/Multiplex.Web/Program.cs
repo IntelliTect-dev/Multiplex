@@ -3,6 +3,7 @@ using Multiplex.Server.Auth;
 using Multiplex.Server.Mcp;
 using Multiplex.Web.Agents;
 using Multiplex.Web.Providers;
+using Multiplex.Web.Services.GoogleTakeout;
 
 // --check-providers (#186): load and check every provider, say what was found, and exit without serving.
 // Add-MultiplexProvider.ps1 and every deploy run it against the new build before they change the running server.
@@ -13,6 +14,8 @@ var builder = WebApplication.CreateBuilder([.. args.Where(a => a != CheckProvide
 builder.Services.AddRazorPages();
 // Add to ChatGPT (#316): the person's stored ChatGPT sign-in and the calls that add a connector with it.
 builder.Services.AddChatGptAgent();
+// Add to Gemini (#316): the same, on the person's own Google sign-in.
+builder.Services.AddGeminiAgent();
 
 // Every service comes from a provider (#186): the built-in ones (Services/BuiltInProviders.cs) and any installed
 // in Multiplex:Providers:Path. One that does not fit stops startup here, naming it and saying why.
@@ -31,11 +34,14 @@ builder.Services.AddSingleton(catalog);
 
 // The host machinery (#231): OAuth for MCP clients, sign-in to Multiplex and to each site, and MCP routing.
 var server = builder.AddMultiplexServer();
+// Starting a Google Takeout export runs in the server's browser (#558), which only the host has.
+builder.Services.AddGoogleTakeoutCreatePage();
 catalog.Register(server);
 // #371: the signed-in Google Maps connector moved from /googlemaps-signedin/mcp to /googlemaps/mcp; its people's stored
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
 server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
     Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.SignedInSlug);
+builder.Services.AddGeminiSignInCompletion();
 // Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
 builder.Services.AddChatGptSignInCompletion();
 
@@ -74,6 +80,8 @@ app.UseHttpsRedirection();
 
 app.MapMultiplexServer();
 app.MapChatGptAgent();
+app.MapGeminiAgent();
+app.MapConnectionStatus();
 
 app.MapStaticAssets();
 app.MapRazorPages()

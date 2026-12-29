@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Multiplex.Server.Mcp;
@@ -69,6 +70,28 @@ public static class McpEndpointRouting
         options.ToolCollection = ToolsFor(options.ToolCollection, slug);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Notes each tool call's outcome for the agent that made it (<see cref="Auth.AgentCallNotes"/>). A call the agent
+    /// itself gave up on says nothing about the connection, so it is not noted.
+    /// </summary>
+    internal static McpRequestHandler<CallToolRequestParams, CallToolResult> NoteCall(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
+        async (request, ct) =>
+        {
+            var notes = request.Services?.GetService<Auth.AgentCallNotes>();
+            CallToolResult result;
+            try
+            {
+                result = await next(request, ct);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                if (notes is not null) await notes.NoteAsync(request.User, succeeded: false);
+                throw;
+            }
+            if (notes is not null) await notes.NoteAsync(request.User, succeeded: result.IsError is not true);
+            return result;
+        };
 
     /// <summary>
     /// The tools of the service at <c>/{slug}/mcp</c>: those whose class carries <c>[McpEndpoint("&lt;slug&gt;")]</c>.

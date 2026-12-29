@@ -16,6 +16,9 @@ public sealed class ServedServices
     /// <summary>The MCP address of every service: <c>/{slug}/mcp</c>.</summary>
     public IReadOnlyList<string> EndpointPaths => [.. _services.Select(s => $"/{s.Slug}/mcp")];
 
+    /// <summary>The served service at <paramref name="slug"/> (any case), or null.</summary>
+    public MultiplexService? Find(string slug) => _services.FirstOrDefault(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The full path of a service's icon kept outside <c>wwwroot</c>; null when its icon is <c>wwwroot/icons/{slug}.png</c>.</summary>
     public string? IconFileOf(string slug) => _iconFiles.GetValueOrDefault(slug);
 

@@ -163,10 +163,13 @@ cool-down). The request is retried once, and only when the cookie actually chang
 it; a change answered 302/401 may already have been applied, so it is not resent and
 `TripItWriteOutcomeUnknownException` asks the caller to check first. Sessions
 are immutable snapshots (`TripItSession`), swapped whole, so one request never mixes values. The MCP
-server wires in `CommandSessionRefresher`, which runs `node tools/extract-session.js`
+server wires in `CommandSessionRefresher`, which runs `node tools/renew-session.js`
 (discovered beside or above the server binary) — so as long as the signed-in capture
-browser stays open, the server keeps working past the ~2-hour cookie lifetime.
-`TRIPIT_SESSION_REFRESH_COMMAND` overrides the command; `none` disables refreshing.
+browser stays open, the server keeps working past the ~2-hour cookie lifetime. The automatic
+renewal never opens a browser or brings a window to the front. When no capture browser is open,
+the call fails, and you run `node tools/extract-session.js` yourself.
+`TRIPIT_SESSION_REFRESH_COMMAND` overrides the command; `none` disables refreshing. An override that runs
+`extract-session.js` still opens a browser.
 
 ## Build & run
 
@@ -213,6 +216,10 @@ Import-Module .\src\TripIt.PowerShell\bin\Release\net10.0\TripIt.psd1
 # First-time auth: tries CLI login, falls back to browser capture.
 Connect-TripIt -StoreLocation UserSecrets
 
+# Or share one session with the Multiplex server and your other machines, through your Bitwarden Secrets Manager
+# project (needs the Multiplex:BitwardenSecretsManager entry in Windows Credential Manager):
+# Get-TripItTrip -StoreLocation Bitwarden
+
 Get-TripItProfile
 Get-TripItTrip -PageSize 5                       # upcoming; -Past, -All
 Get-TripItTrip -Uuid <trip-uuid>                 # TripDetail with .Itinerary
@@ -243,11 +250,9 @@ Add-TripItParticipant <trip-uuid> -Email a@example.com -Role Editor   # sends an
 Get-TripItParticipant <trip-uuid> | ? Name -eq 'X' | Remove-TripItParticipant
 Invoke-TripItRaw -Path '/api/v2/list/trip' | ConvertFrom-Json
 
-# Push the captured session to GitHub Actions secrets for CI:
-Sync-TripItSecretToGitHub -Repository MarkMichaelis/TripItEx
 ```
 
-> **Requires PowerShell 7.5+** (binary module is built against `net10.0`).
+> **Requires PowerShell 7.6+** (binary module is built against `net10.0`).
 > Won't load in Windows PowerShell 5.1 or PowerShell 7.4.
 
 ## Project layout
@@ -277,8 +282,22 @@ tools/
   capture-cdp.js             Playwright-CDP HAR capture (login + browse + logout)
   extract-session.js         Pulls Cookie + CSRF from a logged-in Chrome
                              (used by Connect-TripIt)
+  renew-session.js           The same for the automatic renewal; never opens a browser
   smoke-test.js              Quick smoke test of the capture pipeline
-.github/workflows/ci.yml     dotnet build/test + Pester; manual functional-tests job
+```
+
+## CI
+
+The repository's root `.github/workflows/ci.yml` builds and tests `TripIt`, `TripIt.Multiplex`
+and `TripIt.UnitTests` as part of `Multiplex.slnx` on every pull request and every push to
+`main`, on Linux. GitHub runs only the root's workflows, so this folder keeps none of its own
+(#71). The `TripIt.PowerShell` module, its Pester suite in `tests/TripIt.PowerShell.Tests` and
+`TripIt.FunctionalTests` are not in the solution, so hosted CI does not build or run them. To run
+the Pester suite by hand, build the module first:
+
+```powershell
+dotnet build src/TripIt.PowerShell
+Invoke-Pester -Path tests/TripIt.PowerShell.Tests
 ```
 
 ## Functional tests

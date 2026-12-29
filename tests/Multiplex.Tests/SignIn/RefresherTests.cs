@@ -133,7 +133,7 @@ public sealed class RefresherTests
         Args = ["--no-first-run", "--no-default-browser-check"],
     });
 
-    private static async Task SignInDirectlyAsync(string profile, StubLoginSite site)
+    internal static async Task SignInDirectlyAsync(string profile, StubLoginSite site)
     {
         await using var browser = await LaunchAsync(profile);
         var page = (await browser.PagesAsync()).First();

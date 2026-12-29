@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.WebUtilities;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Secrets;
 using Multiplex.Server.Sites;
 
 namespace Multiplex.Web.Agents;
@@ -80,7 +81,7 @@ public sealed class ChatGptSignInCompleter(
             {
                 await sessions.RemoveAsync(owner);
             }
-            catch (Exception remove) when (remove is IOException or UnauthorizedAccessException)
+            catch (Exception remove) when (remove is IOException or UnauthorizedAccessException or SecretVaultException)
             {
                 logger.LogWarning("The refused ChatGPT sign-in could not be removed ({Error}).", remove.GetType().Name);
             }

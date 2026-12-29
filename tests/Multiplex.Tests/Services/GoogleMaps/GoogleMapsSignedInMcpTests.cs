@@ -206,6 +206,22 @@ public sealed class GoogleMapsSignedInMcpTests : IDisposable
         Assert.Empty(Requests);
     }
 
+    [Theory]
+    [InlineData("get_list")]
+    [InlineData("rename_list")]
+    [InlineData("delete_list")]
+    [InlineData("add_place")]
+    [InlineData("remove_place")]
+    public async Task AListIdThatIsNotOne_SaysWhereToGetOne_WithoutAskingGoogle(string tool)
+    {
+        var (isError, text) = await _mcp.CallAsync(Tool + tool,
+            new { listId = "not-a-list", name = "Trips", placeId = "0x549e22816021bae3:0x9f2980aa46d621c1" });
+
+        Assert.True(isError, text);
+        Assert.Contains("is not a list id from this service", text);
+        Assert.Empty(Requests);
+    }
+
     [Fact]
     public async Task SearchRestaurants_SignedIn_TakesOpenAt()
     {

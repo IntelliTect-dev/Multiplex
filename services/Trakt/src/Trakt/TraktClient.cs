@@ -10,10 +10,10 @@ namespace Multiplex.Sites.Trakt;
 /// <summary>
 /// Trakt over its public API v2 at api.trakt.tv (#426): the same API app.trakt.tv itself calls, as the Trakt capture
 /// of 2026-12-17 shows. Every request carries this server's own API app (<c>trakt-api-key</c>); a person's data also
-/// carries the OAuth access token from their device sign-in. Read-only: nothing here changes a Trakt account.
+/// carries the OAuth access token from their device sign-in. This file only reads; the changes are in TraktChanges.cs.
 /// </summary>
 /// <remarks>Nothing here logs or returns a token or the client secret.</remarks>
-public sealed class TraktClient : IDisposable
+public sealed partial class TraktClient : IDisposable
 {
     public static readonly Uri DefaultBaseAddress = new("https://api.trakt.tv/");
 
@@ -87,7 +87,7 @@ public sealed class TraktClient : IDisposable
     {
         RequireConfigured();
         var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/device/token", null,
-            new { code = deviceCode, client_id = _options.ClientId, client_secret = _options.ClientSecret }, null, ct).ConfigureAwait(false);
+            WithClient(("code", deviceCode)), null, ct).ConfigureAwait(false);
         return status switch
         {
             HttpStatusCode.OK => new TraktDevicePoll.Approved(await SessionFromTokensAsync(json.RootElement, ct).ConfigureAwait(false)),
@@ -102,26 +102,26 @@ public sealed class TraktClient : IDisposable
 
     /// <summary>
     /// Renews the session with its single-use refresh token. The returned session replaces the stored one: the old
-    /// refresh token no longer works. A refused refresh is <see cref="TraktFailureKind.SignedOut"/>.
+    /// refresh token no longer works. A refused refresh is <see cref="TraktFailureKind.SignedOut"/>. A session of another
+    /// API app is <see cref="TraktFailureKind.OtherApp"/> and is not sent: Trakt would refuse it as if it had ended.
     /// </summary>
     public async Task<TraktSession> RefreshAsync(TraktSession session, CancellationToken ct)
     {
         RequireConfigured();
-        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, new
-        {
-            refresh_token = session.RefreshToken,
-            client_id = _options.ClientId,
-            client_secret = _options.ClientSecret,
-            redirect_uri = _options.RedirectUri,
-            grant_type = "refresh_token",
-        }, null, ct).ConfigureAwait(false);
+        if (!Owns(session))
+            throw new TraktException(TraktFailureKind.OtherApp,
+                "The stored Trakt sign-in was made with another Trakt API app, so it cannot be renewed here. It still works where it was made.");
+        var (status, json, _) = await SendAsync(HttpMethod.Post, "oauth/token", null, WithClient(
+            ("refresh_token", session.RefreshToken),
+            ("redirect_uri", _options.RedirectUri),
+            ("grant_type", "refresh_token")), null, ct).ConfigureAwait(false);
         if (status == HttpStatusCode.Unauthorized
             || (status == HttpStatusCode.BadRequest && Str(json.RootElement, "error") is null or "invalid_grant"))
             throw new TraktException(TraktFailureKind.SignedOut, "Trakt no longer accepts this sign-in. Sign in to Trakt again.");
         if (status == HttpStatusCode.BadRequest)
             // invalid_client, invalid_request: the server's Trakt app settings, not the person's sign-in.
             throw new TraktException(TraktFailureKind.Unexpected,
-                $"Trakt refused to renew the sign-in ({Str(json.RootElement, "error")}): check this server's Trakt client ID, secret and redirect URI.");
+                $"Trakt refused to renew the sign-in ({Str(json.RootElement, "error")}): check this server's Trakt client ID, secret (if Trakt issued one) and redirect URI.");
         if (status != HttpStatusCode.OK) throw Fail(status, "renew the sign-in");
         var root = json.RootElement;
         return session with
@@ -129,8 +129,13 @@ public sealed class TraktClient : IDisposable
             AccessToken = Str(root, "access_token") ?? throw Unexpected("Trakt's renewal had no access token."),
             RefreshToken = Str(root, "refresh_token") ?? session.RefreshToken,
             ExpiresAt = ExpiryOf(root),
+            ClientId = _options.ClientId,
         };
     }
+
+    /// <summary>Whether the session was issued to this client's API app, as far as the session says (<see cref="TraktClientOptions.OnlyOwnSessions"/>).</summary>
+    public bool Owns(TraktSession session) =>
+        session.ClientId == _options.ClientId || (session.ClientId is null && !_options.OnlyOwnSessions);
 
     /// <summary>The session, renewed first when its access token expires within a day.</summary>
     public async Task<(TraktSession Session, bool Renewed)> EnsureFreshAsync(TraktSession session, CancellationToken ct) =>
@@ -142,7 +147,7 @@ public sealed class TraktClient : IDisposable
     {
         var access = Str(tokens, "access_token") ?? throw Unexpected("Trakt's sign-in answer had no access token.");
         var account = await GetAccountAsync(access, ct).ConfigureAwait(false);
-        return new TraktSession(access, Str(tokens, "refresh_token") ?? "", ExpiryOf(tokens), account.AccountId, account.Username, account.Name);
+        return new TraktSession(access, Str(tokens, "refresh_token") ?? "", ExpiryOf(tokens), account.AccountId, account.Username, account.Name, _options.ClientId);
     }
 
     private DateTimeOffset ExpiryOf(JsonElement tokens)
@@ -179,9 +184,9 @@ public sealed class TraktClient : IDisposable
     {
         var result = new List<TraktTitle>();
         if (type != TraktMediaType.Shows)
-            result.AddRange(await PerTypeAsync(TraktMediaType.Movies, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct, paged: false).ConfigureAwait(false));
+            result.AddRange(await PerTypeAsync(TraktMediaType.Movies, t => $"sync/watched/{t}", Q(("extended", "full")), session, ct).ConfigureAwait(false));
         if (type != TraktMediaType.Movies)
-            result.AddRange(await PerTypeAsync(TraktMediaType.Shows, t => $"sync/watched/{t}", Q(("extended", "full,noseasons")), session, ct, paged: false).ConfigureAwait(false));
+            result.AddRange(await PerTypeAsync(TraktMediaType.Shows, t => $"sync/watched/{t}", Q(("extended", "full,noseasons")), session, ct).ConfigureAwait(false));
         return result;
     }
 
@@ -210,8 +215,8 @@ public sealed class TraktClient : IDisposable
     /// <summary>The person's own lists (not the watchlist).</summary>
     public async Task<IReadOnlyList<TraktList>> GetListsAsync(TraktSession session, CancellationToken ct)
     {
-        var root = (await GetAsync("users/me/lists", null, session.AccessToken, ct).ConfigureAwait(false)).RootElement;
-        return [.. Items(root).Select(l => new TraktList(
+        var lists = await EveryPageAsync("users/me/lists", [], session, ct).ConfigureAwait(false);
+        return [.. lists.Select(l => new TraktList(
             Str(l, "name") ?? "",
             (Obj(l, "ids") is { } ids ? Str(ids, "slug") ?? Long(ids, "trakt")?.ToString(CultureInfo.InvariantCulture) : null) ?? "",
             Str(l, "description"),
@@ -298,29 +303,35 @@ public sealed class TraktClient : IDisposable
 
     private const int PageSize = 250;
 
-    /// <summary>
-    /// Every entry of a per-type list. Paged lists are read page by page until Trakt's <c>X-Pagination-Page-Count</c>
-    /// says the last one: Trakt applies a small default page when none is asked for, which would cut a list short
-    /// without an error.
-    /// </summary>
+    /// <summary>Every title of a per-type list, once: a change made while the pages are read can put a title on two of them.</summary>
     private async Task<IReadOnlyList<TraktTitle>> PerTypeAsync(TraktMediaType type, Func<string, string> path,
-        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct, bool paged = true)
+        IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
     {
         var result = new List<TraktTitle>();
         foreach (var single in Singles(type))
         {
-            for (var page = 1; ; page++)
-            {
-                var q = paged
-                    ? [.. query, ("page", page.ToString(CultureInfo.InvariantCulture)), ("limit", PageSize.ToString(CultureInfo.InvariantCulture))]
-                    : query;
-                var (status, json, pageCount) = await SendAsync(HttpMethod.Get, path(Path(single)), q, null, session.AccessToken, ct).ConfigureAwait(false);
-                if (status != HttpStatusCode.OK) throw Fail(status, "read " + path(Path(single)).Split('/')[0]);
-                result.AddRange(Items(json.RootElement).Select(e => Parse(e, single)));
-                if (!paged || pageCount is not { } count || page >= count || page >= MaxPages) break;
-            }
+            var entries = await EveryPageAsync(path(Path(single)), query, session, ct).ConfigureAwait(false);
+            result.AddRange(entries.Select(e => Parse(e, single)));
         }
-        return result;
+        return [.. result.DistinctBy(t => t.Key)];
+    }
+
+    /// <summary>
+    /// Every entry of one of the person's lists, read page by page until Trakt's <c>X-Pagination-Page-Count</c> says the
+    /// last one: Trakt applies a small default page when none is asked for, which would cut a list short without an error.
+    /// </summary>
+    private async Task<IReadOnlyList<JsonElement>> EveryPageAsync(string path, IReadOnlyList<(string, string?)> query, TraktSession session, CancellationToken ct)
+    {
+        var entries = new List<JsonElement>();
+        for (var page = 1; ; page++)
+        {
+            var (status, json, pageCount) = await SendAsync(HttpMethod.Get, path,
+                [.. query, ("page", page.ToString(CultureInfo.InvariantCulture)), ("limit", PageSize.ToString(CultureInfo.InvariantCulture))],
+                null, session.AccessToken, ct).ConfigureAwait(false);
+            if (status != HttpStatusCode.OK) throw Fail(status, "read " + path.Split('/')[0]);
+            entries.AddRange(Items(json.RootElement));
+            if (pageCount is not { } count || page >= count || page >= MaxPages) return entries;
+        }
     }
 
     /// <summary>One path segment from the caller: escaped, and never <c>.</c> or <c>..</c>, which a URI would collapse.</summary>
@@ -465,11 +476,19 @@ public sealed class TraktClient : IDisposable
         }
     }
 
+    /// <summary>A token request's body: these fields, the client ID, and the secret only when the app has one.</summary>
+    private Dictionary<string, string> WithClient(params (string Name, string Value)[] fields)
+    {
+        var body = _options.ClientFields();
+        foreach (var (name, value) in fields) body[name] = value;
+        return body;
+    }
+
     private void RequireConfigured()
     {
         if (!_options.IsConfigured)
             throw new TraktException(TraktFailureKind.NotConfigured,
-                "Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID and secret.");
+                "Trakt is not set up on this server yet: its owner must register a Trakt API app and add its client ID.");
     }
 
     private static TraktException Fail(HttpStatusCode status, string what) => status switch

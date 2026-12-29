@@ -160,7 +160,7 @@ public static class GoogleMapsSignedInTools
         [Description(Docs.ListPageToken)] string? pageToken = null,
         CancellationToken ct = default)
     {
-        var list = GoogleMapsListHandle.Parse(listId);
+        var list = GoogleMapsTools.Input(() => GoogleMapsListHandle.Parse(listId));
         return GoogleMapsTools.Run(() => account.RunAsync(s => maps.GetListAsync(s, list, pageToken, ct), ct));
     }
 
@@ -188,7 +188,7 @@ public static class GoogleMapsSignedInTools
         [Description(Docs.NewListName)] string name,
         CancellationToken ct = default)
     {
-        var list = GoogleMapsListHandle.Parse(listId);
+        var list = GoogleMapsTools.Input(() => GoogleMapsListHandle.Parse(listId));
         return GoogleMapsTools.Run(async () =>
         {
             var renamed = await account.RunAsync(s => maps.RenameListAsync(s, list, name, ct), ct).ConfigureAwait(false);
@@ -207,7 +207,7 @@ public static class GoogleMapsSignedInTools
         [Description(Docs.AddPlaceId)] string placeId,
         CancellationToken ct = default)
     {
-        var list = GoogleMapsListHandle.Parse(listId);
+        var list = GoogleMapsTools.Input(() => GoogleMapsListHandle.Parse(listId));
         return GoogleMapsTools.Run(() => account.RunAsync(s => maps.ChangeListItemAsync(s, list, placeId, add: true, ct), ct));
     }
 
@@ -220,7 +220,7 @@ public static class GoogleMapsSignedInTools
         [Description(Docs.RemovePlaceId)] string placeId,
         CancellationToken ct = default)
     {
-        var list = GoogleMapsListHandle.Parse(listId);
+        var list = GoogleMapsTools.Input(() => GoogleMapsListHandle.Parse(listId));
         return GoogleMapsTools.Run(() => account.RunAsync(s => maps.ChangeListItemAsync(s, list, placeId, add: false, ct), ct));
     }
 
@@ -234,7 +234,7 @@ public static class GoogleMapsSignedInTools
         CancellationToken ct = default)
     {
         const string tool = Prefix + "delete_list";
-        var list = GoogleMapsListHandle.Parse(listId);
+        var list = GoogleMapsTools.Input(() => GoogleMapsListHandle.Parse(listId));
         var arguments = new Dictionary<string, string?>(StringComparer.Ordinal) { ["listId"] = list.ToString() };
         if (string.IsNullOrWhiteSpace(confirm_token))
         {
@@ -274,7 +274,7 @@ public static class GoogleMapsSignedInTools
         {
             return GoogleMapsListHandle.Parse(listId).Id;
         }
-        catch (McpException)
+        catch (GoogleMapsInputException)
         {
             return null;
         }

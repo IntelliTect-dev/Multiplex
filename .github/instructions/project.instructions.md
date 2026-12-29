@@ -37,7 +37,9 @@ with the catalog of services, is `spec/product.md`.
   `IMultiplexProvider` named by `[assembly: MultiplexProvider(typeof(...))]`.
   The built-in ones are in `Services/BuiltInProviders.cs`; installed ones are
   the subfolders of `Multiplex:Providers:Path` (each one `dotnet publish`
-  output), built in other repositories. `Providers/ProviderCatalog.cs` loads
+  output), built in other repositories: Polarsteps in codi, Google Photos in
+  MemoryVault (#445; it builds against `services/Google/src/Google.Web` from this
+  repository's source, so keep Google.Web backward compatible). `Providers/ProviderCatalog.cs` loads
   both kinds, checks them (`Providers/ProviderRules.cs`, and
   `Multiplex.Server`'s `ServiceRules` for each service) and registers each
   service with `MultiplexServerBuilder.AddService` (its sign-in and sign-in
@@ -68,14 +70,14 @@ with the catalog of services, is `spec/product.md`.
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
-  Amazon, Google Maps and Grammarly are laid out this way; Multiplex.Web references their projects and names
+  Amazon, Google Maps, Google Recorder, Google Takeout and Grammarly are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights, Delta and Pushover have their
   libraries here and their host pieces still in the web app.
 - `tests/Multiplex.Tests/` -- xUnit: `WebApplicationFactory<Program>`
   integration tests, HTML-fixture parsing tests, and opt-in browser and live
   tests. `tests/Multiplex.FakeProvider/` and `tests/Multiplex.BadProvider/`
-  stand in for providers from other repositories (CI cannot build codi); the
+  stand in for providers from other repositories (CI cannot build codi or MemoryVault); the
   test build copies them to `test-providers/good/fake` and `test-providers/bad/bad`.
 - `web-api-discovery/` -- PowerShell + Node skill with its own Pester suites and
   its own CI workflow (`.github/workflows/web-api-discovery.yml`), which runs
@@ -85,7 +87,7 @@ with the catalog of services, is `spec/product.md`.
 
 | Layer | Technology |
 |---|---|
-| Language/Runtime | C# / .NET 10 |
+| Language/Runtime | C# / .NET 11 for the server and its tests; .NET 10 for the PowerShell modules, the libraries they load and the published packages (`Multiplex.Server` is built for both), because PowerShell 7.6 and providers in other repositories run on it (#508) |
 | Web framework | ASP.NET Core, Razor Pages |
 | MCP | `ModelContextProtocol.AspNetCore` |
 | Browser automation | PuppeteerSharp (Chromium) |
@@ -107,6 +109,10 @@ dotnet format
 - Live tests (`[LiveHttpFact]`, or a service's own such as `[GoogleFlightsLiveFact]`)
   hit the real site over plain HTTP and run only with `MULTIPLEX_LIVE_TESTS=1`.
 - `web-api-discovery/` suites run from that folder; see its README.
+- Each test process gets its own temp folder,
+  `<temp>/multiplex-test-runs/<run>-<pid>-<id>`, and `Path.GetTempPath()` returns
+  it. The next run deletes it, so a failed run's files stay until then (#524).
+  See `tests/Shared/TestRunTempFolder.cs`.
 
 ## Run / Debug
 
@@ -141,27 +147,64 @@ The exceptions still apply. **Stop and ask only when:**
 - the PR or its issue carries the `hold` label, or is otherwise explicitly held;
 - hosted CI ran and failed (that is red, not green), unless the identical
   failure is shown in the PR to be pre-existing on `main`. When hosted CI cannot
-  run at all, follow **Merging a Finished PR Is Pre-Authorized** in `CLAUDE.md`;
+  run at all, follow **Merging a Finished PR Is Pre-Authorized** in `CLAUDE.md`
+  and **Local CI Fallback** below;
 - the reviewer's model is not recorded;
 - the PR belongs to another session or another author;
 - the change is outside the approved design and needs an owner decision.
+
+## Local CI Fallback
+
+When hosted CI cannot run at all (billing block, quota, outage), run the
+checks on these machines, in this order, and merge on a passing run. The
+passing run satisfies the CI gate; the independent review and the other gates
+in the standing rule above still apply. The owner set this list (issue #443).
+It is the committed developer confirmation that **Hosted CI that cannot run is
+not "CI red"** in `CLAUDE.md` asks for, so do not ask again each time.
+
+1. xr12 (`xr12-claude`).
+2. Dakar -- report-on-use. Use it only when xr12 is blocked. The owner expects
+   this to be rare.
+
+On each machine:
+
+- Check out the PR's head commit cleanly.
+- Run every step of the `ci / build and test` job in
+  `.github/workflows/ci.yml`, in its order. Do not copy the steps into this
+  file; the job is the list.
+- Make sure the job's guards hold, because a hand run can skip them silently:
+  - `MULTIPLEX_CHROMIUM` points at an installed browser, and
+    `& $env:MULTIPLEX_CHROMIUM --version` succeeds. Without it the
+    `[ChromiumFact]` tests skip and still pass.
+  - pwsh is 7.6 or later.
+  - The Pester step fails on any failed or skipped test, or on zero passed.
+
+Then:
+
+- Name the machine in the PR and paste its output, with real counts. Quote the
+  error GitHub showed for this PR's head commit.
+- When a run used Dakar, pass or fail, say so in a numbered Results item of the
+  end-of-turn report and in the PR next to that run's output.
+- A machine is blocked when the run cannot start or cannot finish there. A run
+  that finishes with failures is a failed check: fix it, do not move to Dakar.
+- If both machines are blocked: do not merge. List the PR under **Needs you**
+  with what blocked each machine.
 
 ## Key Conventions
 
 - **Call the site's API, not its pages.** Find the API with the
   `web-api-discovery` skill first; use the browser only for what the API can't
   do (such as signing in).
-- **Record HAR captures in the default capture profile** (#384, #387):
-  `%LOCALAPPDATA%\har-capture\profile`, which has Bitwarden and Claude in Chrome
-  installed. On DAKAR it opens the owner's michaelis.net Chrome profile (the
-  last-used profile in that folder; see #286).
-  `-Profile clean` (`%LOCALAPPDATA%\har-capture\profile-clean`) is the blank
-  profile with only Bitwarden and Claude in Chrome. It also holds the personal
-  Gmail test account for Gemini recordings, kept apart from the owner's
-  michaelis.net Google account; the Gemini recording launcher passes
-  `-Profile clean`. Do not pass any other `-Profile` or create a new profile
-  unless the owner asks. If the profile is already open in a capture Chrome,
-  tell the owner and ask.
+- **Which capture profile to record in** (#384, #387, #419). With no
+  `-Profile`, recordings use the minimal profile
+  (`%LOCALAPPDATA%\har-capture\profile-clean`): only Bitwarden and Claude in
+  Chrome. It also holds the personal Gmail test account for Gemini recordings;
+  the Gemini recording launcher passes `-Profile clean`, the same profile.
+  `-Profile mark@michaelis.net` records as the owner's michaelis.net Chrome
+  profile: on DAKAR that is "Profile 1" in `%LOCALAPPDATA%\har-capture\profile`,
+  with all his synced extensions and sign-ins. `-Profile blank` has no
+  extensions. Use an email or another `-Profile` only when the owner asks. If
+  the profile is already open in a capture Chrome, tell the owner and ask.
 - **No browser without the owner's approval.** No service uses a browser by default. Any
   browser use needs the owner's approval for that provider and that use case. The rule and
   the approvals given so far are on issue #96. **Polarsteps**: the owner approved its
@@ -172,8 +215,21 @@ The exceptions still apply. **Stop and ask only when:**
   the signed-out Google Maps - No Sign-In connector still uses no browser); **and reading the person's list of saved lists,
   approved by the owner 2026-12-09 (#370)**: Google Maps' own page in the server's browser makes the lists call, at a live sign-in
   or "Continue as", then at most once a day on a query, or at most once an hour when asked (`googlemaps_refresh_lists`),
-  never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Facebook and
-  Instagram are not approved yet** for any browser use.
+  never at a plain session renewal (the service never computes or replays Google's BotGuard key). **Google Flights:
+  the Date grid and Price graph only, approved by the owner 2026-12-20 (#464, N92 option 1)**: Google's own search page,
+  in the server's Chrome, with a window, on a throwaway profile, makes its own calendar request when its "Date grid" or "Price graph" button is pressed, and the service reads
+  that answer; no sign-in. Flight search, return flights and airport lookup stay plain HTTPS, and the service never
+  sends the calendar requests itself or computes Google's BotGuard token. On in
+  the server since #469 (owner, 2026-12-23), at most one read per 15 minutes and none for hours after a refusal; a
+  browser's bot check never starts the flight-search cool-down. The PowerShell module opens no browser. **Google Recorder:
+  Google sign-in and session renewal, approved by the owner 2026-12-25 (#532)**, the same as Google Maps'; every recording is
+  read over plain HTTPS. **Google Takeout: Google sign-in and session renewal, and starting exports, approved by the owner
+  2026-12-27 (#558)**: exports are listed, followed and canceled over plain HTTPS; only Google's own page in the server's browser
+  may start one, when the person asks for it, because that call carries a BotGuard token, which the service never computes, copies or
+  replays. Downloads stay with the person, because Google asks for their passkey. **Add to Gemini: Google
+  sign-in and session renewal, approved by the owner 2026-12-26 (N144, #316)**, the same as Google Maps'; every call to Gemini is
+  plain HTTPS. **Facebook and Instagram are not approved
+  yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
   shared pieces (`SiteGate`, `RobotsRules`, `CircuitBreaker`, the site errors and the
@@ -305,6 +361,13 @@ A missing item is an Important finding for a new or changed tool.
   `/locationhistory/preview/mas`, only through Google's own page in the server's browser, #370), with the person's stored
   Google session and `authuser=<their email>`, for `/googlemaps/mcp` (`/googlemaps-signedin/mcp` before #371). Sign-in and
   renewal are the mirrored browser on `accounts.google.com`; changes are never retried.
+- Google Recorder's own web calls (`recorder.google.com/clientconfig`, the PlaybackService at
+  `pixelrecorder-pa.clients6.google.com` and the audio at `usercontent.recorder.google.com`), with the person's stored Google
+  session, for `/googlerecorder/mcp` and the GoogleRecorder PowerShell module (`services/GoogleRecorder/README.md`).
+- Google Takeout's own web calls (`takeout.google.com`, the page and its `batchexecute` calls), with the person's stored Google
+  session, for `/googletakeout/mcp` (`services/GoogleTakeout/README.md`). A cancellation is never retried.
+  Starting an export happens only in Google's own form in the server's browser, and only the confirmed request may leave it.
+  Before it, `api.pushover.net` gets a notice for the owner's phone, with the keys of the scheduled jobs (`~/multiplex/pushover.env`).
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps
@@ -321,6 +384,11 @@ A missing item is an Important finding for a new or changed tool.
   the person's pasted ChatGPT access token, for the home page's **Add to ChatGPT** (#316;
   `services/Agents/ChatGpt/README.md`). It adds, lists and deletes connectors only; it never sends a chat, and it
   stops at any bot check.
+- gemini.google.com's own custom-app calls, Google's account-linking service (`accountlinking-pa.clients6.google.com`) and its
+  notice on `myaccount.google.com`, with the person's stored Google session, for the home page's **Add to Gemini** (#316;
+  `services/Agents/Gemini/README.md`). It adds, lists and replaces custom apps only; it never sends a chat, it tells Google the
+  person agreed only after they pressed the button under Google's own text, and it stops at any bot check. Live tests that change
+  data use the personal Gmail test account, never the owner's.
 - delta.com's reimbursement form endpoints and Delta's receipt bucket on S3
   (public, signed out, no credentials, direct HTTPS) for `/delta/mcp`. Only
   `delta_request_reimbursement` changes anything: it files a real claim, so its

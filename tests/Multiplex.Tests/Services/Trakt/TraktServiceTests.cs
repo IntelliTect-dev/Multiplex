@@ -12,7 +12,7 @@ using Multiplex.Web.Services.Trakt;
 namespace Multiplex.Tests.Services.Trakt;
 
 /// <summary>
-/// The Trakt service (#426) over a stand-in api.trakt.tv: its device sign-in on the connect page and its read-only
+/// The Trakt service (#426) over a stand-in api.trakt.tv: its device sign-in on the connect page and its
 /// tools, including the renewal that must save Trakt's single-use refresh token at once.
 /// </summary>
 public sealed class TraktServiceTests
@@ -126,6 +126,9 @@ public sealed class TraktServiceTests
         Assert.Null(await Definition().IsSessionValidAsync(expired, CancellationToken.None));
         var current = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, DateTimeOffset.UtcNow.AddDays(5), "uuid-mark", "mark").ToJson();
         Assert.True(await Definition().IsSessionValidAsync(current, CancellationToken.None));
+        // A PC's own app made it: refused or not, this server cannot tell whether it has ended.
+        var otherApps = new TraktSession("refused-token", FakeTrakt.RefreshToken, DateTimeOffset.UtcNow.AddDays(5), "uuid-mark", "mark", ClientId: "a-pcs-app").ToJson();
+        Assert.Null(await Definition().IsSessionValidAsync(otherApps, CancellationToken.None));
     }
 
     [Fact]
@@ -138,6 +141,19 @@ public sealed class TraktServiceTests
 
         Assert.Contains("Reconnect the Trakt connector", e.Message);
         Assert.Single(services.GetRequiredService<RecordingRefresher>().Calls);
+    }
+
+    [Fact]
+    public async Task A_session_a_PC_made_with_its_own_app_is_kept_and_the_person_is_asked_to_reconnect()
+    {
+        var (http, services, store) = await SignedInAsync(DateTimeOffset.UtcNow.AddHours(-1), "a-pcs-app");
+        var before = await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None);
+
+        var e = await Assert.ThrowsAsync<McpException>(() => TraktTools.GetWatchlist(_client, http, services));
+
+        Assert.Contains("Reconnect the Trakt connector", e.Message);
+        Assert.Equal(before, await store.GetAsync(Owner, "trakt", "uuid-mark", CancellationToken.None));
+        Assert.DoesNotContain(_site.Requests, r => r.PathAndQuery.StartsWith("/oauth/token", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -212,6 +228,40 @@ public sealed class TraktServiceTests
     }
 
     [Fact]
+    public async Task Marking_watched_and_rating_change_the_signed_in_account()
+    {
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
+
+        using var watched = JsonDocument.Parse(await TraktTools.MarkWatched(_client, http, services, "heat-1995", "movies"));
+        using var rated = JsonDocument.Parse(await TraktTools.RateTitle(_client, http, services, "heat-1995", "movies", 8));
+
+        Assert.Equal("Heat", watched.RootElement.GetProperty("title").GetString());
+        Assert.Equal(DateTimeOffset.UtcNow, watched.RootElement.GetProperty("watched_at").GetDateTimeOffset(), TimeSpan.FromMinutes(1));
+        Assert.Equal(8, rated.RootElement.GetProperty("my_rating").GetInt32());
+        Assert.All(_site.Requests.Where(r => r.Method == HttpMethod.Post), r => Assert.Equal(FakeTrakt.AccessToken, r.Authorization));
+    }
+
+    [Theory]
+    [InlineData(nameof(TraktTools.MarkWatched))]
+    [InlineData(nameof(TraktTools.RateTitle))]
+    [InlineData(nameof(TraktTools.AddToWatchlist))]
+    [InlineData(nameof(TraktTools.RemoveFromWatchlist))]
+    public void A_change_needs_the_type_since_one_id_number_names_a_movie_and_another_show(string tool) =>
+        Assert.False(typeof(TraktTools).GetMethod(tool)!.GetParameters().Single(p => p.Name == "type").HasDefaultValue);
+
+    [Fact]
+    public async Task The_watchlist_tools_say_when_nothing_changed()
+    {
+        var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
+
+        using var removed = JsonDocument.Parse(await TraktTools.RemoveFromWatchlist(_client, http, services, "heat-1995", "movies"));
+        using var added = JsonDocument.Parse(await TraktTools.AddToWatchlist(_client, http, services, "heat-1995", "movies"));
+
+        Assert.False(removed.RootElement.GetProperty("changed").GetBoolean());
+        Assert.True(added.RootElement.GetProperty("changed").GetBoolean());
+    }
+
+    [Fact]
     public async Task An_unknown_type_is_refused_in_words()
     {
         var (http, services, _) = await SignedInAsync(DateTimeOffset.UtcNow.AddDays(5));
@@ -219,9 +269,9 @@ public sealed class TraktServiceTests
         Assert.Contains("movies, shows or all", e.Message);
     }
 
-    private async Task<(IHttpContextAccessor Http, IServiceProvider Services, MemoryStore Store)> SignedInAsync(DateTimeOffset expires)
+    private async Task<(IHttpContextAccessor Http, IServiceProvider Services, MemoryStore Store)> SignedInAsync(DateTimeOffset expires, string? clientId = null)
     {
-        var session = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, expires, "uuid-mark", "mark", "Mark");
+        var session = new TraktSession(FakeTrakt.AccessToken, FakeTrakt.RefreshToken, expires, "uuid-mark", "mark", "Mark", clientId);
         var store = new MemoryStore();
         await store.SetAsync(Owner, "trakt", session.AccountId, session.ToJson(), CancellationToken.None);
         var refresher = new RecordingRefresher();

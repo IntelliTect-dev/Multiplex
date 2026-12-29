@@ -34,13 +34,79 @@ to its RPC, which needs no token (H5).
   requests still compare byte for byte.
 
 **Not available, by design.** What the page loads only through its own
-script: booking options (the booking page carries none, H3), multi-city trips
-(the page carries no flights, H4) and price calendars. Those calls send
-nothing and raise `GoogleFlightsUnavailableException` with the Google Flights
-link for a person to open; a one-way calendar too, like a round trip's.
+script: booking options (the booking page carries none, H3) and multi-city
+trips (the page carries no flights, H4). Those calls send nothing and raise
+`GoogleFlightsUnavailableException` with the Google Flights link for a person
+to open.
 
-The MCP tools `get_booking_options` and `get_price_calendar` turn that
-exception into a normal answer (owner's decision, #140, option A):
+**On again, in a Chrome with a window (#469).** On 2026-12-20 a headless Chrome
+on xr12 got no Date grid and then a bot check, and that check stopped every
+flight search for an hour (#466). The owner approved the server's Chrome for
+the grid on 2026-12-23 ("Chrome is fine for Google Grid"). It is the real
+Chrome on the virtual display, with its own user agent, and a bot check ends
+the read. It starts as every Multiplex browser does (`SiteBrowserManager`):
+without Puppeteer's automation switches, so `navigator.webdriver` is off. Its
+window fits the 1366 x 900 page size it sets, and passkeys are not switched off
+in its pages, as they are in the sign-in browsers. Nothing was added for Google.
+
+What was measured on xr12, 2026-12-23, each read on a fresh profile:
+
+- 00:27 UTC, Date grid SEA-DEN: 49 prices, in 3 seconds.
+- 30 seconds later, Price graph: gRPC 13, although the page sent its token.
+- About 2 minutes later, Price graph alone: `/sgsync`, and the page's own
+  `GetShoppingResults` was then refused too.
+- Right after that, the live server's plain-HTTPS search met `/sgsync`.
+- 01:20 UTC: search still met `/sgsync`. 02:50 UTC: search answered again.
+- 02:50 UTC, Date grid: 49 prices, in 6 seconds. Search answered 3 minutes later.
+- 03:08 UTC, 17 minutes after the grid, Price graph: 53 prices, in 6 seconds.
+  Search answered 3 minutes later.
+- 04:02 UTC, first read on the live server, Date grid: gRPC 13. Search answered
+  3 minutes later. The reads above ran in a throwaway container with its own
+  launch code. The live server's browser differed from it in two ways: passkeys
+  were switched off in the page, by replacing its credential functions, and the
+  window was the sign-in browsers' phone size (430 x 984) around the desktop page.
+  Either may be the cause, or neither: Google also judges the network. The server
+  now starts this browser as the container did.
+
+So Google judges the **network**, and quick browser reads can cost flight
+search as well. The client therefore has limits for browser reads alone: at
+most one read per 15 minutes, both views together, and after a bot check, a
+refusal or an error answer, none for 6 hours (doubling, up to 24). The server
+keeps both in a file, so a deploy does not forget them. They never
+start search's cool-down. They cannot stop Google from checking searches too:
+never read the real page in a loop, and never lower these limits without a
+measurement. The PowerShell module opens no browser: the approval is for the
+server's Chrome, not a window on a person's screen.
+
+**Date grid and Price graph: Google's own page, in a browser (#464).** Owner's
+decision (Mark, 2026-12-20, N92 option 1): browser use is approved for
+Google Flights, use case "Date grid and Price graph only". Google answers
+`GetCalendarGrid` and `GetCalendarGraph` only with the page's BotGuard token
+(section 2 of `docs/protocol.md`), so the client never sends them. An
+`IGoogleFlightsCalendarPage` opens the round-trip search page in a Chrome
+on a throwaway profile, presses the page's own "Date grid" or "Price
+graph" button, and returns the answer Google's page got; `ResponseParser.Calendar`
+reads it as before. The server uses its `SiteBrowserManager`. Without a browser the views stay
+not available, with the link. The reads take the client's pacing, wait out its
+refusal cool-down, and have their own limits (above). A page that does not show the view in
+time is "not available right now", never "no prices".
+
+- The page's grid is three days either side of the search's dates (K), so the
+  client opens the page on the fourth day of each range asked for and keeps
+  only the cells in the ranges. The graph covers about two months from about
+  a week before its search date; the client opens it on the first departure,
+  keeping the trip length, and keeps only the departures asked for.
+- A one-way Price graph stays not available until the page's own one-way
+  request is recorded (#102): the one form tried was refused (L2).
+- `get_price_calendar` and `Get-FlightPriceCalendar` were replaced by
+  `get_date_grid`/`get_price_graph` and `Get-FlightDateGrid`/`Get-FlightPriceGraph`,
+  one per page view; no aliases.
+- The button is found by its English text or label, so the page is always
+  asked for with `hl=en-US`. If Google renames or restyles it, reads end as
+  "not shown"; the live tests are the check.
+
+The MCP tools `get_booking_options`, `get_date_grid` and `get_price_graph`
+turn that exception into a normal answer (owner's decision, #140, option A):
 `{ available: false, reason, google_flights_url, next_step }`. A tool error
 showed as a failed step in Claude although nothing failed. The answer has no
 `options` or `prices` list at all, so it cannot be read as "none found". A
@@ -52,8 +118,9 @@ a tool error. The PowerShell commands keep writing the exception as an error.
 - **Never report "not available" as "no flights".** A multi-city page loads
   with HTTP 200 and an empty `ds:1`: read naively, it is an empty result.
 - **Never ask an endpoint Google refuses.** Its refusal starts the cool-down
-  that stops every search too. That is why booking options and calendars
-  send nothing rather than "trying".
+  that stops every search too. That is why booking options send nothing
+  rather than "trying", and why the Date grid and Price graph are read from
+  Google's own page instead (#464).
 - **Look for the flights before looking for a check.** A 2-3 MB page has
   room for any phrase; "unusual traffic" or "/sorry/" in a script must not
   stop the client when the page carries `ds:1`.
@@ -183,14 +250,15 @@ Until #101 settles it:
   default pacing (4 back to back, then one per 20 s) allows exactly the close
   requests that came before refusals; it changes once a safe pace is measured.
 - No one-way calendar from Google: the one form tried was refused, and the
-  page's own request is not recorded. (No calendar is fetched for any trip
-  now; a one-way call gets the same not-available answer as a round trip.)
+  page's own request is not recorded (#102). The round-trip Date grid and
+  Price graph come from Google's own page in a browser (#464).
 
 ## No browser: the client is direct HTTP (User-Agent superseded 2026-11-22)
 
 **The rule (owner, 2026-11-20):** any browser use by Multiplex needs the
-owner's approval per provider and per use case. Google Flights has none, so
-its client fetches over **direct HTTP only**. The browser in the discovery
+owner's approval per provider and per use case. Google Flights' client
+fetches over **direct HTTP only**, except the page's own Date grid and Price
+graph, approved on 2026-12-20 (#464; above). The browser in the discovery
 captures was a recording tool, not part of the client.
 
 **The User-Agent (owner's decision, 2026-11-20):** the client identifies

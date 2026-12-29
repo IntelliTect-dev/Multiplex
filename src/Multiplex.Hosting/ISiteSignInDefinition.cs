@@ -32,6 +32,15 @@ public interface ISiteSignInDefinition
     string? SignInHint => null;
 
     /// <summary>
+    /// Optional: the sign-in this site shares with other sites, e.g. <c>google</c> for every Google service (#439). Sites
+    /// that name the same group share the person's browser profile for each account, as one browser would: a person
+    /// signed in on one of them is offered "Continue as" that account on the others, with no second sign-in. Every
+    /// site in a group must give an account the same <see cref="SiteAccount.AccountId"/>. Null (the default): the site
+    /// keeps its own sign-in. Lower-case letters, digits and dashes.
+    /// </summary>
+    string? SignInGroup => null;
+
+    /// <summary>
     /// The account the page's browser is signed in to, or <c>null</c> when it is not (yet).
     /// Called every couple of seconds during a live sign-in, so it must be cheap and must not
     /// navigate the page.

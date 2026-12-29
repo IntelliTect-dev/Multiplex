@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Multiplex.Agents.ChatGpt;
+using Multiplex.Server.Auth.Store;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.SignIn;
 using Multiplex.Web.Agents;
@@ -85,6 +86,35 @@ public sealed class ChatGptAddBrowserTests
             Assert.Fail($"row says \"{await StatusAsync(page)}\" / \"{await page.EvaluateExpressionAsync<string>($"document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent")}\"; ChatGPT saw: {string.Join(", ", chatGpt.Requests.Select(r => r.Method + " " + r.Path))}");
         }
         Assert.Equal("", await StatusAsync(page)); // ChatGPT is named once on the row, not twice
+        Assert.True(await ConnectionsShownAsync(page));
+    }
+
+    private static Task<bool> AddAgainHiddenAsync(IPage page) =>
+        page.EvaluateExpressionAsync<bool>($"document.querySelector('[data-service=\"{Slug}\"] [data-add-again=\"Claude\"]').hidden");
+
+    [ChromiumFact]
+    public async Task ChatGPTs_note_clears_when_Multiplex_sees_the_sign_in_before_ChatGPT_reports_it()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""")
+            .On("POST", "/backend-api/aip/connectors/mcp/oauth_config", """{"oauth_config":{"type":"OAUTH"}}""")
+            .On("POST", "/backend-api/aip/connectors/mcp", """{"connector":{"id":"asdk_app_new"}}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+        var authorize = new Uri(new Uri(host.Get<Multiplex.Server.Auth.AuthenticatedEndpoints>().All.First().Resource), "/oauth/authorize?state=s").AbsoluteUri;
+        chatGpt.On("POST", "/backend-api/aip/connectors/links/oauth", System.Text.Json.JsonSerializer.Serialize(new { redirect_url = authorize }));
+
+        await page.ClickAsync($"a[data-chatgpt-slug=\"{Slug}\"]");
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent.startsWith('Added.')",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        await ConnectedAgentsTests.GrantAsync(host, TestPeople.OwnerOf(), Slug, "ChatGPT", "https://chatgpt.com/oauth/client.json");
+
+        // ChatGPT never says it is connected.
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-chatgpt-status=\"{Slug}\"]').textContent === ''",
+            new WaitForFunctionOptions { Timeout = 20_000, PollingInterval = 200 });
+        Assert.Equal("Connected: ChatGPT", await ConnectionsAsync(page));
         Assert.True(await ConnectionsShownAsync(page));
     }
 
@@ -197,5 +227,59 @@ public sealed class ChatGptAddBrowserTests
 
         Assert.True(await ConnectionsShownAsync(page));
         Assert.Equal("Not added", await ConnectionsAsync(page));
+    }
+
+    private static Task<string> ClaudeButtonAsync(IPage page) =>
+        page.EvaluateExpressionAsync<string>($"document.querySelector('[data-service=\"{Slug}\"] [data-agent=\"Claude\"]').textContent");
+
+    [ChromiumFact]
+    public async Task After_Add_to_Claude_the_row_changes_to_Connected_by_itself_when_the_sign_in_finishes()
+    {
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt);
+        await using var _ = host;
+        await using var __ = browser;
+        Assert.Equal("Add to Claude", await ClaudeButtonAsync(page));
+        Assert.True(await AddAgainHiddenAsync(page));
+
+        await page.ClickAsync($"[data-service=\"{Slug}\"] [data-agent=\"Claude\"]");
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-claude-status=\"{Slug}\"]').textContent.includes('click Continue')",
+            new WaitForFunctionOptions { Timeout = 5_000, PollingInterval = 200 });
+        await ConnectedAgentsTests.GrantAsync(host, TestPeople.OwnerOf(), Slug, "Claude", "https://claude.ai/oauth/mcp-oauth-client-metadata");
+
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent === 'Connected: Claude'",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        Assert.Equal("Manage in Claude", await ClaudeButtonAsync(page));
+        Assert.False(await AddAgainHiddenAsync(page));
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-claude-status=\"{Slug}\"]').textContent === ''",
+            new WaitForFunctionOptions { Timeout = 5_000, PollingInterval = 200 });
+    }
+
+    [ChromiumFact]
+    public async Task A_row_that_must_sign_in_again_changes_back_to_Connected_by_itself()
+    {
+        const string client = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+        var chatGpt = new FakeChatGptSite()
+            .On("GET", "/backend-api/ps/plugins/list", """{"plugins":[]}""")
+            .On("POST", "/backend-api/aip/connectors/links/list_accessible", """{"links":[]}""");
+        var (host, browser, page) = await OpenHomeAsync(chatGpt, (h, owner) => h.Get<IAuthStore>().WriteAsync(s =>
+        {
+            s.Connections[AgentConnectionRecord.KeyOf(owner, Slug, client)] = new AgentConnectionRecord(owner, Slug, client, TimeProvider.System.GetUtcNow(), "Claude");
+            return StoreWrite.Changed(0);
+        }, CancellationToken.None));
+        await using var _ = host;
+        await using var __ = browser;
+        Assert.Equal("Reconnect in Claude", await ClaudeButtonAsync(page));
+
+        await page.ClickAsync($"[data-service=\"{Slug}\"] [data-agent=\"Claude\"]");
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-claude-status=\"{Slug}\"]').textContent.includes('connect it again')",
+            new WaitForFunctionOptions { Timeout = 5_000, PollingInterval = 200 });
+        await ConnectedAgentsTests.GrantAsync(host, TestPeople.OwnerOf(), Slug, "Claude", client);
+
+        await page.WaitForFunctionAsync($"() => document.querySelector('[data-service=\"{Slug}\"] [data-connections]').textContent === 'Connected: Claude'",
+            new WaitForFunctionOptions { Timeout = 15_000, PollingInterval = 200 });
+        Assert.Equal("Manage in Claude", await ClaudeButtonAsync(page));
     }
 }

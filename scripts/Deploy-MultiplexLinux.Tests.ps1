@@ -232,6 +232,10 @@ Describe 'deploying' {
         Get-Content -Raw (Join-Path $script:DeployFolder 'Dockerfile') | Should -Match 'Multiplex__Providers__Path=/providers'
     }
 
+    It 'gives the server the Pushover keys of the scheduled jobs, when the owner has set them up (#558)' {
+        Get-Content -Raw (Join-Path $script:DeployFolder 'compose.yaml') | Should -Match '- path: pushover\.env\s+required: false'
+    }
+
     It 'builds the image on the server under the tag it was given, then starts it with that tag' {
         $server = New-FakeServer
         $result = Invoke-Deploy $server | Where-Object { $_ -is [pscustomobject] -and $_.PSObject.Properties['BaseUrl'] }

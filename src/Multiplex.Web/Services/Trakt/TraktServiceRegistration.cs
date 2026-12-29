@@ -7,7 +7,8 @@ namespace Multiplex.Web.Services.Trakt;
 /// <summary>
 /// Trakt (#426), as the person's own account: connecting it starts Trakt's device sign-in on the connect page (enter a
 /// code at trakt.tv/activate; no password passes through this server). Its tools read what the person watched, rated,
-/// favorited and listed, and browse and search Trakt's catalogue. Nothing changes a Trakt account.
+/// favorited and listed, browse and search Trakt's catalogue, and change the person's own history, ratings and
+/// watchlist when asked (#520).
 /// </summary>
 public sealed class TraktProvider : IMultiplexProvider
 {
@@ -17,7 +18,7 @@ public sealed class TraktProvider : IMultiplexProvider
             {
                 SignIn = typeof(TraktSignInDefinition),
                 Stage = ServiceStage.Beta,
-                Warning = "It uses this server's own Trakt API app, and reads your Trakt data only; it changes nothing on Trakt.",
+                Warning = "It uses this server's own Trakt API app, and it can change your Trakt history, ratings and watchlist when you ask.",
             },
         ];
 

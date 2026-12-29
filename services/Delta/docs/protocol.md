@@ -79,6 +79,79 @@ needs the session. The answer is an array of trips:
 No match is still HTTP 200, but the body is an error list (probed live):
 `[{"errorList":[{"code":"CON40000","message":"No past and future trip found"}]}]`.
 
+## My Trips (#512)
+
+Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1/mytrips/travelreservations`
+(headers `appid: WEB`, `channelid: MyTrip`, a `transactionid` GUID). Seen in the 2026-12-20 recordings:
+
+- **Lookup by confirmation number.** Body `{using, confirmationNum, givenNames, surname}` (or `encryptedConfirmationNum`
+  when the page came from a link). It needs no sign-in: some lookups went with no `authorization` header at all. The
+  answer (HTTP 201) echoes the request as `travelReservationRequest` and lists `travelReservations[]`, each with
+  `reservation` (booking reference, trip type, ticketed, created), `trips[].segments[].legs[]` (flight, carriers, fare
+  basis, cabin, aircraft, times, terminals, status) and `passengers[]` (names, tickets, seats per leg, check-in). An
+  empty list means no such booking; a bad request answers HTTP 400 `{"errors":[{code, message}]}`.
+- **The member's list.** The upcoming-trips page, signed in, sends `using: LOYALTYNUM` with a bearer token; the
+  answer lists each booking's reference and first departure only. The page then looks each one up as above.
+- The trip details page takes the lookup in its address:
+  `https://www.delta.com/my-trips/trip-details?recordLocator=…&firstName=…&lastName=…`.
+- Probed 2026-12-23 from a workstation over plain HTTPS with made-up values: the first call reached the service (HTTP 400,
+  a validation error); the next three, seconds later, got Akamai's HTTP 444 "Access Denied". So the server reads
+  trips in Delta's own page in its browser, as it searches (#496), inside the same 30-minute pause after a refusal.
+
+## Google Flights hand-off (#516)
+
+From recording S3 (2026-12-21, signed in, nothing bought). Its Delta side, narrowed to the hand-off and checkout calls, passes the leak gate. Paths and names only.
+
+1. Google Flights' "Book with Delta" posts to its own click tracker, then sends the browser to
+   `GET www.delta.com/flight-search/search` with `cabin, paxCount, price, tripType, exitCountry, currencyCd, fareBasis,
+   vendorRedirectFlag, vendorID, itinSegment[n], numOfSegments, mkcpgn`.
+   - `itinSegment[n]` is `trip:bookingClass:from:to:carrier:flight:MON:DD:YYYY:hhA|P` (the hour of departure, A or P).
+   - `fareBasis` is one code per direction, joined by `:`.
+2. Delta answers 302 to `/flightsearch/search`. Its page posts the same values, plus `vendorReferrerUrl`, to
+   `POST /shop/deeplink`. The answer holds `selectedItinerary`:
+   - `trip[].flightSegment[]` with `marketingCarrier, marketingFlightNum, operatingCarrier, originAirportCode,
+     destAirportCode, schedDepartLocalTs, schedArrivalLocalTs, stopCount, marketingCos, flightLeg[].aircraft.fleetName`;
+   - `fare[]` with `brandByFlightLeg[].{flightSegmentId, brandName}`, `fareRestrictionByFlightSeg[].fareBasisCode[]`,
+     `refundable, changeable, seatsAvailableCount, totalPrice.currency.{amount, code}`.
+3. The page moves to `/purchase/flights/trip-summary?cartId=...` and posts `POST /checkout/tripTotalForAllPax`
+   {appID, channelID, cartId, currencyCode, offerId}. The answer holds `totalAmountDue`, `subTotalWithoutTax` and
+   `taxTotalsAndLineItems.totalTaxAndFees`.
+4. Later pages (not read by the tool): `checkout/retrievecart`, `checkout/customer`, `populatePassengers`,
+   `savePassengers`, `saveContactInfo`, `eligibility/upgradeEligibilityInfo`, then `/purchase/flights/express-checkout`.
+
+The tool `delta_skymiles_prepare_booking` opens a checked link (rebuilt from the parameters above alone) in Delta's own
+page on the person's saved profile, reads steps 2 and 3 and clicks nothing. It shares the one-page-at-a-time turn and
+the shield pause with the trip pages.
+
+## Trip cancel (#518)
+
+Recorded 2026-12-20, signed in: two cancel previews and one cancel. Paths and names only.
+
+1. Delta's cancel page `www.delta.com/cancel-trip?firstname=&lastname=&recordlocator=` posts
+   `POST /newtripcancel/orders` with `{firstName, lastName, mockResponse:false, recordLocator}`. The answer holds:
+   - `orderInfo`: orderId, refundTransactionId, recordLocator, refundable, riskFreeCancellation,
+     noRefundCancelEligible, isMixedCompEligible, itineraryType, orderBookingType, emailAddress.
+   - `passengerList[]`: names, passengerId, `accountableDocumentList[]` (document number, base fare, taxInfos, refundable).
+   - `refundOptionList[]`: optionType (`ECREDIT`, `REFUND_TO_OFOP`), selected, `flightRefundList[]` with refundType
+     ("Delta eCredit", "Credit Card"), `currencyPrice`, `refundFee`, ecreditExpDate and formOfPayment
+     (fopDesc, lastFourDigits).
+   - `totalRefundSummary.totalRefundAmount.currencyPrice` and `tripList[]` (trips with `flightSegmentLegInfoList[]`).
+2. "Confirm Cancellation" posts `POST /newtripcancel/cancel`. Its body is built from that preview: the orderInfo
+   fields above, the chosen `optionType`, `passengerDocuments[]` (each passenger with `accountableDocuments[]`),
+   `tripList` as given, `originalPaxCount`, `paymentReferenceId: null`, `mockResponse: false`. The answer holds
+   recordLocator, orderID, refundOption, `fopRefunds[]` (amount, formOfPayment), `passengerReceipts[]`
+   (cancelAuthCode, refundDate) and email.
+
+Checked against the verified reference of the recorded cancel: the cancel call carries no `Authorization` header (the
+page sends only its cookies and the usual browser headers, with `content-type` and `accept`); its body has exactly the
+15 top-level keys above (no `refundable`); `tripList` equals the preview's; each accountable document carries the
+preview's seven fields; `originalPaxCount` equals the number of passengers. The server never guesses a missing value:
+when one is absent from the preview, it sends nothing.
+
+The tools read step 1 from Delta's own page. The cancel tool sends step 2 from that page only with the preview's
+one-time token, and only when the fresh preview still matches it (order, option, amounts). Tests replay invented
+data; no test sends step 2 to delta.com.
+
 ## Receipts
 
 Expenses are 1 to 10, with one receipt file each. Upload happens before the submit.
@@ -176,3 +249,36 @@ browser. Signed in, the page also uses:
 - `POST /profilebff/customer/validateAccount` with `{ffProgramCode, ffNumber, firstName, lastName}`.
 
 None of these is needed to request a reimbursement.
+
+## Flight shopping and the SkyMiles account (#343)
+
+Recorded 2026-12-20 (scrubbed references only). No personal value is copied here; the client ids below are Delta's public OAuth client ids.
+
+- Flight search, price calendar and flexible dates are one GraphQL call:
+  `POST https://offer-api-prd.delta.com/prd/rm-offer-gql`, `gqlSearchOffers(offerSearchCriteria)`, with the headers
+  `airline: DL`, `applicationid: XF`, `channelid: DCOM`, `x-app-type: dcom-shop` and `x-app-route` set to `search`,
+  `calendar` or `dates`. The three query texts are kept as Delta's pages send them (`src/Delta/Shop/*.graphql`).
+- The SkyMiles account: `POST https://www.delta.com/login/login/getDashBrdData` with `{}`. Delta's page worker
+  (`/skymiles/login-sw.js`) adds the bearer token to it.
+- Sign-in is PingFederate at `signin.delta.com` (`/as/authorization.oauth2?response_mode=pi.flow`, then
+  `/as/token.oauth2`), guarded by PingOne Protect, which needs Delta's own page script. Each client id mints its own
+  token: `deltacom` for www.delta.com, `xz3hnwb67dvpC42ysjma8ulR` for the shopping API (minted on the search-results
+  and flexible-dates pages). Delta ends the session after about 30 minutes.
+- Probed 2026-12-21 from a server over plain HTTPS with this client's User-Agent and no browser cookies: the
+  reimbursement form's calls and the brand catalogue answer 200; the flight search answers HTTP 444 "Access Denied"
+  (Akamai), with or without Origin and Referer. Whether a signed-in session's cookies and token get a search through
+  is the first sign-in's test.
+- The signed-in connector never keeps or replays Akamai Bot Manager's cookies (`_abck`, `bm_*`, `ak_bmsc`): they are
+  the browser's pass through the shield. A 444, or a 403 that is the shield's HTML page, is reported as a block and
+  starts no renewal.
+- **Rapid-search limit (2026-12-23, #509).** In a real signed-in browser, Delta answered about ten rapid searches,
+  then its page showed error `#SFAF052_444` and stopped answering searches. The server therefore paces every Delta
+  search (search, price calendar, flexible dates, every person): at least 30 seconds apart and at most 6 in any 10
+  minutes, the gap counted from the end of the last search. One search can be up to three of Delta's calls (dates,
+  then search or calendar, then nonstop); the cap counts searches. After a 444 or `SFAF052_444` (seen on the search
+  call or on the page while it waits), it sends Delta no search for 30 minutes and never retries. The pace and the
+  cool-down live in memory, so a redeploy clears them.
+- **Upgrade certificates need a sign-in (2026-12-23, #509).** Signed in, a sweep of SEA-ICN for May 2027 showed GUC
+  offers on every day checked (for example Delta One with a GUC on a Premium Select fare). The same searches as a
+  guest show no certificate offer anywhere: `globalUpgradeCertificateLegStatus` and its regional twin come back
+  empty. Certificate status is meaningful only in an answer priced for a signed-in member.

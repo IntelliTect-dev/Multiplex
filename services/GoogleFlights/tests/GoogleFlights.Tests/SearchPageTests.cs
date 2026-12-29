@@ -147,13 +147,21 @@ public class SearchPageTests
     }
 
     [Fact]
-    public async Task Price_calendars_are_not_available_and_nothing_is_sent()
+    public async Task Without_a_browser_the_date_grid_and_price_graph_are_not_available_and_nothing_is_sent()
     {
         using var client = Client();
 
-        await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
-            client.GetCalendarAsync(new CalendarRequest(RoundTrip, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 20))));
+        var graph = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() =>
+            client.GetPriceGraphAsync(new CalendarRequest(RoundTrip, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 20))));
+        var grid = await Assert.ThrowsAsync<GoogleFlightsUnavailableException>(() => client.GetDateGridAsync(
+            new CalendarRequest(RoundTrip, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 18))
+            {
+                ReturnFrom = new DateOnly(2026, 12, 19),
+                ReturnTo = new DateOnly(2026, 12, 25),
+            }));
 
+        Assert.StartsWith("https://www.google.com/travel/flights/search?tfs=", graph.GoogleFlightsUrl!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Contains("Date grid", grid.Message, StringComparison.Ordinal);
         Assert.Empty(_google.Sent);
     }
 
@@ -180,6 +188,25 @@ public class SearchPageTests
         var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
         Assert.Equal(ThrottleReason.Refused, e.Reason);
         Assert.Contains("unsupported", e.Message, StringComparison.Ordinal);
+
+        var again = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
+        Assert.Equal(ThrottleReason.CoolingDown, again.Reason);
+        Assert.Single(_google.Sent);
+    }
+
+    [Theory]
+    [InlineData("https://www.google.com/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights")]
+    [InlineData("/sgsync?url=https://www.google.com/travel/flights/search?tfs%3Dx&sig=y&sg_fe=flights")]
+    public async Task A_redirect_to_the_verifying_page_is_a_check_with_a_cool_down(string location)
+    {
+        // Seen 2026-12-19: Google sent every search page to /sgsync, a "Verifying..." page that runs its bot-check
+        // script. The client never runs it: it is a check, with a cool-down, never retried at once.
+        _google.Answer(HttpStatusCode.Found, "", r => r.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute));
+        using var client = Client();
+
+        var e = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
+        Assert.Equal(ThrottleReason.Challenge, e.Reason);
+        Assert.Contains("Verifying", e.Message, StringComparison.Ordinal);
 
         var again = await Assert.ThrowsAsync<GoogleFlightsThrottledException>(() => client.SearchAsync(OneWay));
         Assert.Equal(ThrottleReason.CoolingDown, again.Reason);

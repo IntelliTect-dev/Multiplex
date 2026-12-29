@@ -27,15 +27,21 @@ internal sealed class GoogleFlightsTransport : IDisposable
 
     private readonly HttpClient _http;
     private readonly RefusalGate _gate;
+    /// <summary>The browser reads' own limits (#469): their trouble stops them alone, never search.</summary>
+    private readonly PageReadLimits _pageLimits;
     private readonly TimeProvider _time;
     private readonly RateLimiter? _ownedLimiter;
+    private readonly RateLimiter _limiter;
     private readonly TimeSpan _interval;
+    private readonly TimeSpan _totalTimeout;
 
     public GoogleFlightsTransport(GoogleFlightsClientOptions options, TimeProvider time, HttpMessageHandler? transport)
     {
         _time = time;
         _interval = options.RequestInterval;
+        _totalTimeout = options.TotalTimeout;
         _gate = new RefusalGate(options.RefusalCooldown, options.MaxRefusalCooldown, time);
+        _pageLimits = new PageReadLimits(options, time);
 
         var limiter = options.RateLimiter;
         if (limiter is null)
@@ -50,6 +56,8 @@ internal sealed class GoogleFlightsTransport : IDisposable
                 AutoReplenishment = true,
             });
         }
+
+        _limiter = limiter;
 
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = time }
             .AddTimeout(options.TotalTimeout);
@@ -119,6 +127,115 @@ internal sealed class GoogleFlightsTransport : IDisposable
         return SendAsync(request, ClassifyRpc, ct);
     }
 
+    /// <summary>
+    /// A price view read from Google Flights' own search page, in a browser (#464): never a request of the client's own.
+    /// The read takes its turn under the client's pacing and is not made during a refusal cool-down. A bot check, a refusal
+    /// or an error answer in the browser stops browser reads for hours, and at most one read is made per interval (#469);
+    /// neither ever starts or ends the cool-down that the client's own requests share (#466).
+    /// </summary>
+    /// <exception cref="GoogleFlightsUnavailableException">The page did not show the view this time.</exception>
+    public async Task<RpcFrames> CalendarPageAsync(IGoogleFlightsCalendarPage page, Uri pageUrl, CalendarView view, CancellationToken ct)
+    {
+        _gate.ThrowIfCoolingDown();
+        var name = CalendarPageSigns.ButtonText(view);
+        if (PageReadsHeld)
+            throw Held(name, pageUrl);
+        CalendarPageResult result;
+        using (var turn = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            turn.CancelAfter(_totalTimeout);
+            RateLimitLease lease;
+            try
+            {
+                lease = await _limiter.AcquireAsync(1, turn.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw Paced();
+            }
+            using (lease)
+            {
+                if (!lease.IsAcquired)
+                    throw Paced();
+                // The wait for a turn may have outlasted a refusal that came in meanwhile.
+                _gate.ThrowIfCoolingDown();
+                if (!_pageLimits.TryTake())
+                    throw Held(name, pageUrl);
+                // The read's own deadline starts once it has its turn, so waiting in line does not use it up.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(_totalTimeout);
+                try
+                {
+                    result = await page.ReadAsync(pageUrl, view, deadline.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    result = CalendarPageResult.NotShown;
+                }
+                catch (Exception e) when (e is not OperationCanceledException and not GoogleFlightsException)
+                {
+                    // The browser itself failed (it would not start, or closed mid-way): nothing is known about prices.
+                    throw new GoogleFlightsUnavailableException(
+                        $"The {name} is not available right now: the browser could not read Google's page ({e.GetType().Name}: {e.Message}). " +
+                        $"{AskAgain()} Or open the search page and its {name}: {pageUrl}", pageUrl);
+                }
+            }
+        }
+
+        // A browser's bot check or refusal stops browser reads only. It never starts the cool-down that the plain-HTTPS
+        // search shares (#466): on 2026-12-20 one Price graph bot check on xr12 stopped every flight search for an hour.
+        // Nor does a browser answer end a cool-down that search started.
+        switch (result.Outcome)
+        {
+            case CalendarPageOutcome.Challenged:
+                _pageLimits.Refused();
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: Google Flights sent the browser to a bot check when it opened the {name}. " +
+                    $"Nobody clears it. {SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+            case CalendarPageOutcome.Refused:
+                _pageLimits.Refused();
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: Google Flights refused the page's {name} (HTTP 429 or 403, or its \"unsupported browser\" page). " +
+                    $"{SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+            case CalendarPageOutcome.Answered when result.Body is { } body:
+                if (!ResponseFrames.TryParse(body, out var frames))
+                    throw new GoogleFlightsFormatException($"Google's answer to the page's {name} was not in its usual framed format.");
+                if (frames.Errors.Count > 0 && frames.Payloads.Count == 0)
+                {
+                    _pageLimits.Refused();
+                    throw new GoogleFlightsUnavailableException(
+                        $"The {name} is not available right now: Google Flights answered the page's {name} with an error (gRPC {frames.Errors[0].Code}). " +
+                        $"{SearchGoesOn} Open the search page and its {name} yourself: {pageUrl}", pageUrl);
+                }
+                _pageLimits.Answered();
+                return frames;
+            default:
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available right now: the Google Flights page did not show its {name} this time, so nothing is known about those prices. " +
+                    $"{AskAgain()} Or open the search page and its {name}: {pageUrl}", pageUrl);
+        }
+    }
+
+    /// <summary>Said with every browser trouble. Google may still check this network's searches: that is Google's, not ours.</summary>
+    private const string SearchGoesOn = "The service stops these browser reads for some hours; it did not pause flight search.";
+
+    /// <summary>Whether a browser read would be refused here now: one was made too recently, or Google turned one away.</summary>
+    public bool PageReadsHeld => _pageLimits.HeldUntil is not null;
+
+    private string AskAgain() => _pageLimits.HeldUntil is { } next ? $"Ask again after {next:u}." : "Ask again.";
+
+    private GoogleFlightsUnavailableException Held(string name, Uri pageUrl) => new(
+        $"The {name} is not available right now: " + (_pageLimits.PausedUntil is not null
+            ? "an earlier browser read met a bot check, a refusal or an error at Google Flights, so the service opens no Date grid or Price graph " +
+              "for some hours. It did not pause flight search. "
+            : $"the service opens Google's Date grid or Price graph at most once every {_pageLimits.Interval.TotalMinutes:0} minutes, because Google " +
+              "turns away quicker reads. ") +
+        $"{AskAgain()} Or open the search page and its {name} yourself: {pageUrl}", pageUrl);
+
+    private GoogleFlightsThrottledException Paced() => new(
+        "Too many Google Flights requests are already waiting their turn; the client paces itself to avoid a block. Try again shortly.",
+        ThrottleReason.Paced, _time.GetUtcNow() + _interval);
+
     private async Task<RpcFrames> SendAsync(HttpRequestMessage request, Func<HttpResponseMessage, string, RpcFrames> classify, CancellationToken ct)
     {
         using (request)
@@ -175,9 +292,8 @@ internal sealed class GoogleFlightsTransport : IDisposable
         // How Google turns away a page request from a client it does not serve pages to (P5, P9): a refusal, with a
         // cool-down like any other. Read before the status, which would call it an unexpected redirect.
         // Only a redirect TO that page: a /sorry/ check whose own link mentions it is still a check.
-        if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location
-            && new Uri(Google, location).AbsolutePath
-                .StartsWith("/travel/flights/unsupported", StringComparison.OrdinalIgnoreCase))
+        if ((int)response.StatusCode is >= 300 and < 400
+            && RedirectPath(response).StartsWith("/travel/flights/unsupported", StringComparison.OrdinalIgnoreCase))
         {
             var until = _gate.Refused();
             throw new GoogleFlightsThrottledException(
@@ -209,6 +325,11 @@ internal sealed class GoogleFlightsTransport : IDisposable
         // to parse can never hide one.
         if (location.Contains("/sorry/", StringComparison.OrdinalIgnoreCase))
             throw Challenge();
+
+        // A redirect to /sgsync is Google's "Verifying..." page, which runs its bot-check script (seen 2026-12-19).
+        // The client never runs that script: it is a check, like /sorry/.
+        if (RedirectPath(response).StartsWith("/sgsync", StringComparison.OrdinalIgnoreCase))
+            throw Challenge("Google Flights is sending this client to its \"Verifying...\" page, a bot check that runs in a browser. The client never runs it; it has stopped sending requests for a while.");
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
@@ -272,9 +393,13 @@ internal sealed class GoogleFlightsTransport : IDisposable
     }
 
 
-    private GoogleFlightsThrottledException Challenge() => new(
-        "Google Flights is asking for a check that a person must clear in a browser (\"unusual traffic\"). The client never clears it; it has stopped sending requests.",
-        ThrottleReason.Challenge, _gate.Refused());
+    private GoogleFlightsThrottledException Challenge(
+        string message = "Google Flights is asking for a check that a person must clear in a browser (\"unusual traffic\"). The client never clears it; it has stopped sending requests.")
+        => new(message, ThrottleReason.Challenge, _gate.Refused());
+
+    /// <summary>The path a redirect points to, resolved against google.com; empty when there is none or it cannot be read.</summary>
+    private static string RedirectPath(HttpResponseMessage response) =>
+        response.Headers.Location is { } location && Uri.TryCreate(Google, location, out var target) ? target.AbsolutePath : "";
 
     private DateTimeOffset? RetryAfter(HttpResponseMessage response)
     {

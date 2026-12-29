@@ -91,6 +91,14 @@
     without one it asks nothing. It never changes the exit code or the rows.
     Invoke-HarCoverage runs it on an earlier capture.
 
+    THEN THE PICKS ARE RECORDED (#307), each as a follow-up capture of its own
+    whose session.json names this one as its parentSession: the "me" picks
+    first, by hand, then each "ai" pick as an -AI run whose goal is the item
+    (the recorded action, varied; the agent prints its plan and an estimate
+    first). With the capture browser still open, every follow-up attaches to
+    it -- no relaunch. Their rows follow this capture's; the exit code is this
+    capture's. Without a terminal nothing is picked, so nothing follows.
+
     RE-RUNNING ONE PHASE. `-Scrub` and `-Catalogue` run on a capture that
     ALREADY EXISTS and record nothing -- no browser, no new session directory:
 
@@ -224,10 +232,30 @@
     phase switch added, names that capture. It renames nothing.
 
 .PARAMETER Profile
-    Which signed-in identity to record as.
+    Which Chrome profile to record in. Press Tab after -Profile to list the
+    choices this machine has.
 
-    A NAME keeps a separate capture profile per identity, so several accounts
-    can stay signed in side by side without you knowing where profiles live.
+    (omitted), minimal
+        The minimal profile: only the operator's password manager and Claude
+        in Chrome. Folder %LOCALAPPDATA%\har-capture\profile-clean. The first
+        run creates it empty; the operator installs the two extensions there
+        once. HAR_CAPTURE_PROFILE moves it when -Profile is omitted. "clean"
+        is its older name and opens the same profile.
+
+    you@example.com (any Google account email)
+        The Chrome profile signed in as that account, with its synced
+        extensions and sign-ins. It matches the account, not the profile's
+        display name, in any letter case. Capture folders are searched first.
+        If none has the account, that profile is copied once from your
+        everyday Chrome into %LOCALAPPDATA%\har-capture\profile-everyday-<folder>
+        and reused after; close Chrome for that first copy. Your everyday
+        Chrome itself is never opened: Chrome 136 and later refuse remote
+        debugging on their own profile folder.
+
+    blank
+        A profile with no extensions and no sign-ins.
+
+    Any other NAME keeps a separate profile, %LOCALAPPDATA%\har-capture\profile-<name>.
 
     A PATH records as an identity another tool already owns -- useful when a
     project keys browser profiles off its own concept (a workspace, an account,
@@ -235,17 +263,16 @@
     profile until the recording ends, because a persistent profile is
     single-instance; the recorder says so when you pass one.
 
-    Omit it for the default capture profile, %LOCALAPPDATA%\har-capture\profile.
-    That is the profile the operator sets up once: sign-ins, plus any
-    extensions they install there (a password manager, Claude in Chrome).
+    Every choice except -Isolated loads the extensions installed in the
+    profile.
 
-    -Profile clean is the named clean profile,
-    %LOCALAPPDATA%\har-capture\profile-clean: only the operator's password
-    manager and Claude in Chrome, for throwaway/test accounts. The first run
-    creates it empty; the operator installs the two extensions there.
+    An agent omits -Profile unless the user names an account, asks for
+    blank, or asks for another profile.
 
-    An agent omits -Profile, or passes -Profile clean for throwaway/test
-    accounts, unless the user asks for another profile.
+    Examples:
+        Invoke-HarCapture -Uri https://example.com -Describe 'search'
+        Invoke-HarCapture -Uri https://example.com -Describe 'search' -Profile you@example.com
+        Invoke-HarCapture -Uri https://example.com -Describe 'search' -Profile blank
 
 .PARAMETER Isolated
     Use bundled Chromium with an ephemeral profile instead of system Chrome on
@@ -641,6 +668,20 @@ param(
     # is an optional narrowing of which existing capture is meant.
     [string]$Describe,
 
+    # Tab completion (#419): minimal, blank, clean, the named profiles, and the
+    # Google account of every signed-in Chrome profile. The list comes from
+    # capture-profiles.js, the same code that resolves the value, so the two
+    # cannot disagree. Completion is best effort: no node, no suggestions.
+    [ArgumentCompleter({
+        # PowerShell passes command, parameter, word typed, ... by position;
+        # only the word typed is used.
+        $wordToComplete = [string]$args[2]
+        $script = Join-Path $PSScriptRoot 'capture-profiles.js'
+        if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $script)) { return }
+        & node $script complete $wordToComplete.TrimStart([char]39, [char]34) 2>$null | ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+        }
+    })]
     [string]$Profile,
 
     [switch]$Isolated,
@@ -2111,21 +2152,207 @@ $rows
 # IT CAN NEVER COST THE CAPTURE. It runs AFTER the rows are emitted, so a pass
 # that hangs or is interrupted at its question has already handed them on; a
 # failure is a warning; and $LASTEXITCODE is put back to the recorder's. Its
-# stdout (one line of JSON) is discarded; its lists and question are on stderr.
+# lists and question are on stderr; its stdout is one line of JSON, read here
+# only for whether anything was picked.
 #
 # -NonInteractive is honoured with stdin closed, so the pass sees no terminal
 # to ask on even when one is attached.
-if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
+function Invoke-HarCoverageStep {
+    param([Parameter(Mandatory)][string]$Directory)
+
     $coverageJs = Join-Path $PSScriptRoot 'coverage.js'
-    if ([Environment]::GetCommandLineArgs() -contains '-NonInteractive') {
-        $null = $null | & node $coverageJs $sessionDir
+    $report = if ([Environment]::GetCommandLineArgs() -contains '-NonInteractive') {
+        $null | & node $coverageJs $Directory
     }
     else {
-        $null = & node $coverageJs $sessionDir
+        & node $coverageJs $Directory
     }
     if ($LASTEXITCODE -ne 0) {
         Write-Warning ("the coverage pass did not finish (exit $LASTEXITCODE); the capture is unaffected. " +
-            "Run it again with: Invoke-HarCoverage '$($sessionDir.Replace("'", "''"))'")
+            "Run it again with: Invoke-HarCoverage '$($Directory.Replace("'", "''"))'")
+        return $false
+    }
+    $picked = $false
+    foreach ($line in @($report)) {
+        if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
+        try { $parsed = $line | ConvertFrom-Json } catch { continue }
+        if ($parsed.PSObject.Properties['picks'] -and $parsed.picks) {
+            $count = ($parsed.picks.ai | Measure-Object).Count + ($parsed.picks.me | Measure-Object).Count
+            $picked = $count -gt 0
+        }
+    }
+    return $picked
+}
+
+# THE FOLLOW-UPS (#307): each pick becomes a capture of its own, linked to the
+# capture it came from. follow-up.js owns WHAT each one is -- its goal, where it
+# starts, whether the capture browser is still there to attach to -- and links
+# it afterwards; this runs the recordings in between, through the same recorder
+# and the same report handoff as the capture above.
+#
+#   me   recorded BY HAND, first, while the operator is at the keyboard.
+#   ai   an -AI run whose goal is the item. Every -AI rule applies unchanged:
+#        it is an ordinary -AI run, with a generated goal.
+#
+# THE SAME WINDOW. When the capture browser is still open (-Browser Native,
+# -Attach and -AI leave it running), every follow-up ATTACHES to it: no
+# relaunch, the same tabs and sign-in. Otherwise each launches its own, with
+# this run's -Port and -Profile (and, recorded by hand, -Isolated and
+# -Browser). -OutputPath is NOT forwarded: each follow-up is its own session,
+# in its own stamped directory, so none can overwrite this capture's output.
+#
+# A follow-up ends with the coverage pass too, so its own picks become
+# follow-ups of IT -- the chain is as long as the operator keeps picking, and
+# Enter at the question ends it. Nothing here asks anything: without a
+# terminal no picks are taken, so there is nothing to follow up.
+#
+# NOTHING HERE CAN COST THE CAPTURE ABOVE: its rows are already emitted, every
+# failure is a warning, and the exit code stays the recorder's.
+function Invoke-HarFollowUpLevel {
+    param([Parameter(Mandatory)][string]$ParentDirectory)
+
+    $followUpJs = Join-Path $PSScriptRoot 'follow-up.js'
+    $planText = & node $followUpJs plan $ParentDirectory
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "the follow-ups could not be planned (exit $LASTEXITCODE); the picks are in $(Join-Path $ParentDirectory 'gaps.json')."
+        return
+    }
+    try { $plan = @($planText)[-1] | ConvertFrom-Json }
+    catch {
+        Write-Warning "the follow-up plan could not be read: $_"
+        return
+    }
+    foreach ($skip in @($plan.skipped)) {
+        if ($skip) { Write-Warning "follow-up $($skip.n) ($($skip.kind)) skipped: $($skip.reason)." }
+    }
+    $followUps = @($plan.followUps | Where-Object { $_ })
+    if (-not $followUps.Count) { return }
+    if (-not $plan.browser.open) {
+        Write-Information "The capture browser is not open ($($plan.browser.note)), so each follow-up launches its own."
+    }
+
+    # ONE LEVEL AT A TIME. Every follow-up picked here runs before any of them
+    # asks its own question, so a batch of ai picks runs through unattended,
+    # and the questions come together at the end.
+    $children = [System.Collections.Generic.List[string]]::new()
+    $index = 0
+    foreach ($item in $followUps) {
+        $index++
+        # ONE FOLLOW-UP THAT FAILS IS A WARNING: the next still runs.
+        try {
+            # Its rows go to the output as they are read; the directory of a
+            # follow-up that recorded is added to $children.
+            Invoke-HarFollowUp -Item $item -Index $index -Count $followUps.Count -ParentDirectory $ParentDirectory -Children $children
+        }
+        catch {
+            Write-Warning "follow-up $($item.n) did not finish: $_"
+        }
+    }
+    foreach ($childDir in $children) {
+        try {
+            if (Invoke-HarCoverageStep -Directory $childDir) {
+                Invoke-HarFollowUpLevel -ParentDirectory $childDir
+            }
+        }
+        catch {
+            Write-Warning "the follow-ups of $childDir did not finish: $_"
+        }
+    }
+}
+
+# One follow-up: record it, link it to its parent, emit its rows. Its session
+# directory is added to -Children when it recorded something that can carry a
+# coverage list of its own -- added, not returned, because what this function
+# returns is the rows.
+function Invoke-HarFollowUp {
+    param(
+        [Parameter(Mandatory)][object]$Item,
+        [Parameter(Mandatory)][int]$Index,
+        [Parameter(Mandatory)][int]$Count,
+        [Parameter(Mandatory)][string]$ParentDirectory,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[string]]$Children
+    )
+
+    $followUpJs = Join-Path $PSScriptRoot 'follow-up.js'
+    Write-Information "Follow-up $Index of $Count -- item $($Item.n), $($Item.kind): $($Item.describe)"
+    $followArgs = @('start', '--uri', $Item.uri, '--describe', $Item.describe)
+    if ($Item.attach) {
+        $followArgs += @('--attach', $Item.attach)
+    }
+    else {
+        if ($script:HarParentArgs.Port) { $followArgs += @('--port', $script:HarParentArgs.Port) }
+        if ($script:HarParentArgs.Profile) { $followArgs += @('--profile', $script:HarParentArgs.Profile) }
+        if ($Item.kind -eq 'me') {
+            if ($script:HarParentArgs.Isolated) { $followArgs += '--isolated' }
+            if ($script:HarParentArgs.Browser) { $followArgs += @('--browser', $script:HarParentArgs.Browser) }
+        }
+        elseif ($script:HarParentArgs.Isolated) {
+            # -AI cannot run isolated (the recorder refuses the pair): say so
+            # rather than let it pass unremarked.
+            Write-Information ("This capture ran -Isolated, but an -AI follow-up runs in an ordinary Chrome on the " +
+                'capture profile -- the recorder does not allow -AI with -Isolated.')
+        }
+    }
+    if ($Item.kind -eq 'ai') {
+        $followArgs += '--ai'
+        if ($script:HarParentArgs.AITools) { $followArgs += @('--ai-tools', $script:HarParentArgs.AITools) }
+    }
+    if ($script:HarParentArgs.Pace) { $followArgs += @('--pace', $script:HarParentArgs.Pace) }
+    if ($VerbosePreference -ne 'SilentlyContinue') { $followArgs += @('--log-level', 'verbose') }
+
+    Write-Verbose "capture-har.js $($followArgs -join ' ')"
+    $followStdout = & node $captureJs @followArgs
+    $followExit = $LASTEXITCODE
+    $childDir = $null
+    $childCatalogue = $null
+    foreach ($line in @($followStdout)) {
+        if ($line -isnot [string] -or -not $line.TrimStart().StartsWith('{')) { continue }
+        try { $report = $line | ConvertFrom-Json } catch { continue }
+        if ($report.PSObject.Properties['sessionDir'] -and $report.sessionDir) { $childDir = $report.sessionDir }
+        if ($report.PSObject.Properties['cataloguePath'] -and $report.cataloguePath) { $childCatalogue = $report.cataloguePath }
+    }
+    $recorded = $followExit -in 0, 5, 6, 7
+    if (-not $recorded) {
+        Write-Warning "follow-up $($Item.n) ended with exit $followExit; the recorder said why above."
+    }
+    elseif ($followExit -in 6, 7) {
+        Write-Warning "follow-up $($Item.n) recorded, but its scrub or catalogue needs attention (exit $followExit); the recorder said why above."
+    }
+    if (-not $childDir -or -not (Test-Path -LiteralPath $childDir -PathType Container)) { return }
+
+    $null = & node $followUpJs link $childDir $ParentDirectory $Item.n
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning ("follow-up $($Item.n) was recorded in $childDir but could not be linked to its parent " +
+            "(exit $LASTEXITCODE). Link it with: node '$($followUpJs.Replace("'", "''"))' link " +
+            "'$($childDir.Replace("'", "''"))' '$($ParentDirectory.Replace("'", "''"))' $($Item.n)")
+    }
+    if ($childCatalogue -and (Test-Path -LiteralPath $childCatalogue)) {
+        & (Join-Path $PSScriptRoot 'ConvertFrom-HarCatalogue.ps1') -Path $childCatalogue
+    }
+    # Only a follow-up that recorded something has a coverage list to offer.
+    if ($recorded) { $Children.Add($childDir) }
+}
+
+if ($sessionDir -and (Test-Path -LiteralPath $sessionDir -PathType Container)) {
+    # What a follow-up that cannot attach launches with: this run's own choices,
+    # as typed -- the same "forward only what was typed" rule as above.
+    $script:HarParentArgs = @{
+        Port     = if ($PSBoundParameters.ContainsKey('Port')) { $Port } else { $null }
+        Profile  = $Profile
+        Isolated = [bool]$Isolated
+        Browser  = if ($PSBoundParameters.ContainsKey('Browser')) { $Browser.ToLowerInvariant() } else { $null }
+        AITools  = if ($PSBoundParameters.ContainsKey('AITools')) { $(if ($AITools -eq 'BrowserOnly') { 'browser-only' } else { 'auto' }) } else { $null }
+        Pace     = if ($PSBoundParameters.ContainsKey('Pace')) { $Pace } else { $null }
+    }
+    try {
+        if (Invoke-HarCoverageStep -Directory $sessionDir) {
+            Invoke-HarFollowUpLevel -ParentDirectory $sessionDir
+        }
+    }
+    catch {
+        # NOTHING IN THE TAIL CAN COST THE CAPTURE: its rows are already out,
+        # and the exit code is set below whatever happened here.
+        Write-Warning "the coverage pass or its follow-ups did not finish: $_"
     }
 }
 

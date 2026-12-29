@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Google Recorder's client (#532): recordings, transcripts and audio over recorder.google.com's own API, and
+    GoogleRecorderDocs, the one source of every description. No ASP.NET Core, so GoogleRecorder.Multiplex (the MCP host)
+    and GoogleRecorder.PowerShell (the module) share it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.GoogleRecorder</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GoogleRecorder</AssemblyName>
+    <Description>Google Recorder over recorder.google.com's own API: recordings, transcripts and audio.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GoogleRecorder.Multiplex" />
+    <InternalsVisibleTo Include="GoogleRecorder.Tests" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+    <ProjectReference Include="../../../Google/src/Google.Web/Google.Web.csproj" />
+  </ItemGroup>
+
+</Project>

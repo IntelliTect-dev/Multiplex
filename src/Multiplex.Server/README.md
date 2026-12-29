@@ -63,7 +63,7 @@ app.Run();
 | `MultiplexServerBuilder.MoveSiteData(fromSlug, toSlug)` | A service's slug changed: when the server starts, moves each person's stored sign-ins (`users/{owner}/sites/{from}`) to the new slug, never deleting anything (a folder in the way is moved aside), and doing nothing when run again. Grants, tokens and pending authorizations for the old slug are revoked at start; the old address is 404. Startup fails unless the new slug is served, the old one is not, and no move chains or cycles |
 | `MultiplexServerBuilder.UseIconFile(slug, file)` | Serves another PNG as a service's icon. By default it is `wwwroot/icons/{slug}.png` |
 | `MultiplexServerBuilder.Services`, `.Configuration`, `.Mcp` | The app's services and configuration, and the MCP server for anything `AddService` does not cover |
-| `app.MapMultiplexServer()` | Adds WebSockets, routing, the sign-in cookie, rate limits, the access gate and authorization, then maps `/healthz`, the OAuth endpoints, sign-out, each `/{slug}/mcp`, the icons, the connect pages and the hand-over pages. Call it after the app's exception handler and before its own pages |
+| `app.MapMultiplexServer()` | Adds WebSockets, routing, the sign-in cookie, rate limits, the access gate and authorization, then maps `/healthz`, the OAuth endpoints, sign-out, each `/{slug}/mcp`, the icons, the connect pages, the Bitwarden settings pages and the hand-over pages. Call it after the app's exception handler and before its own pages |
 | `MultiplexIdentity.PersonOf(user)` | The person signed in on a web request (`MultiplexPerson`: `Owner`, the stable user ID, and `Email`), or null |
 | `SiteAccountIndex.ListAsync(user, site, ct)` | On a web request: the site accounts the signed-in person has connected on one of the app's services; none when no one is signed in. A tool call's user is its token, not a web sign-in, so a tool or a background job passes the owner (a tool call's `SiteClaims.Owner` claim) to `ListAsync(owner, site, ct)`; `FindAsync` takes it too |
 | `ServedServices` | The services served, their MCP paths and their icon files |
@@ -79,7 +79,7 @@ app.Run();
 - **Every other path,** the app's own pages included, needs a person signed in with Microsoft; a browser is sent to
   sign in.
 - **A request from the same machine is exempt** for pages, and for a service that acts for no one
-  (`NeedsSiteAccount = false`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
+  (`NeedsSiteAccount = false` and no `UsesSites`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
   header, a loopback `Host`, and no `Origin` other than a loopback one. That is what lets a person use Multiplex on
   their own PC without signing in. So **a reverse proxy or tunnel on the same machine must add `X-Forwarded-For`**:
   without it, every request it forwards looks local and gets in. Connecting a service, and calling one that acts on
@@ -88,10 +88,41 @@ app.Run();
 A tool reaches the person and account it acts for, and their session, through `Multiplex.Hosting`:
 `SiteClaims.AccountOf(user)`, `ISiteSessionStore` and `ISiteSessionRefresher`. `ConfirmTokens` is registered too.
 
+A service whose tools act on several sites names them in `UsesSites` (#367). Its connect page lists those sites, each
+signed in to on that site's own connect page, and offers "Allow" once every one has a session. Its tools read the
+calling person's accounts and sessions on the declared sites, and no others, through `IUsedSiteSessions`. Startup fails
+when a used site is not served or has no sign-in. Such a service acts for a person, so every call needs a token.
+
 Every capture the host stores (a live sign-in, "Continue as", a refresh) passes its kind (`SiteCaptureKind`: `SignIn`,
 `ContinueAs`, `Renewal`, `Requested`) to the site's `CaptureSnapshotAsync`, and is merged with the snapshot stored
 before by the site's `MergeSnapshot` (default: the capture as it is; a merge that throws stores the capture as it is).
 Both are default interface members since `Multiplex.Hosting` 1.2, so an older provider is unchanged.
+
+Since 1.3, a sign-in may also name a `SignInGroup` (#439). Sites in one group share the person's browser profile
+per account, as one browser would: a sign-in on one is offered as "Continue as" on the others, and a sign-out found
+by one signs the account out of all. Every site in a group must give an account the same id. Every Google service
+uses the group `google` (`GoogleSignIn` in Google.Web).
+
+## Sessions in a person's own Bitwarden
+
+A person can keep their site sessions, and their sign-ins to assistants, in their own Bitwarden Secrets Manager project instead of on the server (#472).
+It is an option per person, at `/account/bitwarden`. Everyone else keeps the server's store; nothing changes for them.
+
+- The person makes a project and a machine account with read and write access to it, in their own Bitwarden
+  organization, and enters the machine account's access token and the organization id (or
+  `<organization id>/<project id>` when the machine account sees more than one project). Bitwarden's US cloud only.
+- The server checks the token with a test write, copies the person's sessions to the project, saves the link, and only
+  then deletes the copied files. A failure changes nothing.
+- The link is encrypted like the sessions and bound to the person. The access token is never shown again or logged.
+- `ISiteSessionStore` then reads and writes that person's sessions in Bitwarden, as
+  `multiplex/sessions/{slug}/{SHA-256 of the account id}`, on every call. A tool or service needs no change. A project
+  that cannot be reached is an error, not a missing session, so the person is not sent to sign in again for nothing.
+- Unlinking copies the sessions back to the server and leaves them in Bitwarden, where the person's PCs may use them.
+  If Bitwarden cannot be reached, the person can unlink without copying and sign in to each site again.
+- A value over Secrets Manager's 25,000-character limit is stored gzip-compressed (`multiplex-gzip:` and Base64).
+- A sign-in that is not a site session, such as the one to an assistant (#550), is kept the same way: register it with
+  `AddPersonalSecret` and read it with the keyed `PersonalSecretStore`. In Bitwarden it is `multiplex/agents/{agent}`,
+  which no PowerShell module reads. Unlinking copies it back and removes it from Bitwarden, because no PC uses it.
 
 ## Configuration
 

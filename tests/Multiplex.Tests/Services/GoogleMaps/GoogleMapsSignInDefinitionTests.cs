@@ -20,6 +20,14 @@ public sealed class GoogleMapsSignInDefinitionTests
     }
 
     [Fact]
+    public void ItSharesOneGoogleSignIn_WithEveryGoogleService_NamingTheAccountByItsLowerCaseEmail()
+    {
+        // #439: Google Maps is in the google sign-in group, so another Google service can use its sign-in.
+        Assert.Equal("google", ((ISiteSignInDefinition)_definition).SignInGroup);
+        Assert.Equal("someone@example.test", GoogleMapsSignInDefinition.ParseAccount(" Someone@Example.TEST ", null)!.AccountId);
+    }
+
+    [Fact]
     public void TheBrowser_MayGoOnlyToGooglesSignIn_AndMaps()
     {
         Assert.Equal(["accounts.google.com", "www.google.com", "google.com", "accounts.youtube.com"], _definition.AllowedNavigationHosts);

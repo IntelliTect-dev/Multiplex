@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Multiplex.Sites.Google.Web;
 using PuppeteerSharp;
 
 namespace Multiplex.Web.Services.GoogleMaps.SignIn;
@@ -49,7 +50,10 @@ public sealed partial class GoogleMapsSignInDefinition(ILogger<GoogleMapsSignInD
 
     public string? SignInHint =>
         "Sign in to your Google account on Google's own page. Google may refuse a browser it thinks is automated. "
-        + "The saved sign-in covers your whole Google account, not just Maps.";
+        + "The saved sign-in covers your whole Google account, not just Maps, and Multiplex's other Google services can use it without another sign-in.";
+
+    /// <summary>One Google sign-in for every Google service (#439): the account id is <see cref="GoogleSignIn.AccountId"/>.</summary>
+    public string? SignInGroup => GoogleSignIn.Group;
 
     public IReadOnlyCollection<string> AllowedNavigationHosts => AllowedHosts;
 
@@ -123,17 +127,12 @@ public sealed partial class GoogleMapsSignInDefinition(ILogger<GoogleMapsSignInD
             : null;
         if (email is null) return null;
         var name = fromLabel is { Success: true } ? fromLabel.Groups["name"].Value.Trim() : "";
-        email = email.ToLowerInvariant();
+        email = GoogleSignIn.AccountId(email);
         return new SiteAccount(SiteSlug, email, [email], name);
     }
 
     /// <summary>Google's own sign-in pages, where a signed-out profile lands.</summary>
-    internal static bool IsSignInPage(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase)
-        && (uri.AbsolutePath.StartsWith("/ServiceLogin", StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath.StartsWith("/signin", StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath.StartsWith("/v3/signin", StringComparison.OrdinalIgnoreCase));
+    internal static bool IsSignInPage(string url) => GoogleSignIn.IsSignInPage(url);
 
     internal static bool IsMapsPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps

@@ -1,4 +1,3 @@
-using ModelContextProtocol;
 using Multiplex.Web.Services.GoogleMaps;
 
 namespace Multiplex.Tests.Services.GoogleMaps;
@@ -145,19 +144,19 @@ public sealed class GoogleMapsListRequestsTests
     [InlineData("1.1.has!bang000000000")]
     [InlineData("")]
     public void SomethingThatIsNotAListId_IsRefused(string listId) =>
-        Assert.Throws<McpException>(() => GoogleMapsListHandle.Parse(listId));
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsListHandle.Parse(listId));
 
     [Theory]
     [InlineData("!5Binjected")]
     [InlineData("short")]
     public void APageTokenThatIsNotOne_IsRefused(string token)
     {
-        Assert.Throws<McpException>(() => GoogleMapsRequests.GetList(Email, OwnList, Page.Kei, token));
-        Assert.Throws<McpException>(() => GoogleMapsRequests.RequireReviewsToken(token));
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.GetList(Email, OwnList, Page.Kei, token));
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.RequireReviewsToken(token));
     }
 
     [Fact]
-    public void AnEmptyListName_IsRefused() => Assert.Throws<McpException>(() => GoogleMapsRequests.CreateList(Email, " ", Page));
+    public void AnEmptyListName_IsRefused() => Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.CreateList(Email, " ", Page));
 
     /// <summary>The inner request of the reviews body (the outer JSON escapes its quotes), and the body's at, if any.</summary>
     private static (string Inner, string? At) Reviews(string body)

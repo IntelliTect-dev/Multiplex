@@ -13,4 +13,9 @@
     <InternalsVisibleTo Include="Delta.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Delta's own GraphQL query text, as its shopping pages send it (recorded 2026-12-20, #343). -->
+    <EmbeddedResource Include="Shop\*.graphql" LogicalName="Multiplex.Sites.Delta.Shop.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

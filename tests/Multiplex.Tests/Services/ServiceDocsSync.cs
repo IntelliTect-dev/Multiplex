@@ -166,7 +166,7 @@ internal static class ServiceDocsSync
     /// <summary>
     /// <c>services/Delta/src/Delta/DeltaDocs.cs</c> declaring <c>DeltaDocs</c>. A service with no client library
     /// (no <c>services/&lt;Name&gt;/src/&lt;Name&gt;/</c> project, only its Multiplex host) keeps it in that host
-    /// instead: <c>services/Amazon/src/Amazon.Multiplex/AmazonDocs.cs</c>.
+    /// instead: <c>services/LinkedIn/src/LinkedIn.Multiplex/LinkedInDocs.cs</c>.
     /// </summary>
     private static bool IsClientLibraryDocsFile(string file, string type, IReadOnlySet<string> withClientLibrary)
     {

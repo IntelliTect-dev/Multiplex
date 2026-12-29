@@ -1,5 +1,4 @@
 using System.Text.Json;
-using ModelContextProtocol;
 using Multiplex.Web.Services.GoogleMaps;
 
 namespace Multiplex.Tests.Services.GoogleMaps;
@@ -55,7 +54,7 @@ public class GoogleMapsRequestsTests
     [InlineData(21)]
     public void Search_RefusesALimitOutsideOneToTwenty_RatherThanChangingIt(int limit)
     {
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Search("pizza", limit, null));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Search("pizza", limit, null));
 
         Assert.Contains("limit", ex.Message);
         Assert.Contains("1 to 20", ex.Message);
@@ -68,7 +67,7 @@ public class GoogleMapsRequestsTests
     [InlineData(0, -181)]
     public void Search_RefusesAPointOffTheGlobe(double latitude, double longitude)
     {
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Search("pizza", 5, new GoogleMapsPoint(latitude, longitude)));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Search("pizza", 5, new GoogleMapsPoint(latitude, longitude)));
 
         Assert.Contains(latitude is < -90 or > 90 ? "latitude" : "longitude", ex.Message);
     }
@@ -85,7 +84,7 @@ public class GoogleMapsRequestsTests
     {
         GoogleMapsRequests.Search(new string('a', 500), 5, null);
 
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Search(new string('a', 501), 5, null));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Search(new string('a', 501), 5, null));
 
         Assert.Contains("500", ex.Message);
     }
@@ -95,7 +94,7 @@ public class GoogleMapsRequestsTests
     {
         GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest([new string('a', 500), "B"]));
 
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", new string('a', 501)])));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", new string('a', 501)])));
 
         Assert.Contains("500", ex.Message);
     }
@@ -116,7 +115,7 @@ public class GoogleMapsRequestsTests
     [InlineData("Rockwood Bakery")]
     public void APlaceIdThatIsNotAFeatureId_IsRefusedBeforeAnyRequest(string placeId)
     {
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Place(placeId));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Place(placeId));
 
         Assert.Contains("placeId", ex.Message);
     }
@@ -191,16 +190,16 @@ public class GoogleMapsRequestsTests
     [Fact]
     public void Directions_NeedsTwoToTwentyFiveStops()
     {
-        Assert.Throws<McpException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["Only one"])));
-        Assert.Throws<McpException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["Only one"])));
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(
             [.. Enumerable.Range(1, 26).Select(i => $"Stop {i}")])));
-        Assert.Throws<McpException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", " "])));
+        Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", " "])));
     }
 
     [Fact]
     public void Directions_TakesADepartureOrAnArrival_NotBoth()
     {
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", "B"],
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.Directions(new GoogleMapsDirectionsRequest(["A", "B"],
             DepartAt: new DateTime(2026, 12, 7, 9, 0, 0), ArriveBy: new DateTime(2026, 12, 7, 10, 0, 0))));
 
         Assert.Contains("departAt", ex.Message);
@@ -276,7 +275,7 @@ public class GoogleMapsRequestsTests
     {
         var stay = new GoogleMapsStay(DateOnly.Parse(checkIn), DateOnly.Parse(checkOut));
 
-        var ex = Assert.Throws<McpException>(() => GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, stay, Id));
+        var ex = Assert.Throws<GoogleMapsInputException>(() => GoogleMapsRequests.HotelSearch("hotels in Boise", 5, null, stay, Id));
 
         Assert.Contains(message, ex.Message);
     }

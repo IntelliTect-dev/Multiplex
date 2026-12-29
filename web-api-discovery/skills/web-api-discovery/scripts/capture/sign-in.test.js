@@ -618,7 +618,7 @@ function startSite() {
 }
 
 // Where CI puts the driver: a NODE_PATH published under its own name and
-// installed nowhere global (see ci.yml), the same lookup
+// installed nowhere global (see .github/workflows/web-api-discovery.yml), the same lookup
 // capture-native-attach.test.js makes. An inherited NODE_PATH also works.
 function loadPlaywright() {
     const nodePath = process.env.HAR_CAPTURE_TEST_NODE_PATH || process.env.NODE_PATH || '';

@@ -172,6 +172,13 @@ public class GoogleMapsResponsesTests
     }
 
     [Fact]
+    public void Reviews_AnErrorFrameForTheRpc_IsALayoutChange()
+    {
+        Assert.Throws<SiteLayoutChangedException>(() =>
+            GoogleMapsResponses.ParseReviews(")]}'\n\n40\n[[\"wrb.fr\",\"qv9Egd\",null,null,null,[3],\"generic\"]]\n"));
+    }
+
+    [Fact]
     public void Reviews_AFrameWithoutTheRpc_IsALayoutChange()
     {
         Assert.Throws<SiteLayoutChangedException>(() =>
@@ -311,10 +318,4 @@ public class GoogleMapsResponsesTests
         Assert.Equal("Thousands of toys", places[1].Summary);
         Assert.Null(places[2].Summary);
     }
-}
-
-internal static class GoogleMapsFixture
-{
-    public static string Read(string name) =>
-        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "GoogleMaps", "Fixtures", name));
 }

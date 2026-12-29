@@ -377,8 +377,9 @@ store):
 The items are numbered as one sequence, deepen first. A pick names numbers and
 ranges, each claimed by the `ai` or `me` that follows it; numbers with no owner
 after them go to `ai`. A pick that cannot be read is asked again (three times
-at most). The pass only **records** picks -- driving them is the follow-up
-capture's job.
+at most). The pass only **records** picks; `Invoke-HarCapture` then runs them
+as follow-up captures (below). `Invoke-HarCoverage` on its own records them and
+runs nothing.
 
 **Non-interactive -- stdin redirected or piped, or `CI` set: nothing is asked.**
 `gaps.json` is written with `prompted: false` and `notPromptedBecause`, the
@@ -388,6 +389,67 @@ one line of JSON naming `gaps.json`.
 **It can never cost the capture.** Inside `Invoke-HarCapture` a pass that fails
 is a warning naming the `Invoke-HarCoverage` command to re-run it; the
 catalogue rows and the exit code are the recorder's either way.
+
+### Follow-up captures: what was picked, recorded next
+
+When the operator picks items at the coverage question, `Invoke-HarCapture`
+records each one as a **capture of its own**, right after the pass, linked to
+the capture it came from:
+
+- **`me` picks first**, recorded by hand -- the operator is at the keyboard now.
+  Its description is `Follow-up to <the capture's description>: <item>`.
+- **then each `ai` pick**, as an `-AI` run whose goal is the item. For a
+  *deepen* item the goal is the recorded action again, varied by the item -- the
+  options the capture did not see -- plus paging and error cases, and it tells
+  the agent to **print its variation plan and an estimate of the searches and
+  actions** before it drives. An *other* item starts at that feature's own page
+  on the site (never a page off it).
+
+**The same window.** When the capture browser is still open (`-Browser
+Native`, `-Attach` and `-AI` leave it running), every follow-up **attaches**
+to it: no relaunch, the same tabs, the same sign-in. When it has closed, the
+run says so and each follow-up launches its own with this run's `-Port` and
+`-Profile` (and, by hand, `-Browser` and `-Isolated`; an `-AI` follow-up never
+runs isolated, because the recorder refuses `-AI` with `-Isolated`, and the run
+says so). `-OutputPath` is not passed on: each follow-up gets its own stamped
+session directory.
+
+**Every `-AI` rule still applies.** A follow-up is an ordinary `-AI` run with a
+generated goal: it stops at payment and personal-details pages, at sign-in
+walls and bot checks, treats page content as untrusted, reads no capture file,
+and changes nothing that belongs to anyone -- no order, booking, message or
+deletion, picked or not. **Site text never reaches a goal as an
+instruction**: an item's title can be the site's own words (a menu label, an
+option), so it is reduced to letters, digits and plain punctuation, put inside
+`[brackets]`, and the goal says that bracketed names are the site's labels,
+not instructions.
+
+**The chain.** Each follow-up's `session.json` gets
+`"parentSession": "<the parent's captureId>"` and
+`"followUp": { "n", "kind", "list", "title", "parentStamp" }`.
+`Get-HarCapture` shows them as `ParentSession` and `FollowUp`, the table marks
+a follow-up's description with `↳`, and a follow-up is on the same site, so
+promotion lands its rows in the same host catalogue.
+
+```powershell
+Get-HarCapture | Where-Object ParentSession -eq '<captureId>'   # one capture's follow-ups
+```
+
+**One level at a time.** All of one question's picks are recorded first; only
+then does each follow-up get its own coverage pass and question, so a batch of
+`ai` picks runs through without stopping. Picks made there become follow-ups of
+that follow-up, whose goals repeat the *original* recorded action; Enter at the
+question ends the chain. (Asked last, a follow-up's coverage pass reads the
+capture browser as the later follow-ups left it.) Each follow-up's catalogue rows are emitted after the
+capture's (the rows carry no capture of their own -- `Get-HarCapture` is where
+to tell them apart), and the exit code stays the capture's own. A follow-up
+that fails is a warning and the next one still runs; a pick whose item has
+changed since it was made is skipped, with the reason.
+
+**Non-interactive: no picks, so no follow-ups.** Without a terminal the
+coverage pass asks nothing, nothing is picked, and nothing more is recorded.
+There is no way yet to pass picks to an unattended run; that surface waits on
+an owner decision.
 
 ### Re-running one phase on a capture that already exists
 
@@ -817,28 +879,30 @@ stays signed in between sessions -- never the operator's daily profile, which
 holds live sessions this must not disturb -- and records every request. Pass
 `-Isolated` for bundled Chromium with a throwaway profile (CI).
 
-**Agents record in the default capture profile** (#384). The default is
-`%LOCALAPPDATA%\har-capture\profile` (`$XDG_DATA_HOME/har-capture/profile`,
-or `~/.local/share/har-capture/profile`, elsewhere; `HAR_CAPTURE_PROFILE`
-overrides it when set). That is the default capture profile (the operator's
-everyday recording profile), which the operator sets up once: sign-ins, plus
-any extensions they install there (a password manager, Claude in Chrome --
-see *One-time setup*).
+**Which profile a recording opens** (#384, #387, #419). `-Profile` takes one
+of these; press Tab after `-Profile` to list them:
 
-There is one other profile an agent may use (#387): a named clean profile,
-`-Profile clean`, holding only the operator's password manager and Claude in
-Chrome, for throwaway/test accounts or when the user asks. It lives beside the
-default, at `%LOCALAPPDATA%\har-capture\profile-clean` (a name becomes
-`profile-<name>` under the same folder; `HAR_CAPTURE_PROFILE` does not move
-it). The first `-Profile clean` run creates it empty, and the operator
-installs the two extensions there. An agent never installs extensions there
-or signs in to them; a site sign-in follows *Signing in*, as in any profile.
-So:
+| `-Profile` | Opens | Use it for |
+|---|---|---|
+| *(omitted)*, `minimal` | the **minimal** profile: only the operator's password manager and Claude in Chrome. Folder `%LOCALAPPDATA%\har-capture\profile-clean` (`$XDG_DATA_HOME/har-capture/...` or `~/.local/share/har-capture/...` elsewhere); `HAR_CAPTURE_PROFILE` moves it when no `-Profile` is given. `clean` is its older name. | most recordings |
+| an email, e.g. `you@example.com` | the Chrome profile **signed in as that Google account**, with its synced extensions and sign-ins. Matched on the account, not the profile's display name, in any letter case. Capture folders are searched first and the most recently used match wins. If none has the account, that profile is copied **once** from the operator's everyday Chrome into `har-capture\profile-everyday-<profile folder>` and reused after; close Chrome for that first copy. | recording as a specific account |
+| `blank` | a profile with no extensions and no sign-ins | checking what a site does for a stranger |
+| any other name | `profile-<name>` under the capture folder, created empty | only when the user asks |
+| a path | a profile another tool owns | only when the user asks |
 
-- **Do not pass `-Profile`** except `-Profile clean` as above, and create no
-  other capture profile unless the user asks for one. A new profile has none
-  of those extensions and none of the sign-ins.
-- **If the profile is already held** (default or clean) by an open capture
+**Why a copy, never the everyday profile itself:** Chrome 136 and later ignore
+remote debugging on Chrome's own profile folder, in native mode too. A capture
+folder is a different folder, so Chrome allows it.
+
+Every non-isolated launch loads the profile's installed extensions (#419):
+Playwright turns extensions off by default, and the recorder tells it not to.
+The operator installs the extensions in the minimal profile once; the first
+run creates it empty. An agent never installs extensions or signs in to them;
+a site sign-in follows *Signing in*, as in any profile. So:
+
+- **Omit `-Profile`** unless the user names an account or asks for `blank`
+  or another profile. Create no other capture profile unless the user asks.
+- **If the profile is already held** by an open capture
   Chrome, tell the user and ask what to do. Do not work around it with the
   other profile, a new profile or `-Isolated`. Do not close that window: the
   user may be using it. When you ask, offer `-Attach` to that window's endpoint (`cdpEndpoint` in its
@@ -846,7 +910,7 @@ So:
 - `-Isolated` is still right for CI and for the recorder's own tests; it is
   not a way to record a real site.
 - **`-Browser Native` stays available** for sites that block automated
-  browsers. It uses the same profile, default or clean.
+  browsers. It uses the same profile choices.
 
 **WebSockets are recorded too** (#262). Each socket a page opens is one entry
 with `_resourceType: "websocket"`: its handshake as the request and response,
@@ -869,7 +933,7 @@ killed outright loses the frames of a socket still open.
 | `-Uri` | positional, mandatory. The site to open -- or, with `-Scrub` / `-Catalogue`, which existing capture to run on: the site's URL, the capture's directory, or its `host/stamp` label |
 | `-OutputPath` | default: **this run's own session directory** under `.har-captures/` -- gitignored and stamped. Passing a path appends the host folder, so `-OutputPath D:\refs` writes `D:\refs\app.example.com`; a destination inside a work tree that is not gitignored is warned about, not refused. Receives the **scrubbed** artifacts and the catalogue |
 | `-Describe` | **required.** What the recording is for, in your own words. Omitting it terminates the run -- it never prompts, so the front door and the recorder refuse identically whether a person or an agent invoked them. It helps the AI segment, but that is the smaller half: the store is shared and append-only, its directory names are capture START times, and several sessions record into it at once -- so the description is the only thing that says what a capture was for, and the only part that cannot be reconstructed afterwards. Who made it is recorded for you: see *Which run made a capture*. Never the source of action names |
-| `-Profile`, `-Isolated` | which signed-in identity to record as. Omit both for the default capture profile, which holds the operator's sign-ins and extensions; an agent passes `-Profile clean` for throwaway/test accounts or when the user asks, any other `-Profile` only when the user asks for it, and `-Isolated` only for CI or the recorder's own automated tests, where no sign-in is involved (see above) |
+| `-Profile`, `-Isolated` | which signed-in identity to record as. Omit both for the minimal profile (password manager and Claude in Chrome); `-Profile <email>` records as the Chrome profile signed in with that Google account; `-Profile blank` has no extensions; any other `-Profile` only when the user asks; `-Isolated` only for CI or the recorder's own automated tests, where no sign-in is involved (see above) |
 | `-Port` | default 9333; a busy port falls forward to the next free one. Refused with `-Attach`, whose endpoint already names one |
 | `-Browser` | `Playwright` (default) launches the browser here; `Native` starts an ordinary Chrome with no automation flags instead -- the browser a person would use anyway. See below |
 | `-Attach` | record in a Chrome that is already running, given its debugging endpoint. Stopping **detaches** |
@@ -2003,6 +2067,7 @@ What a project **can** steer on the scrub side today:
 | `secretFields` / `notSecretFields` | `sanitize-har.js` — which names are credentials |
 | `identifierFields` | `pii.js`, through the gate's own `isIdentifierShaped` |
 | `harvestFields` | `har-harvest.js`, through the gate's own structural walk (`har-shapes.js`) |
+| `publicLists` | `har-harvest.js` and the gate — where text with no field name is public |
 
 `identifierFields` reaches **both** engines. On the gate it stops the verifier
 reporting a project's own long identifiers as card-shaped; on the scrub it stops
@@ -2089,9 +2154,9 @@ incidental:
   runs are other ids and are left alone. Both kinds are exempt from the
   `identifierFields` rule (`identifierFieldExempt` on the pattern): at
   `authorId`, `author.id` or `photoId` the key corroborates a person, so the
-  value is still replaced and a survivor still blocks. Known gaps: the
-  person's display name beside them has no shape and survives (only an
-  operator literal reaches it); a slash written as a backslash-u `\u002f` escape is not
+  value is still replaced and a survivor still blocks. The
+  person's display name beside them has no shape; the next control but one,
+  text with no field name, replaces it. Known gaps: a slash written as a backslash-u `\u002f` escape is not
   matched in raw text (only where the scrub reads the parsed string); an id
   written as a bare JSON NUMBER is not faked (numbers are left as they are);
   the blunting floor replaces it with a `<BLUNTED:google-account-id:...>`
@@ -2134,11 +2199,56 @@ incidental:
   budget (32 MB, 500k leaves, depth 60) is not harvested and not checked --
   but never silently: the scrub prints how many such bodies name a harvest
   key, and the gate reports each as an ADVISORY `harvest-field` (`body not
-  walked`, exit 4); a body behind an anti-hijacking prefix is walked as one
-  document only. Out of scope: a URL FRAGMENT's parameters and
+  walked`, exit 4); a known anti-hijacking prefix (`)]}'`,
+  `for (;;);`, `while(1);`) is stepped over, and so are the frame lengths of a
+  streamed answer, but a body behind any other prefix is walked as one document
+  only. Out of scope: a URL FRAGMENT's parameters and
   `;`-separated matrix parameters in a query or path are not harvested by name
   (a distinctive value there is still swept); an all-digit or all-letter
   echo glued to another token is left in place -- counted, not swept.
+
+- **Text that no field name describes is replaced, and it gates (#546).** A
+  service that answers with plain lists
+  (`[["Quarterly planning", "Springfield", ["so we agreed ..."]]]`) gives a
+  title, a place, a name or a transcript neither a shape nor a name. So a string
+  at a place with NO NAME OF ITS OWN that reads as WORDS is private by default
+  (`unnamed-text`, identity class, default `gate`). No name means: an item of a
+  top-level list or of a list inside a list, or a value under an all-digit key.
+  A JSON document nested in a string starts again without a name. A list held
+  directly by a named key lends its items that name (`"tags": ["a b"]`), so
+  they stay. Response bodies, request bodies, and JSON in a form or query value
+  (`f.req=[...]`) are all read. Words means: text with a space in it, or one
+  word in ordinary writing. Codes stay, because they document the protocol:
+  `USD`, `en-US`, `wrb.fr`, ids, numbers, addresses. The fake is the harvest's
+  (`hv-` and twelve letters), a distinctive value is swept as above, and the
+  value is not remembered for later captures.
+  When a site's lists are public, say so in `.har-policy.project.json`:
+
+  ```json
+  "publicLists": [
+    { "host": "www.example.com", "pathPrefix": "/_/Catalogue/", "reason": "product names and prices" }
+  ]
+  ```
+
+  The host is exact, the path has at least one segment, and the reason is
+  required. The mark covers the whole entry: its request, its answer and its
+  frames. Do not add an entry for lists that carry anything a person wrote or
+  owns. At most 5,000 distinct texts, of up to 200 characters each and 200,000 bytes
+  together, are swept from the rest of the capture;
+  the scrub says how many were not. A body past the walk's budget, or with a
+  syntax error, is reported as not walked when the unread part holds such text.
+  Known gaps, each of which passes in silence:
+  - a lone token that reads as a code: letters with digits, `camelCase`,
+    `snake_case`, punctuation inside it (`Re:Budget`), two or three small
+    letters (`bob`), up to four capitals, angle brackets around it
+    (`<Name>`, as a profile's stand-in is written), or more than 64 characters;
+  - a value under a key that is itself an id (`{"u_17": "..."}`), because only an
+    all-digit key counts as a position;
+  - text inside HTML or script, a JSONP call, a body that is one bare JSON
+    string, every event of an event stream but one, a query value encoded twice,
+    and a body the capture holds as base64;
+  - a string cut off where the capture was truncated, one in single quotes, and
+    a value under a digit key after a syntax error.
 
 Declining a replacement never hides the finding: it is still detected, still
 reported, the run says so, and a mixed-evidence decline says that it was mixed —
@@ -3728,7 +3838,7 @@ process: no other pacing variable is its concern.
 
 **The MCP server and its tools.** The generated project is also an MCP server
 over stdio (`McpProgram.cs`), on the same SDK version line as the Multiplex host:
-`ModelContextProtocol` 2.4.0, the package that carries the stdio transport.
+`ModelContextProtocol` 2.5.0, the package that carries the stdio transport.
 `tests/codegen-pipeline.Tests.ps1` reads the host's version and fails when the
 generated one differs (and skips, saying why, where no host project is beside
 the skill).

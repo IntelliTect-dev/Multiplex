@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.Trakt.PowerShell</RootNamespace>
+    <AssemblyName>Multiplex.Sites.Trakt.PowerShell</AssemblyName>
+    <Description>PowerShell commands that read a Trakt account and its catalogue, over the Multiplex Trakt client.</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Trakt\Trakt.csproj" />
+    <ProjectReference Include="..\..\..\..\src\Multiplex.PowerShell\Multiplex.PowerShell.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Trakt.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Trakt.Format.ps1xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generated from TraktDocs by TraktHelp.Generate(): edit the descriptions there, not here. -->
+    <None Include="en-US\Multiplex.Sites.Trakt.PowerShell.dll-Help.xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('en-US\Multiplex.Sites.Trakt.PowerShell.dll-Help.xml')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Trakt.Tests" />
+  </ItemGroup>
+
+</Project>

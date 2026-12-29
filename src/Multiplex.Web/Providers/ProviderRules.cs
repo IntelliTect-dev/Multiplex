@@ -15,7 +15,7 @@ public static class ProviderRules
     /// </summary>
     private static readonly HashSet<string> Shared = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Multiplex.Hosting", "ModelContextProtocol", "ModelContextProtocol.Core", "ModelContextProtocol.AspNetCore", "PuppeteerSharp",
+        "Multiplex.Hosting", "Multiplex.Core", "ModelContextProtocol", "ModelContextProtocol.Core", "ModelContextProtocol.AspNetCore", "PuppeteerSharp",
     };
 
     public static bool IsShared(string assemblyName) => Shared.Contains(assemblyName);

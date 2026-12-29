@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Multiplex.Sites.GoogleFlights.Browser</RootNamespace>
+    <AssemblyName>Multiplex.Sites.GoogleFlights.Browser</AssemblyName>
+    <Description>Reads Google Flights' own Date grid and Price graph in a browser (#464), for the Multiplex Google Flights client.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The same version as the Multiplex host's, so the server and this share one PuppeteerSharp. -->
+    <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GoogleFlights\GoogleFlights.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GoogleFlights.Tests" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+  </ItemGroup>
+
+</Project>

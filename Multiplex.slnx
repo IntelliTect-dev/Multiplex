@@ -5,15 +5,26 @@
     <Project Path="services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
     <Project Path="services/Agents/ChatGpt/tests/ChatGpt.Tests/ChatGpt.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/Agents/Gemini/">
+    <Project Path="services/Agents/Gemini/src/Gemini/Gemini.csproj" />
+    <Project Path="services/Agents/Gemini/tests/Gemini.Tests/Gemini.Tests.csproj" />
+  </Folder>
   <Folder Name="/services/Amazon/">
+    <Project Path="services/Amazon/src/Amazon/Amazon.csproj" />
     <Project Path="services/Amazon/src/Amazon.Multiplex/Amazon.Multiplex.csproj" />
+    <Project Path="services/Amazon/src/Amazon.PowerShell/Amazon.PowerShell.csproj" />
+    <Project Path="services/Amazon/tests/Amazon.Tests/Amazon.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Delta/">
     <Project Path="services/Delta/src/Delta.PowerShell/Delta.PowerShell.csproj" />
     <Project Path="services/Delta/src/Delta/Delta.csproj" />
     <Project Path="services/Delta/tests/Delta.Tests/Delta.Tests.csproj" />
   </Folder>
+  <Folder Name="/services/Google/">
+    <Project Path="services/Google/src/Google.Web/Google.Web.csproj" />
+  </Folder>
   <Folder Name="/services/GoogleFlights/">
+    <Project Path="services/GoogleFlights/src/GoogleFlights.Browser/GoogleFlights.Browser.csproj" />
     <Project Path="services/GoogleFlights/src/GoogleFlights.PowerShell/GoogleFlights.PowerShell.csproj" />
     <Project Path="services/GoogleFlights/src/GoogleFlights/GoogleFlights.csproj" />
     <Project Path="services/GoogleFlights/tests/GoogleFlights.Tests/GoogleFlights.Tests.csproj" />
@@ -21,9 +32,25 @@
   <Folder Name="/services/GoogleMaps/">
     <Project Path="services/GoogleMaps/src/GoogleMaps.Multiplex/GoogleMaps.Multiplex.csproj" />
     <Project Path="services/GoogleMaps/src/GoogleMaps/GoogleMaps.csproj" />
+    <Project Path="services/GoogleMaps/src/GoogleMaps.PowerShell/GoogleMaps.PowerShell.csproj" />
+    <Project Path="services/GoogleMaps/tests/GoogleMaps.Tests/GoogleMaps.Tests.csproj" />
+  </Folder>
+  <Folder Name="/services/GoogleRecorder/">
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder.Multiplex/GoogleRecorder.Multiplex.csproj" />
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder.PowerShell/GoogleRecorder.PowerShell.csproj" />
+    <Project Path="services/GoogleRecorder/src/GoogleRecorder/GoogleRecorder.csproj" />
+    <Project Path="services/GoogleRecorder/tests/GoogleRecorder.Tests/GoogleRecorder.Tests.csproj" />
+  </Folder>
+  <Folder Name="/services/GoogleTakeout/">
+    <Project Path="services/GoogleTakeout/src/GoogleTakeout.Multiplex/GoogleTakeout.Multiplex.csproj" />
+    <Project Path="services/GoogleTakeout/src/GoogleTakeout/GoogleTakeout.csproj" />
+    <Project Path="services/GoogleTakeout/tests/GoogleTakeout.Tests/GoogleTakeout.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Grammarly/">
+    <Project Path="services/Grammarly/src/Grammarly/Grammarly.csproj" />
     <Project Path="services/Grammarly/src/Grammarly.Multiplex/Grammarly.Multiplex.csproj" />
+    <Project Path="services/Grammarly/src/Grammarly.PowerShell/Grammarly.PowerShell.csproj" />
+    <Project Path="services/Grammarly/tests/Grammarly.Tests/Grammarly.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Pushover/">
     <Project Path="services/Pushover/src/Pushover.PowerShell/Pushover.PowerShell.csproj" />
@@ -31,6 +58,7 @@
     <Project Path="services/Pushover/tests/Pushover.Tests/Pushover.Tests.csproj" />
   </Folder>
   <Folder Name="/services/Trakt/">
+    <Project Path="services/Trakt/src/Trakt.PowerShell/Trakt.PowerShell.csproj" />
     <Project Path="services/Trakt/src/Trakt/Trakt.csproj" />
     <Project Path="services/Trakt/tests/Trakt.Tests/Trakt.Tests.csproj" />
   </Folder>
@@ -43,7 +71,10 @@
     <Project Path="services/TripIt/tests/TripIt.UnitTests/TripIt.UnitTests.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Multiplex.Core/Multiplex.Core.csproj" />
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
+    <Project Path="src/Multiplex.PowerShell/Multiplex.PowerShell.csproj" />
+    <Project Path="src/Multiplex.Secrets/Multiplex.Secrets.csproj" />
     <Project Path="src/Multiplex.Server/Multiplex.Server.csproj" />
     <Project Path="src/Multiplex.Web/Multiplex.Web.csproj" />
   </Folder>

@@ -14,6 +14,9 @@ public sealed record FormToken(string FieldName, string Value)
     private static string E(string s) => WebUtility.HtmlEncode(s);
 }
 
+/// <summary>A site that the service being connected uses (#367), and the person's accounts there that have a session.</summary>
+public sealed record UsedSite(string Slug, string DisplayName, IReadOnlyList<SiteAccount> Accounts);
+
 /// <summary>
 /// The connect pages' HTML. Self-contained (no CDNs, fonts or external files), phone-first,
 /// dark-mode aware; scripts and styles carry a per-response CSP nonce. Every dynamic value is
@@ -27,7 +30,8 @@ public static class ConnectHtml
 
     /// <summary>
     /// For a service that acts on a person's site account: who is asking, for whom, and the ways on: "Continue as"
-    /// one of this person's own saved accounts (#259), or a live sign-in to the site. Only the person's own saved
+    /// one of this person's own saved accounts (#259), with the live sign-in folded under "Use a different account" (#547), or,
+    /// with no saved account, the live sign-in alone. Only the person's own saved
     /// accounts are passed in; another person's are never shown.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
@@ -40,20 +44,28 @@ public static class ConnectHtml
               {string.Concat(savedAccounts.Select(a => $"""<button type="submit" name="account" value="{E(a.AccountId)}">Continue as {E(Label(a, savedAccounts))}</button>"""))}
             </form>
             """;
-        var signIn = savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account";
-        return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
-            <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
-            {ReturnsTo(pending)}
-            {StageWarning(stageNotice)}
-            {continueForm}
+        var liveSignIn = $"""
             <form method="post" action="/connect/{E(site.Slug)}/start?p={p}" data-busy="Opening {E(site.DisplayName)}…">
               {token.Html}
-              <button type="submit" class="{(savedAccounts.Count == 0 ? "" : "secondary")}">{E(signIn)}</button>
+              <button type="submit" class="{(savedAccounts.Count == 0 ? "" : "secondary")}">{E(savedAccounts.Count == 0 ? $"Sign in to {site.DisplayName}" : "Sign in with a different account")}</button>
             </form>
             <p class="muted">You sign in on {E(site.DisplayName)}'s own page, shown live here.</p>
             <p class="warning">What you type there, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it.</p>
-            {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
+            """;
+        // Already signed in, here or on another site of the sign-in group: that sign-in is the way on, and the live one is folded away (#547).
+        var ways = savedAccounts.Count == 0 ? liveSignIn : $"""
+            <p>Multiplex already has your {E(site.DisplayName)} sign-in, so you should not need to sign in again.</p>
+            {continueForm}
+            <details>
+              <summary>Use a different account</summary>
+              {liveSignIn}
+            </details>
+            """;
+        return Page(nonce, $"Connect to {site.DisplayName}", $"""
+            {Asking(site, pending, personEmail, savedAccounts.Count > 0)}
+            {StageWarning(stageNotice)}
+            {ways}
+            {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
 
@@ -91,9 +103,7 @@ public static class ConnectHtml
         }));
         var hint = site.SignInHint is { } h ? $"""<p class="hint muted">{E(h)}</p>""" : "";
         return Page(nonce, $"Connect to {site.DisplayName}", $"""
-            <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
-            <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
-            {ReturnsTo(pending)}
+            {Asking(site, pending, personEmail)}
             {StageWarning(stageNotice)}
             {continueForm}
             {(message is null ? "" : $"""<p class="notice" role="alert">{E(message)}</p>""")}
@@ -102,10 +112,23 @@ public static class ConnectHtml
               {inputs}
               <button type="submit">Sign in to {E(site.DisplayName)}</button>
             </form>
-            <p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {E(site.DisplayName)}. This server never logs it, and keeps only {E(site.DisplayName)}'s session, encrypted, not your password.</p>
+            {TypedWarning(site.DisplayName, fields)}
             {hint}
-            {CancelForm(site.Slug, token, "p", pending.Id, "Cancel")}
+            {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
+    }
+
+    /// <summary>
+    /// The warning that what is typed goes through this server, only when there is something to type (#504): a site that
+    /// signs in elsewhere, such as Trakt's device flow, has no fields, and its password never reaches this server.
+    /// </summary>
+    private static string TypedWarning(string displayName, IReadOnlyList<SiteFormField> fields)
+    {
+        if (fields.Count == 0) return "";
+        var site = E(displayName);
+        return fields.Any(f => f.Kind == SiteFormFieldKind.Password)
+            ? $"""<p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted, not your password.</p>"""
+            : $"""<p class="warning">What you type here goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted.</p>""";
     }
 
     /// <summary>
@@ -132,6 +155,62 @@ public static class ConnectHtml
             </form>
             {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
             """);
+
+    /// <summary>
+    /// For a service that uses other services' sites (#367): each site with the accounts the person is signed in to there,
+    /// and a link to that site's own connect page. Allowing the app comes only when every site has one.
+    /// </summary>
+    public static string UsedSites(string nonce, PendingAuthorization pending, string personEmail, FormToken token,
+        IReadOnlyList<UsedSite> sites, string? stageNotice = null)
+    {
+        var p = Uri.EscapeDataString(pending.Id);
+        var rows = string.Concat(sites.Select(s => s.Accounts.Count == 0
+            ? $"""
+               <h2>{E(s.DisplayName)}</h2>
+               <p>Not signed in yet.</p>
+               <a class="button" href="/connect/{E(s.Slug)}?p={p}">Sign in to {E(s.DisplayName)}</a>
+               """
+            : $"""
+               <h2>{E(s.DisplayName)}</h2>
+               <p>Signed in as <strong>{string.Join("</strong>, <strong>", s.Accounts.Select(a => E(Label(a, s.Accounts))))}</strong>. <a href="/connect/{E(s.Slug)}?p={p}">Sign in again or use another account</a></p>
+               """));
+        var allow = sites.All(s => s.Accounts.Count > 0)
+            ? $"""
+               <form method="post" action="/connect/{E(pending.Site)}/allow?p={p}">
+                 {token.Html}
+                 <button type="submit">Allow</button>
+               </form>
+               """
+            : """<p class="muted">You can allow the connection once you are signed in to every site above. If this link expires first, connect again from the app: the sign-ins you made are kept.</p>""";
+        return Page(nonce, $"Connect to {pending.ServiceName}", $"""
+            <h1>Connect {E(pending.ClientName)} to {E(pending.ServiceName)}</h1>
+            <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>.</p>
+            {ReturnsTo(pending)}
+            {StageWarning(stageNotice)}
+            <p>{E(pending.ServiceName)} acts on your accounts on these sites:</p>
+            {rows}
+            {allow}
+            {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
+            """);
+    }
+
+    /// <summary>
+    /// What a site's sign-in page says first: who is asking, for whom. For a site another service uses (#367), that the
+    /// sign-in is for that service, and that the person comes back to it.
+    /// </summary>
+    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, bool signedIn = false) => IsUsed(site, pending)
+        ? $"""
+           <h1>{(signedIn ? "Use your" : "Sign in to")} {E(site.DisplayName)}{(signedIn ? " account" : "")} for {E(pending.ServiceName)}</h1>
+           <p><strong>{E(pending.ServiceName)}</strong>, which <strong>{E(pending.ClientName)}</strong> is connecting to, uses your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>. You come back to {E(pending.ServiceName)} afterwards.</p>
+           """
+        : $"""
+           <h1>Connect {E(pending.ClientName)} to {E(site.DisplayName)}</h1>
+           <p><strong>{E(pending.ClientName)}</strong> wants to use your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>.</p>
+           {ReturnsTo(pending)}
+           """;
+
+    private static bool IsUsed(ISiteSignInDefinition site, PendingAuthorization pending) =>
+        !string.Equals(site.Slug, pending.Site, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A Beta service's warning (#172), shown above the button that goes on; nothing for a Production one.</summary>
     private static string StageWarning(string? notice) => notice is null ? "" : $"""<p class="warning beta">{E(notice)}</p>""";
@@ -251,7 +330,7 @@ public static class ConnectHtml
         </form>
         """;
 
-    private static string Page(string nonce, string title, string body, string? script = null, string bodyClass = "")
+    internal static string Page(string nonce, string title, string body, string? script = null, string bodyClass = "")
     {
         var html = new StringBuilder();
         html.Append($"""
@@ -294,6 +373,8 @@ public static class ConnectHtml
         button[disabled]{opacity:.6}
         .cancel{text-align:center}
         .error{color:var(--danger);font-weight:600}
+        details{margin:22px 0 0}
+        summary{min-height:44px;line-height:44px;cursor:pointer}
         button.secondary{background:transparent;color:var(--fg);border-color:var(--border)}
         .notice{color:var(--notice);font-weight:600}
         .warning{border-left:3px solid var(--danger);padding:2px 0 2px 10px;font-size:14px}
@@ -353,7 +434,7 @@ public static class ConnectHtml
           var statusEl = document.getElementById('status'), hostEl = document.getElementById('host');
           var txt = document.getElementById('txt'), toastEl = document.getElementById('toast');
           var form = document.getElementById('fields');
-          var ws = null, finished = false, lastUrl = null, sentW = 0, retry = 0, toastTimer = null, reconnectTimer = null;
+          var ws = null, finished = false, lastUrl = null, sentW = 0, sentH = 0, retry = 0, toastTimer = null, reconnectTimer = null;
           var heardAt = 0, aliveTimer = null;
 
           // Sends one message; false when there is no open connection to send it on.
@@ -366,9 +447,13 @@ public static class ConnectHtml
             var top = document.getElementById('bar').getBoundingClientRect().bottom;
             return { w: Math.round(stage.clientWidth), h: Math.round(window.innerHeight - Math.max(0, top) - 4) };
           }
-          function reportSize(force) {
-            var s = area();
-            if (force || Math.abs(s.w - sentW) > 4) { sentW = s.w; send({ t: 'viewport', w: s.w, h: s.h }); }
+          // Only a new width (the phone was turned) is a new size. The height also changes with this page's own
+          // rows and messages and with the phone's keyboard: a connection that comes back tells the size told
+          // before, or the site's page would shrink as the person taps, and the tap could miss its box (#463).
+          function reportSize(reconnected) {
+            var s = area(), turned = Math.abs(s.w - sentW) > 4;
+            if (turned) { sentW = s.w; sentH = s.h; }
+            if (turned || reconnected) send({ t: 'viewport', w: sentW, h: sentH });
           }
           function connect() {
             var sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + cfg.ws);

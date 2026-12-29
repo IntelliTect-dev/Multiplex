@@ -8,13 +8,18 @@ namespace Multiplex.Sites.Trakt;
 /// access token expires, and who the account is. Replaying the access token acts as the account: keep it encrypted.
 /// Trakt's refresh tokens are single-use, so a renewed session must replace the stored one at once.
 /// </summary>
+/// <param name="ClientId">
+/// The public client ID of the API app the tokens were issued to, the only one that can renew them; null for a session
+/// stored before this was kept. The server and a PC may use different apps and share one stored session (#550).
+/// </param>
 public sealed record TraktSession(
     [property: JsonPropertyName("access_token")] string AccessToken,
     [property: JsonPropertyName("refresh_token")] string RefreshToken,
     [property: JsonPropertyName("expires_at")] DateTimeOffset ExpiresAt,
     [property: JsonPropertyName("account_id")] string AccountId,
     [property: JsonPropertyName("username")] string Username,
-    [property: JsonPropertyName("name")] string? Name = null)
+    [property: JsonPropertyName("name")] string? Name = null,
+    [property: JsonPropertyName("client_id")] string? ClientId = null)
 {
     private static readonly JsonSerializerOptions s_json = new();
 

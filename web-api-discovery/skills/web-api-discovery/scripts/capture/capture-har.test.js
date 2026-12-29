@@ -1651,6 +1651,27 @@ test('a signed-out claude CLI skips the AI catalogue pass and says how to redo i
         'the operator is given the command that catalogues this capture after signing in');
 });
 
+test('a catalogue whose many rows name one reference records that path once (#65)', () => {
+    const out = path.join(tmpDir('catalogue-files-once'), 'session');
+    fs.mkdirSync(out, { recursive: true });
+    const cataloguePath = path.join(out, 'catalogue.json');
+    const row = (n, harFile) => ({ Action: `get-a${n}`, Description: null, Status: 'Observed', HarFile: harFile });
+    const rows = [];
+    for (let i = 0; i < 300; i++) rows.push(row(i, 'shop/shop-browse-2026-01-01.har'));
+    rows.push(row(300, 'shop/shop-checkout-2026-01-01.har'));
+    rows.push(row(301, null));
+    rows.push(row(302, 'shop/shop-browse-2026-01-01.har'));
+    fs.writeFileSync(cataloguePath, JSON.stringify(rows), 'utf8');
+    const result = capture.runCatalogue({ outputPath: out, harPath: path.join(out, 'raw.har') },
+        path.join(out, 'digest.json'), cataloguePath, { errors: [], warnings: [] }, {
+            runnerContext: { env: {}, isTty: false, claudeOnPath: false, claudeSignedOut: null },
+            spawn: () => { throw new Error('no runner should start'); }
+        });
+    assert.deepStrictEqual(result.files,
+        ['shop/shop-browse-2026-01-01.har', 'shop/shop-checkout-2026-01-01.har'],
+        'each reference is listed once, in first-seen order');
+});
+
 test('with no runner available the step is reported, never silently dropped', () => {
     const decision = capture.decideCatalogueRunner({
         env: {},

@@ -126,49 +126,29 @@ public static class GoogleMapsTools
     /// <summary>The lowest rating a restaurant search keeps unless asked otherwise: "highly rated" (owner, 2026-12-13).</summary>
     public const double DefaultRestaurantRating = 4.5;
 
-    internal static GoogleMapsPoint? Near(double? latitude, double? longitude)
-    {
-        if (latitude is null != longitude is null) throw new McpException("Give latitude and longitude together, or neither.");
-        return latitude is { } lat && longitude is { } lng ? new GoogleMapsPoint(lat, lng) : null;
-    }
+    internal static GoogleMapsPoint? Near(double? latitude, double? longitude) => Input(() => GoogleMapsInput.Near(latitude, longitude));
 
     /// <summary>A stay from the tool's text dates, checked before anything is sent.</summary>
-    internal static GoogleMapsStay Stay(string? checkIn, string? checkOut)
+    internal static GoogleMapsStay Stay(string? checkIn, string? checkOut) => Input(() => GoogleMapsInput.Stay(checkIn, checkOut));
+
+    internal static GoogleMapsOpenAt? OpenAt(string? text) => Input(() => GoogleMapsInput.OpenAt(text));
+
+    internal static DateTime? LocalTime(string? text, string name) => Input(() => GoogleMapsInput.LocalTime(text, name));
+
+    /// <summary>A check the client makes before any request, outside <see cref="Run{T}"/>: its refusal is the tool's error.</summary>
+    internal static T Input<T>(Func<T> check)
     {
-        var stay = new GoogleMapsStay(Date(checkIn, nameof(checkIn)), Date(checkOut, nameof(checkOut)));
-        GoogleMapsRequests.RequireStay(stay);
-        return stay;
+        try
+        {
+            return check();
+        }
+        catch (GoogleMapsInputException ex)
+        {
+            throw new McpException(ex.Message);
+        }
     }
 
-    private static DateOnly Date(string? text, string name) =>
-        string.IsNullOrWhiteSpace(text)
-            ? throw new McpException(
-                $"{name} is required (yyyy-MM-dd, such as 2027-02-05): Google Maps prices hotels, and so shows which have rooms, only for given dates.")
-            : DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-                ? date
-                : throw new McpException($"{name} '{text}' is not a date: give it as yyyy-MM-dd, such as 2027-02-05.");
-
-    /// <summary>A restaurant search's openAt: blank is no filter, "now" is now where the place is, else a local date and time.</summary>
-    internal static GoogleMapsOpenAt? OpenAt(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        if (string.Equals(text.Trim(), "now", StringComparison.OrdinalIgnoreCase)) return new GoogleMapsOpenAt(null);
-        string[] formats = ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm"];
-        return DateTime.TryParseExact(text.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
-            ? new GoogleMapsOpenAt(at)
-            : throw new McpException(
-                $"openAt '{text}' is not a local date and time: give the clock time where the restaurant is, with no time zone, such as 2027-02-05T19:00, or \"now\".");
-    }
-
-    internal static DateTime? LocalTime(string? text, string name)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        string[] formats = ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd HH:mm"];
-        return DateTime.TryParseExact(text.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
-            ? at
-            : throw new McpException(
-                $"{name} '{text}' is not a local date and time: give a local time with no time zone, such as 2026-12-07T09:00, the clock time where the trip {(name == "arriveBy" ? "ends" : "starts")}.");
-    }
+    internal static void Input(Action check) => Input(() => { check(); return 0; });
 
     internal static async Task<CallToolResult> Run<T>(Func<Task<T>> call)
     {

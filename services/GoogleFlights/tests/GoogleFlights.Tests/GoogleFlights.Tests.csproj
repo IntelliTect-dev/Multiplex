@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\GoogleFlights\GoogleFlights.csproj" />
+    <ProjectReference Include="..\..\src\GoogleFlights.Browser\GoogleFlights.Browser.csproj" />
   </ItemGroup>
 
 </Project>

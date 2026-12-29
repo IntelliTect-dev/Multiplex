@@ -16,6 +16,8 @@ public sealed class UserSecretsSessionStore : ISessionStore
     private const string CookieKey = "TripIt:Cookie";
     private const string CsrfKey = "TripIt:CsrfToken";
 
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
     private readonly string _path;
 
     public UserSecretsSessionStore(string userSecretsId = DefaultUserSecretsId)
@@ -71,6 +73,12 @@ public sealed class UserSecretsSessionStore : ISessionStore
             WriteIndented = true,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         });
+        // The cookie signs in to TripIt, so only this account may read the file, also when it was made with wider access.
+        if (!OperatingSystem.IsWindows())
+        {
+            using (File.Open(_path, new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.Write, UnixCreateMode = OwnerOnly })) { }
+            File.SetUnixFileMode(_path, OwnerOnly);
+        }
         File.WriteAllText(_path, json);
     }
 

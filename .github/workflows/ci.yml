@@ -35,7 +35,9 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: |  # 10 runs the tests of the libraries and PowerShell modules that stay on it (#508)
+            10.0.x
+            11.0.x
 
       # Fails the job if the image ever stops shipping Chrome there, rather than
       # letting the browser tests skip.
@@ -55,18 +57,49 @@ jobs:
       - name: Test
         run: dotnet test Multiplex.slnx --no-build
 
+      # A push to main deploys this image to the live server (deploy-image.yml), so a base image that no longer
+      # installs or starts Chrome, or a server that does not start on it, shows here first (#508). Published and
+      # run as deploy-image.yml and compose.yaml do.
+      - name: Build the Linux image and check that the server and Chrome start in it
+        run: |
+          dotnet publish src/Multiplex.Web/Multiplex.Web.csproj -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o deploy/linux/app --nologo
+          docker build --pull -t multiplex-server:ci deploy/linux
+          # Cleaned up on exit too, because the local CI fallback runs this job by hand on a machine that is kept.
+          docker rm -f multiplex-ci >/dev/null 2>&1 || true
+          trap 'docker rm -f multiplex-ci >/dev/null 2>&1; rm -rf deploy/linux/app' EXIT
+          docker run -d --name multiplex-ci --init --shm-size 1g --security-opt seccomp=deploy/linux/chrome-seccomp.json -e Multiplex__PublicBaseUrl=https://multiplex.example.ts.net multiplex-server:ci
+          for _ in $(seq 30); do
+            docker exec multiplex-ci curl -fsS -m 5 http://localhost:5190/healthz && healthy=1 && break
+            sleep 2
+          done
+          [ -n "$healthy" ] || { docker logs multiplex-ci; echo "::error::The server did not answer /healthz in its image."; exit 1; }
+          docker exec multiplex-ci dotnet --list-runtimes
+          docker exec multiplex-ci sh /check-chrome.sh
+
       # The Linux host's auto-deploy job (#328) replaces itself from every image it deploys, so a broken
       # one on main would stop the next deploy: its behavior tests run here, with fake docker and cosign.
       - name: Test the Linux auto-deploy and scheduled jobs
         shell: pwsh
         run: |
           Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser -SkipPublisherCheck
-          $result = Invoke-Pester -Path scripts/Install-MultiplexAutoDeploy.Tests.ps1, scripts/MultiplexJobs.Tests.ps1 -Output Detailed -PassThru
+          $result = Invoke-Pester -Path scripts/Install-MultiplexAutoDeploy.Tests.ps1, scripts/MultiplexJobs.Tests.ps1, scripts/Multiplex.PSModules.Tests.ps1 -Output Detailed -PassThru
           if ($result.FailedCount -gt 0 -or $result.PassedCount -eq 0 -or $result.SkippedCount -gt 0) { exit 1 }
 
       # hosting-package.yml packs and publishes Multiplex.Hosting on main; a packing error shows here first.
       - name: Pack Multiplex.Hosting
         run: dotnet pack src/Multiplex.Hosting/Multiplex.Hosting.csproj -c Debug --no-build -o out   # pack defaults to Release; the build above is Debug
+      - name: Pack Multiplex.Core
+        run: dotnet pack src/Multiplex.Core/Multiplex.Core.csproj -c Debug --no-build -o out
+
+      # secrets-package.yml packs and publishes Multiplex.Secrets on main (#483); a packing error shows here first.
+      - name: Pack Multiplex.Secrets
+        run: dotnet pack src/Multiplex.Secrets/Multiplex.Secrets.csproj -c Debug --no-build -o out
+
+      # psmodule-packages.yml packs and publishes the PowerShell modules on main (#470); a packing error shows here
+      # first. Without -ApiKey it packs only.
+      - name: Pack the PowerShell modules
+        shell: pwsh
+        run: ./scripts/Publish-MultiplexPSModules.ps1 -BuildNumber ${{ github.run_number }} -Configuration Debug
 
       # Multiplex.Server is a package another app hosts (#231); how it is published is decided on #231 and #201.
       - name: Pack Multiplex.Server

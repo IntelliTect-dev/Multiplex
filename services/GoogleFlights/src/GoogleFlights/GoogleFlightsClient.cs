@@ -7,9 +7,11 @@ namespace Multiplex.Sites.GoogleFlights;
 /// <summary>
 /// Google Flights by direct HTTPS: no browser, no sign-in, no third-party service. Flights come from Google Flights'
 /// search pages, which carry their first answer in their HTML; airports from the page's airport-lookup RPC.
-/// What Google provides only through its page's own script (booking options, price calendars, multi-city trips)
-/// is not available: those calls send nothing and raise <see cref="GoogleFlightsUnavailableException"/> with the
-/// Google Flights link instead (protocol.md section 2).
+/// What Google provides only through its page's own script (booking options, multi-city trips) is not available:
+/// those calls send nothing and raise <see cref="GoogleFlightsUnavailableException"/> with the Google Flights link
+/// instead (protocol.md section 2). The page's own Date grid and Price graph are read in a browser when one is set up
+/// (<see cref="GoogleFlightsClientOptions.CalendarPage"/>, #464; owner's decision 2026-12-20); without one they are
+/// not available either.
 /// Answers are cached briefly (<see cref="GoogleFlightsClientOptions.CacheDuration"/>) and every call can bypass
 /// the cache with <c>verify</c>. Requests are paced, and a refusal from Google stops the client asking for a while:
 /// see <see cref="GoogleFlightsThrottledException"/>. One instance should serve a whole process; it is safe to share
@@ -21,6 +23,8 @@ public sealed class GoogleFlightsClient : IDisposable
     private readonly TimeProvider _time;
     private readonly GoogleFlightsTransport _transport;
     private readonly ResponseCache _cache;
+    /// <summary>Date grids and Price graphs, kept at least until the next browser read may be made (#469).</summary>
+    private readonly ResponseCache _views;
 
     public GoogleFlightsClient(GoogleFlightsClientOptions? options = null, TimeProvider? timeProvider = null)
         : this(options, timeProvider, transport: null)
@@ -40,6 +44,9 @@ public sealed class GoogleFlightsClient : IDisposable
         FlightSearchRequest.NormalizeRegion(_options.Region);
         _transport = new GoogleFlightsTransport(_options, _time, transport);
         _cache = new ResponseCache(_options.CacheDuration, _options.CacheCapacity, _time);
+        _views = new ResponseCache(
+            _options.CacheDuration > _options.CalendarPageInterval ? _options.CacheDuration : _options.CalendarPageInterval,
+            _options.CacheCapacity, _time);
     }
 
     /// <summary>The airlines and alliances in the client's versioned data file.</summary>
@@ -103,41 +110,75 @@ public sealed class GoogleFlightsClient : IDisposable
     }
 
     /// <summary>
-    /// The lowest price per date over a range: <b>not available</b>. Google Flights prices dates only through its
-    /// page's own script, whose request carries a token the client cannot make. The request is checked as before
-    /// (ranges no wider than the page's own), then nothing is sent; the task fails with a
-    /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link, for a one-way trip as for a
-    /// round trip (#140).
+    /// A round trip's prices for each departure date by each return date: the search page's own Date grid, read in a
+    /// browser (<see cref="GoogleFlightsClientOptions.CalendarPage"/>, #464). Each range covers at most
+    /// <see cref="MaxGridDays"/> days, as the page's own grid does. Prices outside the ranges asked for are left out;
+    /// a pair Google did not price is missing. Without a browser, nothing is sent and the task fails with a
+    /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link.
     /// </summary>
-    [Description(GoogleFlightsDocs.GetPriceCalendar)]
-    public Task<PriceCalendar> GetCalendarAsync(CalendarRequest request, bool verify = false, CancellationToken ct = default)
+    /// <exception cref="GoogleFlightsUnavailableException">No browser is set up, or the page did not show its Date grid this time.</exception>
+    [Description(GoogleFlightsDocs.GetDateGrid)]
+    public Task<PriceCalendar> GetDateGridAsync(CalendarRequest request, bool verify = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var search = Normalize(request.Search ?? throw new ArgumentException("The calendar needs a search.", nameof(request)));
-        if (search.TripType == TripType.MultiCity)
-            throw new ArgumentException("Google Flights has no price calendar for multi-city trips.", nameof(request));
-        if (request.ReturnFrom is { } returnFrom && request.ReturnTo is { } returnTo)
+        var search = CalendarSearch(request);
+        if (search.TripType != TripType.RoundTrip || request.ReturnFrom is not { } returnFrom || request.ReturnTo is not { } returnTo)
+            throw new ArgumentException("The Date grid is for a round trip: give both ends of the return range.", nameof(request));
+        CheckCalendarRange(request.DepartureFrom, request.DepartureTo, MaxGridDays, "departure");
+        CheckCalendarRange(returnFrom, returnTo, MaxGridDays, "return");
+        if (returnTo < request.DepartureFrom)
+            throw new ArgumentException("Every return date is before the first departure.", nameof(request));
+
+        // The page's grid shows three days either side of the search's own dates (capture K), so a search on the
+        // fourth day of each range covers it. Near the end of what Google sells, an earlier day still covers the range
+        // (every range ends on a date Google sells), and the page is never opened on a date it would not search.
+        var departure = Min(request.DepartureFrom.AddDays(GridReach), LatestDate);
+        var @return = Min(returnFrom.AddDays(GridReach), LatestDate);
+        if (@return < departure)
+            @return = departure;
+        var page = search with { Legs = [search.Legs[0] with { Date = departure }, search.Legs[1] with { Date = @return }] };
+        return CalendarAsync(request, page, CalendarView.DateGrid, verify, ct,
+            p => p.Departure >= request.DepartureFrom && p.Departure <= request.DepartureTo
+                && p.Return is { } r && r >= returnFrom && r <= returnTo);
+    }
+
+    /// <summary>
+    /// A round trip's price for each departure date, for the trip length of <see cref="CalendarRequest.Search"/>: the
+    /// search page's own Price graph, read in a browser (<see cref="GoogleFlightsClientOptions.CalendarPage"/>, #464).
+    /// The departure range covers at most <see cref="MaxGraphDays"/> days. The page's graph covers about six or seven
+    /// weeks from the first departure (capture K); <see cref="PriceCalendar.ShownThrough"/> says how far it went, dates
+    /// outside the range asked for are left out, and a date Google did not price is missing. A one-way graph is not available (#102): the page's own one-way request has not been
+    /// recorded. Without a browser, or for one way, nothing is sent and the task fails with a
+    /// <see cref="GoogleFlightsUnavailableException"/> holding the search page's link.
+    /// </summary>
+    /// <exception cref="GoogleFlightsUnavailableException">One way, no browser is set up, or the page did not show its Price graph this time.</exception>
+    [Description(GoogleFlightsDocs.GetPriceGraph)]
+    public Task<PriceCalendar> GetPriceGraphAsync(CalendarRequest request, bool verify = false, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var search = CalendarSearch(request);
+        if (request.ReturnFrom is not null || request.ReturnTo is not null)
+            throw new ArgumentException("The Price graph keeps one trip length; for a range of return dates ask for the Date grid.", nameof(request));
+        CheckCalendarRange(request.DepartureFrom, request.DepartureTo, MaxGraphDays, "departure");
+
+        if (search.TripType != TripType.RoundTrip)
         {
-            if (search.TripType != TripType.RoundTrip)
-                throw new ArgumentException("Return dates apply only to a round trip.", nameof(request));
-            CheckCalendarRange(request.DepartureFrom, request.DepartureTo, MaxGridDays, "departure");
-            CheckCalendarRange(returnFrom, returnTo, MaxGridDays, "return");
-            if (returnTo < request.DepartureFrom)
-                throw new ArgumentException("Every return date is before the first departure.", nameof(request));
-        }
-        else if (request.ReturnFrom is not null || request.ReturnTo is not null)
-        {
-            throw new ArgumentException("Give both ends of the return range, or neither.", nameof(request));
-        }
-        else
-        {
-            CheckCalendarRange(request.DepartureFrom, request.DepartureTo, MaxGraphDays, "departure");
+            var oneWay = search with { Legs = [search.Legs[0] with { Date = request.DepartureFrom }] };
+            var oneWayUrl = TfsEncoder.PageUrl(oneWay, RequestEncoder.Filter(oneWay), booking: false);
+            return Task.FromException<PriceCalendar>(new GoogleFlightsUnavailableException(
+                "A one-way Price graph is not available yet: how Google's page asks for it has not been recorded (#102). " +
+                $"To see it, open this search page and press \"Price graph\" above the results: {oneWayUrl} " +
+                "Or search the dates that matter one at a time.", oneWayUrl));
         }
 
-        var url = TfsEncoder.PageUrl(search, RequestEncoder.Filter(search), booking: false);
-        return Task.FromException<PriceCalendar>(new GoogleFlightsUnavailableException(
-            "Price calendars are not available: Google Flights prices dates only through its page's own script, which " +
-            $"this client does not run. Search the dates that matter one at a time, or open the search page and its Date grid: {url}", url));
+        var tripDays = search.Legs[1].Date.DayNumber - search.Legs[0].Date.DayNumber;
+        var page = search with
+        {
+            Legs = [search.Legs[0] with { Date = request.DepartureFrom }, search.Legs[1] with { Date = request.DepartureFrom.AddDays(tripDays) }],
+        };
+        CheckDate(page.Legs[1].Date, "The return of the first departure");
+        return CalendarAsync(request, page, CalendarView.PriceGraph, verify, ct,
+            p => p.Departure >= request.DepartureFrom && p.Departure <= request.DepartureTo);
     }
 
     /// <summary>Places and their airports matching what a person typed, e.g. <c>Denver</c> or <c>SEA</c>.</summary>
@@ -180,22 +221,100 @@ public sealed class GoogleFlightsClient : IDisposable
             r => r with { FromCache = true });
     }
 
-    private async Task<T> CachedAsync<T>(
+    private Task<T> CachedAsync<T>(
         string key, bool verify, CancellationToken ct,
+        Func<Task<RpcFrames>> fetch, Func<RpcFrames, T> parse, Func<T, T> markCached) where T : class =>
+        CachedAsync(_cache, key, verify, ct, fetch, parse, markCached);
+
+    private static async Task<T> CachedAsync<T>(
+        ResponseCache cache, string key, bool verify, CancellationToken ct,
         Func<Task<RpcFrames>> fetch, Func<RpcFrames, T> parse, Func<T, T> markCached) where T : class
     {
-        if (!verify && _cache.TryGet<T>(key, out var cached))
+        if (!verify && cache.TryGet<T>(key, out var cached))
             return markCached(cached);
 
         ct.ThrowIfCancellationRequested();
         // The shared request takes no caller's token: the pipeline's total timeout bounds it.
-        return await _cache.SingleFlightAsync(key, async () =>
+        return await cache.SingleFlightAsync(key, async () =>
         {
             var result = parse(await fetch().ConfigureAwait(false));
-            _cache.Set(key, result);
+            cache.Set(key, result);
             return result;
         }, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// A view of <paramref name="page"/>'s search page, read in the browser, cached like any answer. Without a browser
+    /// nothing is sent and the task fails with the page's link.
+    /// </summary>
+    private Task<PriceCalendar> CalendarAsync(CalendarRequest request, FlightSearchRequest page, CalendarView view, bool verify,
+        CancellationToken ct, Func<CalendarPrice, bool> asked)
+    {
+        var url = TfsEncoder.PageUrl(page, RequestEncoder.Filter(page), booking: false);
+        var name = CalendarPageSigns.ButtonText(view);
+        if (_options.CalendarPage is not { } reader)
+        {
+            return Task.FromException<PriceCalendar>(new GoogleFlightsUnavailableException(
+                $"The {name} is not available here: Google Flights shows it only through its page's own script, and " +
+                $"no browser is set up here to open that page. " +
+                $"To see it, open this search page and press \"{name}\" above the results: {url} " +
+                $"Or search the dates that matter one at a time.", url));
+        }
+
+        return Filtered();
+
+        // The whole view is cached under the page's link, and each call keeps only its own dates: many ranges open the
+        // same page, so a cached answer must never be another call's filtered one.
+        async Task<PriceCalendar> Filtered()
+        {
+            // A verify that no read can answer now gets the kept view, marked as cached with its time, over nothing.
+            var shown = await CachedAsync(_views, $"{view}\n{url.AbsoluteUri}", verify && !_transport.PageReadsHeld, ct,
+                () => _transport.CalendarPageAsync(reader, url, view, CancellationToken.None),
+                frames =>
+                {
+                    var cells = ResponseParser.Calendar(frames, page);
+                    if (cells.Count == 0)
+                        throw new GoogleFlightsFormatException($"Google's answer to the page's {name} held no prices; its layout may have changed.");
+                    return new ShownCalendar(cells, _time.GetUtcNow(), FromCache: false);
+                },
+                r => r with { FromCache = true }).ConfigureAwait(false);
+
+            var prices = shown.Cells.Where(asked).OrderBy(p => p.Departure).ThenBy(p => p.Return).ToList();
+            if (prices.Count == 0)
+            {
+                // Google priced dates, just not these: the page showed another window than the one asked for.
+                throw new GoogleFlightsUnavailableException(
+                    $"The {name} is not available for these dates: Google's page showed departures from " +
+                    $"{shown.Cells.Min(p => p.Departure):yyyy-MM-dd} to {shown.Cells.Max(p => p.Departure):yyyy-MM-dd}, none of them asked for. " +
+                    $"Open the search page and its {name}: {url}", url);
+            }
+            return new PriceCalendar(request, prices, shown.RetrievedAt, shown.FromCache)
+            {
+                GoogleFlightsUrl = url,
+                Currency = page.Currency,
+                ShownThrough = shown.Cells.Max(p => p.Departure),
+            };
+        }
+    }
+
+    /// <summary>Every price a view showed, before a call keeps its own dates.</summary>
+    private sealed record ShownCalendar(IReadOnlyList<CalendarPrice> Cells, DateTimeOffset RetrievedAt, bool FromCache);
+
+    /// <summary>The last date Google sells, as <see cref="CheckDate"/> counts it.</summary>
+    private DateOnly LatestDate => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime).AddDays(366);
+
+    private static DateOnly Min(DateOnly a, DateOnly b) => a < b ? a : b;
+
+    private FlightSearchRequest CalendarSearch(CalendarRequest request)
+    {
+        var search = Normalize(request.Search ?? throw new ArgumentException("The calendar needs a search.", nameof(request)));
+        if (search.TripType == TripType.MultiCity)
+            throw new ArgumentException("Google Flights has no price calendar for multi-city trips.", nameof(request));
+        return search;
+    }
+
+    /// <summary>How many days either side of the search's own dates the page's Date grid shows (capture K).</summary>
+    private const int GridReach = 3;
 
     /// <summary>The longest departure range a price graph asks for: about the two months the page's own graph showed (55 days).</summary>
     public const int MaxGraphDays = 61;
