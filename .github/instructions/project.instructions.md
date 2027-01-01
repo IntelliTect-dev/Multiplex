@@ -374,7 +374,8 @@ A missing item is an Important finding for a new or changed tool.
   (`services/Grammarly/src/Grammarly.Multiplex/README.md`). `/grammarly-pro/mcp`
   uses the signed-in checker (`wss://capi.grammarly.com/freews`) with only the
   person's `grauth` and `csrf-token` cookies from the live sign-in; it never
-  falls back to a guest check.
+  falls back to a guest check. With the same cookies it asks `auth.grammarly.com` and
+  `subscription.grammarly.com` once an hour for the account's email and plan, only to say them in the answer.
 - pushover.net's own account pages (`/login`, `/`, `/clients/desktop`, `/apps/build`; Rails forms with an
   `authenticity_token`, direct HTTPS, no browser) with the person's stored Pushover cookies, for `/pushover/mcp`
   (#406). Signing in is a form on the connect page (`ISiteFormSignIn`), not the mirrored browser; the password is

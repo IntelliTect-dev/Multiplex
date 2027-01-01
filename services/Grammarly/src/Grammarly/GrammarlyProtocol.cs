@@ -115,9 +115,26 @@ public static partial class GrammarlyProtocol
             Str(alert, "category") ?? "",
             Str(alert, "group") ?? "",
             alert.TryGetProperty("cardLayout", out var layout) && layout.ValueKind == JsonValueKind.Object ? Str(layout, "outcome") : null,
-            // A guest's free checker marks every alert it may show free; an alert marked otherwise is a paid one.
-            alert.TryGetProperty("free", out var free) && free.ValueKind == JsonValueKind.False);
+            IsPaid(alert));
     }
+
+    /// <summary>
+    /// A paid suggestion this account may not see: Grammarly sends where it is, marked <c>hidden: true</c>, with no
+    /// replacement and no <c>free</c>.
+    /// </summary>
+    public static bool IsWithheld(JsonElement alert) =>
+        alert.TryGetProperty("hidden", out var hidden) && hidden.ValueKind == JsonValueKind.True;
+
+    /// <summary>A suggestion of a paid plan, shown (<c>free: false</c>) or withheld.</summary>
+    public static bool IsPaid(JsonElement alert) =>
+        IsWithheld(alert) || (alert.TryGetProperty("free", out var free) && free.ValueKind == JsonValueKind.False);
+
+    /// <summary>
+    /// How many paid suggestions Grammarly withheld. <c>premiumAlertsCount</c> counts every paid suggestion, the shown
+    /// ones too (#562), so only what it counts beyond the paid <paramref name="alerts"/> received is missing.
+    /// </summary>
+    public static int Withheld(IReadOnlyCollection<JsonElement> alerts, int premiumAlertsCount) =>
+        alerts.Count(IsWithheld) + Math.Max(0, premiumAlertsCount - alerts.Count(IsPaid));
 
     private static string Id((int Begin, int End, string Replacement) edit, string text) =>
         GrammarlyEdits.MakeId(edit.Begin, edit.End, text[edit.Begin..edit.End], edit.Replacement);
@@ -175,8 +192,11 @@ public static partial class GrammarlyProtocol
         return (begin, changeEnd, result.ToString(before, result.Length - before - after));
     }
 
-    /// <summary>The scores in a <c>finished</c>: the overall score (null when the text is too short to score) and by outcome.</summary>
-    public static (int? Overall, IReadOnlyDictionary<string, double>? ByOutcome, int HiddenPremium) Finished(JsonElement finished)
+    /// <summary>
+    /// A <c>finished</c>: the overall score (null when the text is too short to score), the scores by outcome, and how
+    /// many paid suggestions the text has, shown or withheld (<see cref="Withheld"/>).
+    /// </summary>
+    public static (int? Overall, IReadOnlyDictionary<string, double>? ByOutcome, int PremiumAlerts) Finished(JsonElement finished)
     {
         var general = Int(finished, "generalScore");
         IReadOnlyDictionary<string, double>? byOutcome = null;

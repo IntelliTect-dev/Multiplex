@@ -85,6 +85,42 @@ public sealed class GrammarlyMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task Check_CountsAWithheldSuggestionOnce_AndDoesNotListIt()
+    {
+        _grammarly.Check = text =>
+        [
+            FakeGrammarly.Alert(1, text, "dont", ["doesn't"]),
+            FakeGrammarly.Withheld(2, text, "becuase its cold"),
+            FakeGrammarly.Finished(54, premium: 1),
+        ];
+
+        var answer = await CheckAsync();
+
+        Assert.Equal("dont", Assert.Single(answer.GetProperty("corrections").EnumerateArray()).GetProperty("original").GetString());
+        Assert.Equal(1, answer.GetProperty("hiddenPremiumCount").GetInt32());
+        Assert.Contains("1 more suggestion that it shows only to paid", answer.GetProperty("note").GetString());
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("account").ValueKind);
+        Assert.Empty(_grammarly.AccountRequests);
+    }
+
+    [Fact]
+    public async Task Check_SaysHowManySuggestionsDidNotMatchTheText()
+    {
+        _grammarly.Check = text =>
+        [
+            FakeGrammarly.Alert(1, text, "dont", ["doesn't"]),
+            FakeGrammarly.Alert(2, text + " More.", "More", ["Much more"]),
+            FakeGrammarly.Finished(54),
+        ];
+
+        var answer = await CheckAsync();
+
+        Assert.Single(answer.GetProperty("corrections").EnumerateArray());
+        Assert.Equal(1, answer.GetProperty("unplacedCount").GetInt32());
+        Assert.Contains("sent 1 suggestion that did not match the text", answer.GetProperty("note").GetString());
+    }
+
+    [Fact]
     public async Task Check_AsksForAGuestToken_WithoutCookies_ThenConnectsWithIt_AsGrammarlysOwnPageDoes()
     {
         await CheckAsync();

@@ -78,13 +78,76 @@ public sealed class GrammarlyProTests : IClassFixture<GrammarlyProTests.App>, ID
         var correction = Assert.Single(answer.GetProperty("corrections").EnumerateArray());
         Assert.True(correction.GetProperty("premium").GetBoolean());
         Assert.True(correction.GetProperty("fullSentenceRewrite").GetBoolean());
-        Assert.Contains("plan does not include", answer.GetProperty("note").GetString());
+        // Grammarly's count of paid suggestions includes the one it returned: nothing was withheld (#562).
+        Assert.Equal(0, answer.GetProperty("hiddenPremiumCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("note").ValueKind);
         Assert.Empty(Grammarly.TokenRequests);
         var connection = Assert.Single(Grammarly.Connections);
         Assert.Equal("wss://capi.grammarly.com/freews", connection.Url.AbsoluteUri);
         Assert.Equal("https://app.grammarly.com", connection.Headers["Origin"]);
         Assert.Equal("grauth=invented-grauth-1; csrf-token=invented-csrf-1", connection.Headers["Cookie"]);
         Assert.Equal("denali_editor", connection.Sent[0].GetProperty("client").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"isPremium":false}""", "free", "has the free plan")]
+    [InlineData("""{"isPremium":true}""", "paid", "although this Grammarly account has a paid plan")]
+    [InlineData("""{"other":1}""", null, "Its plan may not include them")]
+    public async Task Check_CountsOnlyWhatGrammarlyWithheld_AndTheNoteFitsTheAccountsPlan(string subscription, string? plan, string why)
+    {
+        Grammarly.Subscription = subscription;
+        Grammarly.Check = text =>
+        [
+            FakeGrammarly.Alert(1, text, "dont like", ["doesn't like"], free: false, fullSentence: true),
+            FakeGrammarly.Withheld(2, text, "becuase its cold"),
+            FakeGrammarly.Finished(62, premium: 2),
+        ];
+
+        var answer = await CheckAsync();
+
+        Assert.Equal("dont like", Assert.Single(answer.GetProperty("corrections").EnumerateArray()).GetProperty("original").GetString());
+        Assert.Equal(1, answer.GetProperty("hiddenPremiumCount").GetInt32());
+        var note = answer.GetProperty("note").GetString();
+        Assert.Contains("1 more suggestion ", note);
+        Assert.Contains(why, note);
+        Assert.Equal(plan, answer.GetProperty("account").GetProperty("plan").GetString());
+    }
+
+    [Fact]
+    public async Task Check_SaysWhichAccountAndPlanItUsed_AskingGrammarlyOnceForSeveralChecks()
+    {
+        var first = await CheckAsync();
+        var second = await CheckAsync();
+
+        foreach (var account in new[] { first.GetProperty("account"), second.GetProperty("account") })
+        {
+            Assert.Equal("invented@example.com", account.GetProperty("email").GetString());
+            Assert.Equal("paid", account.GetProperty("plan").GetString());
+        }
+        Assert.Equal(2, Grammarly.AccountRequests.Count);
+        Assert.All(Grammarly.AccountRequests, r =>
+        {
+            Assert.Equal("grauth=invented-grauth-1; csrf-token=invented-csrf-1", r.Headers["Cookie"]);
+            Assert.Equal("invented-csrf-1", r.Headers["x-csrf-token"]);
+        });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("<html>not json</html>")]
+    [InlineData("[]")]
+    public async Task Check_StillAnswers_WhenGrammarlyDoesNotSayWhoseAccountItIs(string? body)
+    {
+        Grammarly.User = Grammarly.Subscription = body;
+        Grammarly.Check = text => [FakeGrammarly.Alert(1, text, "dont", ["doesn't"]), FakeGrammarly.Finished()];
+
+        var answer = await CheckAsync();
+        await CheckAsync();
+
+        Assert.Single(answer.GetProperty("corrections").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("account").ValueKind);
+        // A refusal is not asked again at once.
+        Assert.Equal(2, Grammarly.AccountRequests.Count);
     }
 
     [Fact]
