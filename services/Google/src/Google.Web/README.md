@@ -10,7 +10,7 @@ Google web app has in common:
 | `BatchExecute` | Builds the `f.req` body for one or many RPCs, and reads the answer: the `)]}'` guard, the `wrb.fr` frames with their index, and an RPC's error frame as `SiteRpcException`. |
 | `PageTokens` | Reads `at` (`SNlM0e`), `f.sid` (`FdrFJe`) and `bl` (`cfb2h`) from a page's `WIZ_global_data`. |
 | `Positional` | Safe reads from Google's positional JSON arrays: a missing index or the wrong kind reads as null. |
-| `GoogleSignIn` | The sign-in group every Google service names (`google`), and how every Google service names an account (its email, lower case). |
+| `GoogleSignIn` | The sign-in group every Google service names (`google`), and how every Google service names an account (its email, lower case). `ThroughSignIn` is Google's sign-in address on the way to a page. |
 
 Who uses it today: Google Maps, and Google Photos, which lives in its own
 repository, [MemoryVault](https://github.com/MarkMichaelis/MemoryVault) (#445).
@@ -33,7 +33,10 @@ The host then keeps one browser profile per person and Google account for the wh
 group. When the person connects a second Google service, its connect page offers
 "Continue as" the Google account they already signed in to. That opens the shared
 profile on the new service's own page and captures its session, with no second
-Google sign-in. Each service still stores its own session (what it needs to call
+Google sign-in, unless Google asks for a check of its own. Make the service's `RefreshUrl`
+`GoogleSignIn.ThroughSignIn(page)`: opened directly, a Google site may show a signed-out page
+to a browser that has not used it yet (#555). Count the account as signed out only when
+Google's session cookie is gone, because a sign-out there ends every Google service's session. Each service still stores its own session (what it needs to call
 its site). If Google signs the account out, every Google service's session for it
 ends together, and the person signs in once more.
 

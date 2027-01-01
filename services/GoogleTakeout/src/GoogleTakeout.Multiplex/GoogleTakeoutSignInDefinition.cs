@@ -16,10 +16,13 @@ public sealed class GoogleTakeoutSignInDefinition : ISiteSignInDefinition
 
     public string DisplayName => GoogleTakeoutServiceRegistration.DisplayName;
 
-    public Uri SignInStartUrl { get; } =
-        new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(GoogleTakeoutClient.WebOrigin + "/"));
+    public Uri SignInStartUrl { get; } = GoogleSignIn.ThroughSignIn(GoogleTakeoutClient.WebOrigin + "/");
 
-    public Uri RefreshUrl { get; } = new(GoogleTakeoutClient.WebOrigin + "/");
+    /// <summary>
+    /// Also through Google's sign-in address: opened directly, Google Takeout may have no sign-in of its own yet in a browser that
+    /// another Google service signed in ("Continue as", #555).
+    /// </summary>
+    public Uri RefreshUrl => SignInStartUrl;
 
     public string? SignInHint =>
         "Sign in to the Google account whose data you export, on Google's own page. Google may refuse a browser it thinks "
@@ -36,10 +39,13 @@ public sealed class GoogleTakeoutSignInDefinition : ISiteSignInDefinition
             ? await ReadAccountAsync(page, ct).ConfigureAwait(false)
             : null;
 
-    /// <summary>Google's sign-in page, or Google Takeout without Google's session cookie: a positive signed-out signal.</summary>
+    /// <summary>
+    /// Google's sign-in page or Google Takeout, with Google's session cookie gone. With the cookie still there, the browser is on
+    /// its way through the sign-in address, or Google asks this account for a check; signing out here would end every Google
+    /// service's sign-in.
+    /// </summary>
     public async Task<bool> IsSignedOutAsync(IPage page) =>
-        GoogleSignIn.IsSignInPage(page.Url)
-        || (IsTakeoutPage(page.Url) && await SignedInCookieAsync(page).ConfigureAwait(false) is null);
+        (GoogleSignIn.IsSignInPage(page.Url) || IsTakeoutPage(page.Url)) && await SignedInCookieAsync(page).ConfigureAwait(false) is null;
 
     public async Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct)
     {

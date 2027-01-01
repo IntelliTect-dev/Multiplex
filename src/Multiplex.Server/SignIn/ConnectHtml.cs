@@ -35,7 +35,7 @@ public static class ConnectHtml
     /// accounts are passed in; another person's are never shown.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
-        IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null)
+        IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null, bool inBitwarden = false)
     {
         var p = Uri.EscapeDataString(pending.Id);
         var continueForm = savedAccounts.Count == 0 ? "" : $"""
@@ -65,6 +65,7 @@ public static class ConnectHtml
             {Asking(site, pending, personEmail, savedAccounts.Count > 0)}
             {StageWarning(stageNotice)}
             {ways}
+            {KeptWhere(inBitwarden)}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
@@ -76,7 +77,7 @@ public static class ConnectHtml
     /// </summary>
     public static string FormSignIn(string nonce, ISiteFormSignIn site, PendingAuthorization pending, string personEmail, FormToken token,
         IReadOnlyList<SiteAccount> savedAccounts, IReadOnlyList<SiteFormField> fields, string? message = null,
-        IReadOnlyDictionary<string, string>? values = null, string? stageNotice = null)
+        IReadOnlyDictionary<string, string>? values = null, string? stageNotice = null, bool inBitwarden = false)
     {
         var p = Uri.EscapeDataString(pending.Id);
         var continueForm = savedAccounts.Count == 0 ? "" : $"""
@@ -114,8 +115,21 @@ public static class ConnectHtml
             </form>
             {TypedWarning(site.DisplayName, fields)}
             {hint}
+            {KeptWhere(inBitwarden)}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
+    }
+
+    /// <summary>
+    /// Where the session of this sign-in is kept, and the way to change it (#563). The link opens in a new tab, so the
+    /// connection in progress is not lost.
+    /// </summary>
+    private static string KeptWhere(bool inBitwarden)
+    {
+        var (where, link) = inBitwarden
+            ? ("in your Bitwarden Secrets Manager project", "Bitwarden settings")
+            : ("encrypted on this server", "Keep it in Bitwarden instead");
+        return $"""<p class="muted">Multiplex keeps the session {where}. <a href="{BitwardenEndpoints.Path}" target="_blank" rel="noopener">{link}</a></p>""";
     }
 
     /// <summary>
@@ -127,8 +141,8 @@ public static class ConnectHtml
         if (fields.Count == 0) return "";
         var site = E(displayName);
         return fields.Any(f => f.Kind == SiteFormFieldKind.Password)
-            ? $"""<p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted, not your password.</p>"""
-            : $"""<p class="warning">What you type here goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, encrypted.</p>""";
+            ? $"""<p class="warning">What you type here, including your password, goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session, not your password.</p>"""
+            : $"""<p class="warning">What you type here goes through this Multiplex server on its way to {site}. This server never logs it, and keeps only {site}'s session.</p>""";
     }
 
     /// <summary>

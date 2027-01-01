@@ -20,7 +20,7 @@ public sealed class GeminiSignInDefinition(ILogger<GeminiSignInDefinition> logge
 
     public string DisplayName => "Google (for Gemini)";
 
-    public Uri SignInStartUrl { get; } = ThroughSignIn(GeminiAgentClient.WebOrigin + "/app");
+    public Uri SignInStartUrl { get; } = GoogleSignIn.ThroughSignIn(GeminiAgentClient.WebOrigin + "/app");
 
     /// <summary>
     /// Also through Google's sign-in address, which sends a signed-in browser straight on. Gemini opened directly shows its
@@ -61,7 +61,7 @@ public sealed class GeminiSignInDefinition(ILogger<GeminiSignInDefinition> logge
         string? accountCookie = null;
         try
         {
-            await page.GoToAsync(ThroughSignIn(GeminiAgentClient.AccountOrigin + "/").AbsoluteUri, new NavigationOptions { Timeout = 30_000, WaitUntil = [WaitUntilNavigation.DOMContentLoaded] });
+            await page.GoToAsync(GoogleSignIn.ThroughSignIn(GeminiAgentClient.AccountOrigin + "/").AbsoluteUri, new NavigationOptions { Timeout = 30_000, WaitUntil = [WaitUntilNavigation.DOMContentLoaded] });
             // The sign-in address may send the browser on by script, over other Google pages.
             bool Arrived() => page.Url.StartsWith(GeminiAgentClient.AccountOrigin + "/", StringComparison.OrdinalIgnoreCase);
             for (var i = 0; i < 20 && !Arrived(); i++) await Task.Delay(500, ct);
@@ -75,8 +75,6 @@ public sealed class GeminiSignInDefinition(ILogger<GeminiSignInDefinition> logge
         }
         return new GeminiSession(account.AccountId, cookie, accountCookie, DateTimeOffset.UtcNow).ToJson();
     }
-
-    private static Uri ThroughSignIn(string page) => new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(page));
 
     internal static bool IsGeminiPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.GetLeftPart(UriPartial.Authority) == GeminiAgentClient.WebOrigin;

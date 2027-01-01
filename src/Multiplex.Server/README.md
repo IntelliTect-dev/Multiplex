@@ -107,6 +107,7 @@ uses the group `google` (`GoogleSignIn` in Google.Web).
 
 A person can keep their site sessions, and their sign-ins to assistants, in their own Bitwarden Secrets Manager project instead of on the server (#472).
 It is an option per person, at `/account/bitwarden`. Everyone else keeps the server's store; nothing changes for them.
+It covers every service at once. Each connect page says where the session is kept and links to the setting (#563).
 
 - The person makes a project and a machine account with read and write access to it, in their own Bitwarden
   organization, and enters the machine account's access token and the organization id (or
