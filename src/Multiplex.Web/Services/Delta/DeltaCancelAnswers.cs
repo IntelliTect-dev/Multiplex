@@ -32,7 +32,7 @@ public static class DeltaCancelAnswers
             var answer = await page.PreviewAsync(code, first, last, profile, ct).ConfigureAwait(false);
             // A clone, because the answer below is enumerated while it is written out.
             var root = ParseClone(answer.Json);
-            var preview = DeltaCancel.Preview(root);
+            var preview = PreviewOf(root, code);
             return new
             {
                 cancelled = false,
@@ -84,9 +84,7 @@ public static class DeltaCancelAnswers
             var answer = await page.CancelAsync(code, first, last, fresh =>
             {
                 // Redeemed only against Delta's fresh preview: a changed order, option or amount refuses the token, and nothing is sent.
-                var preview = DeltaCancel.Preview(fresh);
-                if (!preview.Confirmation.Equals(code, StringComparison.OrdinalIgnoreCase))
-                    throw new DeltaCancelException("Delta's cancel page showed another booking than the one asked for.");
+                var preview = PreviewOf(fresh, code);
                 var option = DeltaCancel.Option(preview, refundOption).Type;
                 Redeem(tokens, confirmToken, caller, Arguments(code, first, last, option, DeltaCancel.Fingerprint(fresh, option)));
                 return option;
@@ -103,6 +101,15 @@ public static class DeltaCancelAnswers
                 note = "Delta cancelled the booking. Delta emails the receipt; an eCredit appears in the SkyMiles wallet.",
             };
         }).ConfigureAwait(false);
+    }
+
+    /// <summary>Delta's preview, only when it is of the booking asked for.</summary>
+    private static CancelPreview PreviewOf(JsonElement orders, string code)
+    {
+        var preview = DeltaCancel.Preview(orders);
+        return preview.Confirmation.Equals(code, StringComparison.OrdinalIgnoreCase)
+            ? preview
+            : throw new DeltaCancelException("Delta's cancel page showed another booking than the one asked for.");
     }
 
     /// <summary>

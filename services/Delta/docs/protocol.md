@@ -70,7 +70,7 @@ Canada residents only.
 ```
 
 A signed-in page sends `{"passengersReturned":"SINGLE","searchType":"FF_NUM"}` instead, which
-needs the session. The answer is an array of trips:
+needs the session. That answer lists coming trips too, not only flown ones (recorded 2026-11-29). The answer is an array of trips:
 
 ```json
 [{"recordLocatorId":"ABC123","flightSegments":[{"segmentId":"01","legId":"01","originAirportCode":"LAX","destinationAirportCode":"SEA","flightDepartureDate":"2026-05-01","marketingCarrierCode":"DL","marketingFlightNum":"0123","passengers":[{"ticketNum":"0061234567890"}]}]}]
@@ -92,8 +92,16 @@ Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1
   empty list means no such booking; a bad request answers HTTP 400 `{"errors":[{code, message}]}`.
 - **The member's list.** The upcoming-trips page, signed in, sends `using: LOYALTYNUM` with a bearer token; the
   answer lists each booking's reference and first departure only. The page then looks each one up as above.
-- The trip details page takes the lookup in its address:
-  `https://www.delta.com/my-trips/trip-details?recordLocator=…&firstName=…&lastName=…`.
+- **How the lookup gets to the trip details page** (#569). Delta's Find Trip form (`/my-trips/search`) stores
+  `trip_request` = `{app:"ft", recordLocator, firstName, lastName, searchType:"confirmationNo"}` in session storage and
+  opens `/my-trips/trip-details` with no query. The page sends that as `confirmationNum`. A link with
+  `?recordLocator=…&firstName=…&lastName=…` is different: its `recordLocator` is a value Delta encrypted (44 characters),
+  sent as `encryptedConfirmationNum`. The plain number there makes the service answer HTTP 500 (2027-01-01).
+- **The encrypted number.** After a lookup the page posts `/v1/encrypt/{reservationResourceId}` on the same host. The
+  answer holds `recordLocator` (encrypted), `passengers[]` (firstName, lastName, ...) and `trips`. The page builds its
+  links from it, the cancel link included.
+- **Signed out**, `/my-trips/upcoming-trips` sends the browser to `/my-trips/search` and never calls the trip service.
+  A lookup the page cannot show goes to `/my-trips/search?errorCodes=…`.
 - Probed 2026-12-23 from a workstation over plain HTTPS with made-up values: the first call reached the service (HTTP 400,
   a validation error); the next three, seconds later, got Akamai's HTTP 444 "Access Denied". So the server reads
   trips in Delta's own page in its browser, as it searches (#496), inside the same 30-minute pause after a refusal.
@@ -128,8 +136,10 @@ the shield pause with the trip pages.
 Recorded 2026-12-20, signed in: two cancel previews and one cancel. Paths and names only.
 
 1. Delta's cancel page `www.delta.com/cancel-trip?firstname=&lastname=&recordlocator=` posts
-   `POST /newtripcancel/orders` with `{firstName, lastName, mockResponse:false, recordLocator}`. The answer holds:
-   - `orderInfo`: orderId, refundTransactionId, recordLocator, refundable, riskFreeCancellation,
+   `POST /newtripcancel/orders` with `{firstName, lastName, mockResponse:false, recordLocator}`. In the address and the
+   body, `recordLocator` is the encrypted number and the name is `passengers[0]`, both from the trip page's `/v1/encrypt`
+   answer (#569); with the plain number the page finds no booking. The answer holds:
+   - `orderInfo`: orderId, refundTransactionId, recordLocator (the plain number), refundable, riskFreeCancellation,
      noRefundCancelEligible, isMixedCompEligible, itineraryType, orderBookingType, emailAddress.
    - `passengerList[]`: names, passengerId, `accountableDocumentList[]` (document number, base fare, taxInfos, refundable).
    - `refundOptionList[]`: optionType (`ECREDIT`, `REFUND_TO_OFOP`), selected, `flightRefundList[]` with refundType
@@ -138,7 +148,8 @@ Recorded 2026-12-20, signed in: two cancel previews and one cancel. Paths and na
    - `totalRefundSummary.totalRefundAmount.currencyPrice` and `tripList[]` (trips with `flightSegmentLegInfoList[]`).
 2. "Confirm Cancellation" posts `POST /newtripcancel/cancel`. Its body is built from that preview: the orderInfo
    fields above, the chosen `optionType`, `passengerDocuments[]` (each passenger with `accountableDocuments[]`),
-   `tripList` as given, `originalPaxCount`, `paymentReferenceId: null`, `mockResponse: false`. The answer holds
+   `tripList` as given, `originalPaxCount`, `paymentReferenceId: null`, `mockResponse: false`. Its `recordLocator` is
+   the encrypted number from the page's address, not the preview's plain one. The answer holds
    recordLocator, orderID, refundOption, `fopRefunds[]` (amount, formOfPayment), `passengerReceipts[]`
    (cancelAuthCode, refundDate) and email.
 

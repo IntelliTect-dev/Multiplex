@@ -41,7 +41,7 @@ public class DeltaCancelTests
     [Fact]
     public void The_cancel_body_is_built_from_the_preview_as_deltas_page_builds_it()
     {
-        var body = DeltaCancel.Request(Parse(CancelFixtures.Orders), "REFUND_TO_OFOP");
+        var body = DeltaCancel.Request(Parse(CancelFixtures.Orders), "REFUND_TO_OFOP", CancelFixtures.Link);
 
         Assert.Equal(
             ["emailAddress", "isMixedCompEligible", "itineraryType", "mockResponse", "noRefundCancelEligible", "optionType", "orderBookingType", "orderId",
@@ -50,6 +50,7 @@ public class DeltaCancelTests
         Assert.Equal(("REFUND_TO_OFOP", "ORDER-0001", "RTX-0001", false, true, 1),
             ((string?)body["optionType"], (string?)body["orderId"], (string?)body["refundTransactionID"], (bool)body["mockResponse"]!,
              (bool)body["riskFreeCancellation"]!, (int)body["originalPaxCount"]!));
+        Assert.Equal(CancelFixtures.Link.Locator, (string?)body["recordLocator"]); // the encrypted number, never the preview's plain one (#569)
         var document = body["passengerDocuments"]![0]!["accountableDocuments"]![0]!.AsObject();
         Assert.Equal(["accountableDocumentNum", "baseFare", "flightDocument", "hasCompanionCertificate", "refundable", "taxInfos", "tripType"],
             document.Select(p => p.Key));
@@ -74,7 +75,7 @@ public class DeltaCancelTests
     [InlineData("\"orderId\":\"ORDER-0001\",", "orderId")]
     public void A_value_missing_from_the_preview_is_never_guessed(string removed, string named) =>
         Assert.Contains(named, Assert.Throws<DeltaCancelException>(() =>
-            DeltaCancel.Request(Parse(CancelFixtures.Orders.Replace(removed, "", StringComparison.Ordinal)), "ECREDIT")).Message);
+            DeltaCancel.Request(Parse(CancelFixtures.Orders.Replace(removed, "", StringComparison.Ordinal)), "ECREDIT", CancelFixtures.Link)).Message);
 
     [Fact]
     public void The_fingerprint_changes_when_the_card_changes() =>
@@ -98,6 +99,17 @@ public class DeltaCancelTests
 
     [Fact]
     public void The_cancel_page_address_escapes_the_names() =>
-        Assert.Equal("https://www.delta.com/cancel-trip?firstname=Mary%20Ann&lastname=O%27Neil&recordlocator=ZZZ999",
-            DeltaCancel.PageFor("ZZZ999", " Mary Ann ", "O'Neil").AbsoluteUri);
+        Assert.Equal("https://www.delta.com/cancel-trip?firstname=Mary%20Ann&lastname=O%27Neil&recordlocator=enc%2BZZZ%2F999%3D",
+            DeltaCancel.PageFor(new CancelLink("enc+ZZZ/999=", "Mary Ann", "O'Neil")).AbsoluteUri);
+
+    [Fact]
+    public void The_cancel_link_comes_from_the_encrypted_number_Delta_gives_its_trip_page() =>
+        Assert.Equal(CancelFixtures.Link, DeltaCancel.Link(Parse(CancelFixtures.Encrypted)));
+
+    [Theory]
+    [InlineData("""{"errors":[{"message":"Encrypt failed"}]}""", "Encrypt failed")]
+    [InlineData("""{"recordLocator":"enc","passengers":[]}""", "no link")]
+    [InlineData("""{"passengers":[{"firstName":"ALEX","lastName":"SAMPLE"}]}""", "no link")]
+    public void An_answer_with_no_encrypted_number_or_name_is_an_error(string json, string says) =>
+        Assert.Contains(says, Assert.Throws<DeltaCancelException>(() => DeltaCancel.Link(Parse(json))).Message);
 }

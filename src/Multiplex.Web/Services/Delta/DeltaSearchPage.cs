@@ -396,10 +396,15 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
     /// <summary>
     /// The next of Delta's answers for <paramref name="routes"/>, reading the page's text every
     /// <see cref="ErrorPoll"/> while it waits: Delta may show its rapid-search error without answering the call (#509).
+    /// <paramref name="check"/> runs at each of those reads, and throws to end the wait when no answer can come any more.
     /// </summary>
     internal static Task<(string Route, DeltaPageAnswer Answer)> AnswerAsync(IPage page, Answers answers, IReadOnlyCollection<string> routes,
-        CancellationToken ct) =>
-        NextOrRefusedAsync(answers, routes, token => PageTextAsync(page, token), ErrorPoll, ct);
+        CancellationToken ct, Action? check = null) =>
+        NextOrRefusedAsync(answers, routes, token =>
+        {
+            check?.Invoke();
+            return PageTextAsync(page, token);
+        }, ErrorPoll, ct);
 
     /// <summary>The page's text; empty while the page is between documents (Delta's page moves on after Find Flights).</summary>
     private static async Task<string> PageTextAsync(IPage page, CancellationToken ct)

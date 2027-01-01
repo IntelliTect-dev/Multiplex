@@ -29,6 +29,10 @@ public sealed record CancelPreview(string Confirmation, bool? Refundable, bool? 
 /// <summary>What Delta did when it cancelled the booking.</summary>
 public sealed record CancelResult(string? Confirmation, string? RefundOption, IReadOnlyList<CancelRefund> CardRefunds, int Receipts, string? Email);
 
+/// <summary>What Delta's trip page puts in its link to the cancel page (#569).</summary>
+/// <param name="Locator">The confirmation number as Delta encrypted it; the cancel page and the cancel call take only this, never the plain one.</param>
+public sealed record CancelLink(string Locator, string FirstName, string LastName);
+
 /// <summary>Delta's cancel answer was not what the tools can use; nothing was cancelled by this code.</summary>
 public sealed class DeltaCancelException(string message) : DeltaException(message);
 
@@ -41,8 +45,21 @@ public static class DeltaCancel
     public static readonly Uri Page = new("https://www.delta.com/cancel-trip");
 
     /// <summary>Delta's cancel page for one booking, as Delta's own links write it.</summary>
-    public static Uri PageFor(string confirmation, string firstName, string lastName) =>
-        new($"{Page}?firstname={Uri.EscapeDataString(firstName.Trim())}&lastname={Uri.EscapeDataString(lastName.Trim())}&recordlocator={Uri.EscapeDataString(confirmation)}");
+    public static Uri PageFor(CancelLink link) =>
+        new($"{Page}?firstname={Uri.EscapeDataString(link.FirstName)}&lastname={Uri.EscapeDataString(link.LastName)}&recordlocator={Uri.EscapeDataString(link.Locator)}");
+
+    /// <summary>
+    /// The link values in the answer Delta's trip page gets from <c>mytrips-api.delta.com/v1/encrypt/…</c>: the encrypted
+    /// confirmation number and the first passenger's name, as that page's own cancel link uses them.
+    /// </summary>
+    public static CancelLink Link(JsonElement encrypted)
+    {
+        if (Errors(encrypted) is { } error) throw new DeltaCancelException(error);
+        var passenger = Items(encrypted, "passengers").FirstOrDefault();
+        return Text(encrypted, "recordLocator") is { Length: > 0 } locator && Text(passenger, "firstName") is { } first && Text(passenger, "lastName") is { } last
+            ? new CancelLink(locator, first, last)
+            : throw new DeltaCancelException("Delta's trip page gave no link to its cancel page for this booking.");
+    }
 
     public static CancelPreview Preview(JsonElement orders)
     {
@@ -99,7 +116,7 @@ public static class DeltaCancel
     }
 
     /// <summary>The body of Delta's cancel call, built from its preview as Delta's own page builds it.</summary>
-    public static JsonObject Request(JsonElement orders, string optionType)
+    public static JsonObject Request(JsonElement orders, string optionType, CancelLink link)
     {
         var preview = Preview(orders);
         var option = Option(preview, optionType);
@@ -136,7 +153,8 @@ public static class DeltaCancel
                 ["passengerId"] = Text(p, "passengerId"),
             }).ToArray()),
             ["paymentReferenceId"] = null,
-            ["recordLocator"] = Text(info, "recordLocator"),
+            // The encrypted number from the page's address, as Delta's page sends it: the preview itself holds the plain one (#569).
+            ["recordLocator"] = link.Locator,
             ["refundTransactionID"] = Text(info, "refundTransactionId"),
             ["riskFreeCancellation"] = Bool(info, "riskFreeCancellation"),
             ["tripList"] = JsonNode.Parse(trips.GetRawText()),

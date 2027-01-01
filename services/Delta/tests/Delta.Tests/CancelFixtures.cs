@@ -1,3 +1,5 @@
+using Multiplex.Sites.Delta.Cancel;
+
 namespace Multiplex.Sites.Delta.Tests;
 
 /// <summary>
@@ -7,6 +9,11 @@ namespace Multiplex.Sites.Delta.Tests;
 /// </summary>
 public static class CancelFixtures
 {
+    /// <summary>The invented encrypted confirmation number and name that Delta's trip page would link with (#569).</summary>
+    public static readonly CancelLink Link = new("enc+ZZZ/999=", "ALEX", "SAMPLE");
+
+    public const string Encrypted = """{"recordLocator":"enc+ZZZ/999=","passengers":[{"firstName":"ALEX","lastName":"SAMPLE","firstNameNum":"1"}],"trips":[]}""";
+
     public const string Orders = """
         {"orderInfo":{"orderId":"ORDER-0001","refundTransactionId":"RTX-0001","recordLocator":"ZZZ999","refundable":false,
                       "riskFreeCancellation":true,"noRefundCancelEligible":false,"isMixedCompEligible":false,"itineraryType":"RT",
