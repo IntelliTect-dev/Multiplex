@@ -153,7 +153,7 @@ public sealed class GrammarlyProtocolTests
         var tooShort = GrammarlyProtocol.Finished(Parse(FakeGrammarly.Finished(-1)));
 
         Assert.Equal(78, scored.Overall);
-        Assert.Equal(3, scored.HiddenPremium);
+        Assert.Equal(3, scored.PremiumAlerts);
         Assert.Equal(0.68, scored.ByOutcome!["Correctness"]);
         Assert.False(scored.ByOutcome.ContainsKey("GeneralScore"));
         Assert.Null(tooShort.Overall);

@@ -19,7 +19,7 @@ then checked from a plain client with no cookies on 2026-12-06.
 
 | Tool | What it does |
 |---|---|
-| `grammarly_check` | Checks up to 20,000 characters and returns every suggestion Grammarly shows a guest, in text order: `id`, `begin`/`end` (UTF-16 positions in the text), `original`, `replacement`, `alternatives` (each with its own id), `title`, a plain-text `explanation`, `category`, `group`, `outcome` (Correctness, Clarity, ...), `fullSentenceRewrite` and `premium`. Also `overallScore` (out of 100; null for a text too short to score), `outcomeScores`, and `hiddenPremiumCount`: suggestions Grammarly found but shows only to paid accounts |
+| `grammarly_check` | Checks up to 20,000 characters and returns every suggestion Grammarly shows a guest, in text order: `id`, `begin`/`end` (UTF-16 positions in the text), `original`, `replacement`, `alternatives` (each with its own id), `title`, a plain-text `explanation`, `category`, `group`, `outcome` (Correctness, Clarity, ...), `fullSentenceRewrite` and `premium`. Also `overallScore` (out of 100; null for a text too short to score), `outcomeScores`, `hiddenPremiumCount` (paid suggestions Grammarly withheld; the ones it returned are not counted), `unplacedCount` (suggestions left out because their position did not match the text), `note` (what was left out and why) and `account` (null for a guest) |
 | `grammarly_apply` | Applies suggestions to the text and returns the corrected text, what was applied and what was skipped with the reason. Either `ids` from `grammarly_check` (an alternative's id applies that alternative), which asks Grammarly nothing, or `all=true`, which checks the text and applies every suggestion that has a replacement |
 
 Both are read-only: nothing is saved at Grammarly or here. A suggestion with no replacement (a hint to rephrase, say)
@@ -60,10 +60,14 @@ Names and shapes only; no captured value is kept anywhere in the repository.
    for each is `transformJson.alternatives[i].ops`, Quill operations (`retain`, `delete`, `insert`) from
    `transformJson.context.s`. The service reads the edit from the operations, spanning the first change to the last,
    and falls back to `begin`..`end` and the replacement when there are none or they do not fit the text. `free:
-   false` marks a paid suggestion; `extra_properties.full_sentence_rewrite: "true"` a whole-sentence rewrite;
+   false` marks a paid suggestion the account may see. One it may not see comes with `hidden: true`, no `free` and empty
+   `replacements`: the service leaves it out and counts it. `extra_properties.full_sentence_rewrite: "true"` a whole-sentence rewrite;
    `minicardTitle` / `title` and `explanation` are short HTML.
 4. **`finished`**: `generalScore` (-1 when the text is too short), `outcomeScores` (0 to 1 by outcome, with a
-   `GeneralScore` the service leaves out) and `premiumAlertsCount`.
+   `GeneralScore` the service leaves out) and `premiumAlertsCount`: every paid suggestion in the text, **the shown ones
+   too**. In Grammarly's own editor on a paid account (capture of 2026-12-06) it equalled the paid suggestions shown,
+   with none hidden; for a guest (2027-01-01) it equalled the `hidden` ones. So withheld = the `hidden` alerts, plus
+   what the count has beyond the paid alerts received (#562).
 5. **Errors**: `error: "not_authorized"` means the token was withdrawn: the service asks for a new one once, then
    gives up. Any other error without `severity: "warn"` ends the check.
 
@@ -92,6 +96,10 @@ passes through this server.
 - **What is kept.** Checks replay only `grauth` and `csrf-token`, kept with the account id in the host's encrypted
   per-person session store. A cookie that could break the `Cookie` header (`;`, a line break) is refused. As for
   every live sign-in, the host also keeps the signed-in browser profile to renew the session, until disconnect.
+- **Whose account.** Each answer's `account` has the `email` from `GET https://auth.grammarly.com/auth/v3/user` and the
+  `plan` (`paid` or `free`) from `isPremium` in `GET https://subscription.grammarly.com/api/v1/subscription`, asked with
+  the same two cookies and the editor's headers, and kept for an hour. It only explains a check: a refusal or no answer
+  leaves `account` null, is not asked again for an hour, and never fails the check.
 - **Expiry.** When Grammarly refuses the session (HTTP 401 or 403 on the handshake, or `not_authorized`), it is
   renewed once through the host's refresher (one renewal per account at a time, then a 60-second cool-down) and the
   check retried. A first 403 counts as the session ending, not as a block, so one person's expiry does not pause
@@ -102,7 +110,7 @@ passes through this server.
 - **Pacing** is the same `SiteGate` and pause as the guest checks, shared by both connectors.
 
 Not yet proven live (needs a real sign-in): that the page's request for `/auth/v3/user` answers as the capture did,
-that `freews` accepts the start message as sent, which status it gives an ended session, and that Superhuman's sign-in page
+which status it gives an ended session, and that Superhuman's sign-in page
 shows an address or password box (the signed-out signal).
 
 ## PowerShell

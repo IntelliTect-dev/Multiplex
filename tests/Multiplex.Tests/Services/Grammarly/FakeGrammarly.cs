@@ -24,6 +24,13 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
 
     public int ExpiresIn { get; set; } = 3600;
 
+    /// <summary>Every request for who the signed-in account is or what its plan is.</summary>
+    public List<(Uri Url, Dictionary<string, string> Headers)> AccountRequests { get; } = [];
+
+    /// <summary>Grammarly's answers to those two; null for a refusal (HTTP 403).</summary>
+    public string? User { get; set; } = """{"id":"invented","email":"invented@example.com","anonymous":false}""";
+    public string? Subscription { get; set; } = """{"isPremium":true}""";
+
     /// <summary>Tokens the checker answers <c>not_authorized</c> to.</summary>
     public HashSet<string> RejectedTokens { get; } = [];
 
@@ -46,6 +53,13 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
+        if (request.RequestUri == GrammarlyClient.UserUrl || request.RequestUri == GrammarlyClient.SubscriptionUrl)
+        {
+            lock (AccountRequests) AccountRequests.Add((request.RequestUri, headers));
+            return (request.RequestUri == GrammarlyClient.UserUrl ? User : Subscription) is { } json
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") }
+                : new HttpResponseMessage(HttpStatusCode.Forbidden);
+        }
         var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
         lock (TokenRequests) TokenRequests.Add((headers, body));
         Assert.Equal(GrammarlyClient.TokenUrl, request.RequestUri);
@@ -230,6 +244,15 @@ public sealed class FakeGrammarly : HttpMessageHandler, IGrammarlySocketFactory
             ["action"] = "alert",
             ["id"] = id,
         }.ToJsonString();
+    }
+
+    /// <summary>A paid suggestion Grammarly withholds: where it is, but no replacement and no <c>free</c>.</summary>
+    public static string Withheld(long id, string text, string span)
+    {
+        var alert = JsonNode.Parse(Alert(id, text, span, [], category: "Rewrite", group: "Clarity", outcome: "Clarity", minicardTitle: "Improve your text"))!.AsObject();
+        alert.Remove("free");
+        alert["hidden"] = true;
+        return alert.ToJsonString();
     }
 
     public static string Remove(long id) => new JsonObject { ["action"] = "remove", ["id"] = id }.ToJsonString();

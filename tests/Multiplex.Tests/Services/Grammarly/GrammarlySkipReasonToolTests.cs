@@ -43,7 +43,7 @@ public sealed class GrammarlySkipReasonToolTests
         // A check of a text that has since changed under the correction: the id's fingerprint no longer matches.
         var check = new GrammarlyCheckAnswer("signed-in",
             [new GrammarlyCorrection(s_changed, 4, 8, "dont", "doesn't", [], false, "Verb form", "", "", "", null, false)],
-            null, null, 0, null);
+            null, null, 0);
 
         var answer = await GrammarlyClient.ApplyAllAsync("She does not like the rain.", Task.FromResult(check), GrammarlyEdits.ProCheckTool);
 

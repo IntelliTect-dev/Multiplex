@@ -15,7 +15,9 @@ public static class GrammarlyDocs
 
     private const string Scores =
         ". Also mode ('guest' or 'account'), overallScore (out of 100, null for a very short text), outcomeScores " +
-        "(0 to 1 for each outcome), note (when there is something to explain) and hiddenPremiumCount: ";
+        "(0 to 1 for each outcome), note (what was left out and why, null when nothing was), unplacedCount " +
+        "(suggestions left out because their position did not match the text), account (email and plan, 'paid' or " +
+        "'free'; null for a guest or when Grammarly did not say) and hiddenPremiumCount: ";
 
     private const string Limits =
         "At most 20,000 characters per call; empty or blank text is refused. An empty corrections list means " +
@@ -62,7 +64,7 @@ public static class GrammarlyDocs
     public const string ProCheck =
         "Checks text with Grammarly as the person's own signed-in Grammarly account, with every suggestion their " +
         "plan includes, and returns its corrections: " + CorrectionFields + Scores +
-        "suggestions the account's plan does not include. " + Limits + ReadOnly +
+        "paid suggestions Grammarly withheld from this account; those it returned are not counted. " + Limits + ReadOnly +
         "Pass ids to grammarly_pro_apply to apply chosen corrections, or call it with all=true to apply every one. " +
         Paused + "If Grammarly refuses the session, it is renewed once; if that fails, the tool says to sign in " +
         "again or to try again later. It never checks as a guest.";
