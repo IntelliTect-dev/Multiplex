@@ -36,8 +36,9 @@ public sealed class GrammarlyClient(
     public static readonly Uri UserUrl = new("https://auth.grammarly.com/auth/v3/user");
     public static readonly Uri SubscriptionUrl = new("https://subscription.grammarly.com/api/v1/subscription");
 
-    /// <summary>How long an account's email and plan are kept, and how long until a failed lookup is tried again.</summary>
+    /// <summary>How long an account's email and plan are kept, and how long until an answer without both is asked for again.</summary>
     public static readonly TimeSpan AccountLifetime = TimeSpan.FromHours(1);
+    public static readonly TimeSpan IncompleteAccountLifetime = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan AccountTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan CallDeadline = TimeSpan.FromSeconds(90);
@@ -150,8 +151,8 @@ public sealed class GrammarlyClient(
 
     /// <summary>
     /// Whose account <paramref name="session"/> is and whether its plan is paid, asked as Grammarly's editor asks and
-    /// kept for <see cref="AccountLifetime"/>. It only explains a check, so a refusal or no answer leaves it out and is
-    /// not asked again until then; it never fails the check.
+    /// kept for <see cref="AccountLifetime"/>. It only explains a check, so a refusal or no answer leaves it out, is
+    /// asked again only after <see cref="IncompleteAccountLifetime"/>, and never fails the check.
     /// </summary>
     private async Task<GrammarlyAccount?> AccountAsync(GrammarlyProSession session, CancellationToken ct)
     {
@@ -169,7 +170,7 @@ public sealed class GrammarlyClient(
             }
             : null;
         var account = email is null && plan is null ? null : new GrammarlyAccount(email, plan);
-        _accounts[session.AccountId] = (session.Grauth, account, now + AccountLifetime);
+        _accounts[session.AccountId] = (session.Grauth, account, now + (email is null || plan is null ? IncompleteAccountLifetime : AccountLifetime));
         return account;
     }
 

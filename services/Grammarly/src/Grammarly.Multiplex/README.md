@@ -99,7 +99,8 @@ passes through this server.
 - **Whose account.** Each answer's `account` has the `email` from `GET https://auth.grammarly.com/auth/v3/user` and the
   `plan` (`paid` or `free`) from `isPremium` in `GET https://subscription.grammarly.com/api/v1/subscription`, asked with
   the same two cookies and the editor's headers, and kept for an hour. It only explains a check: a refusal or no answer
-  leaves `account` null, is not asked again for an hour, and never fails the check.
+  leaves that part null, is asked again after 10 minutes, and never fails the check. These two requests
+  are outside the gate, because there are at most two of them per account in that time.
 - **Expiry.** When Grammarly refuses the session (HTTP 401 or 403 on the handshake, or `not_authorized`), it is
   renewed once through the host's refresher (one renewal per account at a time, then a 60-second cool-down) and the
   check retried. A first 403 counts as the session ending, not as a block, so one person's expiry does not pause
@@ -110,6 +111,7 @@ passes through this server.
 - **Pacing** is the same `SiteGate` and pause as the guest checks, shared by both connectors.
 
 Not yet proven live (needs a real sign-in): that the page's request for `/auth/v3/user` answers as the capture did,
+that this request and the subscription one answer the server with only the two cookies,
 which status it gives an ended session, and that Superhuman's sign-in page
 shows an address or password box (the signed-out signal).
 

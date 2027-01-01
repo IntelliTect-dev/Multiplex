@@ -69,6 +69,41 @@ public sealed class GrammarlyClientTests
         Assert.Single(answer.Corrections);
     }
 
+    private Task<GrammarlyCheckAnswer> CheckSignedInAsync(string grauth) =>
+        _client.CheckSignedInAsync(Text, new GrammarlyProSession(grauth, "invented-csrf", "invented-account", null),
+            (_, _) => Task.FromResult<GrammarlyProSession?>(null), CancellationToken.None);
+
+    [Fact]
+    public async Task AnAccountsPlan_IsAskedAgain_AfterAnHour_AndAtOnceForANewSession()
+    {
+        Assert.Equal("paid", (await CheckSignedInAsync("invented-grauth-1")).Account!.Plan);
+        _grammarly.Subscription = """{"isPremium":false}""";
+        _time.Advance(TimeSpan.FromMinutes(59));
+        Assert.Equal("paid", (await CheckSignedInAsync("invented-grauth-1")).Account!.Plan);
+
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal("free", (await CheckSignedInAsync("invented-grauth-1")).Account!.Plan);
+
+        _grammarly.User = """{"email":"other@example.com"}""";
+        // The gate keeps a second between two checks.
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal("other@example.com", (await CheckSignedInAsync("invented-grauth-2")).Account!.Email);
+    }
+
+    [Fact]
+    public async Task APlanGrammarlyDidNotGive_IsAskedAgainAfterTenMinutes()
+    {
+        var subscription = _grammarly.Subscription;
+        _grammarly.Subscription = null;
+        Assert.Equal(new GrammarlyAccount("invented@example.com", null), (await CheckSignedInAsync("invented-grauth-1")).Account);
+
+        _grammarly.Subscription = subscription;
+        _time.Advance(TimeSpan.FromMinutes(9));
+        Assert.Null((await CheckSignedInAsync("invented-grauth-1")).Account!.Plan);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal("paid", (await CheckSignedInAsync("invented-grauth-1")).Account!.Plan);
+    }
+
     [Fact]
     public async Task ATokenAnswerWithoutAToken_IsReportedAsAChangedService()
     {

@@ -21,8 +21,8 @@ public static class GrammarlyDocs
 
     private const string Limits =
         "At most 20,000 characters per call; empty or blank text is refused. An empty corrections list means " +
-        "Grammarly has no suggestion to show this account; hiddenPremiumCount says how many more it found and " +
-        "withheld. ";
+        "Grammarly has no suggestion to show this account; hiddenPremiumCount and unplacedCount say how many more it " +
+        "found that are not listed. ";
 
     private const string ReadOnly =
         "Grammarly checks it as American English. The text is sent to Grammarly to be checked; this tool does not " +
