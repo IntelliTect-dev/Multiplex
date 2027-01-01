@@ -65,8 +65,8 @@ public static class ConnectEndpoints
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
             : site is ISiteFormSignIn form
-                ? ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, form.Fields, stageNotice: notice)
-                : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice));
+                ? ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, form.Fields, stageNotice: notice, inBitwarden: InBitwarden(context, person))
+                : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice, InBitwarden(context, person)));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/start?p=
@@ -157,6 +157,10 @@ public static class ConnectEndpoints
         }
     }
 
+    /// <summary>Whether the person's sessions go to their own Bitwarden Secrets Manager project (#472).</summary>
+    private static bool InBitwarden(HttpContext context, Identity.MultiplexPerson person) =>
+        context.RequestServices.GetRequiredService<BitwardenLinks>().IsLinked(person.Owner);
+
     /// <summary>The Beta warning of the service whose page is shown: the site's own, also when another service uses it.</summary>
     private static string? StageNoticeOf(HttpContext context, PendingAuthorization pending, ISiteSignInDefinition? site) =>
         context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(site?.Slug ?? pending.Site)?.StageNotice;
@@ -166,7 +170,7 @@ public static class ConnectEndpoints
     {
         var saved = await SavedAccountsAsync(context.RequestServices, person.Owner, form, context.RequestAborted);
         await WriteHtmlAsync(context, 200, nonce =>
-            ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, fields, message, values, notice));
+            ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, fields, message, values, notice, InBitwarden(context, person)));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/continue?p=

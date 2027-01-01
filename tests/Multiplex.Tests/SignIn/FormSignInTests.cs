@@ -48,6 +48,8 @@ public sealed class FormSignInTests : IAsyncLifetime
         Assert.Contains("type=\"password\"", page);
         Assert.Contains("goes through this Multiplex server", page);
         Assert.DoesNotContain("/connect/stubform/start", page);
+        Assert.Contains("keeps the session encrypted on this server", page);
+        Assert.Contains($"href=\"{BitwardenEndpoints.Path}\" target=\"_blank\"", page);
     }
 
     [Fact]

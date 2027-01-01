@@ -43,8 +43,7 @@ public sealed partial class GoogleMapsSignInDefinition(ILogger<GoogleMapsSignInD
 
     public string DisplayName => GoogleMapsServiceRegistration.SignedInDisplayName;
 
-    public Uri SignInStartUrl { get; } =
-        new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(WebOrigin + "/maps?hl=en"));
+    public Uri SignInStartUrl { get; } = GoogleSignIn.ThroughSignIn(WebOrigin + "/maps?hl=en");
 
     public Uri RefreshUrl { get; } = new(WebOrigin + "/maps?hl=en");
 

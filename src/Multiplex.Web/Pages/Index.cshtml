@@ -1,5 +1,6 @@
 @page
 @model IndexModel
+@inject Multiplex.Server.SignIn.BitwardenLinks Bitwarden
 @using Multiplex.Server.Auth
 @using Multiplex.Server.Identity
 @using Multiplex.Server.SignIn
@@ -23,7 +24,9 @@ else
 <p><a class="tools-link" href="/tools">Tools</a>: run any service's tools from a form, as you.</p>
 @if (person is not null)
 {
-    <p><a class="bitwarden-link" href="@BitwardenEndpoints.Path">Bitwarden</a>: keep your site sessions in your own Bitwarden Secrets Manager project.</p>
+    <p><a class="bitwarden-link" href="@BitwardenEndpoints.Path">Bitwarden</a>: @(Bitwarden.IsLinked(person.Owner)
+        ? "on. Every service's sign-in is kept in your own Bitwarden Secrets Manager project."
+        : "off. Turn it on to keep every service's sign-in in your own Bitwarden Secrets Manager project.")</p>
 }
 <p>Multiplex is up. Add a service to your assistant:</p>
 <ul class="services">

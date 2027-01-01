@@ -20,6 +20,13 @@ public static class GoogleSignIn
         return email.Trim().ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Google's sign-in address, which then opens <paramref name="page"/>. It sends a browser that is already signed in
+    /// straight on, with that site's own sign-in done. Some Google sites (Gemini, Google Recorder), opened directly in a
+    /// browser that another Google service signed in, show a signed-out page instead and never ask Google (#555).
+    /// </summary>
+    public static Uri ThroughSignIn(string page) => new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(page));
+
     /// <summary>Whether <paramref name="url"/> is one of Google's own sign-in pages, where a signed-out browser lands.</summary>
     public static bool IsSignInPage(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)

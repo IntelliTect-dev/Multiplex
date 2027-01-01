@@ -19,10 +19,13 @@ public sealed class GoogleRecorderSignInDefinition : ISiteSignInDefinition
 
     public string DisplayName => GoogleRecorderServiceRegistration.DisplayName;
 
-    public Uri SignInStartUrl { get; } =
-        new("https://accounts.google.com/ServiceLogin?hl=en&continue=" + Uri.EscapeDataString(GoogleRecorderClient.WebOrigin + "/"));
+    public Uri SignInStartUrl { get; } = GoogleSignIn.ThroughSignIn(GoogleRecorderClient.WebOrigin + "/");
 
-    public Uri RefreshUrl { get; } = new(GoogleRecorderClient.WebOrigin + "/");
+    /// <summary>
+    /// Also through Google's sign-in address: opened directly, Google Recorder names no account in a browser that
+    /// another Google service signed in ("Continue as", #555).
+    /// </summary>
+    public Uri RefreshUrl => SignInStartUrl;
 
     public string? SignInHint =>
         "Sign in to the Google account your phone backs its recordings up to, on Google's own page. Google may refuse a browser it thinks "
@@ -39,10 +42,13 @@ public sealed class GoogleRecorderSignInDefinition : ISiteSignInDefinition
             ? await ReadAccountAsync(page, ct).ConfigureAwait(false)
             : null;
 
-    /// <summary>Google's sign-in page, or Google Recorder without Google's session cookie: a positive signed-out signal.</summary>
+    /// <summary>
+    /// Google's sign-in page or Google Recorder, with Google's session cookie gone. With the cookie still there, the browser is on
+    /// its way through the sign-in address, or Google asks this account for a check; signing out here would end every Google
+    /// service's sign-in.
+    /// </summary>
     public async Task<bool> IsSignedOutAsync(IPage page) =>
-        GoogleSignIn.IsSignInPage(page.Url)
-        || (IsRecorderPage(page.Url) && await SignedInCookieAsync(page).ConfigureAwait(false) is null);
+        (GoogleSignIn.IsSignInPage(page.Url) || IsRecorderPage(page.Url)) && await SignedInCookieAsync(page).ConfigureAwait(false) is null;
 
     public async Task<string> CaptureSnapshotAsync(IPage page, CancellationToken ct)
     {
