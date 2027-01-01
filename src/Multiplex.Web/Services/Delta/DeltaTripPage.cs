@@ -23,31 +23,87 @@ public interface IDeltaTripPage
 /// <summary>
 /// Delta's My Trips in the server's browser (#512). Delta's trip service refuses calls sent outside a browser (HTTP 444
 /// from its bot shield, 2026-12-23), so this opens Delta's own page and reads the answer the page gets from
-/// <c>mytrips-api.delta.com/v1/mytrips/travelreservations</c>. Nothing is clicked: the trip details page looks the
-/// booking up from its address, and the upcoming trips page lists a signed-in member's trips by itself. Read-only.
+/// <c>mytrips-api.delta.com/v1/mytrips/travelreservations</c>. Nothing is clicked: the trip details page looks up the
+/// booking that Delta's Find Trip page left for it in the tab's session storage, and the upcoming trips page lists a
+/// signed-in member's trips by itself. The trip details page's address is no way in: its <c>recordLocator</c> is a value
+/// Delta encrypted, and the plain confirmation number there makes Delta's trip service fail with HTTP 500 (#569). Read-only.
 /// </summary>
 public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTripPage> log) : IDeltaTripPage
 {
+    public static readonly Uri FindTrip = new("https://www.delta.com/my-trips/search");
     public static readonly Uri TripDetails = new("https://www.delta.com/my-trips/trip-details");
     public static readonly Uri UpcomingTrips = new("https://www.delta.com/my-trips/upcoming-trips");
     public static readonly Uri TripService = new("https://mytrips-api.delta.com/v1/mytrips/travelreservations");
 
-    /// <summary>How long Delta's page may take to show a trip or the list.</summary>
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
+    /// <summary>
+    /// How long Delta's page may take to show a trip or the list. Shorter than the 60 seconds an AI client waits for a
+    /// tool, so the person gets this server's reason and not the client's own timeout (#569).
+    /// </summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(45);
 
-    private const string Route = "trips";
-
-    /// <summary>The trip details page's address for one booking, as Delta's own links write it.</summary>
-    public static Uri TripDetailsFor(string confirmation, string firstName, string lastName) =>
-        new($"{TripDetails}?recordLocator={Uri.EscapeDataString(confirmation)}&firstName={Uri.EscapeDataString(firstName.Trim())}&lastName={Uri.EscapeDataString(lastName.Trim())}");
+    internal const string Route = "trips";
 
     public Task<DeltaPageAnswer> ReadTripAsync(string confirmation, string firstName, string lastName, DeltaPageProfile? profile, CancellationToken ct) =>
-        RunAsync(profile, TripDetailsFor(confirmation, firstName, lastName), list: false,
-            "Delta's page did not show the trip within a minute and a half; check the confirmation number and name, then try again.", ct);
+        RunAsync(profile, list: false, (page, answers, token) => LookUpAsync(page, answers, confirmation, firstName, lastName, token),
+            $"Delta's page did not show the trip within {Timeout.TotalSeconds:0} seconds; check the confirmation number and name, then try again.", ct);
 
     public Task<DeltaPageAnswer> ListTripsAsync(DeltaPageProfile profile, CancellationToken ct) =>
-        RunAsync(profile, UpcomingTrips, list: true,
-            "Delta's page did not list your trips within a minute and a half. Delta may have signed you out: reconnect the Delta SkyMiles connector, then try again.", ct);
+        RunAsync(profile, list: true, ListAsync,
+            $"Delta's page did not list your trips within {Timeout.TotalSeconds:0} seconds. Delta may have signed you out: reconnect the Delta SkyMiles connector, then try again.", ct);
+
+    /// <summary>
+    /// Looks one booking up as Delta's Find Trip page does: leaves the plain confirmation number and name in the tab's
+    /// session storage, then opens the trip details page, which sends the lookup itself (#569).
+    /// </summary>
+    internal static async Task<DeltaPageAnswer> LookUpAsync(IPage page, DeltaSearchPage.Answers answers, string confirmation, string firstName,
+        string lastName, CancellationToken ct)
+    {
+        await DeltaSearchPage.OpenAsync(page, FindTrip, ct).ConfigureAwait(false);
+        await DeltaSearchPage.WaitForAsync(page, FindTripScript(confirmation, firstName, lastName), ct).ConfigureAwait(false);
+        await DeltaSearchPage.OpenAsync(page, TripDetails, ct).ConfigureAwait(false);
+        return await WantedAsync(page, answers, list: false,
+            "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket.", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Opens the upcoming trips page and reads the member's list. Delta sends a signed-out person to its Find Trip page instead.</summary>
+    internal static async Task<DeltaPageAnswer> ListAsync(IPage page, DeltaSearchPage.Answers answers, CancellationToken ct)
+    {
+        await DeltaSearchPage.OpenAsync(page, UpcomingTrips, ct).ConfigureAwait(false);
+        return await WantedAsync(page, answers, list: true,
+            "Delta has signed you out, so it did not list your trips. Reconnect the Delta SkyMiles connector, then try again.", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>What Delta's Find Trip page stores before it opens the trip details page; true once it is stored.</summary>
+    internal static string FindTripScript(string confirmation, string firstName, string lastName)
+    {
+        var request = JsonSerializer.Serialize(new
+        {
+            app = "ft",
+            recordLocator = confirmation,
+            firstName = firstName.Trim(),
+            lastName = lastName.Trim(),
+            searchType = "confirmationNo",
+        });
+        return $"(() => {{ sessionStorage.setItem('trip_request', {JsonSerializer.Serialize(request)}); return true; }})()";
+    }
+
+    private static async Task<DeltaPageAnswer> WantedAsync(IPage page, DeltaSearchPage.Answers answers, bool list, string sentBack, CancellationToken ct)
+    {
+        while (true)
+        {
+            var (_, next) = await DeltaSearchPage.AnswerAsync(page, answers, [Route], ct, () =>
+            {
+                if (IsFindTrip(page.Url)) throw new DeltaPageException(sentBack);
+            }).ConfigureAwait(false);
+            if (IsWanted(next, list)) return next;
+        }
+    }
+
+    /// <summary>Whether the page is Delta's Find Trip form, where Delta sends a lookup it cannot show and a signed-out person.</summary>
+    internal static bool IsFindTrip(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Equals(FindTrip.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.AbsolutePath.TrimEnd('/').Equals(FindTrip.AbsolutePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether a response in the page is Delta's trip service answering it; refused on 444 or 403.</summary>
     internal static (string Route, bool Refused, bool AsMember)? Read(string url, string method, HttpStatusCode status,
@@ -92,7 +148,8 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
 
     private static bool Failed(DeltaPageAnswer answer) => (int)answer.Status >= 400;
 
-    private async Task<DeltaPageAnswer> RunAsync(DeltaPageProfile? profile, Uri address, bool list, string timedOut, CancellationToken ct)
+    private async Task<DeltaPageAnswer> RunAsync(DeltaPageProfile? profile, bool list,
+        Func<IPage, DeltaSearchPage.Answers, CancellationToken, Task<DeltaPageAnswer>> read, string timedOut, CancellationToken ct)
     {
         try
         {
@@ -105,12 +162,7 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
                 page.Response += answers.OnResponse;
                 try
                 {
-                    await DeltaSearchPage.OpenAsync(page, address, deadline.Token).ConfigureAwait(false);
-                    while (true)
-                    {
-                        var (_, next) = await DeltaSearchPage.AnswerAsync(page, answers, [Route], deadline.Token).ConfigureAwait(false);
-                        if (IsWanted(next, list)) return next;
-                    }
+                    return await read(page, answers, deadline.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 {

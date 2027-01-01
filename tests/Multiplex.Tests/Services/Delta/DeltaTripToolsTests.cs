@@ -228,10 +228,19 @@ public sealed class DeltaTripToolsTests : IDisposable
         Assert.False(DeltaTripPage.IsWanted(new DeltaPageAnswer("not json", false), list: false));
     }
 
+    [Theory]
+    [InlineData("https://www.delta.com/my-trips/search?errorCodes=NGTMYTR404", true)]
+    [InlineData("https://www.delta.com/my-trips/search", true)]
+    [InlineData("https://www.delta.com/my-trips/trip-details", false)]
+    [InlineData("about:blank", false)]
+    public void Deltas_Find_Trip_page_is_recognised(string url, bool findTrip) => Assert.Equal(findTrip, DeltaTripPage.IsFindTrip(url));
+
     [Fact]
-    public void The_trip_page_address_carries_the_lookup_as_Deltas_own_links_do() =>
-        Assert.Equal("https://www.delta.com/my-trips/trip-details?recordLocator=ABC123&firstName=Mary%20Ann&lastName=O%27Neil",
-            DeltaTripPage.TripDetailsFor("ABC123", " Mary Ann ", "O'Neil").AbsoluteUri);
+    public void A_trip_page_answers_before_the_client_gives_up_at_60_seconds()
+    {
+        Assert.True(DeltaTripPage.Timeout < TimeSpan.FromSeconds(55));
+        Assert.True(DeltaCancelPage.Timeout < TimeSpan.FromSeconds(55));
+    }
 
     /// <summary>A stand-in for Delta's My Trips page in the server's browser.</summary>
     public sealed class FakeTripPage : IDeltaTripPage

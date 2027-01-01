@@ -89,6 +89,16 @@ public class DeltaCancelToolsTests
     }
 
     [Fact]
+    public async Task A_preview_of_another_booking_is_not_shown()
+    {
+        _page.Orders = CancelFixtures.Orders.Replace("ZZZ999", "AAA111", StringComparison.Ordinal);
+
+        var e = await Assert.ThrowsAsync<McpException>(() => PreviewAsync());
+
+        Assert.Contains("another booking", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_token_works_once()
     {
         var token = TokenFor(await PreviewAsync(), "ECREDIT");
@@ -170,10 +180,14 @@ public class DeltaCancelToolsTests
     [Theory]
     [InlineData("https://www.delta.com/newtripcancel/orders", "POST", 200, true, false)]
     [InlineData("https://www.delta.com/newtripcancel/orders", "POST", 444, true, true)]
+    [InlineData("https://mytrips-api.delta.com/v1/encrypt/r-1", "POST", 200, true, false)]
+    [InlineData("https://mytrips-api.delta.com/v1/encrypt/r-1", "POST", 444, true, true)]
+    [InlineData("https://mytrips-api.delta.com/v1/mytrips/travelreservations", "POST", 201, true, false)]
+    [InlineData("https://www.delta.com/v1/encrypt/r-1", "POST", 200, false, false)]
     [InlineData("https://www.delta.com/newtripcancel/orders", "GET", 200, false, false)]
     [InlineData("https://www.delta.com/newtripcancel/cancel", "POST", 200, false, false)]
     [InlineData("https://evil.example/newtripcancel/orders", "POST", 200, false, false)]
-    public void Only_deltas_cancel_preview_is_read(string url, string method, int status, bool read, bool refused)
+    public void Only_the_calls_that_lead_to_deltas_cancel_preview_are_read(string url, string method, int status, bool read, bool refused)
     {
         var seen = DeltaCancelPage.Read(url, method, (HttpStatusCode)status, null);
 
@@ -218,7 +232,7 @@ public class DeltaCancelToolsTests
     {
         var sent = 0;
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), CancelFixtures.Link,
             _ => throw new InvalidOperationException("no"), (_, _) => { sent++; return Task.FromResult(""); }, TimeSpan.FromSeconds(5), Log, default));
 
         Assert.Equal(0, sent);
@@ -229,7 +243,7 @@ public class DeltaCancelToolsTests
     {
         string? body = null;
 
-        var answer = await DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), _ => "ECREDIT",
+        var answer = await DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), CancelFixtures.Link, _ => "ECREDIT",
             (b, _) => { body = b; return Task.FromResult(JsonSerializer.Serialize(new { status = 200, text = CancelFixtures.Cancelled })); },
             TimeSpan.FromSeconds(5), Log, default);
 
@@ -240,7 +254,7 @@ public class DeltaCancelToolsTests
     [Fact]
     public async Task A_browser_failure_during_the_send_says_delta_may_have_cancelled()
     {
-        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), CancelFixtures.Link,
             _ => "ECREDIT", (_, _) => throw new PuppeteerSharp.EvaluationFailedException("fetch failed"), TimeSpan.FromSeconds(5), Log, default));
 
         Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
@@ -249,7 +263,7 @@ public class DeltaCancelToolsTests
     [Fact]
     public async Task Any_other_failure_during_the_send_says_delta_may_have_cancelled()
     {
-        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), CancelFixtures.Link,
             _ => "ECREDIT", (_, _) => throw new IOException("socket closed"), TimeSpan.FromSeconds(5), Log, default));
 
         Assert.Contains("may or may not have cancelled", e.Message, StringComparison.Ordinal);
@@ -258,7 +272,7 @@ public class DeltaCancelToolsTests
     [Fact]
     public async Task A_send_delta_never_answers_times_out_and_says_delta_may_have_cancelled()
     {
-        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true),
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaCancelPage.SendApprovedAsync(new DeltaPageAnswer(CancelFixtures.Orders, true), CancelFixtures.Link,
             _ => "ECREDIT", async (_, t) => { await Task.Delay(Timeout.Infinite, t); return ""; }, TimeSpan.FromMilliseconds(100), Log, default));
 
         Assert.Contains("did not answer", e.Message, StringComparison.Ordinal);
@@ -338,7 +352,7 @@ public class DeltaCancelToolsTests
             Opened++;
             using var doc = JsonDocument.Parse(Orders);
             var option = approve(doc.RootElement);
-            Sent.Add(Multiplex.Sites.Delta.Cancel.DeltaCancel.Request(doc.RootElement, option).ToJsonString());
+            Sent.Add(Multiplex.Sites.Delta.Cancel.DeltaCancel.Request(doc.RootElement, option, CancelFixtures.Link).ToJsonString());
             return Task.FromResult(CancelAnswer);
         }
     }
