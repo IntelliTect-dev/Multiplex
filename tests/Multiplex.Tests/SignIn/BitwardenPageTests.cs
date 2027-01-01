@@ -202,16 +202,16 @@ public sealed class BitwardenPageTests : IAsyncLifetime
         await client.SignInAsync();
 
         var (_, before) = await client.GetAsync("/connect/stub?p=p1");
-        Assert.Contains("keeps the session encrypted on this server", before);
+        Assert.Contains("keeps the saved session encrypted on this server", before);
         Assert.Contains($"href=\"{BitwardenEndpoints.Path}\" target=\"_blank\"", before);
         Assert.Contains("Keep it in Bitwarden instead", before);
         Assert.Contains("</a>: off.", (await client.GetAsync("/")).Html);
 
         client = await LinkedAsync();
         var (_, after) = await client.GetAsync("/connect/stub?p=p1");
-        Assert.Contains("keeps the session in your Bitwarden Secrets Manager project", after);
+        Assert.Contains("keeps the saved session in your Bitwarden Secrets Manager project. The data of the sign-in's browser stays on this server.", after);
         Assert.Contains($"href=\"{BitwardenEndpoints.Path}\" target=\"_blank\"", after);
-        Assert.DoesNotContain("on this server", after);
+        Assert.DoesNotContain("encrypted on this server", after);
         Assert.Contains("</a>: on.", (await client.GetAsync("/")).Html);
     }
 

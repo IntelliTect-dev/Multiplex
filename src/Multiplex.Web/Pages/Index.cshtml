@@ -25,8 +25,8 @@ else
 @if (person is not null)
 {
     <p><a class="bitwarden-link" href="@BitwardenEndpoints.Path">Bitwarden</a>: @(Bitwarden.IsLinked(person.Owner)
-        ? "on. Every service's sign-in is kept in your own Bitwarden Secrets Manager project."
-        : "off. Turn it on to keep every service's sign-in in your own Bitwarden Secrets Manager project.")</p>
+        ? "on. The saved session of every service is kept in your own Bitwarden Secrets Manager project, unless it is too large. The data of the sign-in browsers stays on this server."
+        : "off. Turn it on to keep the saved session of every service in your own Bitwarden Secrets Manager project.")</p>
 }
 <p>Multiplex is up. Add a service to your assistant:</p>
 <ul class="services">

@@ -65,7 +65,7 @@ public static class ConnectHtml
             {Asking(site, pending, personEmail, savedAccounts.Count > 0)}
             {StageWarning(stageNotice)}
             {ways}
-            {KeptWhere(inBitwarden)}
+            {KeptWhere(inBitwarden, browser: true)}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
@@ -115,21 +115,22 @@ public static class ConnectHtml
             </form>
             {TypedWarning(site.DisplayName, fields)}
             {hint}
-            {KeptWhere(inBitwarden)}
+            {KeptWhere(inBitwarden, browser: false)}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
 
     /// <summary>
     /// Where the session of this sign-in is kept, and the way to change it (#563). The link opens in a new tab, so the
-    /// connection in progress is not lost.
+    /// connection in progress is not lost. Only the saved session goes to Bitwarden: the profile of a
+    /// <paramref name="browser"/> sign-in stays on this server.
     /// </summary>
-    private static string KeptWhere(bool inBitwarden)
+    private static string KeptWhere(bool inBitwarden, bool browser)
     {
         var (where, link) = inBitwarden
-            ? ("in your Bitwarden Secrets Manager project", "Bitwarden settings")
+            ? ("in your Bitwarden Secrets Manager project" + (browser ? ". The data of the sign-in's browser stays on this server" : ""), "Bitwarden settings")
             : ("encrypted on this server", "Keep it in Bitwarden instead");
-        return $"""<p class="muted">Multiplex keeps the session {where}. <a href="{BitwardenEndpoints.Path}" target="_blank" rel="noopener">{link}</a></p>""";
+        return $"""<p class="muted">Multiplex keeps the saved session {where}. <a href="{BitwardenEndpoints.Path}" target="_blank" rel="noopener">{link}</a></p>""";
     }
 
     /// <summary>
