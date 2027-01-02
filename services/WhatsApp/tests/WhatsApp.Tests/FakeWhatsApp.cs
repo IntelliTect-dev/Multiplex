@@ -84,6 +84,9 @@ public sealed class FakeWhatsApp : IWhatsAppPage
             ["status"] = fromMe ? "sent" : null,
         };
 
+    /// <summary>A page that no longer answers what it shows.</summary>
+    public bool Hangs { get; set; }
+
     public static object Refusal(string error, string message = "No.") => new { error, message };
 
     public Task<JsonElement> AskAsync(string operation, object arguments, CancellationToken ct)
@@ -91,6 +94,7 @@ public sealed class FakeWhatsApp : IWhatsAppPage
         ct.ThrowIfCancellationRequested();
         var a = JsonSerializer.SerializeToElement(arguments, s_json);
         if (operation != "state") Asked.Enqueue((operation, a));
+        if (Hangs && operation == "state") return new TaskCompletionSource<JsonElement>().Task;
         var instead = Instead(operation, a);
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(JsonSerializer.SerializeToElement(instead ?? Answer(operation, a), s_json));

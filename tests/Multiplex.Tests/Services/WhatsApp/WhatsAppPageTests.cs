@@ -65,7 +65,7 @@ public sealed class WhatsAppPageTests : IAsyncLifetime
           } } },
           WAWebSendTextMsgChatAction: { sendTextMsgToChat: (chat, body) => {
             sends.push(body);
-            if (window.ack === null) throw new Error('broken');
+            if (window.ack === null) return Promise.reject(new Error('broken'));
             chat.msgs.getModelsArray().push(msg(chat.id, 'SENT', 999, { body, ack: window.ack, id: { remote: chat.id, fromMe: true, _serialized: 'true_' + chat.id._serialized + '_SENT' } }));
             return Promise.resolve();
           } },
@@ -210,8 +210,11 @@ public sealed class WhatsAppPageTests : IAsyncLifetime
     {
         await OpenAsync(SignedInPage);
         await _page.EvaluateExpressionAsync(
-            "chats[1].msgs.getModelsArray().unshift(msg(sam, 'OLD', 1, { body: 'Again', ack: 3, id: { remote: sam, fromMe: true, _serialized: 'true_old' } })); window.ack = -1");
+            "chats[1].msgs.getModelsArray().unshift(msg(sam, 'OLD', 1, { body: 'Again', ack: 3, id: { remote: sam, fromMe: true, _serialized: 'true_old' } })); window.ack = null");
 
+        // Nothing new appears in the chat, and then one that failed.
+        await Assert.ThrowsAsync<WhatsAppSendUncheckedException>(() => _client.SendTextAsync(Sam, "Again", s_ct));
+        await _page.EvaluateExpressionAsync("window.ack = -1");
         await Assert.ThrowsAsync<WhatsAppSendUncheckedException>(() => _client.SendTextAsync(Sam, "Again", s_ct));
 
         var mine = (await _client.ReadMessagesAsync(Sam, null, 10, s_ct)).Messages.Where(m => m.FromMe);

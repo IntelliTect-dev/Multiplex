@@ -15,6 +15,9 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
 
     private readonly ConcurrentDictionary<(string Owner, string AccountId), WhatsAppPageKeeper> _accounts = new();
 
+    /// <summary>Accounts whose page closes after its call; one close each, so that a late one never hits the next page.</summary>
+    private readonly ConcurrentDictionary<(string Owner, string AccountId), bool> _givingBack = new();
+
     public Task<T> UseAsync<T>(string owner, string accountId, Func<WhatsAppClient, Task<T>> call, CancellationToken ct) =>
         _accounts.GetOrAdd((owner, accountId), key => new WhatsAppPageKeeper(c => OpenAsync(key.Owner, key.AccountId, c), s => WhatsAppSignInDefinition.IsAccount(s, key.AccountId), time))
             .UseAsync(call, ct);
@@ -65,6 +68,7 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
     /// <summary>Closes the account's page after the call that runs now, so that a sign-in or sign-out can use the profile.</summary>
     private async Task GiveBackAsync(string owner, string accountId)
     {
+        if (!_givingBack.TryAdd((owner, accountId), true)) return;
         try
         {
             if (_accounts.TryGetValue((owner, accountId), out var keeper)) await keeper.CloseAsync(CancellationToken.None).ConfigureAwait(false);
@@ -72,6 +76,10 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
         catch (Exception ex)
         {
             log.LogWarning("WhatsApp: closing the page for a sign-in failed ({Error}).", ex.GetType().Name);
+        }
+        finally
+        {
+            _givingBack.TryRemove((owner, accountId), out _);
         }
     }
 
