@@ -192,6 +192,13 @@ public sealed partial class TokenService(
     public async Task RevokeAccountAsync(string owner, string site, string accountId, CancellationToken ct)
     {
         bool Matches(string? o, string s, string? a) => o == owner && s == site && a == accountId;
+        if (endpoints.FindBySlug(site) is { SiteAccountOptional: true })
+        {
+            await ForgetAccountAsync(Matches, ct);
+            LogAccountEnded(logger, site, accountId);
+            return;
+        }
+
         var grants = await store.WriteAsync(s =>
         {
             var ids = s.Grants.Values.Where(g => Matches(g.Owner, g.Site, g.AccountId)).Select(g => g.Id).ToList();
@@ -208,6 +215,25 @@ public sealed partial class TokenService(
 
         LogAccountRevoked(logger, site, accountId, grants);
     }
+
+    /// <summary>
+    /// The site ended a sign-in that the service also works without (#579): the connections stay, for no account, so the
+    /// tools that need none keep working. They act as an account again once the person signs in to one.
+    /// </summary>
+    private Task<int> ForgetAccountAsync(Func<string?, string, string?, bool> matches, CancellationToken ct) => store.WriteAsync(s =>
+    {
+        var changed = Clear(s.Grants, g => matches(g.Owner, g.Site, g.AccountId), g => g with { AccountId = null })
+                      + Clear(s.AccessTokens, t => matches(t.Owner, t.Site, t.AccountId), t => t with { AccountId = null })
+                      + Clear(s.AuthorizationCodes, c => matches(c.Owner, c.Site, c.AccountId), c => c with { AccountId = null });
+        return new StoreWrite<int>(changed, Changed: changed > 0);
+
+        static int Clear<T>(Dictionary<string, T> items, Func<T, bool> match, Func<T, T> without)
+        {
+            var keys = items.Where(kv => match(kv.Value)).Select(kv => kv.Key).ToList();
+            foreach (var key in keys) items[key] = without(items[key]);
+            return keys.Count;
+        }
+    }, ct);
 
     /// <summary>
     /// The principal for a bearer token presented to <paramref name="endpoint"/>, or null when the token
@@ -297,6 +323,9 @@ public sealed partial class TokenService(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Token revoked by client {ClientId}.")]
     private static partial void LogRevokedByClient(ILogger logger, string clientId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The sign-in of site {Site}, account {AccountId}, ended; its connections stay, without the account.")]
+    private static partial void LogAccountEnded(ILogger logger, string site, string accountId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Revoked {Grants} grant(s) for site {Site}, account {AccountId}.")]
     private static partial void LogAccountRevoked(ILogger logger, string site, string accountId, int grants);

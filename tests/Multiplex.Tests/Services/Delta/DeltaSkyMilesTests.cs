@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Multiplex.Sites.Delta.SkyMiles;
+using Multiplex.Server.Auth;
+using Multiplex.Server.SignIn;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Identity;
 using Multiplex.Tests.Services.TripIt;
@@ -17,7 +19,7 @@ using PuppeteerSharp;
 namespace Multiplex.Tests.Services.Delta;
 
 /// <summary>
-/// The Delta SkyMiles connector through its MCP address, on the real host with its real sign-in protection, an
+/// The Delta connector's signed-in tools through its MCP address, on the real host with its real sign-in protection, an
 /// in-memory session store and a fake delta.com. Every number, cookie and token here is invented.
 /// </summary>
 public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, IDisposable
@@ -41,12 +43,14 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         new Dictionary<string, string> { ["www.delta.com"] = token }, DateTimeOffset.UtcNow);
 
     [Fact]
-    public async Task The_address_refuses_a_request_without_a_Delta_sign_in()
+    public async Task The_address_refuses_a_request_without_a_token()
     {
-        var response = await new OAuthDriver(_app).InitializeAsync("/delta-skymiles/mcp", accessToken: null);
+        var driver = new OAuthDriver(_app);
+        driver.Http.DefaultRequestHeaders.Add("X-Forwarded-For", "203.0.113.7"); // Not from this machine.
+        var response = await driver.InitializeAsync("/delta/mcp", accessToken: null);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains("scope=\"delta-skymiles\"", response.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
+        Assert.Contains("scope=\"delta\"", response.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -54,21 +58,21 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["delta_skymiles_cancel_trip", "delta_skymiles_flexible_dates", "delta_skymiles_get_account", "delta_skymiles_get_trip",
-                "delta_skymiles_list_trips", "delta_skymiles_prepare_booking", "delta_skymiles_preview_cancel", "delta_skymiles_price_calendar",
-                "delta_skymiles_search_flights"],
+        Assert.Equal(["delta_cancel_trip", "delta_find_trip", "delta_flexible_dates", "delta_get_account", "delta_get_trip", "delta_list_trips",
+                "delta_prepare_booking", "delta_preview_cancel", "delta_price_calendar", "delta_reimbursement_form_options",
+                "delta_request_reimbursement", "delta_search_flights"],
             tools.Select(t => t.GetProperty("name").GetString()).Order());
-        Assert.Equal(["delta_skymiles_cancel_trip"], tools
+        Assert.Equal(["delta_cancel_trip", "delta_request_reimbursement"], tools
             .Where(t => !t.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean())
-            .Select(t => t.GetProperty("name").GetString()));
-        Assert.True(tools.Single(t => t.GetProperty("name").GetString() == "delta_skymiles_cancel_trip")
+            .Select(t => t.GetProperty("name").GetString()).Order());
+        Assert.True(tools.Single(t => t.GetProperty("name").GetString() == "delta_cancel_trip")
             .GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
     }
 
     [Fact]
     public async Task The_account_is_read_with_the_persons_own_session()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_get_account", new { });
+        var (isError, answer) = await _mcp.CallAsync("delta_get_account", new { });
 
         Assert.False(isError, answer);
         var account = JsonDocument.Parse(answer).RootElement;
@@ -86,7 +90,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         _app.Delta.RefusedTokens.Add("www-token-1");
         _app.Refresher.Next = () => Session(Member, "www-token-2").ToJson();
 
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_get_account", new { });
+        var (isError, answer) = await _mcp.CallAsync("delta_get_account", new { });
 
         Assert.False(isError, answer);
         Assert.Equal(1, _app.Refresher.Calls);
@@ -94,14 +98,14 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     }
 
     [Fact]
-    public async Task A_sign_in_that_cannot_be_renewed_asks_the_person_to_reconnect()
+    public async Task A_sign_in_that_cannot_be_renewed_gives_the_sign_in_page()
     {
         _app.Delta.RefusedTokens.Add("www-token-1");
 
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_get_account", new { });
+        var (isError, answer) = await _mcp.CallAsync("delta_get_account", new { });
 
         Assert.True(isError);
-        Assert.Contains("Reconnect the Delta SkyMiles connector", answer);
+        Assert.Contains($"Sign in again at {AuthTestApp.BaseUrl}/connect/delta?p=direct", answer);
     }
 
     [Fact]
@@ -109,7 +113,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     {
         _app.Page.Answer = _ => new DeltaPageAnswer(DeltaBrowserSearchTests.FakeSearchPage.SearchAnswer, AsMember: true);
 
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_search_flights",
+        var (isError, answer) = await _mcp.CallAsync("delta_search_flights",
             new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } }, price_in_miles = true });
 
         Assert.False(isError, answer);
@@ -126,7 +130,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     [Fact]
     public async Task My_trips_are_listed_on_the_persons_saved_profile()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_list_trips", new { });
+        var (isError, answer) = await _mcp.CallAsync("delta_list_trips", new { });
 
         Assert.False(isError, answer);
         var trip = JsonDocument.Parse(answer).RootElement.GetProperty("trips")[0];
@@ -140,7 +144,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     {
         _app.Trips.Answer = new DeltaPageAnswer(DeltaTripToolsTests.FakeTripPage.Booking, AsMember: true);
 
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_get_trip", new { confirmation_number = "ABC123", first_name = "Alex", last_name = "Sample" });
+        var (isError, answer) = await _mcp.CallAsync("delta_get_trip", new { confirmation_number = "ABC123", first_name = "Alex", last_name = "Sample" });
 
         Assert.False(isError, answer);
         Assert.True(JsonDocument.Parse(answer).RootElement.GetProperty("signed_in").GetBoolean());
@@ -150,7 +154,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     [Fact]
     public async Task A_google_flights_link_is_prepared_on_the_persons_saved_profile()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_prepare_booking", new { delta_link = Multiplex.Sites.Delta.Tests.HandoffFixtures.Link });
+        var (isError, answer) = await _mcp.CallAsync("delta_prepare_booking", new { delta_link = Multiplex.Sites.Delta.Tests.HandoffFixtures.Link });
 
         Assert.False(isError, answer);
         Assert.Equal(412.30m, JsonDocument.Parse(answer).RootElement.GetProperty("price").GetProperty("total").GetDecimal());
@@ -161,13 +165,13 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     [Fact]
     public async Task A_cancel_preview_then_its_token_cancels_on_the_persons_saved_profile()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_preview_cancel",
+        var (isError, answer) = await _mcp.CallAsync("delta_preview_cancel",
             new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample" });
         Assert.False(isError, answer);
         var token = JsonDocument.Parse(answer).RootElement.GetProperty("refund_options")[0].GetProperty("confirm_token").GetString();
         Assert.Empty(_app.Cancel.Sent);
 
-        (isError, answer) = await _mcp.CallAsync("delta_skymiles_cancel_trip",
+        (isError, answer) = await _mcp.CallAsync("delta_cancel_trip",
             new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample", refund_option = "ECREDIT", confirm_token = token });
 
         Assert.False(isError, answer);
@@ -180,7 +184,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
     [Fact]
     public async Task A_bad_search_is_refused_before_anything_is_sent()
     {
-        var (isError, answer) = await _mcp.CallAsync("delta_skymiles_search_flights",
+        var (isError, answer) = await _mcp.CallAsync("delta_search_flights",
             new { flights = new[] { new { origin = "SEATTLE", destination = "JFK", date = "17/02/2027" } } });
 
         Assert.True(isError);
@@ -196,14 +200,234 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         _app.Page.Answer = view => new DeltaPageAnswer(view == DeltaPageView.PriceCalendar
             ? DeltaBrowserSearchTests.FakeSearchPage.CalendarAnswer : DeltaBrowserSearchTests.FakeSearchPage.FlexAnswer, AsMember: false);
 
-        var (calendarError, calendar) = await _mcp.CallAsync("delta_skymiles_price_calendar", new { flights = leg });
-        var (datesError, dates) = await _mcp.CallAsync("delta_skymiles_flexible_dates", new { flights = leg });
+        var (calendarError, calendar) = await _mcp.CallAsync("delta_price_calendar", new { flights = leg });
+        var (datesError, dates) = await _mcp.CallAsync("delta_flexible_dates", new { flights = leg });
 
         Assert.False(calendarError, calendar);
         Assert.False(datesError, dates);
         Assert.Equal("guest", JsonDocument.Parse(calendar).RootElement.GetProperty("priced_as").GetString());
         Assert.Equal([DeltaPageView.PriceCalendar, DeltaPageView.FlexibleDates], _app.Page.Calls.Select(c => c.View));
         Assert.All(_app.Page.Calls, c => Assert.Equal(Member, c.Profile?.AccountId));
+    }
+
+    // Without a Delta sign-in (#579).
+
+    private async Task<(McpTestClient Mcp, OAuthDriver Driver, OAuthDriver.Tokens Tokens)> ConnectedWithoutSigningInAsync()
+    {
+        var driver = new OAuthDriver(_app);
+        var tokens = await driver.ConnectWithoutAccountAsync(AuthTestApp.BaseUrl + "/delta/mcp", "delta");
+        return (new McpTestClient(_app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
+            () => Task.FromResult(tokens.AccessToken), "/delta/mcp"), driver, tokens);
+    }
+
+    /// <summary>What a sign-in on the home page leaves behind, with no agent involved.</summary>
+    private async Task SignedInElsewhereAsync(string account, string? owner = null)
+    {
+        owner ??= TestPeople.OwnerOf();
+        await _app.Services.GetRequiredService<SiteAccountIndex>().UpsertAsync(owner, OAuthDriver.Account(account, "delta"), CancellationToken.None);
+        await _app.Services.GetRequiredService<SiteSessionStore>().SetAsync(owner, "delta", account, Session(account, "www-token-1").ToJson(), CancellationToken.None);
+    }
+
+    private static readonly object SeaJfk = new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "2027-02-17" } }, price_in_miles = true };
+
+    [Theory]
+    [InlineData("delta_get_account")]
+    [InlineData("delta_list_trips")]
+    [InlineData("delta_prepare_booking")]
+    [InlineData("delta_preview_cancel")]
+    [InlineData("delta_cancel_trip")]
+    public async Task Without_a_sign_in_an_account_tool_gives_the_sign_in_page_and_asks_Delta_nothing(string tool)
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+
+        var (isError, answer) = await mcp.CallAsync(tool, new
+        {
+            delta_link = Multiplex.Sites.Delta.Tests.HandoffFixtures.Link,
+            confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample", refund_option = "ECREDIT", confirm_token = "x",
+        });
+
+        Assert.True(isError);
+        Assert.Contains($"{AuthTestApp.BaseUrl}/connect/delta?p=direct", answer);
+        Assert.Empty(_app.Delta.Sent);
+        Assert.Empty(_app.Trips.ListProfiles);
+        Assert.Empty(_app.Booking.Calls);
+        Assert.Null(_app.Cancel.Profile);
+    }
+
+    [Fact]
+    public async Task Without_a_sign_in_a_search_and_a_trip_lookup_run_as_a_guest()
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+
+        var (searchError, search) = await mcp.CallAsync("delta_search_flights", SeaJfk);
+        var (tripError, trip) = await mcp.CallAsync("delta_get_trip", new { confirmation_number = "ABC123", first_name = "Alex", last_name = "Sample" });
+
+        Assert.False(searchError, search);
+        Assert.False(tripError, trip);
+        Assert.Null(Assert.Single(_app.Page.Calls).Profile);
+        Assert.Null(Assert.Single(_app.Trips.Trips).Profile);
+    }
+
+    [Fact]
+    public async Task A_sign_in_made_later_reaches_an_app_already_connected()
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+        await SignedInElsewhereAsync(Member);
+
+        var (accountError, account) = await mcp.CallAsync("delta_get_account", new { });
+        var (searchError, search) = await mcp.CallAsync("delta_search_flights", SeaJfk);
+
+        Assert.False(accountError, account);
+        Assert.Equal(Member, JsonDocument.Parse(account).RootElement.GetProperty("skymiles_number").GetString());
+        Assert.False(searchError, search);
+        Assert.Equal(new DeltaPageProfile(TestPeople.OwnerOf(), Member), Assert.Single(_app.Page.Calls).Profile);
+    }
+
+    [Fact]
+    public async Task Another_persons_sign_in_is_never_used()
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+        await SignedInElsewhereAsync(Member, TestPeople.OwnerOf(TestPeople.Friend));
+
+        var (isError, answer) = await mcp.CallAsync("delta_get_account", new { });
+
+        Assert.True(isError, answer);
+        Assert.Empty(_app.Delta.Sent);
+    }
+
+    [Fact]
+    public async Task With_two_sign_ins_and_no_way_to_tell_which_no_account_is_used()
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+        await SignedInElsewhereAsync(Member);
+        await SignedInElsewhereAsync("9000000002");
+
+        var (isError, answer) = await mcp.CallAsync("delta_get_account", new { });
+
+        Assert.True(isError, answer);
+        Assert.Contains("choose the account, at " + AuthTestApp.BaseUrl + "/connect/delta?p=direct", answer);
+        Assert.Empty(_app.Delta.Sent);
+
+        // The page in that answer records the choice, and the same connection then works.
+        await _app.Services.GetRequiredService<PersonSiteAccounts>()
+            .ChooseAsync(TestPeople.OwnerOf(), OAuthDriver.Account(Member, "delta"), CancellationToken.None);
+        (isError, answer) = await mcp.CallAsync("delta_get_account", new { });
+
+        Assert.False(isError, answer);
+        Assert.Equal(Member, JsonDocument.Parse(answer).RootElement.GetProperty("skymiles_number").GetString());
+    }
+
+    [Fact]
+    public async Task A_connection_that_names_an_account_keeps_it_when_the_person_chooses_another()
+    {
+        await SignedInElsewhereAsync("9000000002");
+        await _app.Services.GetRequiredService<PersonSiteAccounts>()
+            .ChooseAsync(TestPeople.OwnerOf(), OAuthDriver.Account("9000000002", "delta"), CancellationToken.None);
+
+        var (isError, answer) = await _mcp.CallAsync("delta_list_trips", new { });
+
+        Assert.False(isError, answer);
+        Assert.Equal(Member, Assert.Single(_app.Trips.ListProfiles).AccountId);
+    }
+
+    [Fact]
+    public async Task A_cancel_previewed_on_one_account_is_not_confirmed_on_another()
+    {
+        var (mcp, _, _) = await ConnectedWithoutSigningInAsync();
+        var people = _app.Services.GetRequiredService<PersonSiteAccounts>();
+        await SignedInElsewhereAsync(Member);
+        await SignedInElsewhereAsync("9000000002");
+        await people.ChooseAsync(TestPeople.OwnerOf(), OAuthDriver.Account(Member, "delta"), CancellationToken.None);
+        var (_, preview) = await mcp.CallAsync("delta_preview_cancel", new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample" });
+        var token = JsonDocument.Parse(preview).RootElement.GetProperty("refund_options")[0].GetProperty("confirm_token").GetString();
+
+        await people.ChooseAsync(TestPeople.OwnerOf(), OAuthDriver.Account("9000000002", "delta"), CancellationToken.None);
+        var (isError, answer) = await mcp.CallAsync("delta_cancel_trip",
+            new { confirmation_number = "ZZZ999", first_name = "Alex", last_name = "Sample", refund_option = "ECREDIT", confirm_token = token });
+
+        Assert.True(isError);
+        Assert.Contains("Nothing was cancelled", answer);
+        Assert.Empty(_app.Cancel.Sent);
+    }
+
+    [Fact]
+    public async Task A_trip_list_Delta_signed_out_gives_the_sign_in_page()
+    {
+        _app.Trips.Fail = new DeltaPageException($"Delta signed you out. {DeltaTripPage.SignInAgain}.");
+
+        var (isError, answer) = await _mcp.CallAsync("delta_list_trips", new { });
+
+        Assert.True(isError);
+        Assert.Contains($"{DeltaTripPage.SignInAgain} at {AuthTestApp.BaseUrl}/connect/delta?p=direct", answer);
+    }
+
+    [Fact]
+    public async Task Ending_one_persons_sign_in_leaves_other_accounts_and_people_connected_to_theirs()
+    {
+        var driver = new OAuthDriver(_app);
+        var owner = TestPeople.OwnerOf();
+        async Task<string?> AccountOfAsync(OAuthDriver.Tokens tokens)
+        {
+            var endpoint = _app.Services.GetRequiredService<AuthenticatedEndpoints>().FindBySlug("delta")!;
+            var user = await _app.Services.GetRequiredService<TokenService>().ValidateAsync(tokens.AccessToken, endpoint, CancellationToken.None);
+            return user!.FindFirst(SiteClaims.AccountId)?.Value;
+        }
+        var ended = await driver.ConnectAsync(OAuthDriver.Account("9000000004", "delta"), AuthTestApp.BaseUrl + "/delta/mcp", "delta");
+        var other = await driver.ConnectAsync(OAuthDriver.Account("9000000005", "delta"), AuthTestApp.BaseUrl + "/delta/mcp", "delta");
+
+        await driver.Revoker.RevokeAccountAsync(TestPeople.OwnerOf(TestPeople.Friend), "delta", "9000000004", CancellationToken.None);
+        Assert.Equal("9000000004", await AccountOfAsync(ended));
+        await driver.Revoker.RevokeAccountAsync(owner, "delta", "9000000004", CancellationToken.None);
+
+        Assert.Null(await AccountOfAsync(ended));
+        Assert.Equal("9000000005", await AccountOfAsync(other));
+    }
+
+    [Fact]
+    public async Task The_tools_page_runs_Delta_with_and_without_a_sign_in()
+    {
+        var runner = _app.Services.GetRequiredService<Multiplex.Server.Mcp.WebToolRunner>();
+        var person = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new(SiteClaims.Owner, TestPeople.OwnerOf())], authenticationType: Multiplex.Server.Identity.MultiplexIdentity.CookieScheme));
+        Task<Multiplex.Server.Mcp.WebToolRun> RunAsync(string tool) =>
+            runner.RunAsync(person, "delta", tool, new Dictionary<string, JsonElement>(), CancellationToken.None);
+
+        var guest = Assert.IsType<Multiplex.Server.Mcp.WebToolRun.Ran>(await RunAsync("delta_reimbursement_form_options"));
+        await SignedInElsewhereAsync(Member);
+        var member = Assert.IsType<Multiplex.Server.Mcp.WebToolRun.Ran>(await RunAsync("delta_get_account"));
+
+        Assert.Null(guest.Account);
+        Assert.NotEqual(true, guest.Result.IsError);
+        Assert.Equal(Member, member.Account?.AccountId);
+        Assert.NotEqual(true, member.Result.IsError);
+    }
+
+    [Fact]
+    public async Task When_Delta_ends_the_sign_in_the_connection_keeps_its_other_tools()
+    {
+        var driver = new OAuthDriver(_app);
+        var tokens = await driver.ConnectAsync(OAuthDriver.Account("9000000003", "delta"), AuthTestApp.BaseUrl + "/delta/mcp", "delta");
+        await driver.Revoker.RevokeAccountAsync(TestPeople.OwnerOf(), "delta", "9000000003", CancellationToken.None);
+        var mcp = new McpTestClient(_app.CreateClient(), () => Task.FromResult(tokens.AccessToken), "/delta/mcp");
+
+        var (searchError, search) = await mcp.CallAsync("delta_search_flights", SeaJfk);
+        var (accountError, account) = await mcp.CallAsync("delta_get_account", new { });
+        var (renewed, _, _) = await driver.TokenAsync(OAuthDriver.Refresh(tokens.ClientId, tokens.RefreshToken));
+
+        Assert.False(searchError, search);
+        Assert.Null(Assert.Single(_app.Page.Calls).Profile);
+        Assert.True(accountError);
+        Assert.Contains("/connect/delta?p=direct", account);
+        Assert.Equal(HttpStatusCode.OK, renewed);
+    }
+
+    [Fact]
+    public async Task The_former_Delta_SkyMiles_address_names_the_new_one()
+    {
+        var response = await new OAuthDriver(_app).InitializeAsync("/delta-skymiles/mcp", accessToken: null);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains($"{AuthTestApp.BaseUrl}/delta/mcp", await response.Content.ReadAsStringAsync());
     }
 
     // The sign-in definition's own rules.
@@ -214,7 +438,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         var account = DeltaSkyMilesSignInDefinition.Account("""{"smNumber":"9000000001","firstName":"Pat","lastName":"Doe","loggedIn":true}""");
 
         Assert.NotNull(account);
-        Assert.Equal(("delta-skymiles", "9000000001", "Pat Doe"), (account.Site, account.AccountId, account.DisplayName));
+        Assert.Equal(("delta", "9000000001", "Pat Doe"), (account.Site, account.AccountId, account.DisplayName));
         Assert.Null(DeltaSkyMilesSignInDefinition.Account("""{"loggedIn":false}"""));
         Assert.Null(DeltaSkyMilesSignInDefinition.Account("<html>"));
     }
@@ -299,6 +523,13 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
             Store.Clear();
             Refresher.Next = () => null;
             Refresher.Calls = 0;
+            Services.GetRequiredService<Multiplex.Server.Auth.Store.IAuthStore>().WriteAsync(s =>
+            {
+                s.Choices.Clear();
+                return Multiplex.Server.Auth.Store.StoreWrite.Changed(0);
+            }, CancellationToken.None).GetAwaiter().GetResult();
+            foreach (var owner in new[] { TestPeople.OwnerOf(), TestPeople.OwnerOf(TestPeople.Friend) })
+                if (Services.GetRequiredService<SignInPaths>().SiteDirectory(owner, "delta") is var dir && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -326,8 +557,8 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         public McpTestClient McpFor(string account) =>
             new(CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }),
                 () => _tokens.GetOrAdd(account, async a =>
-                    (await new OAuthDriver(this).ConnectAsync(OAuthDriver.Account(a, "delta-skymiles"), BaseUrl + "/delta-skymiles/mcp", "delta-skymiles")).AccessToken),
-                "/delta-skymiles/mcp");
+                    (await new OAuthDriver(this).ConnectAsync(OAuthDriver.Account(a, "delta"), BaseUrl + "/delta/mcp", "delta")).AccessToken),
+                "/delta/mcp");
 
         private sealed class ForwardPage(App app) : IDeltaSearchPage
         {
@@ -421,7 +652,7 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         public void Clear() => _data.Clear();
 
         public Task<string?> GetAsync(string owner, string site, string accountId, CancellationToken ct) =>
-            Task.FromResult(owner == TestPeople.OwnerOf() && site == "delta-skymiles" && _data.TryGetValue(accountId, out var json) ? json : null);
+            Task.FromResult(owner == TestPeople.OwnerOf() && site == "delta" && _data.TryGetValue(accountId, out var json) ? json : null);
 
         public Task SetAsync(string owner, string site, string accountId, string snapshotJson, CancellationToken ct)
         {

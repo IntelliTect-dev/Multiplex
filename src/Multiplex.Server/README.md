@@ -64,7 +64,7 @@ app.Run();
 | `CombinedConnection` | Each service as a person's combined connection sees it (`ServicesAsync`), and their switches (`SwitchAsync`), for the app's own page |
 | `PersonSiteAccounts.OfAsync(owner, site, ct)` | Which of a person's accounts a service acts on when its connection names none: the one they last chose, else their only one |
 | `DirectSignIn.PathFor(slug)` | The page where a person signs in to a served service's site with no client being connected. It returns to `/#service-{slug}` |
-| `MultiplexServerBuilder.MoveSiteData(fromSlug, toSlug)` | A service's slug changed: when the server starts, moves each person's stored sign-ins (`users/{owner}/sites/{from}`) to the new slug, never deleting anything (a folder in the way is moved aside), and doing nothing when run again. Grants, tokens and pending authorizations for the old slug are revoked at start; the old address is 404. Startup fails unless the new slug is served, the old one is not, and no move chains or cycles |
+| `MultiplexServerBuilder.MoveSiteData(fromSlug, toSlug)` | A service's slug changed: when the server starts, moves each person's stored sign-ins (`users/{owner}/sites/{from}`) to the new slug, never deleting anything (a folder in the way is moved aside), and doing nothing when run again. Grants, tokens and pending authorizations for the old slug are revoked at start; the old address is 404, and its answer names the new one. Startup fails unless the new slug is served, the old one is not, and no move chains or cycles |
 | `MultiplexServerBuilder.UseIconFile(slug, file)` | Serves another PNG as a service's icon. By default it is `wwwroot/icons/{slug}.png` |
 | `MultiplexServerBuilder.Services`, `.Configuration`, `.Mcp` | The app's services and configuration, and the MCP server for anything `AddService` does not cover |
 | `app.MapMultiplexServer()` | Adds WebSockets, routing, the sign-in cookie, rate limits, the access gate and authorization, then maps `/healthz`, the OAuth endpoints, sign-out, each `/{slug}/mcp`, the icons, the connect pages, the Bitwarden settings pages and the hand-over pages. Call it after the app's exception handler and before its own pages |
@@ -82,8 +82,8 @@ app.Run();
 - **Every `/{slug}/mcp`** needs a bearer token for that endpoint, issued to a person still on the allowlist.
 - **Every other path,** the app's own pages included, needs a person signed in with Microsoft; a browser is sent to
   sign in.
-- **A request from the same machine is exempt** for pages, and for a service that acts for no one
-  (`NeedsSiteAccount = false` and no `UsesSites`). Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
+- **A request from the same machine is exempt** for pages, and for a service that needs no site account
+  (`NeedsSiteAccount = false` and no `UsesSites`), which then acts on none. Same machine means a loopback connection with no `X-Forwarded-For` or `Forwarded`
   header, a loopback `Host`, and no `Origin` other than a loopback one. That is what lets a person use Multiplex on
   their own PC without signing in. So **a reverse proxy or tunnel on the same machine must add `X-Forwarded-For`**:
   without it, every request it forwards looks local and gets in. Connecting a service, and calling one that acts on

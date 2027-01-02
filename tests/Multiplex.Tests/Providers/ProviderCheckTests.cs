@@ -71,13 +71,25 @@ public sealed class ProviderCheckTests : IDisposable
     }
 
     [Fact]
-    public void A_service_that_acts_for_no_one_takes_no_sign_in()
+    public void A_service_that_needs_no_site_account_may_offer_a_sign_in()
     {
         File.WriteAllBytes(Path.Combine(_folder, "icon.png"), Png);
 
         var problems = ProblemsOf(Installed(Service() with { SignIn = typeof(ExampleSignIn) }));
 
-        Assert.Contains("acts for no one, so it takes no sign-in definition", problems);
+        Assert.DoesNotContain("sign-in", problems);
+    }
+
+    [Fact]
+    public void An_optional_sign_in_is_on_the_sites_page_and_not_for_a_service_that_uses_other_sites()
+    {
+        File.WriteAllBytes(Path.Combine(_folder, "icon.png"), Png);
+
+        var form = ProblemsOf(Installed(Service() with { SignIn = typeof(SignIn.StubFormSignIn) }));
+        var composite = ProblemsOf(Installed(Service() with { SignIn = typeof(ExampleSignIn), UsesSites = ["polarsteps"] }));
+
+        Assert.Contains("which a plain form sign-in cannot be yet", form);
+        Assert.Contains("so it has none of its own", composite);
     }
 
     [Fact]

@@ -204,12 +204,13 @@ public sealed partial class AuthorizationServer(
     /// <summary>Why <paramref name="account"/> cannot complete an authorization for <paramref name="site"/>, or null.</summary>
     private string? AccountProblem(string site, SiteAccount? account)
     {
-        var needsAccount = endpoints.FindBySlug(site)?.NeedsSiteAccount ?? true;
+        var endpoint = endpoints.FindBySlug(site);
+        var needsAccount = endpoint?.NeedsSiteAccount ?? true;
         return (needsAccount, account) switch
         {
             (true, null) => $"The service '{site}' needs a site account.",
-            (false, not null) => $"The service '{site}' uses no site account.",
-            (true, { } a) when !string.Equals(a.Site, site, StringComparison.Ordinal) =>
+            (false, not null) when endpoint is not { SiteAccountOptional: true } => $"The service '{site}' uses no site account.",
+            (_, { } a) when !string.Equals(a.Site, site, StringComparison.Ordinal) =>
                 $"The account is for site '{a.Site}', but the authorization is for '{site}'.",
             _ => null,
         };

@@ -51,6 +51,7 @@ public sealed class WebToolRunner(
     ServedServices served,
     AuthenticatedEndpoints endpoints,
     SiteAccountIndex accounts,
+    OptionalSiteAccount optional,
     ServiceIdentity identity,
     ILoggerFactory loggers)
 {
@@ -73,12 +74,12 @@ public sealed class WebToolRunner(
 
     /// <summary>
     /// The site account a run for <paramref name="webUser"/> on the service would use: the first of the person's own
-    /// accounts for it. Null when the service uses none, nobody is signed in, or the person has none.
+    /// accounts for it, or the one an agent would use where the sign-in is optional. Null when the service uses none, nobody is signed in, or the person has none.
     /// </summary>
     public async Task<SiteAccount?> AccountForAsync(ClaimsPrincipal webUser, AuthenticatedEndpoint service, CancellationToken ct) =>
-        service.NeedsSiteAccount && MultiplexIdentity.PersonOf(webUser) is { } person
-            ? (await accounts.ListAsync(person.Owner, service.Slug, ct)).FirstOrDefault()
-            : null;
+        MultiplexIdentity.PersonOf(webUser) is not { } person ? null
+        : service.NeedsSiteAccount ? (await accounts.ListAsync(person.Owner, service.Slug, ct)).FirstOrDefault()
+        : await optional.ForAsync(person.Owner, service, ct);
 
     /// <summary>Runs <paramref name="tool"/> of the service at <paramref name="slug"/> as the person signed in on <paramref name="webUser"/>.</summary>
     public async Task<WebToolRun> RunAsync(ClaimsPrincipal webUser, string slug, string tool,
@@ -89,12 +90,8 @@ public sealed class WebToolRunner(
         var tools = McpEndpointRouting.ToolsFor(mcpOptions.Value.ToolCollection, service.Slug);
         if (!tools.TryGetPrimitive(tool, out _)) return new WebToolRun.NotFound();
 
-        SiteAccount? account = null;
-        if (service.NeedsSiteAccount)
-        {
-            account = await AccountForAsync(webUser, service, ct);
-            if (account is null) return new WebToolRun.NeedsSiteSignIn(service);
-        }
+        var account = await AccountForAsync(webUser, service, ct);
+        if (service.NeedsSiteAccount && account is null) return new WebToolRun.NeedsSiteSignIn(service);
 
         List<Claim> claims = [new(SiteClaims.Owner, person.Owner), new(SiteClaims.Site, service.Slug), new(SiteClaims.ClientId, ClientId)];
         if (account is not null) claims.Add(new Claim(SiteClaims.AccountId, account.AccountId));

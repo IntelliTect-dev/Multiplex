@@ -38,25 +38,20 @@ public sealed class GoogleFlightsProvider : IMultiplexProvider
 }
 
 /// <summary>
-/// Delta, as two connectors: <c>delta</c> acts for no one (its reimbursement form needs no Delta sign-in, so connecting
-/// it is a consent page); <c>delta-skymiles</c> reads Delta as the person's own SkyMiles account, signed in on Delta's
-/// own page in the mirrored browser (#343).
+/// Delta, one connector whose sign-in is optional (#579): reimbursement, trip lookup and flight search work without one;
+/// the person's own SkyMiles account, trips, booking hand-offs and cancels need it, made on Delta's own page in the
+/// mirrored browser (#343).
 /// </summary>
 public sealed class DeltaProvider : IMultiplexProvider
 {
     public IReadOnlyList<MultiplexService> Services { get; } =
         [
-            new(DeltaServiceRegistration.Slug, "Delta", "https://www.delta.com/")
+            new(DeltaServiceRegistration.Slug, DeltaServiceRegistration.DisplayName, "https://www.delta.com/")
             {
                 NeedsSiteAccount = false,
-                Stage = ServiceStage.Beta,
-                Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test. Flight searches run in Delta's own page in the server's browser and take about a minute.",
-            },
-            new(DeltaServiceRegistration.SkyMilesSlug, DeltaServiceRegistration.SkyMilesDisplayName, "https://www.delta.com/")
-            {
                 SignIn = typeof(DeltaSkyMilesSignInDefinition),
                 Stage = ServiceStage.Beta,
-                Warning = "Searches run in Delta's own page in the server's browser and take about a minute. Delta ends a sign-in after about 30 minutes; after that, searches price as a guest.",
+                Warning = "Filing a reimbursement request has not yet been tried against delta.com: the first real request is its first test. Searches run in Delta's own page in the server's browser and take about a minute. Delta ends a sign-in after about 30 minutes; after that, searches price as a guest.",
             },
         ];
 

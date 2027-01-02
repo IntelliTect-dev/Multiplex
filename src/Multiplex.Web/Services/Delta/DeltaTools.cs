@@ -15,8 +15,8 @@ namespace Multiplex.Web.Services.Delta;
 /// Delta at <c>/delta/mcp</c>: thin wrappers over the Delta library, which the PowerShell commands share. The library
 /// reads the arguments (<see cref="ReimbursementInput"/>), builds the preview (<see cref="ReimbursementPreview"/>),
 /// words the errors (<see cref="DeltaFailure"/>) and describes the tools (<see cref="DeltaDocs"/>); this class maps
-/// arguments in and JSON out, and runs the confirm step. No Delta sign-in: the reimbursement form works without one, and
-/// the flight searches run as a guest in Delta's own page in the server's browser (<see cref="DeltaSearch"/>, #496).
+/// arguments in and JSON out, and runs the confirm step. No tool here needs a Delta sign-in: the reimbursement form never uses one, and
+/// the searches and the trip lookup run as a guest, or as the person while they are signed in, in Delta's own page in the server's browser (<see cref="DeltaSearch"/>, #496).
 /// <c>delta_request_reimbursement</c> files a real claim, so it takes the confirm step (<see cref="ConfirmTokens"/>).
 /// </summary>
 [McpServerToolType]
@@ -24,6 +24,9 @@ namespace Multiplex.Web.Services.Delta;
 public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, IHttpContextAccessor httpContext, IDeltaSearchPage searchPage,
     IDeltaTripPage tripPage)
 {
+    /// <summary>The person's saved Delta profile when they are signed in to Delta; null searches as a guest.</summary>
+    private DeltaPageProfile? Profile() => DeltaServiceRegistration.ProfileOf(httpContext.HttpContext?.User);
+
     internal const string RequestTool = "delta_request_reimbursement";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -47,7 +50,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         [Description(Docs.ResultsPage)] int page = 1,
         CancellationToken ct = default) =>
         DeltaSearch.FlightsAsync(searchPage,
-            DeltaSearch.Build(flights, price_in_miles, adults, brand, include_basic, refundable_only, nonstop_only, page), profile: null, ct);
+            DeltaSearch.Build(flights, price_in_miles, adults, brand, include_basic, refundable_only, nonstop_only, page), Profile(), ct);
 
     [McpServerTool(Name = "delta_price_calendar", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.PriceCalendar)]
@@ -58,7 +61,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         [Description(Docs.IncludeBasic)] bool include_basic = false,
         [Description(Docs.NonstopOnly)] bool nonstop_only = false,
         CancellationToken ct = default) =>
-        DeltaSearch.CalendarAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), profile: null, ct);
+        DeltaSearch.CalendarAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), Profile(), ct);
 
     [McpServerTool(Name = "delta_flexible_dates", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.FlexibleDates)]
@@ -69,7 +72,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         [Description(Docs.IncludeBasic)] bool include_basic = false,
         [Description(Docs.NonstopOnly)] bool nonstop_only = false,
         CancellationToken ct = default) =>
-        DeltaSearch.FlexibleDatesAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), profile: null, ct);
+        DeltaSearch.FlexibleDatesAsync(searchPage, DeltaSearch.Build(flights, price_in_miles, 1, brand, include_basic, false, nonstop_only, 1), Profile(), ct);
 
     [McpServerTool(Name = "delta_find_trip", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.FindTrip)]
@@ -108,7 +111,7 @@ public sealed class DeltaTools(DeltaClient client, ConfirmTokens confirmTokens, 
         [Description(Docs.FirstName)] string first_name,
         [Description(Docs.LastName)] string last_name,
         CancellationToken ct = default) =>
-        DeltaTripAnswers.TripAsync(tripPage, confirmation_number, first_name, last_name, profile: null, ct);
+        DeltaTripAnswers.TripAsync(tripPage, confirmation_number, first_name, last_name, Profile(), ct);
 
     [McpServerTool(Name = "delta_reimbursement_form_options", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description(Docs.FormOptions)]

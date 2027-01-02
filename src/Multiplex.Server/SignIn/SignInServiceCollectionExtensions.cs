@@ -38,6 +38,7 @@ public static class SignInServiceCollectionExtensions
         services.TryAddSingleton<ISiteSessionRefresher>(sp => sp.GetRequiredService<SiteSessionRefresher>());
         services.TryAddSingleton<DirectSignIn>();
         services.TryAddSingleton<PersonSiteAccounts>();
+        services.TryAddSingleton<OptionalSiteAccount>();
         // What a service that uses other services' sign-ins may read of them (#367).
         services.TryAddSingleton<IUsedSiteSessions, UsedSiteSessions>();
         // First: a renamed service's sign-ins move to its new slug before anything else reads the folders (#371).

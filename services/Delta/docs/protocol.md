@@ -130,7 +130,7 @@ From recording S3 (2026-12-21, signed in, nothing bought). Its Delta side, narro
 4. Later pages (not read by the tool): `checkout/retrievecart`, `checkout/customer`, `populatePassengers`,
    `savePassengers`, `saveContactInfo`, `eligibility/upgradeEligibilityInfo`, then `/purchase/flights/express-checkout`.
 
-The tool `delta_skymiles_prepare_booking` opens a checked link (rebuilt from the parameters above alone) in Delta's own
+The tool `delta_prepare_booking` opens a checked link (rebuilt from the parameters above alone) in Delta's own
 page on the person's saved profile, reads steps 2 and 3 and clicks nothing. It shares the one-page-at-a-time turn and
 the shield pause with the trip pages.
 

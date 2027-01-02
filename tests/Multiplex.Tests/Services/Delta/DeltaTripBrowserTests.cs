@@ -279,7 +279,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
         var e = await Assert.ThrowsAsync<DeltaPageException>(() => RunAsync((answers, ct) => DeltaTripPage.ListAsync(_page, answers, ct)));
 
         Assert.Contains("signed you out", e.Message, StringComparison.Ordinal);
-        Assert.Contains("Reconnect", e.Message, StringComparison.Ordinal);
+        Assert.Contains("Sign in to Delta again", e.Message, StringComparison.Ordinal);
         Assert.Empty(_posts);
     }
 

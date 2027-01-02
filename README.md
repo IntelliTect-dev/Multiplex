@@ -216,7 +216,8 @@ built in the codi repository.
    `src/Multiplex.Web/Services/BuiltInProviders.cs` (and reference the project
    from `src/Multiplex.Web`): an `IMultiplexProvider` whose `MultiplexService` names the slug, display name,
    website and, for a service that acts on a site account, its sign-in
-   definition (`NeedsSiteAccount = false` for one that acts for no one), and
+   definition (`NeedsSiteAccount = false` for one that acts for no one, or that also
+   works without the sign-in it names), and
    whose `Register` adds what its tools need. Its icon is
    `wwwroot/icons/<name>.png`.
    A service that is not yet proven, such as one whose site may lock the

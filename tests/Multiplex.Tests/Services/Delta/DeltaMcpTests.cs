@@ -57,12 +57,13 @@ public sealed class DeltaMcpTests : IDisposable
     };
 
     [Fact]
-    public async Task The_Delta_address_lists_exactly_its_seven_tools()
+    public async Task The_Delta_address_lists_exactly_its_twelve_tools()
     {
         var tools = await _mcp.ListToolsAsync();
 
-        Assert.Equal(["delta_find_trip", "delta_flexible_dates", "delta_get_trip", "delta_price_calendar", "delta_reimbursement_form_options", "delta_request_reimbursement",
-                "delta_search_flights"],
+        Assert.Equal(["delta_cancel_trip", "delta_find_trip", "delta_flexible_dates", "delta_get_account", "delta_get_trip", "delta_list_trips",
+                "delta_prepare_booking", "delta_preview_cancel", "delta_price_calendar", "delta_reimbursement_form_options",
+                "delta_request_reimbursement", "delta_search_flights"],
             tools.Select(t => t.GetProperty("name").GetString()).Order());
     }
 

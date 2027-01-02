@@ -51,6 +51,9 @@ Multiplex.Web.Jobs.TripItMisfiledJobRegistration.AddTripItMisfiledJob(builder.Se
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
 server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
     Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.SignedInSlug);
+// #579: Delta SkyMiles became part of Delta. Its address says so, and its people's Delta sign-ins move with it.
+server.MoveSiteData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.FormerSkyMilesSlug,
+    Multiplex.Web.Services.Delta.DeltaServiceRegistration.Slug);
 // #580: one connection that holds every service. Added last, so the services keep their order.
 server.AddCombinedConnection(stage: ServiceStage.Beta);
 builder.Services.AddGeminiSignInCompletion();

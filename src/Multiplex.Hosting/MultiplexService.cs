@@ -8,13 +8,18 @@ public sealed record MultiplexService(string Slug, string DisplayName, string We
 {
     /// <summary>
     /// True (the default) when its tools act on a person's site account: connecting it signs in to the site with
-    /// <see cref="SignIn"/>. False for a service that acts for no one, where connecting it is a consent page.
+    /// <see cref="SignIn"/>. False for a service that works without one. With no <see cref="SignIn"/> it acts for no one,
+    /// and connecting it is a consent page. With one, the sign-in is optional (#579): connecting it offers the sign-in and
+    /// "Use without signing in", and a connection outlives the site ending the sign-in. Its tools see no
+    /// <see cref="SiteClaims.AccountId"/> until the person has signed in to the site, and then act as that account; a tool
+    /// that needs one answers with the sign-in page, <c>{BaseUrl}/connect/{slug}?p=direct</c>. Optional since 1.6.
     /// </summary>
     public bool NeedsSiteAccount { get; init; } = true;
 
     /// <summary>
     /// Its <see cref="ISiteSignInDefinition"/> type, resolved from DI, so it may take configuration. Required when
-    /// <see cref="NeedsSiteAccount"/>; none otherwise.
+    /// <see cref="NeedsSiteAccount"/>. Without that, the sign-in is optional; it is then one on the site's own page,
+    /// not an <see cref="ISiteFormSignIn"/>.
     /// </summary>
     public Type? SignIn { get; init; }
 

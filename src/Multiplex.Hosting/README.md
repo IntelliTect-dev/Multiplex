@@ -31,6 +31,14 @@ public static class ExampleTools
 }
 ```
 
+A service that works without its site sign-in, but does more with one, sets `NeedsSiteAccount = false` and names its
+`SignIn` (since 1.6). Connecting it offers the sign-in and "Use without signing in". `SiteClaims.AccountOf(user)` is null
+until the person has signed in to the site, on any of their apps or on the home page, and the sign-in page says that
+every app they connected can then use the account. A tool that needs the account
+answers with `{IMultiplexAddress.BaseUrl}/connect/{slug}?p=direct`, where the person signs in without connecting again.
+When the site ends the sign-in, the connection stays. Such a sign-in is on the site's own page, not a form
+(`ISiteFormSignIn`).
+
 A service whose tools act on several sites at once names them in `UsesSites` (since 1.5), such as
 `UsesSites = ["polarsteps", "facebook"]` with `NeedsSiteAccount = false`. Each must be served by some provider.
 Connecting the service asks the person to sign in to each site first, on that site's own page. The tools read those

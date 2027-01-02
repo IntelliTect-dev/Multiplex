@@ -26,24 +26,17 @@ public sealed partial class FlightRoutingTests
 
     [Theory]
     // Cash and comparing airlines: Google Flights. Miles, awards, certificates and Delta alone: Delta.
-    [InlineData("search_flights", "cash fares and to compare airlines", "delta_skymiles_search_flights")]
-    [InlineData("delta_skymiles_search_flights", "miles, award seats, upgrade certificates (GUC or RUC)", "search_flights")]
-    [InlineData("search_flights", "or else the Delta connector's", "delta_search_flights")]
-    [InlineData("delta_search_flights", "prices in miles, award seats and searches of Delta alone", "search_flights")]
-    [InlineData("delta_search_flights", "certificate status reads None", "Delta SkyMiles connector")]
+    [InlineData("search_flights", "cash fares and to compare airlines", "delta_search_flights")]
+    [InlineData("delta_search_flights", "miles, award seats, upgrade certificates (GUC or RUC)", "search_flights")]
+    [InlineData("delta_search_flights", "status reads None", "delta_get_account")]
     // Flexible dates: Google first when it is available, else Delta.
-    [InlineData("get_date_grid", "When this view is not available", "delta_skymiles_flexible_dates")]
-    [InlineData("get_price_graph", "When this view is not available", "delta_skymiles_price_calendar")]
-    [InlineData("delta_skymiles_flexible_dates", "first when it is connected and they are available", "get_date_grid")]
-    [InlineData("delta_skymiles_price_calendar", "first when it is connected and they are available", "get_price_graph")]
-    [InlineData("get_date_grid", "or else the Delta connector's", "delta_flexible_dates")]
-    [InlineData("get_price_graph", "or else the Delta connector's", "delta_price_calendar")]
+    [InlineData("get_date_grid", "When this view is not available", "delta_flexible_dates")]
+    [InlineData("get_price_graph", "When this view is not available", "delta_price_calendar")]
     [InlineData("delta_flexible_dates", "first when it is connected and they are available", "get_date_grid")]
     [InlineData("delta_price_calendar", "first when it is connected and they are available", "get_price_graph")]
     // Booking: a Delta flight on Delta, the others through the link.
     [InlineData("get_booking_options", "A Delta flight is bought from Delta itself", "delta.com")]
     [InlineData("get_booking_options", "every other airline's flight is bought through the link", "delta.com")]
-    [InlineData("delta_skymiles_search_flights", "A Delta flight is bought from Delta itself", "delta.com")]
     [InlineData("delta_search_flights", "A Delta flight is bought from Delta itself", "delta.com")]
     // Flight status: TripIt for the person's own trips, Delta for any other Delta flight.
     [InlineData("tripit_get_upcoming_itinerary", "status of a flight on the person's own trips", "Use it first for")]
@@ -66,9 +59,7 @@ public sealed partial class FlightRoutingTests
     public void Basic_Economy_is_off_unless_asked_in_both_flight_searches()
     {
         Assert.Contains("Basic Economy is left out unless", Tools["search_flights"], StringComparison.Ordinal);
-        Assert.Contains("Basic Economy and refundable-only are off unless asked", Tools["delta_skymiles_search_flights"], StringComparison.Ordinal);
         Assert.Equal(true, Default(typeof(GoogleFlightsTools), "search_flights", "exclude_basic_economy"));
-        Assert.Equal(false, Default(typeof(DeltaSkyMilesTools), "delta_skymiles_search_flights", "include_basic"));
         Assert.Contains("Basic Economy and refundable-only are off unless asked", Tools["delta_search_flights"], StringComparison.Ordinal);
         Assert.Equal(false, Default(typeof(DeltaTools), "delta_search_flights", "include_basic"));
         Assert.Equal(false, Default(typeof(DeltaTools), "delta_search_flights", "refundable_only"));

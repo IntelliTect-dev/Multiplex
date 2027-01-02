@@ -32,6 +32,7 @@ public sealed partial class AccessGate(
     TokenService tokens,
     MicrosoftSignInSettings microsoft,
     OAuthClients clients,
+    IEnumerable<SiteDataMove> moves,
     ILogger<AccessGate> logger)
 {
     private static readonly string[] OpenPaths =
@@ -56,6 +57,7 @@ public sealed partial class AccessGate(
             {
                 LogUnregisteredEndpoint(logger, slug);
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
+                await SayWhereItMovedAsync(context, slug);
                 return;
             }
             await McpAsync(context, endpoint);
@@ -70,6 +72,22 @@ public sealed partial class AccessGate(
         }
 
         await ChallengeAsync(context);
+    }
+
+    /// <summary>
+    /// An address a service moved from is not served, but an app may still have it: the answer names the new one, as the
+    /// JSON-RPC error an MCP client reads (#579).
+    /// </summary>
+    private async Task SayWhereItMovedAsync(HttpContext context, string slug)
+    {
+        if (moves.FirstOrDefault(m => string.Equals(m.FromSlug, slug, StringComparison.OrdinalIgnoreCase)) is not { } move
+            || endpoints.FindBySlug(move.ToSlug) is not { } now) return;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            jsonrpc = "2.0",
+            id = (string?)null,
+            error = new { code = -32000, message = $"This connector moved: remove it, and use {now.Title} at {now.Resource} instead." },
+        }, context.RequestAborted);
     }
 
     private async Task McpAsync(HttpContext context, AuthenticatedEndpoint endpoint)
@@ -94,6 +112,8 @@ public sealed partial class AccessGate(
             return;
         }
 
+        if (endpoint.SiteAccountOptional && context.RequestServices.GetService<OptionalSiteAccount>() is { } optional)
+            await optional.AddToAsync(principal, endpoint, context.RequestAborted);
         context.User = principal;
         await next(context);
     }
