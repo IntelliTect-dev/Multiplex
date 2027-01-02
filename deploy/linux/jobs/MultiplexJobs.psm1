@@ -536,7 +536,7 @@ function Set-MultiplexEnvValue {
         # Docker Compose and the jobs read a single-quoted value as it is; neither can read a quote inside one alike.
         if ($value.Contains("'")) { throw "The value of $name holds a single quote, which the file cannot keep." }
         $text = if ($value -match '^[A-Za-z0-9_.~-]+\z') { "$name=$value" } else { "$name='$value'" }
-        $at = $lines.FindLastIndex({ param($l) $l -match "^\s*$name\s*=" })
+        $at = $lines.FindLastIndex({ param($l) $l -cmatch "^\s*$name\s*=" })
         if ($at -ge 0) { $lines[$at] = $text } else { $lines.Add($text) }
     }
     Write-OwnerOnlyFile -Path $Path -Content (($lines -join "`n") + "`n")
@@ -547,9 +547,9 @@ function Set-MultiplexEnvValue {
 function Get-PlainEnvValue {
     param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [string] $Name)
     if (-not (Test-Path -LiteralPath $Path)) { return '' }
-    $line = @(Get-Content -LiteralPath $Path) -match "^\s*(export\s+)?$Name\s*=" | Select-Object -Last 1
+    $line = @(Get-Content -LiteralPath $Path) -cmatch "^\s*(export\s+)?$Name\s*=" | Select-Object -Last 1
     if (-not $line) { return '' }
-    if ($line -notmatch "^\s*$Name\s*=\s*(?:'(?<v>[^']*)'|`"(?<v>[^`"``$\\]*)`"|(?<v>[^\s'`"``$\\#]*))\s*\z") {
+    if ($line -cnotmatch "^\s*$Name\s*=\s*(?:'(?<v>[^']*)'|`"(?<v>[^`"``$\\]*)`"|(?<v>[^\s'`"``$\\#]*))\s*\z") {
         throw "Write the value of $Name in single quotes, so that every program reads it alike."
     }
     return $Matches['v']
