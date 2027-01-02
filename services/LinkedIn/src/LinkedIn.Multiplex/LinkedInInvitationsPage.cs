@@ -22,7 +22,7 @@ internal sealed record PageInvitation(
 /// Reads the received-invitations page (<c>/mynetwork/invitation-manager/received/</c>), recorded on
 /// 2026-11-19. The server-rendered HTML wraps each invitation in an element keyed
 /// <c>invitation_manager_row_urn:li:invitation:{id}</c> holding the sender's name, headline and note;
-/// the page's flight data carries, keyed by the same invitation id, the Ignore and Accept actions
+/// the page's data (see <see cref="LinkedInSdui"/>) carries, keyed by the same invitation id, the Ignore and Accept actions
 /// (<c>addaInvitationAction</c>) with the invitation's validation token and the sender's profile id.
 /// People are tied to invitations only through that id, never by position: a row without its own
 /// Ignore action means the page is not what this reader expects, and nothing is returned.
@@ -71,9 +71,10 @@ internal static partial class LinkedInInvitationsPage
                 new LinkedInPerson(ignore.ProfileId, name, Headline(row)),
                 Note(row),
                 ignore.Json,
-                hasAccept ? accept.Json : null,
-                hasAccept ? null : warning.Title,
-                hasAccept ? null : warning.Json));
+                // LinkedIn's warning wins over a direct Accept for the same invitation, so the person always sees it.
+                hasWarning ? null : accept.Json,
+                hasWarning ? warning.Title : null,
+                hasWarning ? warning.Json : null));
         }
         return invitations;
     }

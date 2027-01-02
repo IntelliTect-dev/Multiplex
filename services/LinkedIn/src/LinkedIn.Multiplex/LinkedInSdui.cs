@@ -4,8 +4,8 @@ namespace Multiplex.Web.Services.LinkedIn;
 
 /// <summary>
 /// Reads LinkedIn's server-driven pages (its "flagship-web" app): the page's HTML carries the
-/// screen's data as React flight text inside script strings, where every JSON quote is escaped
-/// (<c>\"</c>). The actions the page's buttons send (<c>proto.sdui.actions.core.ServerRequest</c>,
+/// screen's data as React flight text, inside script strings where every JSON quote is escaped
+/// (<c>\"</c>, recorded 2026-11-19) or as plain JSON (seen 2027-01-02). The actions the page's buttons send (<c>proto.sdui.actions.core.ServerRequest</c>,
 /// <c>…NavigateToScreen</c>) are JSON objects in that text.
 /// </summary>
 internal static class LinkedInSdui
