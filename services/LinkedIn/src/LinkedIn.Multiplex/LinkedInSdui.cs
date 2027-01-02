@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Multiplex.Web.Services.LinkedIn;
@@ -12,12 +13,33 @@ namespace Multiplex.Web.Services.LinkedIn;
 internal static partial class LinkedInSdui
 {
     /// <summary>
-    /// What the page's scripts hold, as one text. LinkedIn sends the data in pieces, each in a script of its own and cut
-    /// anywhere, also in the middle of a name (seen 2027-01-02). What people wrote in the page's markup is left out.
+    /// The page's data, as one text. LinkedIn sends it in pieces, each in a script of its own and cut anywhere, also in
+    /// the middle of a name (seen 2027-01-02). Scripts with the same tag as the first piece are the pieces, because the
+    /// page can run another script between two of them; when no other script has that tag, every script is taken.
+    /// What people wrote in the page's markup is left out.
     /// </summary>
-    public static string ScriptText(string html) => string.Concat(ScriptPattern().Matches(html).Select(m => m.Groups[1].Value));
+    public static string ScriptText(string html)
+    {
+        var scripts = ScriptPattern().Matches(html);
+        var tag = scripts.FirstOrDefault(m => m.Groups["text"].ValueSpan.Contains("proto.sdui.", StringComparison.Ordinal))?.Groups["tag"].Value;
+        var pieces = scripts.Where(m => m.Groups["tag"].Value == tag).ToList();
+        // A line break at either end of a piece is the page's layout: inside the data a line break is escaped.
+        return string.Concat((pieces.Count > 1 ? pieces : scripts.AsEnumerable()).Select(m => m.Groups["text"].Value.Trim('\r', '\n')));
+    }
 
-    [GeneratedRegex("""<script\b[^>]*>(.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    /// <summary>Whether a value is, or holds, a path to another place in the page's data (<c>"$1a:props:value"</c>) in place of the value there.</summary>
+    public static bool HasReference(JsonNode? node) => node switch
+    {
+        JsonObject o => o.Any(p => HasReference(p.Value)),
+        JsonArray a => a.Any(HasReference),
+        JsonValue v => v.TryGetValue<string>(out var text) && ReferencePattern().IsMatch(text),
+        _ => false,
+    };
+
+    [GeneratedRegex("""^\$[A-Z]?[0-9a-f]+(?::|$)""")]
+    private static partial Regex ReferencePattern();
+
+    [GeneratedRegex("""(?<tag><script\b[^>]*>)(?<text>.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex ScriptPattern();
 
     /// <summary>Removes one level of string escaping, so the embedded JSON reads as JSON (its own escapes intact).</summary>

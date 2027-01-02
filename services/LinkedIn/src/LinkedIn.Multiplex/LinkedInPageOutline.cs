@@ -46,13 +46,15 @@ internal static partial class LinkedInPageOutline
 
         var start = at ?? First(html, s_markupAnchors);
         if (start >= 0) outline.Append("\nmarkup: ").Append(Markup(html, start));
+        // The data as the reader sees it, its pieces joined.
+        var data = LinkedInSdui.ScriptText(html);
         foreach (var anchor in s_dataAnchors)
         {
-            var found = html.IndexOf(anchor, StringComparison.Ordinal);
-            if (found >= 0) outline.Append("\ndata at ").Append(anchor).Append(": ").Append(Data(html, found));
+            var found = data.IndexOf(anchor, StringComparison.Ordinal);
+            if (found >= 0) outline.Append("\ndata at ").Append(anchor).Append(": ").Append(Data(data, found));
         }
         outline.Append("\naction types:");
-        foreach (var type in ActionTypePattern().Matches(html).GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal))
+        foreach (var type in ActionTypePattern().Matches(data).GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal))
             outline.Append(CultureInfo.InvariantCulture, $" {(EnumNamePattern().IsMatch(type.Key) ? type.Key : ReferencePattern().IsMatch(type.Key) ? "(reference)" : "~")} x{type.Count()}");
 
         var firstData = html.IndexOf("$type", StringComparison.Ordinal);
@@ -61,7 +63,7 @@ internal static partial class LinkedInPageOutline
             var script = html.LastIndexOf("<script", firstData, StringComparison.Ordinal);
             if (script >= 0) outline.Append("\ndata starts: ").Append(Data(html, script, 0, 600));
         }
-        if (id is not null) outline.Append(RowData(html, id));
+        if (id is not null) outline.Append(RowData(data, id));
         return outline.ToString();
     }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Multiplex.Web.Services.LinkedIn;
 
 namespace Multiplex.Tests.Services.LinkedIn;
@@ -78,12 +79,13 @@ public sealed class LinkedInInvitationsTests
     [InlineData(1_000, "")]
     [InlineData(50, "")]
     [InlineData(50, "\n<div hidden><p>Loading</p></div>\n")]
+    [InlineData(50, "<script>$RC(\"B:1\",\"S:1\")</script>")]
     public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between)
     {
         var whole = Page([s_jane, s_kim, s_sam], navigate: true, escapedData: false);
         var start = whole.IndexOf("<script>", StringComparison.Ordinal) + "<script>".Length;
         var end = whole.IndexOf("</script>", StringComparison.Ordinal);
-        var pieces = whole[start..end].Chunk(pieceLength).Select(c => "<script id=\"data\">" + new string(c) + "</script>");
+        var pieces = whole[start..end].Chunk(pieceLength).Select(c => "<script id=\"data\">\n" + new string(c) + "\n</script>");
         var html = whole[..(start - "<script>".Length)] + string.Join(between, pieces) + whole[(end + "</script>".Length)..];
 
         var invitations = LinkedInInvitationsPage.Parse(html);
@@ -103,6 +105,44 @@ public sealed class LinkedInInvitationsTests
         Assert.Null(invitation.WarningTitle);
         Assert.NotNull(invitation.AcceptAction);
     }
+
+    [Fact]
+    public void Data_cut_into_scripts_with_different_tags_reads_as_one()
+    {
+        var whole = Page([s_jane, s_kim], navigate: true, escapedData: false);
+        var cut = whole.IndexOf("ServerRequest", StringComparison.Ordinal) + 3;
+
+        var invitations = LinkedInInvitationsPage.Parse(whole[..cut] + "</script><script id=\"2\">" + whole[cut..]);
+
+        Assert.Equal(LinkedInInvitationsPage.Parse(whole), invitations);
+    }
+
+    // The page writes a repeated value as a path to its first copy, which means nothing to LinkedIn's server.
+    [Fact]
+    public void A_reference_in_what_the_page_does_on_failure_is_not_sent()
+    {
+        var action = ActionValue(s_jane);
+        action["onClientRequestFailureAction"] = JsonNode.Parse("""{"actions":["$185:props:children:0:action:actions:6"]}""");
+
+        var body = JsonNode.Parse(LinkedInClient.ActionEnvelope(action.ToJsonString(), "screen"))!;
+
+        Assert.Equal("""{"actions":[]}""", body["serverRequest"]!["onClientRequestFailureAction"]!.ToJsonString());
+        Assert.Equal(s_jane.Id, body["requestedArguments"]!["payload"]!["invitationUrn"]!["invitationId"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void An_action_whose_own_arguments_hold_a_reference_is_never_sent()
+    {
+        var action = ActionValue(s_jane);
+        action["requestedArguments"]!["payload"]!["postActionSentConfigs"] = "$185:props:configs";
+
+        var error = Assert.Throws<LinkedInApiException>(() => LinkedInClient.ActionEnvelope(action.ToJsonString(), "screen"));
+
+        Assert.Contains("nothing was sent", error.Message, StringComparison.Ordinal);
+    }
+
+    private static JsonObject ActionValue(Row row) =>
+        JsonNode.Parse(JsonSerializer.Serialize(Action(row, "ACCEPT")))!["value"]!.DeepClone().AsObject();
 
     [Fact]
     public void An_action_whose_text_holds_a_quote_reads_from_a_page_with_unescaped_data()
