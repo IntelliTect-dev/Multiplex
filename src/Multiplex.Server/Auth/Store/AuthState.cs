@@ -38,6 +38,9 @@ public sealed class AuthState
     /// </summary>
     public Dictionary<string, AgentConnectionRecord> Connections { get; init; } = new(StringComparer.Ordinal);
 
+    /// <summary>What each person chose for each service (#580), by <see cref="PersonChoice.KeyOf"/>.</summary>
+    public Dictionary<string, PersonChoice> Choices { get; init; } = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Remembers that tokens were just issued in <paramref name="grant"/>. A new sign-in (<paramref name="signedIn"/>)
     /// forgets how earlier calls went: they say nothing about this one.
@@ -283,3 +286,11 @@ public sealed record RefreshTokenRecord(
     string ClientId,
     DateTimeOffset ExpiresAt,
     bool Used = false);
+
+/// <summary>What a person chose for one service (#580); null is no choice yet.</summary>
+/// <param name="On">Whether the service is in the combined connection.</param>
+/// <param name="AccountId">The site account it acts on when a connection names none.</param>
+public sealed record PersonChoice(string Owner, string Slug, bool? On = null, string? AccountId = null)
+{
+    public static string KeyOf(string owner, string slug) => $"{owner}\n{slug}";
+}

@@ -37,6 +37,32 @@ body {
   cursor: pointer;
 }
 
+/* A service's switch in the combined connection (#580). */
+.combined {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.combined button {
+  background: transparent;
+  border: 1px solid #888;
+  border-radius: 1rem;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  min-width: 3.5rem;
+  padding: 0.2rem 0.75rem;
+}
+
+.combined button[aria-checked="true"] {
+  background: #166534;
+  border-color: #166534;
+  color: #fff;
+}
+
 .add-again {
   color: #666;
   font-size: 0.85em;

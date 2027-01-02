@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Server;
 using Multiplex.Server;
 using Multiplex.Server.Auth;
@@ -24,11 +25,16 @@ public sealed class ToolsTestApp : AuthTestApp
     public const string Slug = "echo";
     public const string OpenSlug = "echo-open";
 
+    /// <summary>In place of Bitwarden, for a person who links it.</summary>
+    internal SignIn.BitwardenStoreTests.FakeVaults Vaults { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureServices(services =>
         {
+            services.RemoveAll<ISecretVaultFactory>();
+            services.AddSingleton<ISecretVaultFactory>(Vaults);
             var served = (ServedServices)services.Single(d => d.ServiceType == typeof(ServedServices)).ImplementationInstance!;
             served.Add(new MultiplexService(Slug, "Echo", "https://echo.example.test/") { NeedsSiteAccount = true });
             served.Add(new MultiplexService(OpenSlug, "Echo Open", "https://echo.example.test/") { NeedsSiteAccount = false });
@@ -66,6 +72,22 @@ public static class EchoTools
 
     [McpServerTool(Name = "echo_fail"), Description("Always fails.")]
     public static string Fail() => throw new InvalidOperationException("broken");
+
+    [McpServerTool(Name = "echo_session"), Description("Says the stored session of the account it runs as.")]
+    public static async Task<string> Session(IHttpContextAccessor http, ISiteSessionStore sessions, CancellationToken ct)
+    {
+        var a = SiteClaims.AccountOf(http.HttpContext?.User) ?? throw new ModelContextProtocol.McpException("No account.");
+        return await sessions.GetAsync(a.Owner, a.Site, a.AccountId, ct) ?? "none";
+    }
+
+    [McpServerTool(Name = "echo_ended"), Description("Finds the account signed out, as a site's refresh does.")]
+    public static async Task<string> Ended(IHttpContextAccessor http, SiteAccountIndex accounts, IGrantRevoker grants, CancellationToken ct)
+    {
+        var a = SiteClaims.AccountOf(http.HttpContext?.User) ?? throw new ModelContextProtocol.McpException("No account.");
+        await accounts.RemoveAsync(a.Owner, a.Site, a.AccountId, ct);
+        await grants.RevokeAccountAsync(a.Owner, a.Site, a.AccountId, ct);
+        throw new ModelContextProtocol.McpException("Your Echo session has ended. Reconnect the Echo connector.");
+    }
 
     [McpServerTool(Name = "echo_shapes"), Description("Says its arguments back.")]
     public static string Shapes(

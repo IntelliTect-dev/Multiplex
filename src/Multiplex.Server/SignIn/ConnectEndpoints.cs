@@ -14,7 +14,8 @@ namespace Multiplex.Server.SignIn;
 /// or accepted (#52). For a service that uses no site account: one "Allow" and back to the client. For a service
 /// that uses other services' sites (<see cref="MultiplexService.UsesSites"/>, #367): its page lists those sites, each
 /// signed in to on that site's own connect page, reached with the same pending authorization and returning here; its
-/// "Allow" needs a session on every one.
+/// "Allow" needs a session on every one. A person may also sign in to a service's site with no connection being added
+/// (<see cref="DirectSignIn.PathFor"/>, #580), and then returns to the home page.
 /// </summary>
 public static class ConnectEndpoints
 {
@@ -61,6 +62,12 @@ public static class ConnectEndpoints
             await WriteHtmlAsync(context, 200, nonce => ConnectHtml.UsedSites(nonce, pending, person.Email, Token(context), used, notice));
             return;
         }
+        if (site is null && CombinedAt(context, pending.Site) is { } combined)
+        {
+            var on = (await combined.ServicesAsync(person.Owner, context.RequestAborted)).Where(s => s.On).Select(s => s.Service.DisplayName).ToList();
+            await WriteHtmlAsync(context, 200, nonce => ConnectHtml.CombinedConsent(nonce, pending, person.Email, Token(context), on, notice));
+            return;
+        }
         var saved = site is null ? [] : await SavedAccountsAsync(context.RequestServices, person.Owner, site, context.RequestAborted);
         await WriteHtmlAsync(context, 200, nonce => site is null
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
@@ -74,7 +81,9 @@ public static class ConnectEndpoints
     private static async Task StartAsync(HttpContext context, string slug, string? p)
     {
         // "Start again" on a sign-in a page of this server started (DirectSignIn): that page starts it, not a client's authorization.
-        if (DirectSignIn.IsDirect(p) && context.RequestServices.GetRequiredService<LiveSignInRegistry>().FindForPending(p!) is { ReturnTo: { } page } ended
+        // A served service's own direct sign-in starts here instead, below.
+        if (DirectSignIn.IsDirect(p) && context.RequestServices.GetRequiredService<ServedServices>().Find(slug) is null
+            && context.RequestServices.GetRequiredService<LiveSignInRegistry>().FindForPending(p!) is { ReturnTo: { } page } ended
             && ended.Owner == PersonOf(context)?.Owner)
         {
             SeeOther(context, page);
@@ -280,7 +289,11 @@ public static class ConnectEndpoints
     private static async Task<string?> FinishAsync(HttpContext context, PendingAuthorization pending, Identity.MultiplexPerson person,
         ISiteSignInDefinition? site, SiteAccount? account)
     {
-        if (ReturnToOf(pending, site) is { } back) return back;
+        if (ReturnToOf(pending, site) is { } back)
+        {
+            if (DirectSignIn.IsDirect(pending.Id) && account is not null) await ChooseAsync(context, person.Owner, account);
+            return back;
+        }
         try
         {
             return LocationOf(await context.RequestServices.GetRequiredService<IAuthorizationCompleter>()
@@ -342,6 +355,7 @@ public static class ConnectEndpoints
             context.Response.Redirect($"/connect/{attempt.Slug}/live?a={Uri.EscapeDataString(attempt.Id)}");
             return;
         }
+        if (DirectSignIn.IsDirect(attempt.PendingId) && attempt.Account is { } signedIn) await ChooseAsync(context, attempt.Owner, signedIn);
         Logger(context).LogInformation("Connect for {Site} completed after a live sign-in.", attempt.Slug);
         context.Response.Redirect(LocationOf(redirect));
     }
@@ -365,6 +379,11 @@ public static class ConnectEndpoints
                 return;
             }
             redirect = await attempt.CancelAsync(completer);
+        }
+        else if (person is not null && p == DirectSignIn.PendingId(person.Owner, slug))
+        {
+            if (services.GetRequiredService<LiveSignInRegistry>().FindForPending(p) is { } running) await running.CancelAsync(null);
+            redirect = new Uri(DirectSignIn.ReturnPathFor(slug), UriKind.Relative);
         }
         else if (!string.IsNullOrEmpty(p) && completer is not null)
         {
@@ -410,9 +429,21 @@ public static class ConnectEndpoints
 
     private static string ConnectPathOf(PendingAuthorization pending) => $"/connect/{pending.Site}?p={Uri.EscapeDataString(pending.Id)}";
 
-    /// <summary>The connect page to go back to after a sign-in to <paramref name="site"/> that another service uses; null otherwise.</summary>
+    /// <summary>
+    /// The page to go back to after a sign-in to <paramref name="site"/>: the connect page of another service that uses it, or
+    /// the home page for a direct one (#580); null otherwise.
+    /// </summary>
     private static string? ReturnToOf(PendingAuthorization pending, ISiteSignInDefinition? site) =>
-        site is null || string.Equals(site.Slug, pending.Site, StringComparison.OrdinalIgnoreCase) ? null : ConnectPathOf(pending);
+        DirectSignIn.IsDirect(pending.Id) ? DirectSignIn.ReturnPathFor(pending.Site)
+        : site is null || string.Equals(site.Slug, pending.Site, StringComparison.OrdinalIgnoreCase) ? null : ConnectPathOf(pending);
+
+    /// <summary>The combined connection (#580) when it is what <paramref name="slug"/> names.</summary>
+    private static Mcp.CombinedConnection? CombinedAt(HttpContext context, string slug) =>
+        context.RequestServices.GetService<Mcp.CombinedConnection>() is { } combined && combined.IsAt(slug) ? combined : null;
+
+    /// <summary>The account a person signed in to directly is the one the service then acts on (<see cref="PersonSiteAccounts"/>).</summary>
+    private static Task ChooseAsync(HttpContext context, string owner, SiteAccount account) =>
+        context.RequestServices.GetRequiredService<PersonSiteAccounts>().ChooseAsync(owner, account, context.RequestAborted);
 
     /// <summary>A redirect's Location: a client's absolute URL, or a page on this server.</summary>
     internal static string LocationOf(Uri url) => url.IsAbsoluteUri ? url.AbsoluteUri : url.OriginalString;
@@ -495,6 +526,24 @@ public static class ConnectEndpoints
         {
             await NotYoursAsync(context);
             return null;
+        }
+
+        if (DirectSignIn.IsDirect(pendingId))
+        {
+            var served = services.GetRequiredService<ServedServices>().Find(slug);
+            var definition = services.GetServices<ISiteSignInDefinition>().FirstOrDefault(d => d.Slug == served?.Slug);
+            if (served is null || definition is null)
+            {
+                await WriteHtmlAsync(context, 404, nonce => ConnectHtml.Message(nonce, "Not found", "No service here has a sign-in at this address."));
+                return null;
+            }
+            var own = DirectSignIn.PendingId(person.Owner, served.Slug);
+            if (pendingId != DirectSignIn.Anyone && pendingId != own)
+            {
+                await NotYoursAsync(context);
+                return null;
+            }
+            return (new PendingAuthorization(own, served.Slug, "Multiplex", DateTimeOffset.MaxValue, null, person.Owner, served.DisplayName), definition, person);
         }
 
         if (services.GetService<IAuthorizationCompleter>() is not { } completer)

@@ -1,5 +1,9 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Multiplex.Server.Auth;
+using Multiplex.Server.Identity;
+using Multiplex.Server.Mcp;
+using Multiplex.Server.SignIn;
 using Multiplex.Web.Agents;
 
 namespace Multiplex.Web.Pages;
@@ -8,7 +12,7 @@ namespace Multiplex.Web.Pages;
 /// The home page: each service's MCP address, with a way to add it to Claude, ChatGPT or Gemini from the browser,
 /// on a phone or a laptop alike (#114). A connector added on the account also appears in the phone apps.
 /// </summary>
-public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected, TimeProvider time) : PageModel
+public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connected, TimeProvider time, CombinedConnection combined) : PageModel
 {
     /// <summary>
     /// For the signed-in person, the agents they connected to each service, by slug (#398), with whether each still is
@@ -18,9 +22,35 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
 
     public async Task OnGetAsync(CancellationToken ct)
     {
-        if (Multiplex.Server.Identity.MultiplexIdentity.PersonOf(User) is { } person)
-            Connections = await ConnectionStatusEndpoint.ForPersonAsync(connected, person.Owner, time.GetUtcNow(), ct);
+        if (MultiplexIdentity.PersonOf(User) is not { } person) return;
+        Connections = await ConnectionStatusEndpoint.ForPersonAsync(connected, person.Owner, time.GetUtcNow(), ct);
+        Combined = (await combined.ServicesAsync(person.Owner, ct)).ToDictionary(s => s.Service.Slug, StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// For the signed-in person, each service as their combined connection (#580) sees it, by slug. Null when nobody is
+    /// signed in, so no switch shows.
+    /// </summary>
+    public IReadOnlyDictionary<string, CombinedService>? Combined { get; private set; }
+
+    /// <summary>The name of the combined connection, which the switches are for.</summary>
+    public string CombinedName => combined.DisplayName;
+
+    public bool IsCombined(AuthenticatedEndpoint service) => combined.IsAt(service.Slug);
+
+    /// <summary>Turns a service on or off in the person's combined connection.</summary>
+    public async Task<IActionResult> OnPostSwitchAsync([FromForm] string? slug, [FromForm] bool on, CancellationToken ct)
+    {
+        if (MultiplexIdentity.PersonOf(User) is not { } person) return Unauthorized();
+        // The slug is known to be a service's once it is found, so it is safe in the address.
+        return await combined.SwitchAsync(person.Owner, slug ?? "", on, ct)
+            ? LocalRedirect(DirectSignIn.ReturnPathFor(slug!.ToLowerInvariant()))
+            : NotFound();
+    }
+
+    /// <summary>What an account is called on its row: its name, else its email, else its id.</summary>
+    public static string NameOf(SiteAccount account) =>
+        string.IsNullOrWhiteSpace(account.DisplayName) ? account.Emails.FirstOrDefault() ?? account.AccountId : account.DisplayName;
 
     /// <summary>The agents the person connected to <paramref name="service"/>, or none.</summary>
     public IReadOnlyList<AgentStatus> AgentsOn(AuthenticatedEndpoint service) =>
@@ -65,8 +95,8 @@ public class IndexModel(AuthenticatedEndpoints endpoints, ConnectedAgents connec
     /// <summary>Claude's list of the person's connectors, where one is managed or connected again.</summary>
     public const string ClaudeConnectorsPage = "https://claude.ai/customize/connectors";
 
-    /// <summary>Every service, with its full public address, in registration order.</summary>
-    public IReadOnlyList<AuthenticatedEndpoint> Services => endpoints.All;
+    /// <summary>The combined connection, then every service, in registration order, each with its full public address.</summary>
+    public IReadOnlyList<AuthenticatedEndpoint> Services => [.. endpoints.All.OrderBy(e => !IsCombined(e))];
 
     /// <summary>The name a connector is given in Claude, ChatGPT or Gemini: the service's name with "(Multiplex)" after it, so it is told apart from a site's own connector (#331).</summary>
     public static string ConnectorName(AuthenticatedEndpoint service) => $"{service.DisplayName} (Multiplex)";

@@ -26,13 +26,14 @@ public static class McpEndpointRouting
         }
     }
 
-    /// <summary>Maps an MCP endpoint at each of the <see cref="ServedServices.EndpointPaths"/>.</summary>
+    /// <summary>Maps an MCP endpoint at each of the <see cref="ServedServices.EndpointPaths"/>, and the combined connection's (#580).</summary>
     public static void MapMcpEndpoints(this IEndpointRouteBuilder app)
     {
         foreach (var path in app.ServiceProvider.GetRequiredService<ServedServices>().EndpointPaths)
         {
             app.MapMcp(path);
         }
+        if (app.ServiceProvider.GetService<CombinedConnection>() is { } combined) app.MapMcp($"/{combined.Slug}/mcp");
     }
 
     /// <summary>
@@ -52,7 +53,7 @@ public static class McpEndpointRouting
     /// Makes a session the service at the endpoint the request arrived on: only that service's tools, and its
     /// own name, website and icon in <c>serverInfo</c> (<see cref="ServiceIdentity"/>).
     /// </summary>
-    public static Task ConfigureForEndpoint(HttpContext context, McpServerOptions options, CancellationToken ct)
+    public static async Task ConfigureForEndpoint(HttpContext context, McpServerOptions options, CancellationToken ct)
     {
         var path = context.Request.Path.Value!.TrimEnd('/');
         var slug = path[..^"/mcp".Length].Trim('/');
@@ -67,8 +68,12 @@ public static class McpEndpointRouting
             options.ServerInstructions = instructions;
         }
 
+        if (context.RequestServices.GetService<CombinedConnection>() is { } combined && combined.IsAt(slug))
+        {
+            await combined.ConfigureAsync(context, options, ct);
+            return;
+        }
         options.ToolCollection = ToolsFor(options.ToolCollection, slug);
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -103,10 +108,12 @@ public static class McpEndpointRouting
         var scoped = new McpServerPrimitiveCollection<McpServerTool>();
         foreach (var tool in tools ?? [])
         {
-            var toolSlug = tool.Metadata.OfType<MethodInfo>().FirstOrDefault()?.DeclaringType
-                ?.GetCustomAttribute<McpEndpointAttribute>()?.Slug;
-            if (toolSlug == slug) scoped.Add(tool);
+            if (SlugOf(tool) == slug) scoped.Add(tool);
         }
         return scoped;
     }
+
+    /// <summary>The slug of the service <paramref name="tool"/> belongs to: its class's <c>[McpEndpoint]</c>; null for none.</summary>
+    internal static string? SlugOf(McpServerTool tool) =>
+        tool.Metadata.OfType<MethodInfo>().FirstOrDefault()?.DeclaringType?.GetCustomAttribute<McpEndpointAttribute>()?.Slug;
 }

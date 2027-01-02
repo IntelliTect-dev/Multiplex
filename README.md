@@ -36,7 +36,8 @@ self-contained; see [`web-api-discovery/README.md`](web-api-discovery/README.md)
 
 The list of services, with each one's address and status, is the catalog in
 the [product overview](spec/product.md#services). Each service's own README
-covers its tools and details. The health check is at `/healthz`.
+covers its tools and details. `/all/mcp` is one connection for every service, with
+a switch for each on the home page (#580). The health check is at `/healthz`.
 
 ## Quick Start
 

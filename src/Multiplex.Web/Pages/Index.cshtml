@@ -55,6 +55,42 @@ else
                 @* A Beta service warns before anyone adds it (#172). *@
                 <p class="warning">@notice</p>
             }
+            @if (Model.IsCombined(service))
+            {
+                <p class="combined-about">One connection for every service: add it once to each assistant. @(Model.Combined is null
+                    ? "Sign in to Multiplex to choose the services in it."
+                    : "Turn each service on or off below, and sign in to its site here. After a change, start a new chat; some assistants also need the connector refreshed.")</p>
+            }
+            else if (Model.Combined?.GetValueOrDefault(service.Slug) is { } inCombined)
+            {
+                @* The service's place in the combined connection (#580): its switch, and the account it acts on. *@
+                <form method="post" asp-page="/Index" asp-page-handler="Switch" class="combined" data-combined="@service.Slug">
+                    <input type="hidden" name="slug" value="@service.Slug" />
+                    <input type="hidden" name="on" value="@(inCombined.On ? "false" : "true")" />
+                    <span>In @Model.CombinedName:</span>
+                    <button type="submit" role="switch" aria-checked="@(inCombined.On ? "true" : "false")" aria-label="@service.DisplayName in @Model.CombinedName">@(inCombined.On ? "On" : "Off")</button>
+                    @if (inCombined.TakesAccount)
+                    {
+                        var signIn = DirectSignIn.PathFor(service.Slug);
+                        if (inCombined.Account is { } account)
+                        {
+                            <span>as <strong>@IndexModel.NameOf(account)</strong>. <a href="@signIn" aria-describedby="@nameId">Change account</a></span>
+                        }
+                        else if (inCombined.Accounts.Count > 0)
+                        {
+                            <a href="@signIn" aria-describedby="@nameId">Choose the account</a>
+                        }
+                        else
+                        {
+                            <a href="@signIn" aria-describedby="@nameId">Sign in to @service.DisplayName</a>
+                        }
+                    }
+                    @foreach (var site in inCombined.MissingSites)
+                    {
+                        <a href="@DirectSignIn.PathFor(site)" aria-describedby="@nameId">Sign in to @(Model.Combined.GetValueOrDefault(site)?.Service.DisplayName ?? site)</a>
+                    }
+                </form>
+            }
             @* Each action is described by its service's name, so a screen reader tells the rows apart. *@
             <span class="actions">
                 <a class="button" href="@claude.Href" target="_blank" rel="noopener noreferrer" aria-describedby="@nameId" data-agent="@claude.Agent" data-state="@claude.State" data-add-page="@claude.AddPage" data-own-page="@claude.OwnPage">@claude.Text</a>
