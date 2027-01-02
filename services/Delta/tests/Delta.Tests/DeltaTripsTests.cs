@@ -61,6 +61,7 @@ public sealed class DeltaTripsTests
         var e = Assert.Throws<DeltaTripException>(() => DeltaTrips.ParseBookings(Parse("""{"errors":[{"code":"NGTMYTR404","message":"Reservation not found"}]}""")));
 
         Assert.Contains("Reservation not found", e.Message);
+        Assert.Contains("NGTMYTR404", e.Message);
     }
 
     [Fact]

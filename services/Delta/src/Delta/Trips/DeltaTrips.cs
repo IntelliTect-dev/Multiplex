@@ -93,7 +93,10 @@ public static class DeltaTrips
     {
         if (root.ValueKind != JsonValueKind.Object) throw new DeltaTripException("Delta's trip service answered in an unexpected shape.");
         if (Items(root, "errors").FirstOrDefault() is { ValueKind: JsonValueKind.Object } error)
-            throw new DeltaTripException("Delta could not show the trip: " + (Text(error, "message") ?? Text(error, "code") ?? "no reason given") + ".");
+        {
+            var code = Text(error, "code") is { Length: > 0 } c ? $" (Delta's code {c})" : "";
+            throw new DeltaTripException($"Delta could not show the trip: {(Text(error, "message") ?? "no reason given").TrimEnd('.')}{code}.");
+        }
         if (!root.TryGetProperty("travelReservations", out var list) || list.ValueKind != JsonValueKind.Array)
             throw new DeltaTripException("Delta's trip service answered in an unexpected shape; try again later.");
         return list.EnumerateArray();

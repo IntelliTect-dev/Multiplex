@@ -27,6 +27,8 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
                               : { encryptedConfirmationNum: q.get('recordLocator'), givenNames: q.get('firstName'), surname: q.get('lastName') };
           const api = 'https://mytrips-api.delta.com/v1/';
           const r = await fetch(api + 'mytrips/travelreservations', { method: 'POST', body: JSON.stringify(body) });
+          if (body.confirmationNum === 'STAYS') return;
+          if (body.confirmationNum === 'SLOWLY') await new Promise(done => setTimeout(done, 1500));
           if (!r.ok) { location.href = '/my-trips/search?errorCodes=' + (body.confirmationNum === 'NOCODE' ? '0' : 'MYT9999'); return; }
           const trip = await r.json();
           if (!trip || !trip.travelReservations.length) { setTimeout(() => location.href = '/my-trips/search?errorCodes=X', 300); return; }
@@ -39,6 +41,11 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
     private const string FindTripHtml = """
         <html><body>Find Your Trip<script>
         if (new URLSearchParams(location.search).get('errorCodes') === 'MYT9999') setTimeout(() => {
+          const hidden = document.createElement('span');
+          hidden.className = 'compact-messaging-label';
+          hidden.style.display = 'none';
+          hidden.textContent = 'Not about this trip';
+          document.body.append(hidden);
           const message = document.createElement('span');
           message.className = 'compact-messaging-label';
           message.innerHTML = 'We could not <b>find</b>\n  that trip.';
@@ -107,7 +114,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
 
     private static ResponseData Trips(string body) =>
         body.Contains("LOYALTYNUM", StringComparison.Ordinal) ? Json(DeltaTripToolsTests.FakeTripPage.List)
-        : Value(body, "confirmationNum") is "REFUSE" or "NOCODE" ? Json("""{"errors":[{"code":"MYT9999","message":"internal"}]}""", HttpStatusCode.BadRequest)
+        : Value(body, "confirmationNum") is "REFUSE" or "NOCODE" or "STAYS" or "SLOWLY" ? Json("""{"errors":[{"code":"MYT9999","message":"internal"}]}""", HttpStatusCode.BadRequest)
         : Value(body, "confirmationNum") is { } plain ? Json(plain == Found ? Booking : """{"travelReservationRequest":{"using":"CONF"},"travelReservations":[]}""", HttpStatusCode.Created)
         : Json("", HttpStatusCode.InternalServerError); // a plain number where Delta wants its encrypted one
 
@@ -196,6 +203,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
         Assert.Contains("We could not find that trip.", e.Message, StringComparison.Ordinal);
         Assert.Contains("MYT9999", e.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("try again later", e.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Not about this trip", e.Message, StringComparison.Ordinal);
     }
 
     [ChromiumFact]
@@ -217,6 +225,27 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
         Assert.Contains("MYT9999", e.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(_posts, p => p.Path == DeltaCancelPage.Orders.AbsolutePath);
+    }
+
+    [ChromiumFact]
+    public async Task A_refusal_whose_body_is_read_in_time_tells_Deltas_code_too()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((answers, ct) => DeltaCancelPage.OpenPreviewAsync(_page, answers, "SLOWLY", "Alex", "Sample", ct)));
+
+        Assert.Contains("MYT9999", e.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
+    }
+
+    [ChromiumFact]
+    public async Task A_refusal_near_the_deadline_is_reported_as_a_refusal_not_as_a_timeout()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() => DeltaTripPage.LookUpAsync(_page, Unread(), "STAYS", "Alex", "Sample", deadline.Token));
+
+        Assert.Contains("HTTP 400", e.Message, StringComparison.Ordinal);
+        Assert.True(deadline.IsCancellationRequested);
     }
 
     /// <summary>The refusal as the server gets it from Delta: a status, and a body that was gone before it could be read.</summary>
