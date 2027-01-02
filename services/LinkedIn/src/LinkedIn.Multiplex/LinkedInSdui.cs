@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Multiplex.Web.Services.LinkedIn;
 
@@ -8,8 +9,17 @@ namespace Multiplex.Web.Services.LinkedIn;
 /// (<c>\"</c>, recorded 2026-11-19) or as plain JSON (seen 2027-01-02). The actions the page's buttons send (<c>proto.sdui.actions.core.ServerRequest</c>,
 /// <c>…NavigateToScreen</c>) are JSON objects in that text.
 /// </summary>
-internal static class LinkedInSdui
+internal static partial class LinkedInSdui
 {
+    /// <summary>
+    /// What the page's scripts hold, as one text. LinkedIn sends the data in pieces, each in a script of its own and cut
+    /// anywhere, also in the middle of a name (seen 2027-01-02). What people wrote in the page's markup is left out.
+    /// </summary>
+    public static string ScriptText(string html) => string.Concat(ScriptPattern().Matches(html).Select(m => m.Groups[1].Value));
+
+    [GeneratedRegex("""<script\b[^>]*>(.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex ScriptPattern();
+
     /// <summary>Removes one level of string escaping, so the embedded JSON reads as JSON (its own escapes intact).</summary>
     public static string Unescape(string html)
     {

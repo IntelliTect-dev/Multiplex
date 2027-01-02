@@ -73,6 +73,37 @@ public sealed class LinkedInInvitationsTests
         Assert.NotNull(invitations[1].AcceptAction);
     }
 
+    // #591: LinkedIn sends the data in pieces, each in a script of its own, cut wherever the piece was full.
+    [Theory]
+    [InlineData(1_000, "")]
+    [InlineData(50, "")]
+    [InlineData(50, "\n<div hidden><p>Loading</p></div>\n")]
+    public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between)
+    {
+        var whole = Page([s_jane, s_kim, s_sam], navigate: true, escapedData: false);
+        var start = whole.IndexOf("<script>", StringComparison.Ordinal) + "<script>".Length;
+        var end = whole.IndexOf("</script>", StringComparison.Ordinal);
+        var pieces = whole[start..end].Chunk(pieceLength).Select(c => "<script id=\"data\">" + new string(c) + "</script>");
+        var html = whole[..(start - "<script>".Length)] + string.Join(between, pieces) + whole[(end + "</script>".Length)..];
+
+        var invitations = LinkedInInvitationsPage.Parse(html);
+
+        Assert.Equal(LinkedInInvitationsPage.Parse(whole), invitations);
+        Assert.Equal(["Jane Doe", "Kim Poe", "Sam Roe"], invitations.Select(i => i.Person.Name));
+    }
+
+    [Fact]
+    public void An_action_written_in_the_pages_text_is_not_an_action_of_the_page()
+    {
+        var html = Page([s_jane], navigate: true, escapedData: false)
+            .Replace("<main>", "<main>" + JsonSerializer.Serialize(NavigateWarning(s_jane)), StringComparison.Ordinal);
+
+        var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
+
+        Assert.Null(invitation.WarningTitle);
+        Assert.NotNull(invitation.AcceptAction);
+    }
+
     [Fact]
     public void An_action_whose_text_holds_a_quote_reads_from_a_page_with_unescaped_data()
     {
@@ -105,7 +136,7 @@ public sealed class LinkedInInvitationsTests
     public void LinkedIns_warning_wins_when_the_page_also_holds_a_direct_accept_for_that_invitation()
     {
         var html = Page([s_kim], navigate: true, escapedData: false)
-            .Replace("<main>", "<main>" + JsonSerializer.Serialize(Action(s_kim, "ACCEPT")), StringComparison.Ordinal);
+            .Replace("<script>", "<script>" + JsonSerializer.Serialize(Action(s_kim, "ACCEPT")), StringComparison.Ordinal);
 
         var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
 

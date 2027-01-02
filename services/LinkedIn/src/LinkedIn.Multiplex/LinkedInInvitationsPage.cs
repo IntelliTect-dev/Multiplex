@@ -37,7 +37,8 @@ internal static partial class LinkedInInvitationsPage
         var rows = RowPattern().Matches(html);
         // The page carries its data as plain JSON (seen 2027-01-02) or inside script strings (recorded 2026-11-19).
         // Plain data is never unescaped: that would turn JSON somebody wrote in their note into an action of the page.
-        var data = html.Contains("""{"$type":"proto.sdui.actions.core.""", StringComparison.Ordinal) ? html : LinkedInSdui.Unescape(html);
+        var data = LinkedInSdui.ScriptText(html);
+        if (!data.Contains("""{"$type":"proto.sdui.actions.core.""", StringComparison.Ordinal)) data = LinkedInSdui.Unescape(data);
         var actions = Actions(data);
         var warnings = Warnings(data);
         if (rows.Count == 0)
