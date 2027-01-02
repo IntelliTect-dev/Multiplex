@@ -505,11 +505,11 @@ Describe 'auto-deploy.sh on the host' -Skip:(-not $hasBash) {
             (Get-Item (Get-JobFile $script:FakeHost 'Job.ps1')).UnixFileMode | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite')
         }
 
-        It 'keeps the jobs'' own sign-in and state when it installs them again' {
+        It 'keeps the jobs'' own settings and state when it installs them again' {
             $script:FakeHost = New-FakeHost -Systemd
-            Set-LfFile (Get-JobFile $script:FakeHost 'tripit-job.json') '{"refresh_token":"kept"}'
+            Set-LfFile (Get-JobFile $script:FakeHost 'secrets-sync.json') '{"owner":"kept"}'
             Invoke-AutoDeploy $script:FakeHost | Out-Null
-            (Get-Content -Raw (Get-JobFile $script:FakeHost 'tripit-job.json')).Trim() | Should -Be '{"refresh_token":"kept"}'
+            (Get-Content -Raw (Get-JobFile $script:FakeHost 'secrets-sync.json')).Trim() | Should -Be '{"owner":"kept"}'
         }
 
         It 'installs the running image''s jobs on a run with nothing new to deploy, once' {
