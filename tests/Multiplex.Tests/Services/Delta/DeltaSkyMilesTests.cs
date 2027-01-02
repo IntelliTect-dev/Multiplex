@@ -402,6 +402,41 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         Assert.NotEqual(true, member.Result.IsError);
     }
 
+    /// <summary>The combined connection (#580) treats a service with an optional sign-in as its own address does.</summary>
+    [Fact]
+    public async Task In_the_combined_connection_Delta_also_works_without_an_account()
+    {
+        var driver = new OAuthDriver(_app);
+        var tokens = await driver.ConnectWithoutAccountAsync(AuthTestApp.BaseUrl + "/all/mcp", "all");
+        var all = new McpTestClient(_app.CreateClient(), () => Task.FromResult(tokens.AccessToken), "/all/mcp");
+        await SignedInElsewhereAsync(Member);
+        await SignedInElsewhereAsync("9000000002");
+
+        var (searchError, search) = await all.CallAsync("delta_search_flights", SeaJfk);
+        var (accountError, account) = await all.CallAsync("delta_get_account", new { });
+
+        Assert.False(searchError, search);
+        Assert.Null(Assert.Single(_app.Page.Calls).Profile);
+        Assert.True(accountError);
+        Assert.Contains("choose the account, at " + AuthTestApp.BaseUrl + "/connect/delta?p=direct", account);
+    }
+
+    [Fact]
+    public async Task In_the_combined_connection_a_missing_session_does_not_hide_why_a_tool_without_sign_in_failed()
+    {
+        var driver = new OAuthDriver(_app);
+        var tokens = await driver.ConnectWithoutAccountAsync(AuthTestApp.BaseUrl + "/all/mcp", "all");
+        var all = new McpTestClient(_app.CreateClient(), () => Task.FromResult(tokens.AccessToken), "/all/mcp");
+        await _app.Services.GetRequiredService<SiteAccountIndex>()
+            .UpsertAsync(TestPeople.OwnerOf(), OAuthDriver.Account("9000000006", "delta"), CancellationToken.None);
+
+        var (isError, answer) = await all.CallAsync("delta_search_flights",
+            new { flights = new[] { new { origin = "SEA", destination = "JFK", date = "17/02/2027" } } });
+
+        Assert.True(isError);
+        Assert.Contains("yyyy-MM-dd", answer);
+    }
+
     [Fact]
     public async Task When_Delta_ends_the_sign_in_the_connection_keeps_its_other_tools()
     {
