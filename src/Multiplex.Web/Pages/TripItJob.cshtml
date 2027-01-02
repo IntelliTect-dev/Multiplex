@@ -14,7 +14,11 @@
 }
 else
 {
-    @if (!Model.CanNotify)
+    @if (!Model.IsServed)
+    {
+        <p class="warning">The job does not run here: this server's owner turned off the TripIt or the Google Takeout service, and it needs both.</p>
+    }
+    else if (!Model.CanNotify)
     {
         <p class="warning">This server has no Pushover keys, so it cannot tell anyone what moved. The job does not run until its owner adds them.</p>
     }
