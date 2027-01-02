@@ -124,3 +124,10 @@ Protection with the shared Multiplex settings (application name `Multiplex`, key
 ## Icon
 
 `wwwroot/icons/tripit.png` (256x256, at most 10 KB), TripIt's own touch icon, from `https://www.tripit.com/apple-touch-icon.png`. It is fitted to 256x256 and at most 10 KB, the one file ChatGPT's "Add custom MCP server" form takes as an app's icon (#138). Clients that read `serverInfo` show it beside the service, with its title and website (#135). ChatGPT shows the icon uploaded when its app is added, so upload this file in that form; ChatGPT offers no way to change it on an existing app (openai/openai-apps-sdk-examples#232). To refresh it, fetch the same URL again and fit it the same way (Phase 1 of the `web-api-discovery` skill).
+
+## The hourly job (#568)
+
+A person can turn on an hourly run of `tripit_move_misfiled_plans` at `/account/tripit-job` (the host's
+`Jobs/TripItMisfiledJob.cs`). It uses the TripIt session that their connector keeps, so it has no sign-in of its own. Every
+move goes to the phone of the server's owner through Pushover, each skipped plan once for each reason, and a failure once
+while it repeats. Without the server's Pushover keys it does not run.

@@ -45,6 +45,8 @@ var server = builder.AddMultiplexServer();
 // Starting a Google Takeout export runs in the server's browser (#558), which only the host has.
 builder.Services.AddGoogleTakeoutCreatePage();
 catalog.Register(server);
+// The hourly TripIt job (#568), for each person who turned it on.
+Multiplex.Web.Jobs.TripItMisfiledJobRegistration.AddTripItMisfiledJob(builder.Services);
 // #371: the signed-in Google Maps connector moved from /googlemaps-signedin/mcp to /googlemaps/mcp; its people's stored
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
 server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
