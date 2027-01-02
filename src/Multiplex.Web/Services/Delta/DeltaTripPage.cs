@@ -52,17 +52,16 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
             $"Delta's page did not list your trips within {Timeout.TotalSeconds:0} seconds. Delta may have signed you out: reconnect the Delta SkyMiles connector, then try again.", ct);
 
     /// <summary>
-    /// Looks one booking up as Delta's Find Trip page does: leaves the plain confirmation number and name in the tab's
-    /// session storage, then opens the trip details page, which sends the lookup itself (#569).
+    /// Looks one booking up with what Delta's Find Trip page hands over: the plain confirmation number and name, in the
+    /// tab's session storage before the trip details page's own scripts run. That page then sends the lookup itself (#569).
     /// </summary>
     internal static async Task<DeltaPageAnswer> LookUpAsync(IPage page, DeltaSearchPage.Answers answers, string confirmation, string firstName,
         string lastName, CancellationToken ct)
     {
-        await DeltaSearchPage.OpenAsync(page, FindTrip, ct).ConfigureAwait(false);
-        await DeltaSearchPage.WaitForAsync(page, FindTripScript(confirmation, firstName, lastName), ct).ConfigureAwait(false);
+        await page.EvaluateExpressionOnNewDocumentAsync(FindTripScript(confirmation, firstName, lastName)).WaitAsync(ct).ConfigureAwait(false);
         await DeltaSearchPage.OpenAsync(page, TripDetails, ct).ConfigureAwait(false);
         return await WantedAsync(page, answers, list: false,
-            "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket.", ct)
+            "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket; if they are right, try again later.", ct)
             .ConfigureAwait(false);
     }
 
@@ -74,7 +73,7 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
             "Delta has signed you out, so it did not list your trips. Reconnect the Delta SkyMiles connector, then try again.", ct).ConfigureAwait(false);
     }
 
-    /// <summary>What Delta's Find Trip page stores before it opens the trip details page; true once it is stored.</summary>
+    /// <summary>Stores what Delta's Find Trip page stores for the trip details page, on that page only.</summary>
     internal static string FindTripScript(string confirmation, string firstName, string lastName)
     {
         var request = JsonSerializer.Serialize(new
@@ -85,7 +84,7 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
             lastName = lastName.Trim(),
             searchType = "confirmationNo",
         });
-        return $"(() => {{ sessionStorage.setItem('trip_request', {JsonSerializer.Serialize(request)}); return true; }})()";
+        return $"if (location.origin + location.pathname === {JsonSerializer.Serialize(TripDetails.AbsoluteUri)}) sessionStorage.setItem('trip_request', {JsonSerializer.Serialize(request)});";
     }
 
     private static async Task<DeltaPageAnswer> WantedAsync(IPage page, DeltaSearchPage.Answers answers, bool list, string sentBack, CancellationToken ct)

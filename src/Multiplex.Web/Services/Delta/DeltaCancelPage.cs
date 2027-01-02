@@ -164,7 +164,15 @@ public sealed class DeltaCancelPage(SiteBrowserManager browsers, ILogger<DeltaCa
     internal static async Task<(DeltaPageAnswer Preview, CancelLink Link)> OpenPreviewAsync(IPage page, DeltaSearchPage.Answers answers,
         string confirmation, string firstName, string lastName, CancellationToken ct)
     {
-        var trip = await DeltaTripPage.LookUpAsync(page, answers, confirmation, firstName, lastName, ct).ConfigureAwait(false);
+        DeltaPageAnswer trip;
+        try
+        {
+            trip = await DeltaTripPage.LookUpAsync(page, answers, confirmation, firstName, lastName, ct).ConfigureAwait(false);
+        }
+        catch (DeltaPageException e) when (!e.ShieldRefused)
+        {
+            throw new DeltaPageException(e.Message + " Nothing was cancelled.");
+        }
         CancelLink link;
         try
         {

@@ -22,6 +22,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
         (async () => {
           const stored = JSON.parse(sessionStorage.getItem('trip_request') || 'null');
           const q = new URLSearchParams(location.search);
+          if (stored && stored.recordLocator === 'NOCALL') { location.href = '/my-trips/search?errorCodes=X'; return; }
           const body = stored ? { confirmationNum: stored.recordLocator, givenNames: stored.firstName, surname: stored.lastName }
                               : { encryptedConfirmationNum: q.get('recordLocator'), givenNames: q.get('firstName'), surname: q.get('lastName') };
           const api = 'https://mytrips-api.delta.com/v1/';
@@ -47,6 +48,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
     private IBrowser _browser = null!;
     private IPage _page = null!;
     private bool _signedIn;
+    private ResponseData _encrypted = Json(CancelFixtures.Encrypted);
 
     public async Task InitializeAsync()
     {
@@ -82,7 +84,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
                 : "<html><body><script>window.location.href = '/my-trips/search'</script></body></html>"),
             ("www.delta.com", "/cancel-trip") => Html(CancelHtml),
             ("mytrips-api.delta.com", "/v1/mytrips/travelreservations") => Trips(body),
-            ("mytrips-api.delta.com", "/v1/encrypt/r-1") => Json(CancelFixtures.Encrypted),
+            ("mytrips-api.delta.com", "/v1/encrypt/r-1") => _encrypted,
             ("www.delta.com", "/newtripcancel/orders") => Json(Value(body, "recordLocator") == CancelFixtures.Link.Locator
                 ? CancelFixtures.Orders
                 : """{"status":"no booking"}"""),
@@ -155,6 +157,31 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
 
         Assert.Contains("Delta found no booking", e.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_posts, p => p.Path == DeltaCancelPage.Orders.AbsolutePath);
+    }
+
+    [ChromiumFact]
+    public async Task A_lookup_Delta_sends_back_to_its_form_ends_at_once_and_cancels_nothing()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((answers, ct) => DeltaCancelPage.OpenPreviewAsync(_page, answers, "NOCALL", "Alex", "Sample", ct)));
+
+        Assert.Contains("went back to its Find Trip form", e.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
+        Assert.Empty(_posts);
+    }
+
+    [ChromiumTheory]
+    [InlineData(500, false)]
+    [InlineData(444, true)]
+    public async Task Without_Deltas_encrypted_number_no_cancel_page_opens(int status, bool refused)
+    {
+        _encrypted = Json("", (HttpStatusCode)status);
+
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((answers, ct) => DeltaCancelPage.OpenPreviewAsync(_page, answers, Found, "Alex", "Sample", ct)));
+
+        Assert.Equal(refused, e.ShieldRefused);
         Assert.DoesNotContain(_posts, p => p.Path == DeltaCancelPage.Orders.AbsolutePath);
     }
 
