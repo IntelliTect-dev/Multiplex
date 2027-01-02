@@ -64,7 +64,7 @@ public static class ConnectEndpoints
         }
         if (site is null && CombinedAt(context, pending.Site) is { } combined)
         {
-            var on = (await combined.ServicesAsync(person.Owner, context.RequestAborted)).Where(s => s.On).Select(s => s.Service.DisplayName).ToList();
+            var on = (await combined.ServicesAsync(person.Owner, context.RequestAborted)).Where(s => s.On).Select(s => s.Service).ToList();
             await WriteHtmlAsync(context, 200, nonce => ConnectHtml.CombinedConsent(nonce, pending, person.Email, Token(context), on, notice));
             return;
         }

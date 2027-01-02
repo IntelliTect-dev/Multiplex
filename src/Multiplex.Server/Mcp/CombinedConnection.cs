@@ -30,7 +30,7 @@ public sealed record CombinedService(MultiplexService Service, bool On, bool Swi
 /// Its grant belongs to the person and names no site account, so a site that ends a sign-in never ends the agent's
 /// connection: the call answers with the page where the person signs in again.
 /// </remarks>
-public sealed class CombinedConnection(CombinedConnectionOptions options, ServedServices served, PersonSiteAccounts people, SiteAccountIndex accounts, IAuthStore store,
+public sealed class CombinedConnection(CombinedConnectionOptions options, ServedServices served, PersonSiteAccounts people, SiteAccountIndex accounts, SiteSessionStore sessions, IAuthStore store,
     AuthIssuer issuer, AuthenticatedEndpoints endpoints, IOptions<McpServerOptions> mcpOptions)
 {
     public string Slug => options.Slug;
@@ -164,9 +164,24 @@ public sealed class CombinedConnection(CombinedConnectionOptions options, Served
         return service.On ? null : $"{name} is not on in this connection. Nothing was done. The person can turn it on at {RowUrl(service.Service.Slug)}.";
     }
 
-    /// <summary>Whether the site ended the sign-in the call ran with: the host then removes the account (<see cref="SiteSessionRefresher"/>).</summary>
-    private async Task<bool> HasEndedAsync(string owner, CombinedService service, CancellationToken ct) =>
-        service.Account is { } account && await accounts.FindAsync(owner, service.Service.Slug, account.AccountId, ct) is null;
+    /// <summary>
+    /// Whether the sign-in a failed call ran with is over: the site ended it, and the host removed the account
+    /// (<see cref="SiteSessionRefresher"/>), or its stored session is gone. Asked only after a failure, because the session
+    /// may be in the person's Bitwarden; one that does not answer says nothing.
+    /// </summary>
+    private async Task<bool> HasEndedAsync(string owner, CombinedService service, CancellationToken ct)
+    {
+        if (service.Account is not { } account) return false;
+        if (await accounts.FindAsync(owner, service.Service.Slug, account.AccountId, ct) is null) return true;
+        try
+        {
+            return !await sessions.ExistsAsync(owner, service.Service.Slug, account.AccountId, ct);
+        }
+        catch (Multiplex.Secrets.SecretVaultException)
+        {
+            return false;
+        }
+    }
 
     private string SignInMessage(MultiplexService service) =>
         $"{service.DisplayName} needs the person to sign in. They sign in at {SignInUrl(service.Slug)}, and then this works with no reconnecting.";
