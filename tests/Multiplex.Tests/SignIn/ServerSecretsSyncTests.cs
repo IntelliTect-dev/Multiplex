@@ -82,6 +82,7 @@ public sealed class ServerSecretsSyncTests : IAsyncLifetime
     [Theory]
     [InlineData("two\nlines")]
     [InlineData("  ")]
+    [InlineData("pasted ")]
     public async Task A_slip_in_Bitwarden_is_refused_and_not_shown(string slip)
     {
         await LinkAsync();
@@ -90,8 +91,10 @@ public sealed class ServerSecretsSyncTests : IAsyncLifetime
         var (exit, output, error) = await SyncAsync("PUSHOVER_APP_TOKEN=old");
 
         Assert.Equal((1, ""), (exit, output));
-        Assert.Contains("PUSHOVER_APP_TOKEN in Bitwarden is empty or has more than one line", error);
+        Assert.Contains("PUSHOVER_APP_TOKEN in Bitwarden is empty, has more than one line", error);
+        Assert.StartsWith(ServerSecretsSync.MessagePrefix, error);
         Assert.DoesNotContain("lines\n", error);
+        Assert.DoesNotContain("pasted", error);
     }
 
     [Fact]
@@ -114,7 +117,7 @@ public sealed class ServerSecretsSyncTests : IAsyncLifetime
 
         var (exit, output, error) = await SyncAsync("PUSHOVER_APP_TOKEN=app-1");
 
-        Assert.Equal((1, "", "Bitwarden is down.\n"), (exit, output, error));
+        Assert.Equal((1, "", "sync-secrets: Bitwarden is down.\n"), (exit, output, error));
     }
 
     [Fact]
@@ -147,8 +150,8 @@ public sealed class ServerSecretsSyncTests : IAsyncLifetime
         var (exit, output, error) = await SyncAsync(lines, set: set);
 
         Assert.Equal((1, ""), (exit, output));
-        Assert.NotEmpty(error);
-        Assert.DoesNotContain("secret", error);
+        Assert.StartsWith(ServerSecretsSync.MessagePrefix, error);
+        Assert.DoesNotContain("secret", error[ServerSecretsSync.MessagePrefix.Length..]);
     }
 
     [Fact]

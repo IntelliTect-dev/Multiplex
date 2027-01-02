@@ -27,6 +27,12 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
 {
     public const string Argument = "--sync-secrets";
 
+    /// <summary>
+    /// Starts each line this command itself writes to standard error, so a caller can tell those, which never hold a value, from
+    /// what Docker or the runtime writes there.
+    /// </summary>
+    public const string MessagePrefix = "sync-secrets: ";
+
     /// <summary>The exit codes: everything worked; something failed and nothing was printed; the command was called wrongly.</summary>
     public const int Done = 0, Failed = 1, Usage = 2;
 
@@ -55,7 +61,7 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
     {
         if (args is not [Argument, var email, var set])
         {
-            await error.WriteLineAsync($"Usage: {Argument} <owner's email> <set>, with NAME=value lines on standard input.");
+            await error.WriteLineAsync($"{MessagePrefix}Usage: {Argument} <owner's email> <set>, with NAME=value lines on standard input.");
             return Usage;
         }
         try
@@ -76,12 +82,12 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
         catch (Exception ex) when (ex is ServerSecretsException or SecretVaultException)
         {
             // Both are written for a person and hold no value.
-            await error.WriteLineAsync(ex.Message);
+            await error.WriteLineAsync(MessagePrefix + ex.Message);
             return Failed;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
         {
-            await error.WriteLineAsync($"The server's data folder could not be read ({ex.GetType().Name}).");
+            await error.WriteLineAsync($"{MessagePrefix}The server's data folder could not be read ({ex.GetType().Name}).");
             return Failed;
         }
     }
@@ -91,7 +97,7 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
         if (await vault.GetAsync(key, ct) is { } kept)
         {
             // A person can edit it in Bitwarden; a slip there must not reach the file.
-            return IsUsable(kept) ? kept : throw new ServerSecretsException($"The value of {name} in Bitwarden is empty or has more than one line.");
+            return IsUsable(kept) ? kept : throw new ServerSecretsException($"The value of {name} in Bitwarden is empty, has more than one line, or starts or ends with a space.");
         }
         if (value.Length == 0) throw new ServerSecretsException($"Neither Bitwarden nor the given lines have a value for {name}.");
         await vault.SetAsync(key, value, ct);
@@ -99,7 +105,7 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
             : throw new ServerSecretsException($"Bitwarden did not give back the value of {name} that was just stored.");
     }
 
-    private static bool IsUsable(string value) => !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl);
+    private static bool IsUsable(string value) => value.Length > 0 && value.Trim() == value && !value.Any(char.IsControl);
 
     private static async Task<IReadOnlyList<(string Name, string Value)>> ReadAsync(TextReader input, string set, CancellationToken ct)
     {

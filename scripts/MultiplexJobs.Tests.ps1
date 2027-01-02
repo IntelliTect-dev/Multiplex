@@ -379,7 +379,7 @@ F='$($script:Fake)'
 echo "`$*" >> "`$F/calls"
 case "`$*" in
   *--sync-secrets*)
-    [ -f "`$F/down" ] && { echo 'Bitwarden is down.' >&2; exit 1; }
+    [ -f "`$F/down" ] && { echo 'level=warning msg="The leaked-by-docker variable is not set"' >&2; echo 'sync-secrets: Bitwarden is down.' >&2; exit 1; }
     set="`${@: -1}"; out=''
     while IFS= read -r line; do
       name="`${line%%=*}"; file="`$F/bitwarden/`$set.`$name"
@@ -387,6 +387,7 @@ case "`$*" in
       out="`$out`$name=`$(cat "`$file")"`$'\n'
     done
     printf '%s' "`$out" ;;
+  *wget*) [ ! -f "`$F/unhealthy" ] ;;
 esac
 "@
                 chmod +x (Join-Path $script:Fake 'bin' 'docker')
@@ -480,6 +481,7 @@ esac
             1..3 | ForEach-Object { Invoke-SecretsSyncJob 6>$null | Should -BeFalse }
             $script:Sent | Should -HaveCount 1
             $script:Sent[0].message | Should -Match '3 times in a row.*Bitwarden is down\.'
+            $script:Sent[0].message | Should -Not -Match 'leaked-by-docker'
             (Get-EnvFile 'identity.env'), (Get-EnvFile 'pushover.env') | Should -BeExactly $before
             Remove-Item (Join-Path $script:Fake 'down')
             Invoke-SecretsSyncJob 6>$null | Should -BeTrue
@@ -508,6 +510,51 @@ esac
             $log | Should -Match 'Secret holds a single quote'
             $log | Should -Match 'others can read it'
             Get-EnvFile 'identity.env' | Should -Match 'Secret=ms-1'
+        }
+
+        It 'tells the owner at once, and once, when the server does not come back with a new value' {
+            Set-Settings
+            Set-Bitwarden 'identity.Secret' 'ms-2'
+            New-Item (Join-Path $script:Fake 'unhealthy') | Out-Null
+            Mock Start-Sleep -ModuleName MultiplexJobs
+            1..2 | ForEach-Object { Invoke-SecretsSyncJob 6>$null | Should -BeFalse }
+            @($script:Sent.message) -match '^Multiplex may be down\.' | Should -HaveCount 1
+            @($script:Sent.message) -match 'could not check' | Should -HaveCount 0
+            Remove-Item (Join-Path $script:Fake 'unhealthy')
+            Invoke-SecretsSyncJob 6>$null | Should -BeTrue
+        }
+
+        It 'tries a failure notice again when the phone did not take it' {
+            Set-Settings
+            New-Item (Join-Path $script:Fake 'down') | Out-Null
+            Remove-Item (Join-Path $env:MULTIPLEX_ROOT 'pushover.env')
+            1..3 | ForEach-Object { Invoke-SecretsSyncJob 6>$null | Should -BeFalse }
+            Set-Pushover
+            1..2 | ForEach-Object { Invoke-SecretsSyncJob 6>$null | Should -BeFalse }
+            $script:Sent | Should -HaveCount 1
+        }
+
+        It 'starts afresh from a state file it cannot read' {
+            Set-Settings
+            Set-Content -Path (Join-Path $env:MULTIPLEX_ROOT 'jobs' 'secrets-sync-state.json') -Value '' -NoNewline
+            Invoke-SecretsSyncJob 6>$null | Should -BeTrue
+        }
+
+        It 'does not take a value that Docker reads otherwise: <line>' -ForEach @(
+            @{ line = 'Secret=a$b' }, @{ line = 'Secret=a #b' }, @{ line = 'Secret="a$b"' }, @{ line = 'export Secret=a' }) {
+            Set-Settings
+            Set-EnvFile 'identity.env' "$line`n"
+            (Invoke-SecretsSyncJob 6>&1 | Out-String) | Should -Match 'Write the value of Secret in single quotes'
+            Test-Path (Join-Path $script:Fake 'bitwarden' 'identity.Secret') | Should -BeFalse
+            Get-EnvFile 'identity.env' | Should -BeExactly "$line`n"
+        }
+
+        It 'takes a quoted value as both read it: <line>' -ForEach @(@{ line = "Secret='a `$b #c'"; value = 'a $b #c' }, @{ line = 'Secret="a b"'; value = 'a b' }) {
+            Set-Settings
+            Set-EnvFile 'identity.env' "$line`n"
+            Invoke-SecretsSyncJob 6>$null | Should -BeTrue
+            Get-Content -Raw (Join-Path $script:Fake 'bitwarden' 'identity.Secret') | Should -BeExactly $value
+            Get-EnvFile 'identity.env' | Should -BeExactly "$line`n"
         }
 
         It 'says what the settings file must look like: <text>' -ForEach @(
