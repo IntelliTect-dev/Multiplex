@@ -24,7 +24,7 @@ public sealed class LinkedInInvitationsTests
         ProfileId = Me,
     }, new HttpClient(_http), new LinkedInQueryIds());
 
-    private sealed record Row(string Id, string Name, string Headline, string ProfileId, string? Note = null, bool Warned = false);
+    private sealed record Row(string Id, string Name, string Headline, string ProfileId, string? Note = null, bool Warned = false, string TokenSuffix = "");
 
     private static readonly Row s_jane = new("7000000000000000001", "Jane Doe", "Engineer at Contoso", "ACoAAJane0000000000000000000000000000002");
     private static readonly Row s_sam = new("7000000000000000002", "Sam Roe", "Recruiter at Fabrikam", "ACoAASam00000000000000000000000000000003",
@@ -53,6 +53,60 @@ public sealed class LinkedInInvitationsTests
         Assert.Null(invitations[2].AcceptAction);
         Assert.Equal("Take care when connecting", invitations[2].WarningTitle);
         Assert.Null(invitations[0].WarningTitle);
+    }
+
+    // #591: LinkedIn's page of 2027-01 opens the warning with a Navigate action, and carries its data without escaping.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_warned_invitation_on_the_current_page_is_listed_with_its_warning(bool escapedData)
+    {
+        var html = Page([s_kim, s_jane], navigate: true, escapedData: escapedData);
+
+        var invitations = LinkedInInvitationsPage.Parse(html);
+
+        Assert.Equal(["Kim Poe", "Jane Doe"], invitations.Select(i => i.Person.Name));
+        Assert.Equal("Take care when connecting", invitations[0].WarningTitle);
+        Assert.Null(invitations[0].AcceptAction);
+        Assert.Contains(s_kim.Id, invitations[0].WarningNavigation, StringComparison.Ordinal);
+        Assert.Null(invitations[1].WarningTitle);
+        Assert.NotNull(invitations[1].AcceptAction);
+    }
+
+    [Fact]
+    public void An_action_whose_text_holds_a_quote_reads_from_a_page_with_unescaped_data()
+    {
+        var html = Page([s_jane with { TokenSuffix = "\"q\\" }], navigate: true, escapedData: false);
+
+        var action = Assert.Single(LinkedInInvitationsPage.Parse(html)).IgnoreAction;
+
+        Assert.Equal("token-" + s_jane.Id + "\"q\\", JsonDocument.Parse(action).RootElement.GetProperty("requestedArguments")
+            .GetProperty("payload").GetProperty("validationToken").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_accept_action_somebody_typed_into_the_page_never_replaces_LinkedIns_warning(bool escapedData)
+    {
+        var relaxed = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var typed = JsonSerializer.Serialize(JsonSerializer.Serialize(Action(s_kim, "ACCEPT"), relaxed), relaxed);
+        if (escapedData) typed = typed.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+        var html = Page([s_kim], navigate: true, escapedData: escapedData)
+            .Replace("</body>", "<script>" + typed + "</script></body>", StringComparison.Ordinal);
+
+        var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
+
+        Assert.Null(invitation.AcceptAction);
+        Assert.Equal("Take care when connecting", invitation.WarningTitle);
+    }
+
+    [Fact]
+    public void Another_screen_the_page_opens_is_not_taken_for_a_warning()
+    {
+        var html = Page([s_kim], navigate: true).Replace("AcceptConfirmationDialog", "CustomInvite", StringComparison.Ordinal);
+
+        Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html));
     }
 
     [Fact]
@@ -188,10 +242,12 @@ public sealed class LinkedInInvitationsTests
         Assert.Equal(s_jane.Id, payload.GetProperty("invitationUrn").GetProperty("invitationId").GetString());
     }
 
-    [Fact]
-    public async Task Accepting_a_warned_invitation_opens_LinkedIns_warning_then_sends_its_accept_action()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Accepting_a_warned_invitation_opens_LinkedIns_warning_then_sends_its_accept_action(bool navigate)
     {
-        _http.Respond(r => r.Method == HttpMethod.Get, _ => Html(Page([s_kim])));
+        _http.Respond(r => r.Method == HttpMethod.Get, _ => Html(Page([s_kim], navigate: navigate, escapedData: !navigate)));
         _http.Respond(r => r.RequestUri!.AbsolutePath.EndsWith("/navigation", StringComparison.Ordinal), _ => Flight(WarningAnswer(s_kim)));
         _http.Respond(r => r.RequestUri!.AbsolutePath.EndsWith("/server-request", StringComparison.Ordinal), _ => Flight(Ok));
 
@@ -280,7 +336,7 @@ public sealed class LinkedInInvitationsTests
                     ["inviteeActionType"] = "InviteeActionType_" + type,
                     ["invitationType"] = "GenericInvitationType_CONNECTION",
                     ["invitationUrn"] = new { invitationId = row.Id },
-                    ["validationToken"] = "token-" + row.Id,
+                    ["validationToken"] = "token-" + row.Id + row.TokenSuffix,
                     ["origin"] = "InvitationOrigin_INVITATION_MANAGER",
                     ["restoreOnServerFailure"] = fromWarning,
                     ["postActionSentConfigs"] = Array.Empty<object>(),
@@ -295,9 +351,11 @@ public sealed class LinkedInInvitationsTests
         },
     };
 
-    private static object Warning(Row row) => new Dictionary<string, object?>
+    private static object Warning(Row row) =>
+        new Dictionary<string, object?>(WarningScreen(row).Prepend(new("$type", "proto.sdui.actions.core.NavigateToScreen")));
+
+    private static Dictionary<string, object?> WarningScreen(Row row) => new()
     {
-        ["$type"] = "proto.sdui.actions.core.NavigateToScreen",
         ["screenId"] = "com.linkedin.sdui.flagshipnav.mynetwork.invitations.AcceptConfirmationDialog",
         ["title"] = "Take care when connecting",
         ["requestedArguments"] = new Dictionary<string, object?>
@@ -307,9 +365,19 @@ public sealed class LinkedInInvitationsTests
             ["payload"] = new Dictionary<string, object?>
             {
                 ["invitationUrn"] = new { invitationId = row.Id },
-                ["validationToken"] = "token-" + row.Id,
+                ["validationToken"] = "token-" + row.Id + row.TokenSuffix,
                 ["profileUrn"] = new { profileId = row.ProfileId },
             },
+        },
+    };
+
+    /// <summary>The same warning as LinkedIn's page opens it since 2027-01.</summary>
+    private static object NavigateWarning(Row row) => new Dictionary<string, object?>
+    {
+        ["$type"] = "proto.sdui.actions.core.Navigate",
+        ["value"] = new Dictionary<string, object?>
+        {
+            ["content"] = new Dictionary<string, object?> { ["$case"] = "screen", ["screen"] = WarningScreen(row) },
         },
     };
 
@@ -321,15 +389,16 @@ public sealed class LinkedInInvitationsTests
         (row.Note is null ? "" : $"""<div><p><span tabindex="-1" data-testid="expandable-text-box">{WebUtility.HtmlEncode(row.Note).Replace("\n", "<br/>", StringComparison.Ordinal)}</span></p></div>""") +
         $"""<button aria-label="Ignore an invitation to connect from {row.Name}">Ignore</button></div></div></div>""";
 
-    private static string Page(Row[] rows, Row[]? actionOrder = null)
+    private static string Page(Row[] rows, Row[]? actionOrder = null, bool navigate = false, bool escapedData = true)
     {
         var actions = new List<object>();
         foreach (var row in actionOrder ?? rows)
         {
             actions.Add(Action(row, "IGNORE"));
-            actions.Add(row.Warned ? Warning(row) : Action(row, "ACCEPT"));
+            actions.Add(!row.Warned ? Action(row, "ACCEPT") : navigate ? NavigateWarning(row) : Warning(row));
         }
         var flight = JsonSerializer.Serialize(new { actions });
+        if (!escapedData) return "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main><script>" + flight + "</script></body></html>";
         var escaped = flight.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
         return "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main><script>self.__next_f.push([1,\"" + escaped + "\"])</script></body></html>";
     }
