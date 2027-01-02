@@ -26,7 +26,7 @@ public enum DeltaPageView
 /// <param name="AsMember">Whether Delta's page sent the search signed in (a bearer token), not as a guest.</param>
 public sealed record DeltaPageAnswer(string Json, bool AsMember, HttpStatusCode Status = HttpStatusCode.OK);
 
-/// <summary>A person's saved Delta SkyMiles browser profile, so a signed-in page searches as the member.</summary>
+/// <summary>A person's saved Delta browser profile, so a signed-in page searches as the member.</summary>
 public sealed record DeltaPageProfile(string Owner, string AccountId);
 
 /// <summary>A search Delta's page could not run, worded for the person.</summary>

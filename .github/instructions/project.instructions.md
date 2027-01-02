@@ -52,7 +52,7 @@ with the catalog of services, is `spec/product.md`.
   `IMultiplexProvider`, `MultiplexService`, `McpEndpointAttribute`,
   `ISiteSignInDefinition`, `SiteAccount`, `ISiteSessionStore`,
   `ISiteSessionRefresher`, `SiteCaptureKind`, `SiteClaims`, `ConfirmTokens`, `ServiceStage`
-  (1.2: the capture kind and `ISiteSignInDefinition.MergeSnapshot`, #370). Its
+  (1.2: the capture kind and `ISiteSignInDefinition.MergeSnapshot`, #370; 1.6: a `SignIn` that is optional, #579). Its
   assembly version is what the version rule compares: raise the minor version
   when the contracts gain something, the major one for a breaking change.
 - `src/Multiplex.Server/Mcp/McpEndpointRouting.cs` -- every service added is mapped to

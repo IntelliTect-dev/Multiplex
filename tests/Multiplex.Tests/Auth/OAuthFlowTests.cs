@@ -72,7 +72,7 @@ public class OAuthFlowTests(AuthTestApp app) : IClassFixture<AuthTestApp>
         Assert.Equal(["none"], Strings(json, "token_endpoint_auth_methods_supported"));
         Assert.True(json.GetProperty("client_id_metadata_document_supported").GetBoolean());
         Assert.True(json.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
-        Assert.Equal(["tripit", "linkedin", "amazon", "google-flights", "delta", "delta-skymiles", "googlemaps", "googlemaps-noauth", "grammarly", "grammarly-pro", "pushover", "trakt", "googlerecorder", "googletakeout", "all", "other"], Strings(json, "scopes_supported"));
+        Assert.Equal(["tripit", "linkedin", "amazon", "google-flights", "delta", "googlemaps", "googlemaps-noauth", "grammarly", "grammarly-pro", "pushover", "trakt", "googlerecorder", "googletakeout", "all", "other"], Strings(json, "scopes_supported"));
     }
 
     // ---- Happy path ----
@@ -155,6 +155,7 @@ public class OAuthFlowTests(AuthTestApp app) : IClassFixture<AuthTestApp>
             app.Services.GetRequiredService<TokenService>(),
             app.Services.GetRequiredService<MicrosoftSignInSettings>(),
             app.Services.GetRequiredService<Multiplex.Server.Auth.Clients.OAuthClients>(),
+            [],
             NullLogger<AccessGate>.Instance);
         var context = new DefaultHttpContext();
         context.Request.Method = "POST";

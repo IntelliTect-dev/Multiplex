@@ -180,14 +180,14 @@ public sealed class DeltaTripToolsTests : IDisposable
     }
 
     [Fact]
-    public void A_signed_out_list_says_to_reconnect_and_a_failed_list_does_not_speak_of_one_trip()
+    public void A_signed_out_list_says_to_sign_in_and_a_failed_list_does_not_speak_of_one_trip()
     {
         var signedOut = Assert.Throws<DeltaPageException>(() =>
             DeltaTripPage.IsWanted(new DeltaPageAnswer("""{"message":"Unauthorized"}""", true, System.Net.HttpStatusCode.Unauthorized), list: true));
         var failed = Assert.Throws<DeltaPageException>(() =>
             DeltaTripPage.IsWanted(new DeltaPageAnswer("", true, System.Net.HttpStatusCode.InternalServerError), list: true));
 
-        Assert.Contains("Reconnect the Delta SkyMiles connector", signedOut.Message);
+        Assert.Contains("Sign in to Delta again", signedOut.Message);
         Assert.Contains("your trips could not be listed", failed.Message);
     }
 

@@ -15,7 +15,7 @@ namespace Multiplex.Web.Services.Delta;
 /// </summary>
 public static class DeltaCancelAnswers
 {
-    public const string CancelTool = "delta_skymiles_cancel_trip";
+    public const string CancelTool = "delta_cancel_trip";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -77,7 +77,7 @@ public static class DeltaCancelAnswers
     {
         var (code, first, last) = Checked(confirmation, firstName, lastName);
         if (string.IsNullOrWhiteSpace(confirmToken) || string.IsNullOrWhiteSpace(refundOption))
-            throw new McpException($"Nothing was cancelled. Call delta_skymiles_preview_cancel first, show the person the preview, and only after their yes " +
+            throw new McpException($"Nothing was cancelled. Call delta_preview_cancel first, show the person the preview, and only after their yes " +
                                    $"call {CancelTool} with the refund_option they chose and its confirm_token.");
         return await RunAsync(async () =>
         {
@@ -152,8 +152,8 @@ public static class DeltaCancelAnswers
         {
             var why = e.Message.Contains("already been used", StringComparison.Ordinal) ? "This confirm_token has already been used."
                 : e.Message.Contains("expired", StringComparison.Ordinal) ? "The confirm_token is invalid or has expired (tokens last 5 minutes)."
-                : "This confirm_token does not match: the booking, the refund option, or Delta's refund amounts changed since the preview.";
-            throw new McpException($"{why} Nothing was cancelled. Call delta_skymiles_preview_cancel again, show the person the new preview " +
+                : "This confirm_token does not match: the booking, the refund option, Delta's refund amounts or your Delta account changed since the preview.";
+            throw new McpException($"{why} Nothing was cancelled. Call delta_preview_cancel again, show the person the new preview " +
                                    "and ask them again.");
         }
     }

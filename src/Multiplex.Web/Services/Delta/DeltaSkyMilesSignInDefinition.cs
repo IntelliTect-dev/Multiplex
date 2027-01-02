@@ -8,7 +8,7 @@ using PuppeteerSharp;
 namespace Multiplex.Web.Services.Delta;
 
 /// <summary>
-/// How Delta's sign-in looks to the generic connect machinery, for the signed-in Delta SkyMiles connector (#343), from
+/// How Delta's sign-in looks to the generic connect machinery, for the Delta connector's optional sign-in (#343, #579), from
 /// the recordings of 2026-12-20. The person signs in on Delta's own page, shown live (PingFederate at
 /// <c>signin.delta.com</c>, with Delta's own PingOne Protect page script); the password goes to Delta through this
 /// server. Signed in means: a <c>www.delta.com</c> page holds Delta's signed-in cookie, and Delta's own account call,
@@ -39,9 +39,9 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
 
     private static readonly ConditionalWeakTable<IPage, PageWatch> s_watches = new();
 
-    public string Slug => DeltaServiceRegistration.SkyMilesSlug;
+    public string Slug => DeltaServiceRegistration.Slug;
 
-    public string DisplayName => DeltaServiceRegistration.SkyMilesDisplayName;
+    public string DisplayName => DeltaServiceRegistration.DisplayName;
 
     public Uri SignInStartUrl { get; } = new(Origin + "/flightsearch/book-a-flight");
 
@@ -51,7 +51,7 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
 
     public string? SignInHint =>
         "Choose Log In on Delta's page and sign in with your SkyMiles number or username. The password you type passes "
-        + "through this server on its way to Delta. Delta ends the session after about 30 minutes; after that, reconnect to sign in again.";
+        + "through this server on its way to Delta. Delta ends the session after about 30 minutes; after that, sign in again when a tool asks.";
 
     public async Task<SiteAccount?> TryGetSignedInAccountAsync(IPage page, CancellationToken ct)
     {
@@ -147,7 +147,7 @@ public sealed class DeltaSkyMilesSignInDefinition(ILogger<DeltaSkyMilesSignInDef
             using var doc = JsonDocument.Parse(json);
             var account = DeltaSkyMilesClient.ParseAccount(doc.RootElement);
             var name = string.Join(" ", new[] { account.FirstName, account.LastName }.Where(n => !string.IsNullOrWhiteSpace(n)));
-            return new SiteAccount(DeltaServiceRegistration.SkyMilesSlug, account.Number, [], name.Length > 0 ? name : "SkyMiles " + account.Number);
+            return new SiteAccount(DeltaServiceRegistration.Slug, account.Number, [], name.Length > 0 ? name : "SkyMiles " + account.Number);
         }
         catch (Exception ex) when (ex is JsonException or DeltaException)
         {

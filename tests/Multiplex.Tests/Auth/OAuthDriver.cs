@@ -143,9 +143,17 @@ public sealed class OAuthDriver(AuthTestApp app, string person = Identity.TestPe
     /// <summary>Register, authorize, complete as <paramref name="account"/>, and exchange the code.</summary>
     public async Task<Tokens> ConnectAsync(SiteAccount? account = null, string resource = AuthTestApp.TripItResource, string slug = "tripit")
     {
+        return await ExchangeAsync(account ?? Account(site: slug), resource, slug);
+    }
+
+    /// <summary>Connects a service whose site sign-in is optional without signing in to the site.</summary>
+    public Task<Tokens> ConnectWithoutAccountAsync(string resource, string slug) => ExchangeAsync(null, resource, slug);
+
+    private async Task<Tokens> ExchangeAsync(SiteAccount? account, string resource, string slug)
+    {
         var clientId = await RegisterAsync();
         var pkce = NewPkce();
-        var code = await CodeAsync(AuthorizeParameters(clientId, pkce, resource: resource), account ?? Account(site: slug), slug);
+        var code = await CodeAsync(AuthorizeParameters(clientId, pkce, resource: resource), account, slug);
         var exchange = CodeExchange(clientId, code, pkce);
         exchange["resource"] = resource;
         var (status, body, _) = await TokenAsync(exchange);

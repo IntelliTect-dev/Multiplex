@@ -44,13 +44,16 @@ public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<D
 
     internal const string Route = "trips";
 
+    /// <summary>Where a message asks for a new sign-in; the tool, which knows this server's address, adds the link after it.</summary>
+    internal const string SignInAgain = "Sign in to Delta again";
+
     public Task<DeltaPageAnswer> ReadTripAsync(string confirmation, string firstName, string lastName, DeltaPageProfile? profile, CancellationToken ct) =>
         RunAsync(profile, list: false, (page, answers, token) => LookUpAsync(page, answers, confirmation, firstName, lastName, token),
             $"Delta's page did not show the trip within {Timeout.TotalSeconds:0} seconds; check the confirmation number and name, then try again.", ct);
 
     public Task<DeltaPageAnswer> ListTripsAsync(DeltaPageProfile profile, CancellationToken ct) =>
         RunAsync(profile, list: true, ListAsync,
-            $"Delta's page did not list your trips within {Timeout.TotalSeconds:0} seconds. Delta may have signed you out: reconnect the Delta SkyMiles connector, then try again.", ct);
+            $"Delta's page did not list your trips within {Timeout.TotalSeconds:0} seconds. Delta may have signed you out. {SignInAgain}, then try again.", ct);
 
     /// <summary>
     /// Looks one booking up with what Delta's Find Trip page hands over: the plain confirmation number and name, in the
@@ -138,7 +141,7 @@ public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<D
     {
         await DeltaSearchPage.OpenAsync(page, UpcomingTrips, ct).ConfigureAwait(false);
         return await WantedAsync(page, answers, list: true,
-            "Delta has signed you out, so it did not list your trips. Reconnect the Delta SkyMiles connector, then try again.", ct).ConfigureAwait(false);
+            $"Delta has signed you out, so it did not list your trips. {SignInAgain}, then try again.", ct).ConfigureAwait(false);
     }
 
     /// <summary>Stores what Delta's Find Trip page stores for the trip details page, on that page only.</summary>
@@ -208,7 +211,7 @@ public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<D
     /// <summary>What a failed trip-service answer means to the person, by its status and the page it came from.</summary>
     internal static string Failure(int status, bool list) => (status, list) switch
     {
-        (401, true) => "Delta has signed you out, so it did not list your trips (HTTP 401). Reconnect the Delta SkyMiles connector, then try again.",
+        (401, true) => $"Delta has signed you out, so it did not list your trips (HTTP 401). {SignInAgain}, then try again.",
         (_, true) => $"Delta's trip service failed (HTTP {status}), so your trips could not be listed. Try again later; nothing was changed.",
         (400, false) => "Delta did not accept the lookup (HTTP 400), so the trip could not be read; nothing was changed.",
         _ => $"Delta's trip service failed (HTTP {status}), so the trip could not be read. Try again later; nothing was changed.",

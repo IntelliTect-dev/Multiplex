@@ -73,7 +73,8 @@ public static class ConnectEndpoints
             ? ConnectHtml.Consent(nonce, pending, person.Email, Token(context), notice)
             : site is ISiteFormSignIn form
                 ? ConnectHtml.FormSignIn(nonce, form, pending, person.Email, Token(context), saved, form.Fields, stageNotice: notice, inBitwarden: InBitwarden(context, person))
-                : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice, InBitwarden(context, person)));
+                : ConnectHtml.SignIn(nonce, site, pending, person.Email, Token(context), saved, notice, InBitwarden(context, person),
+                    IsOptional(context, site)));
     }
 
     // ---------------------------------------------------------------- POST /connect/{slug}/start?p=
@@ -259,7 +260,7 @@ public static class ConnectEndpoints
     {
         if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
         if (!await ValidAntiforgeryAsync(context)) return;
-        if (site is not null)
+        if (site is not null && !WorksWithoutSignIn(context, pending, site))
         {
             // A service that acts on a site account is connected only by signing in to the site.
             await WriteHtmlAsync(context, 400, nonce => ConnectHtml.Message(nonce, "Sign in first",
@@ -426,6 +427,17 @@ public static class ConnectEndpoints
 
     /// <summary>The person signed in to Multiplex on this request, by their sign-in cookie (the access gate admits no one else here).</summary>
     private static Identity.MultiplexPerson? PersonOf(HttpContext context) => Identity.MultiplexIdentity.PersonOf(context.User);
+
+    /// <summary>
+    /// Whether the service being connected is the one <paramref name="site"/> signs in to, and also works without that
+    /// sign-in (#579). Not when another service uses the site: that one needs it.
+    /// </summary>
+    private static bool WorksWithoutSignIn(HttpContext context, PendingAuthorization pending, ISiteSignInDefinition site) =>
+        ReturnToOf(pending, site) is null && IsOptional(context, site);
+
+    /// <summary>Whether the service <paramref name="site"/> signs in to also works without that sign-in (#579).</summary>
+    private static bool IsOptional(HttpContext context, ISiteSignInDefinition site) =>
+        context.RequestServices.GetRequiredService<AuthenticatedEndpoints>().FindBySlug(site.Slug) is { SiteAccountOptional: true };
 
     private static string ConnectPathOf(PendingAuthorization pending) => $"/connect/{pending.Site}?p={Uri.EscapeDataString(pending.Id)}";
 

@@ -224,7 +224,7 @@ public sealed class MultiplexServerBuilder
 
         _served.Add(service);
         Auth.RequireAuthFor(service.Slug, service.DisplayName, service.NeedsSiteAccount, service.WebsiteUrl, service.Stage, service.Warning,
-            service.UsesSites.Count > 0);
+            service.UsesSites.Count > 0, siteAccountOptional: !service.NeedsSiteAccount && service.SignIn is not null);
         if (service.SignIn is { } definition) SignIn.AddSite(definition);
         // As IEnumerable<Type>: a List<Type> would bind to the SDK's WithTools<T>(T target) and register the list itself,
         // which has no tools.
@@ -303,12 +303,12 @@ public static class ServiceRules
 
         if (service.NeedsSiteAccount && service.SignIn is null)
             yield return $"service '{service.Slug}' acts on a site account but names no sign-in definition (SignIn)";
-        if (!service.NeedsSiteAccount && service.SignIn is not null)
-            yield return $"service '{service.Slug}' acts for no one, so it takes no sign-in definition";
+        if (!service.NeedsSiteAccount && service.SignIn is { } optional && typeof(ISiteFormSignIn).IsAssignableFrom(optional))
+            yield return $"service '{service.Slug}' makes its sign-in optional, which a plain form sign-in cannot be yet";
         if (service.SignIn is { } signIn && !(typeof(ISiteSignInDefinition).IsAssignableFrom(signIn) && signIn is { IsClass: true, IsAbstract: false }))
             yield return $"service '{service.Slug}': {signIn.FullName} is not an ISiteSignInDefinition class";
 
-        if (service.NeedsSiteAccount && service.UsesSites.Count > 0)
+        if ((service.NeedsSiteAccount || service.SignIn is not null) && service.UsesSites.Count > 0)
             yield return $"service '{service.Slug}' uses other sites' sign-ins, so it has none of its own (NeedsSiteAccount = false)";
         if (service.UsesSites.Contains(service.Slug, StringComparer.Ordinal))
             yield return $"service '{service.Slug}' names itself as a site it uses";
@@ -328,7 +328,7 @@ public static class ServiceRules
             {
                 var used = services.FirstOrDefault(s => string.Equals(s.Slug, site, StringComparison.Ordinal));
                 if (used is null) yield return $"service '{service.Slug}' uses the site '{site}', which no service serves";
-                else if (!used.NeedsSiteAccount) yield return $"service '{service.Slug}' uses the site '{site}', which has no sign-in";
+                else if (!used.NeedsSiteAccount && used.SignIn is null) yield return $"service '{service.Slug}' uses the site '{site}', which has no sign-in";
             }
         }
     }

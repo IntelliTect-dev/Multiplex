@@ -11,9 +11,9 @@ using Docs = Multiplex.Sites.Delta.DeltaDocs;
 namespace Multiplex.Web.Services.Delta;
 
 /// <summary>
-/// The flight search both Delta connectors share (#496): the arguments read, Delta's page asked (<see cref="IDeltaSearchPage"/>),
-/// and Delta's answer shaped for the tool caller. The Delta connector searches as a guest; the Delta SkyMiles connector
-/// searches in the person's saved browser profile, so a page still signed in prices as the member.
+/// The flight search (#496): the arguments read, Delta's page asked (<see cref="IDeltaSearchPage"/>), and Delta's answer
+/// shaped for the tool caller. It searches as a guest; for a person signed in to Delta, in their saved browser profile, so
+/// a page still signed in prices as the member.
 /// </summary>
 public static class DeltaSearch
 {
@@ -50,7 +50,7 @@ public static class DeltaSearch
     /// <summary>Delta shows upgrade-certificate offers only to a signed-in member: a guest answer says None (#509).</summary>
     internal const string GuestNote =
         "Priced as a guest: upgrade-certificate (GUC/RUC) status needs a Delta sign-in, so every certificate here reads " +
-        "None, even where a signed-in member would see an offer. Use the Delta SkyMiles connector, signed in, to check them.";
+        "None, even where a signed-in member would see an offer. Sign in to Delta to check them: delta_get_account gives the link.";
 
     public static Task<string> FlightsAsync(IDeltaSearchPage page, FlightSearch search, DeltaPageProfile? profile, CancellationToken ct) =>
         RunAsync(page, search, DeltaPageView.Search, profile, (root, member) =>

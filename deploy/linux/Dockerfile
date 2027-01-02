@@ -5,7 +5,7 @@
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
 
 # Google Chrome for the sign-in browsers (the packaged Chrome; PuppeteerSharp's download is never
-# used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta, Delta SkyMiles,
+# used), and a virtual display for the browsers that run with a window (TripIt, LinkedIn, Delta,
 # the Google Flights date views and every Google sign-in), because those sites refuse headless Chrome. ffmpeg is for installed
 # providers: codi converts videos for Instagram with it.
 # REFRESH changes once a day, so a rebuild picks up a new Chrome at most daily.

@@ -12,9 +12,10 @@ namespace Multiplex.Server.Auth;
 /// <param name="Stage">Whether it is proven, or in Beta and warns everyone who connects it (#172).</param>
 /// <param name="Warning">A Beta service's own warning, said after <see cref="BetaNotice"/>; null for none.</param>
 /// <param name="UsesOtherSites">Whether its tools use the person's sign-ins to other services' sites (<see cref="MultiplexService.UsesSites"/>).</param>
+/// <param name="SiteAccountOptional">Whether it has a site sign-in but also works without one (<see cref="MultiplexService.NeedsSiteAccount"/>).</param>
 public sealed record AuthenticatedEndpoint(
     string Slug, string DisplayName, string Resource, string ResourceMetadataUrl, bool NeedsSiteAccount = true, string? WebsiteUrl = null,
-    ServiceStage Stage = ServiceStage.Production, string? Warning = null, bool UsesOtherSites = false)
+    ServiceStage Stage = ServiceStage.Production, string? Warning = null, bool UsesOtherSites = false, bool SiteAccountOptional = false)
 {
     /// <summary>Whether its tools act on any site account of a person's, so that no call may come without a token.</summary>
     public bool ActsForPerson => NeedsSiteAccount || UsesOtherSites;
@@ -46,7 +47,8 @@ public sealed class AuthenticatedEndpoints
                 e.WebsiteUrl,
                 e.Stage,
                 e.Warning,
-                e.UsesOtherSites))
+                e.UsesOtherSites,
+                e.SiteAccountOptional))
             .ToList());
     }
 

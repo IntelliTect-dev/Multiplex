@@ -7,7 +7,7 @@ using Multiplex.Sites.Delta.Trips;
 
 namespace Multiplex.Web.Services.Delta;
 
-/// <summary>The trip tools' answers (#512), shared by the Delta and Delta SkyMiles connectors.</summary>
+/// <summary>The trip tools' answers (#512), as a guest or as the signed-in person.</summary>
 public static class DeltaTripAnswers
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -46,7 +46,7 @@ public static class DeltaTripAnswers
         RunAsync(() => page.ListTripsAsync(profile, ct), (root, _) => new
         {
             trips = DeltaTrips.ParseList(root).Select(t => new { confirmation = t.Confirmation, origin = t.Origin, departs = t.Departs }),
-            note = "Use delta_skymiles_get_trip with a confirmation number and a passenger's name for its flights, seats and tickets.",
+            note = "Use delta_get_trip with a confirmation number and a passenger's name for its flights, seats and tickets.",
         });
 
     private static object Shape(TripBooking b) => new

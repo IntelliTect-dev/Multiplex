@@ -35,7 +35,7 @@ public static class ConnectHtml
     /// accounts are passed in; another person's are never shown.
     /// </summary>
     public static string SignIn(string nonce, ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, FormToken token,
-        IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null, bool inBitwarden = false)
+        IReadOnlyList<SiteAccount> savedAccounts, string? stageNotice = null, bool inBitwarden = false, bool optional = false)
     {
         var p = Uri.EscapeDataString(pending.Id);
         var continueForm = savedAccounts.Count == 0 ? "" : $"""
@@ -65,10 +65,29 @@ public static class ConnectHtml
             {Asking(site, pending, personEmail, savedAccounts.Count > 0)}
             {StageWarning(stageNotice)}
             {ways}
+            {(optional ? SharedSignIn(site) : "")}
+            {(optional && !DirectSignIn.IsDirect(pending.Id) && !IsUsed(site, pending) ? WithoutSignIn(site, pending, token) : "")}
             {KeptWhere(inBitwarden, browser: true)}
             {CancelForm(site.Slug, token, "p", pending.Id, IsUsed(site, pending) ? $"Back to {pending.ServiceName}" : "Cancel")}
             """, BusyScript);
     }
+
+    /// <summary>
+    /// A service with an optional sign-in acts on the person's account for every app they connected to it, also one
+    /// connected before without signing in, so the page says so before they sign in (#579).
+    /// </summary>
+    private static string SharedSignIn(ISiteSignInDefinition site) => $"""
+        <p>Once you sign in, every app you connected to {E(site.DisplayName)} on this Multiplex server can use this account, also one you connected earlier without signing in. To end an app's connection, use the <a href="/" target="_blank" rel="noopener">home page</a>.</p>
+        """;
+
+    /// <summary>The way on without the site's sign-in, for a service that also works without one (#579).</summary>
+    private static string WithoutSignIn(ISiteSignInDefinition site, PendingAuthorization pending, FormToken token) => $"""
+        <form method="post" action="/connect/{E(site.Slug)}/allow?p={Uri.EscapeDataString(pending.Id)}">
+          {token.Html}
+          <button type="submit" class="secondary">Use without signing in</button>
+        </form>
+        <p class="muted">Tools that need your {E(site.DisplayName)} account then give you a link to sign in.</p>
+        """;
 
     /// <summary>
     /// For a site that signs in with a plain form (<see cref="ISiteFormSignIn"/>, #406): "Continue as" a saved account, or

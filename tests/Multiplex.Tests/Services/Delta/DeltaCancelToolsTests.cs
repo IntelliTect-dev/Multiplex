@@ -72,7 +72,7 @@ public class DeltaCancelToolsTests
         var e = await Assert.ThrowsAsync<McpException>(() => CancelAsync("REFUND_TO_OFOP", TokenFor(preview, "ECREDIT")));
 
         Assert.Contains("does not match", e.Message, StringComparison.Ordinal);
-        Assert.Contains("delta_skymiles_preview_cancel", e.Message, StringComparison.Ordinal);
+        Assert.Contains("delta_preview_cancel", e.Message, StringComparison.Ordinal);
         Assert.Empty(_page.Sent);
     }
 

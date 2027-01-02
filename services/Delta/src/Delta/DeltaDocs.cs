@@ -28,14 +28,15 @@ public static class DeltaDocs
         "It opens Delta's trip page in the server's browser, as a person would, so it takes about a minute. Read-only: " +
         "it changes nothing. found is false when Delta has no booking with that number and name. For the flights and " +
         "ticket numbers alone (to file a reimbursement), delta_find_trip is quicker.";
-    public const string GetTrip = Trip + " Needs no Delta sign-in.";
-    public const string SkyMilesGetTrip = Trip + " Runs on the person's saved Delta browser profile.";
+    public const string GetTrip = Trip + " Needs no Delta sign-in; when the person is signed in to Delta, it asks as them.";
+    private const string NeedsSignIn =
+        "Needs the person's Delta sign-in, which Delta ends after about 30 minutes: without it, the answer gives the " +
+        "link where they sign in. Show them the link, and try again once they have signed in.";
     public const string SkyMilesListTrips =
         "Lists the signed-in person's upcoming Delta trips, as Delta's My Trips page does: each trip's confirmation " +
-        "number, first departure airport and scheduled local departure. Use delta_skymiles_get_trip with a confirmation " +
+        "number, first departure airport and scheduled local departure. Use delta_get_trip with a confirmation " +
         "number for its flights, seats and tickets. Opens Delta's page on the person's saved Delta browser profile, so " +
-        "it takes about a minute, and needs Delta to still have them signed in (about 30 minutes after they connect). " +
-        "Read-only.";
+        "it takes about a minute. " + NeedsSignIn + " Read-only.";
 
     public const string FormOptions =
         "What Delta's reimbursement form accepts: expense types, currencies, the most expenses per request, file " +
@@ -58,7 +59,7 @@ public static class DeltaDocs
         "flight (number, operating airline, times, booking class, brand, aircraft), the fare basis, whether the fare is " +
         "refundable or changeable, seats left at this price, the total with base fare and taxes, any change from the " +
         "price Google showed, and the link for the person to open in their own browser to choose seats and pay. " +
-        "Nothing is bought, paid or changed; like any visit to the link, Delta's page starts a shopping cart. Takes about a minute, and needs Delta to still have the person signed in.";
+        "Nothing is bought, paid or changed; like any visit to the link, Delta's page starts a shopping cart. Takes about a minute. " + NeedsSignIn;
 
     public const string DeltaLink =
         "The delta.com address that Google Flights' \"Book with Delta\" button opens, starting " +
@@ -69,12 +70,12 @@ public static class DeltaDocs
         "saved Delta browser profile and reads its preview. Returns the flights, the passengers, whether the fare is " +
         "refundable or in the risk-free window, the total refund, and each refund option Delta offers (eCredit, or back " +
         "to the card), with amounts, fees, eCredit expiry and where the money goes, each with a one-time confirm_token " +
-        "(5 minutes). Nothing is cancelled. Show the preview to the person before any cancel.";
+        "(5 minutes). Nothing is cancelled. Show the preview to the person before any cancel. " + NeedsSignIn;
 
     public const string SkyMilesCancelTrip =
         "Beta: built from recordings and replay tests, not yet proven live. CANCELS a Delta booking for real, through " +
         "Delta's own cancel call. Call it ONLY after the person has seen " +
-        "delta_skymiles_preview_cancel's preview and said yes in the chat to one refund option. Needs that option's " +
+        "delta_preview_cancel's preview and said yes in the chat to one refund option. Needs that option's " +
         "confirm_token from the preview (valid 5 minutes, usable once). It reopens Delta's cancel page first and sends " +
         "nothing if the booking, the option or any amount has changed since the preview. Never call it on your own " +
         "initiative, to test, or to retry a failed cancel: when a result says Delta may have cancelled, have the person " +
@@ -152,12 +153,12 @@ public static class DeltaDocs
         "Delta's form is for US and Canadian residents only.";
     public const string ExpenseObjects = "The expenses, 1 to 10, each made with New-DeltaExpense.";
 
-    // The SkyMiles (signed-in) connector, delta-skymiles (#343).
+    // The tools that need the person's own SkyMiles account (#343).
     public const string SkyMilesAccount =
         "The signed-in person's Delta SkyMiles account: SkyMiles number, name, miles balance, Medallion status and " +
         "tier code, Medallion qualifying miles, Million Miler, member since, home airport, co-brand cards and Sky Club " +
-        "membership. Read-only.";
-    // Flight search, on both connectors (#496): Delta's own page, in the server's browser.
+        "membership. " + NeedsSignIn + " Read-only.";
+    // Flight search (#496): Delta's own page, in the server's browser.
     private const string InDeltasPage =
         " It runs in Delta's own Book a Flight page in the server's browser, as a person would, so it takes about a " +
         "minute. One-way and round trips only (not multi-city yet). Read-only. Delta refuses rapid searches, so the " +
@@ -179,22 +180,15 @@ public static class DeltaDocs
         "Delta's \"My dates are flexible\" grid: each outbound day within 3 days of the first " +
         "flight's date against each return day around the second's, with the lowest fare of each pair, in cash or miles." +
         InDeltasPage + FlexibleDatesRouting;
-    private const string AsTheMember =
-        " It searches in the person's saved Delta browser profile: while Delta still has them signed in (about 30 " +
-        "minutes after they connect), Delta prices as the member, with Medallion pricing and upgrade-certificate data; " +
-        "after that, as a guest. The answer's priced_as says which. Certificate status is real only when priced_as is " +
-        "member: as a guest it reads None.";
-    private const string AsAGuest =
-        " It needs no Delta sign-in: Delta prices as for a guest, and shows no upgrade-certificate (GUC/RUC) offers to a " +
-        "guest, so certificate status reads None; check certificates with the Delta SkyMiles connector, signed in.";
-    public const string SearchFlights = Search + AsAGuest +
-        " Use it for prices in miles, award seats and searches of Delta alone.";
-    public const string PriceCalendar = Calendar + AsAGuest;
-    public const string FlexibleDates = Flexible + AsAGuest;
-    public const string SkyMilesSearchFlights = Search + AsTheMember +
+    private const string PricedAs =
+        " It needs no Delta sign-in. While the person is signed in to Delta (about 30 minutes after they sign in), it " +
+        "searches in their saved Delta browser profile, and Delta prices as for the member, with Medallion pricing and " +
+        "upgrade-certificate data; otherwise as for a guest. The answer's priced_as says which. As a guest, certificate " +
+        "status reads None: for upgrade certificates, have the person sign in first (delta_get_account gives the link).";
+    public const string SearchFlights = Search + PricedAs +
         " Use it for prices in miles, award seats, upgrade certificates (GUC or RUC) and searches of Delta alone.";
-    public const string SkyMilesPriceCalendar = Calendar + AsTheMember;
-    public const string SkyMilesFlexibleDates = Flexible + AsTheMember;
+    public const string PriceCalendar = Calendar + PricedAs;
+    public const string FlexibleDates = Flexible + PricedAs;
     public const string Flights =
         "The flights, in order: each with origin, destination (three-letter airport codes) and date (yyyy-MM-dd). One " +
         "for one way; two, the second returning to the first's origin, for a round trip.";

@@ -115,6 +115,20 @@ public sealed class ServerBuilderTests
         Assert.Contains("names 'other' twice", error.Message);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void A_sign_in_is_optional_when_the_service_does_not_need_an_account(bool needsAccount, bool optional)
+    {
+        var server = Server().AddService(Sample with { NeedsSiteAccount = needsAccount });
+        server.Services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+
+        var registered = Assert.Single(server.Services.BuildServiceProvider()
+            .GetRequiredService<Microsoft.Extensions.Options.IOptions<Auth.AuthenticatedEndpointOptions>>().Value.Endpoints);
+
+        Assert.Equal((needsAccount, optional), (registered.NeedsSiteAccount, registered.SiteAccountOptional));
+    }
+
     [Fact]
     public void A_service_that_uses_sites_acts_for_a_person()
     {

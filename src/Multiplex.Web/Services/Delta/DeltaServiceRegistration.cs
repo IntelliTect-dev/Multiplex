@@ -1,20 +1,25 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Multiplex.Hosting;
 using Multiplex.Sites.Delta;
 
 namespace Multiplex.Web.Services.Delta;
 
 /// <summary>
-/// Registers the Delta services: <c>/delta/mcp</c> (one shared <see cref="DeltaClient"/>, no Delta sign-in) and
-/// <c>/delta-skymiles/mcp</c> (the person's own signed-in SkyMiles account, #343).
+/// Registers Delta at <c>/delta/mcp</c>, one service whose Delta sign-in is optional (#579): one shared
+/// <see cref="DeltaClient"/> and the searches work without it, and the account's own tools ask for it (#343).
 /// </summary>
 public static class DeltaServiceRegistration
 {
     public const string Slug = "delta";
 
-    /// <summary>The signed-in connector: Delta as the person's own SkyMiles account.</summary>
-    public const string SkyMilesSlug = "delta-skymiles";
+    public const string DisplayName = "Delta";
 
-    public const string SkyMilesDisplayName = "Delta SkyMiles";
+    /// <summary>The address of the separate signed-in connector until #579; its people's sign-ins moved to <see cref="Slug"/>.</summary>
+    public const string FormerSkyMilesSlug = "delta-skymiles";
+
+    /// <summary>The signed-in person's saved Delta account; null on a call that has none.</summary>
+    internal static DeltaPageProfile? ProfileOf(System.Security.Claims.ClaimsPrincipal? user) =>
+        SiteClaims.AccountOf(user) is { } account && account.Site == Slug ? new DeltaPageProfile(account.Owner, account.AccountId) : null;
 
     public static IServiceCollection AddDeltaService(this IServiceCollection services)
     {

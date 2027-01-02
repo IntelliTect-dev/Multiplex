@@ -191,7 +191,7 @@ public sealed class SiteSessionRefresher(
     {
         foreach (var member in manager.Paths.SitesSharingSignIn(site))
         {
-            logger.LogWarning("The {Site} account {AccountId} is signed out; removing its session and revoking its grants.", member, accountId);
+            logger.LogWarning("The {Site} account {AccountId} is signed out; removing its session and ending its use by connected apps.", member, accountId);
             await store.RemoveAsync(owner, member, accountId, ct);
             await index.RemoveAsync(owner, member, accountId, ct);
             if (services.GetService<IGrantRevoker>() is { } revoker)
