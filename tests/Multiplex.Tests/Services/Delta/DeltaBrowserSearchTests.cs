@@ -242,7 +242,7 @@ public sealed class DeltaBrowserSearchTests : IDisposable
         var answers = new DeltaSearchPage.Answers();
         answers.Add("dates", new DeltaPageAnswer("{\"d\":1}", false));
         answers.Add("search", new DeltaPageAnswer("{\"s\":1}", true));
-        answers.Add("calendar", null);
+        answers.Add("calendar", (DeltaPageAnswer?)null);
 
         var search = await answers.NextAsync(["search"], CancellationToken.None);
         var refused = await Assert.ThrowsAsync<DeltaPageException>(() => answers.NextAsync(["calendar"], CancellationToken.None));
@@ -251,6 +251,36 @@ public sealed class DeltaBrowserSearchTests : IDisposable
         Assert.Contains("bot shield", refused.Message);
         Assert.True(refused.ShieldRefused);
         Assert.False(new DeltaPageException("Delta's page does not know the airport XYZ.").ShieldRefused);
+    }
+
+    [Fact]
+    public async Task A_refusal_that_overtakes_a_slower_answer_is_not_lost()
+    {
+        // A refused call has no body to read, so it is known before the answer that came first (#575).
+        var answers = new DeltaSearchPage.Answers();
+        var body = new TaskCompletionSource<DeltaPageAnswer?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        answers.Add("trips", body.Task);
+        answers.Add("encrypt", (DeltaPageAnswer?)null);
+
+        // The wait for the body runs out once, as the page check does every few seconds, and keeps its place.
+        using (var poll = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => answers.NextAsync(["trips"], poll.Token));
+        var trip = answers.NextAsync(["trips"], CancellationToken.None);
+        body.SetResult(new DeltaPageAnswer("{}", false));
+
+        Assert.Equal("trips", (await trip).Route);
+        using var end = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.True((await Assert.ThrowsAsync<DeltaPageException>(() => answers.NextAsync(["encrypt"], end.Token))).ShieldRefused);
+    }
+
+    [Fact]
+    public async Task An_answer_whose_body_is_gone_is_passed_over()
+    {
+        var answers = new DeltaSearchPage.Answers();
+        answers.Add("trips", Task.FromException<DeltaPageAnswer?>(new InvalidOperationException("the page moved on")));
+        answers.Add("trips", new DeltaPageAnswer("{}", false));
+
+        Assert.Equal("{}", (await answers.NextAsync(["trips"], CancellationToken.None)).Answer.Json);
     }
 
     [Fact]

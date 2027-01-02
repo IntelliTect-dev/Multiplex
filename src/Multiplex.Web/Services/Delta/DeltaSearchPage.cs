@@ -466,9 +466,9 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         internal delegate (string Route, bool Refused, bool AsMember)? Classifier(string url, string method, HttpStatusCode status,
             IEnumerable<KeyValuePair<string, string>>? headers);
 
-        private readonly Channel<(string Route, DeltaPageAnswer? Answer)> _queue = Channel.CreateUnbounded<(string, DeltaPageAnswer?)>();
+        private readonly Channel<(string Route, Task<DeltaPageAnswer?> Answer)> _queue = Channel.CreateUnbounded<(string, Task<DeltaPageAnswer?>)>();
 
-        public async void OnResponse(object? sender, ResponseCreatedEventArgs e)
+        public void OnResponse(object? sender, ResponseCreatedEventArgs e)
         {
             try
             {
@@ -476,27 +476,27 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
                 if ((read ?? Read)(e.Response.Url, request.Method.ToString(), e.Response.Status, request.Headers) is not { } seen) return;
                 log?.LogInformation("Delta answered its page's {Route} call ({As}) with HTTP {Status}.", seen.Route, seen.AsMember ? "signed in" : "as a guest",
                     (int)e.Response.Status);
-                if (seen.Refused)
-                {
-                    Add(seen.Route, null);
-                    return;
-                }
-                string body;
-                try
-                {
-                    body = await e.Response.TextAsync().ConfigureAwait(false);
-                }
-                catch (Exception) when ((int)e.Response.Status >= 400)
-                {
-                    // A failed answer still counts, so the page reports the failure rather than waiting out its deadline.
-                    body = "";
-                }
-                Add(seen.Route, new DeltaPageAnswer(body, seen.AsMember, e.Response.Status));
+                Add(seen.Route, seen.Refused ? Task.FromResult<DeltaPageAnswer?>(null) : ReadAsync(e.Response, seen.AsMember));
             }
             catch (Exception)
             {
-                // The body was gone (the page moved on): a later answer may still come, until the deadline.
+                // An event handler must not throw: a later answer may still come, until the deadline.
             }
+        }
+
+        private static async Task<DeltaPageAnswer?> ReadAsync(IResponse response, bool asMember)
+        {
+            string body;
+            try
+            {
+                body = await response.TextAsync().ConfigureAwait(false);
+            }
+            catch (Exception) when ((int)response.Status >= 400)
+            {
+                // A failed answer still counts, so the page reports the failure rather than waiting out its deadline.
+                body = "";
+            }
+            return new DeltaPageAnswer(body, asMember, response.Status);
         }
 
         /// <summary>
@@ -512,15 +512,39 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
         }
 
         /// <summary>One of Delta's answers; null when the bot shield refused the call.</summary>
-        internal void Add(string route, DeltaPageAnswer? answer) => _queue.Writer.TryWrite((route, answer));
+        internal void Add(string route, DeltaPageAnswer? answer) => Add(route, Task.FromResult(answer));
+
+        /// <summary>
+        /// An answer whose body is still being read. It takes its place now, so an answer that needs no reading, such
+        /// as a refusal, cannot overtake it and be skipped as another route's (#575).
+        /// </summary>
+        internal void Add(string route, Task<DeltaPageAnswer?> answer) => _queue.Writer.TryWrite((route, answer));
 
         /// <summary>The next answer for one of <paramref name="routes"/>; others are skipped.</summary>
         public async Task<(string Route, DeltaPageAnswer Answer)> NextAsync(IReadOnlyCollection<string> routes, CancellationToken ct)
         {
             while (true)
             {
-                var (route, answer) = await _queue.Reader.ReadAsync(ct).ConfigureAwait(false);
-                if (!routes.Contains(route)) continue;
+                await _queue.Reader.WaitToReadAsync(ct).ConfigureAwait(false);
+                if (!_queue.Reader.TryPeek(out var next)) continue;
+                var (route, reading) = next;
+                DeltaPageAnswer? answer = null;
+                var gone = false;
+                if (routes.Contains(route))
+                {
+                    try
+                    {
+                        // Peeked, not taken: when the wait is cancelled, the answer stays first in the queue.
+                        answer = await reading.WaitAsync(ct).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // The body was gone (the page moved on): a later answer may still come, until the deadline.
+                        gone = true;
+                    }
+                }
+                _queue.Reader.TryRead(out _);
+                if (gone || !routes.Contains(route)) continue;
                 return answer is null
                     ? throw new DeltaPageException("Delta's bot shield refused the server's browser just now; try again later.") { ShieldRefused = true }
                     : (route, answer);
