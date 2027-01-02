@@ -22,6 +22,9 @@ public class TripItJobModel(TripItMisfiledJobStore store, SiteAccountIndex accou
     /// <summary>Whether the server can tell its owner's phone; the job does not run without it.</summary>
     public bool CanNotify => services.GetService<OwnerNotice>()?.IsSetUp == true;
 
+    /// <summary>Whether the server has the services the job is made of: TripIt, and Google Takeout, whose phone notice it uses.</summary>
+    public bool IsServed => services.GetService<OwnerNotice>() is not null && services.GetService<TripItToolContext>() is not null;
+
     public Task OnGetAsync(CancellationToken ct) => LoadAsync(ct);
 
     public async Task<IActionResult> OnPostOnAsync([FromForm] string? account, CancellationToken ct)

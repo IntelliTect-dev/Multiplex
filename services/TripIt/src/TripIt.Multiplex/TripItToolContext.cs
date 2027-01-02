@@ -28,7 +28,9 @@ public sealed class TripItToolContext(
     private (string Owner, string AccountId)? _job;
 
     /// <summary>For a job of the server, which has no request (#568): acts for <paramref name="owner"/>'s own <paramref name="accountId"/>.</summary>
-    public void ActFor(string owner, string accountId) => _job = (owner, accountId);
+    /// <exception cref="InvalidOperationException">There is a request: it acts only for the account its own token names.</exception>
+    public void ActFor(string owner, string accountId) => _job = httpContext.HttpContext is null ? (owner, accountId)
+        : throw new InvalidOperationException("A request acts for its own account only.");
 
     /// <summary>
     /// The person and TripIt account the authenticated request acts for. Only that person's own session

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Multiplex.Server.Identity;
 using Multiplex.Server.SignIn;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Identity;
@@ -171,6 +172,47 @@ public sealed class TripItMisfiledJobTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
         Assert.Null(await StateAsync(TestPeople.OwnerOf(TestPeople.Friend)));
+    }
+
+    [Fact]
+    public async Task Each_persons_job_uses_their_own_session_and_one_persons_fault_stops_no_other()
+    {
+        await TurnOnAsync();
+        var friend = TestPeople.OwnerOf(TestPeople.Friend);
+        await TestPeople.SignInAsync(_host.Services, TestPeople.Friend);
+        _trip.SignIn(Account, "cookie-friend", TestPeople.Friend);
+        await Get<TripItMisfiledJobStore>().UpdateAsync(friend, _ => new TripItMisfiledJobState(Account), CancellationToken.None);
+        // Neither a folder that is no person's nor a file that cannot be read is in the way.
+        var users = Get<SignInPaths>().UsersDirectory;
+        Directory.CreateDirectory(Path.Combine(users, "lost+found", "jobs"));
+        await File.WriteAllTextAsync(Path.Combine(users, "lost+found", "jobs", "tripit-misfiled.bin"), "x");
+        Directory.CreateDirectory(Path.Combine(users, "u" + new string('0', 32), "jobs", "tripit-misfiled.bin"));
+        await File.WriteAllTextAsync(Path.Combine(Directory.CreateDirectory(Path.Combine(users, "u" + new string('1', 32), "jobs")).FullName, "tripit-misfiled.bin"), "x");
+
+        await RunDueAsync();
+
+        Assert.Equal(["cookie-1", "cookie-friend"], _trip.TripIt.Requests.Select(r => r.Cookie).Distinct().Order());
+        Assert.NotNull((await StateAsync(friend))!.LastRun);
+    }
+
+    [Fact]
+    public async Task A_person_taken_off_the_allowlist_loses_the_job()
+    {
+        await TurnOnAsync();
+        Get<IConfiguration>()[AllowedPeople.Key] = TestPeople.Friend;
+
+        await RunDueAsync();
+
+        Assert.Empty(_trip.TripIt.Requests);
+    }
+
+    [Fact]
+    public async Task A_button_without_the_pages_form_token_is_refused()
+    {
+        var client = await TurnOnAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await PressAsync(client, "Off", "<html></html>")).StatusCode);
+        Assert.NotNull(await StateAsync());
     }
 
     [Fact]

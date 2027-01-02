@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol;
 using Multiplex.Server.Auth;
+using Multiplex.Server.Identity;
 using Multiplex.Server.SignIn;
 using Multiplex.Web.Services.GoogleTakeout;
 using Multiplex.Web.Services.TripIt;
@@ -31,15 +32,36 @@ public sealed class TripItMisfiledJobStore(IDataProtectionProvider provider, Sig
 
     private string FileOf(string owner) => Path.Combine(paths.UserDirectory(owner), "jobs", "tripit-misfiled.bin");
 
-    /// <summary>Everyone who has it turned on.</summary>
+    /// <summary>Everyone who has it turned on. A folder that is no person's is passed over.</summary>
     public IReadOnlyList<string> Owners() => Directory.Exists(paths.UsersDirectory)
-        ? [.. Directory.GetDirectories(paths.UsersDirectory).Select(d => Path.GetFileName(d)!).Where(o => File.Exists(FileOf(o)))]
+        ? [.. Directory.GetDirectories(paths.UsersDirectory).Select(d => Path.GetFileName(d)!).Where(o => IsOwner(o) && File.Exists(FileOf(o)))]
         : [];
+
+    private static bool IsOwner(string folder)
+    {
+        try
+        {
+            return SignInPaths.CheckOwner(folder) == folder;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
 
     public async Task<TripItMisfiledJobState?> GetAsync(string owner, CancellationToken ct)
     {
         TripItMisfiledJobState? found = null;
-        await UpdateAsync(owner, state => found = state, ct);
+        var file = FileOf(owner);
+        await Gate.WaitAsync(ct);
+        try
+        {
+            if (File.Exists(file)) found = Read(_protector.CreateProtector(SignInPaths.CheckOwner(owner)), await File.ReadAllBytesAsync(file, ct));
+        }
+        finally
+        {
+            Gate.Release();
+        }
         return found;
     }
 
@@ -51,14 +73,16 @@ public sealed class TripItMisfiledJobStore(IDataProtectionProvider provider, Sig
         await Gate.WaitAsync(ct);
         try
         {
-            var before = File.Exists(file) ? Read(protector, await File.ReadAllBytesAsync(file, ct)) : null;
+            var exists = File.Exists(file);
+            var before = exists ? Read(protector, await File.ReadAllBytesAsync(file, ct)) : null;
             var after = change(before);
-            if (ReferenceEquals(before, after)) return;
             if (after is null)
             {
-                File.Delete(file);
+                // Also a file that cannot be read.
+                if (exists) File.Delete(file);
                 return;
             }
+            if (ReferenceEquals(before, after)) return;
             // Written beside the file and moved over it, so a reader never sees half of it.
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -91,7 +115,7 @@ public sealed class TripItMisfiledJobStore(IDataProtectionProvider provider, Sig
 /// runs when it is back.
 /// </summary>
 public sealed class TripItMisfiledJob(IServiceScopeFactory scopes, TripItMisfiledJobStore store, TimeProvider time, AuthIssuer address,
-    ILogger<TripItMisfiledJob> log) : BackgroundService
+    PersonAdmission admission, ILogger<TripItMisfiledJob> log) : BackgroundService
 {
     public const string Path = "/account/tripit-job";
 
@@ -120,8 +144,18 @@ public sealed class TripItMisfiledJob(IServiceScopeFactory scopes, TripItMisfile
     {
         foreach (var owner in store.Owners())
         {
-            if (await store.GetAsync(owner, ct) is { } state && (state.LastRun is not { } last || time.GetUtcNow() - last >= Interval))
-                await RunAsync(owner, state, ct);
+            try
+            {
+                if (await store.GetAsync(owner, ct) is { } state && (state.LastRun is not { } last || time.GetUtcNow() - last >= Interval)
+                    // Taken off the allowlist: the person's connectors stop, and so does their job.
+                    && await admission.IsAllowedAsync(owner, ct))
+                    await RunAsync(owner, state, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // One person's fault must not stop the others' jobs.
+                log.LogError(ex, "A person's hourly TripIt job could not run.");
+            }
         }
     }
 
@@ -159,12 +193,14 @@ public sealed class TripItMisfiledJob(IServiceScopeFactory scopes, TripItMisfile
         }
 
         // Kept before they are sent: the plans have moved, so a server that stops here still tells the owner.
-        var unsent = new List<string>([.. state.Unsent ?? [], .. messages]);
-        await SaveAsync(owner, state.Account, _ => next with { LastRun = started, Unsent = [.. unsent] }, CancellationToken.None);
-        while (unsent.Count > 0 && await phone.SendAsync("Multiplex", unsent[0], new Uri(address.Issuer + Path), ct))
+        IReadOnlyList<string> unsent = [.. state.Unsent ?? [], .. messages];
+        await SaveAsync(owner, state.Account, _ => next with { LastRun = started, Unsent = unsent }, CancellationToken.None);
+        foreach (var message in unsent)
         {
-            unsent.RemoveAt(0);
-            await SaveAsync(owner, state.Account, s => s with { Unsent = [.. unsent] }, CancellationToken.None);
+            // One the phone does not take does not hold up the next.
+            if (!await phone.SendAsync("Multiplex", message, new Uri(address.Issuer + Path), ct)) continue;
+            unsent = [.. unsent.Where(m => !ReferenceEquals(m, message))];
+            await SaveAsync(owner, state.Account, s => s with { Unsent = unsent }, CancellationToken.None);
         }
     }
 
