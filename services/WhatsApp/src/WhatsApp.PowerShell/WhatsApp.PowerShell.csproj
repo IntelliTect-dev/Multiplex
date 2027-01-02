@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Multiplex.Sites.WhatsApp.PowerShell</RootNamespace>
+    <AssemblyName>Multiplex.Sites.WhatsApp.PowerShell</AssemblyName>
+    <Description>PowerShell commands for WhatsApp: chats, messages, search, media and sending, over the Multiplex WhatsApp client.</Description>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WhatsApp\WhatsApp.csproj" />
+    <ProjectReference Include="..\..\..\..\src\Multiplex.PowerShell\Multiplex.PowerShell.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="WhatsApp.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="WhatsApp.Format.ps1xml" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Generated from WhatsAppDocs by WhatsAppHelp.Generate(): edit the descriptions there, not here. -->
+    <None Include="en-US\Multiplex.Sites.WhatsApp.PowerShell.dll-Help.xml" CopyToOutputDirectory="PreserveNewest" Condition="Exists('en-US\Multiplex.Sites.WhatsApp.PowerShell.dll-Help.xml')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WhatsApp.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WhatsApp's client (#594): chats, messages, search, media and sending, asked of WhatsApp Web's own signed-in page, and
+    WhatsAppDocs, the one source of every description. No ASP.NET Core, so WhatsApp.Multiplex (the MCP host) and
+    WhatsApp.PowerShell (the module) share it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Multiplex.Sites.WhatsApp</RootNamespace>
+    <AssemblyName>Multiplex.Sites.WhatsApp</AssemblyName>
+    <Description>WhatsApp through WhatsApp Web's own page in a browser: chats, messages, search, media and sending.</Description>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WhatsApp.Tests" />
+    <InternalsVisibleTo Include="Multiplex.Tests" />
+    <Using Include="Multiplex.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="WhatsAppPage.js" LogicalName="WhatsAppPage.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The same version as the Multiplex host's, so the server and this share one PuppeteerSharp. -->
+    <PackageReference Include="PuppeteerSharp" Version="25.17.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/Multiplex.Core/Multiplex.Core.csproj" />
+  </ItemGroup>
+
+</Project>

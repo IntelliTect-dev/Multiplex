@@ -10,6 +10,7 @@ using Multiplex.Web.Services.LinkedIn;
 using Multiplex.Web.Services.Pushover;
 using Multiplex.Web.Services.Trakt;
 using Multiplex.Web.Services.TripIt;
+using Multiplex.Web.Services.WhatsApp;
 
 // The providers built into Multiplex (#186), in the order their services are registered: the first one's slug is
 // the one the root protected resource metadata describes. They go through the same checks and the same
@@ -25,6 +26,7 @@ using Multiplex.Web.Services.TripIt;
 [assembly: MultiplexProvider(typeof(TraktProvider))]
 [assembly: MultiplexProvider(typeof(GoogleRecorderProvider))]
 [assembly: MultiplexProvider(typeof(GoogleTakeoutProvider))]
+[assembly: MultiplexProvider(typeof(WhatsAppProvider))]
 
 namespace Multiplex.Web.Services;
 

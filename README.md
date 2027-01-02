@@ -277,8 +277,8 @@ built-in provider, each installed one and each one removed.
 
 ## PowerShell modules
 
-Nine services also ship a PowerShell module: Amazon, Delta, GoogleFlights,
-GoogleMaps, GoogleRecorder, Grammarly, Pushover, Trakt and TripIt. Each needs PowerShell 7.6 or later. On a push to `main`,
+Ten services also ship a PowerShell module: Amazon, Delta, GoogleFlights,
+GoogleMaps, GoogleRecorder, Grammarly, Pushover, Trakt, TripIt and WhatsApp. Each needs PowerShell 7.6 or later. On a push to `main`,
 [`psmodule-packages.yml`](.github/workflows/psmodule-packages.yml) publishes each
 module whose sources or build settings changed since its last successful run to
 the `IntelliTect-dev` GitHub Packages feed, versioned

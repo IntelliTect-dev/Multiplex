@@ -1,0 +1,669 @@
+<?xml version="1.0" encoding="utf-8"?>
+<helpItems schema="maml" xmlns="http://msh">
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Connect-WhatsApp</command:name>
+      <command:verb>Connect</command:verb>
+      <command:noun>WhatsApp</command:noun>
+      <maml:description>
+        <maml:para>Signs in to WhatsApp on this computer.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Signs in to WhatsApp on this computer. It opens WhatsApp Web in a browser window of its own; scan its QR code with the phone: WhatsApp, Settings, Linked devices, Link a device. The command ends when WhatsApp is signed in, and closes the window. The sign-in is kept in the folder .multiplex/whatsapp-profile in your home folder, for later sessions too. Anyone who can read that folder can use the account. WhatsApp's terms do not allow automated messaging, and it can restrict or ban an account.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Connect-WhatsApp</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.WhatsApp.PowerShell.WhatsAppSignedIn</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Connect-WhatsApp</dev:code>
+        <dev:remarks>
+          <maml:para>Shows WhatsApp's QR code in a browser window, and ends when you scanned it.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Disconnect-WhatsApp</command:name>
+      <command:verb>Disconnect</command:verb>
+      <command:noun>WhatsApp</command:noun>
+      <maml:description>
+        <maml:para>Removes the WhatsApp sign-in from this computer and closes its browser.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Removes the WhatsApp sign-in from this computer and closes its browser. It does not remove this computer from the phone's list: do that in WhatsApp, Settings, Linked devices.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Disconnect-WhatsApp</maml:name>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters />
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Disconnect-WhatsApp</dev:code>
+        <dev:remarks>
+          <maml:para>Removes the sign-in from this computer.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Find-WhatsAppMessage</command:name>
+      <command:verb>Find</command:verb>
+      <command:noun>WhatsAppMessage</command:noun>
+      <maml:description>
+        <maml:para>Finds WhatsApp messages that hold every word of a text, newest first: in all your chats, or only in the chats you name or pipe in.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Finds WhatsApp messages that hold every word of a text, newest first: in all your chats, or only in the chats you name or pipe in. It opens no chat, so it marks nothing read. It covers the messages that WhatsApp has copied to this linked browser, which can leave out older ones; the phone has them all.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Find-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Query</maml:name>
+          <maml:description>
+            <maml:para>The words to find, such as: dinner reservation.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+          <maml:name>ChatName</maml:name>
+          <maml:description>
+            <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>How many messages to find, in each chat when you name chats. Default 50.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Find-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Query</maml:name>
+          <maml:description>
+            <maml:para>The words to find, such as: dinner reservation.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>ChatId</maml:name>
+          <maml:description>
+            <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>How many messages to find, in each chat when you name chats. Default 50.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Query</maml:name>
+        <maml:description>
+          <maml:para>The words to find, such as: dinner reservation.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="named">
+        <maml:name>ChatName</maml:name>
+        <maml:description>
+          <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>ChatId</maml:name>
+        <maml:description>
+          <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>First</maml:name>
+        <maml:description>
+          <maml:para>How many messages to find, in each chat when you name chats. Default 50.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.WhatsApp.WhatsAppMessage</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Find-WhatsAppMessage 'dinner reservation'</dev:code>
+        <dev:remarks>
+          <maml:para>The newest 50 messages, in all chats, with both words.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Find-WhatsAppMessage passport -ChatName 'Hiking club'</dev:code>
+        <dev:remarks>
+          <maml:para>Searches one chat only.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-WhatsAppChat</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>WhatsAppChat</command:noun>
+      <maml:description>
+        <maml:para>Gets your WhatsApp chats, with people and groups, newest activity first.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Gets your WhatsApp chats, with people and groups, newest activity first. Archived chats need -Archived, and chats that you locked are never listed. It opens no chat, so it marks nothing read. Pipe a chat to Get-WhatsAppMessage, Find-WhatsAppMessage or Send-WhatsAppMessage.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-WhatsAppChat</maml:name>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+          <maml:name>Name</maml:name>
+          <maml:description>
+            <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Unread</maml:name>
+          <maml:description>
+            <maml:para>Gets only chats with unread messages or that are marked unread.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>Archived</maml:name>
+          <maml:description>
+            <maml:para>Gets the archived chats instead of the others.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>How many chats to get. Default: every chat that matches.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-WhatsAppChat</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>ChatId</maml:name>
+          <maml:description>
+            <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="0">
+        <maml:name>Name</maml:name>
+        <maml:description>
+          <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Unread</maml:name>
+        <maml:description>
+          <maml:para>Gets only chats with unread messages or that are marked unread.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>Archived</maml:name>
+        <maml:description>
+          <maml:para>Gets the archived chats instead of the others.</maml:para>
+        </maml:description>
+        <dev:type>
+          <maml:name>System.Management.Automation.SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>First</maml:name>
+        <maml:description>
+          <maml:para>How many chats to get. Default: every chat that matches.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>ChatId</maml:name>
+        <maml:description>
+          <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.WhatsApp.WhatsAppChat</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppChat -First 10</dev:code>
+        <dev:remarks>
+          <maml:para>The ten chats with the newest activity.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppChat family</dev:code>
+        <dev:remarks>
+          <maml:para>Every chat with family in its name.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 3 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppChat -Unread</dev:code>
+        <dev:remarks>
+          <maml:para>The chats with something unread.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Get-WhatsAppMessage</command:name>
+      <command:verb>Get</command:verb>
+      <command:noun>WhatsAppMessage</command:noun>
+      <maml:description>
+        <maml:para>Gets the newest messages of a WhatsApp chat, oldest first.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Gets the newest messages of a WhatsApp chat, oldest first. Calls and system notices are left out. It opens no chat, so it marks nothing read. It covers the messages that WhatsApp has copied to this linked browser, which can leave out older ones; the phone has them all.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Get-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>ChatName</maml:name>
+          <maml:description>
+            <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>How many messages to get. Default 30.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Get-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>ChatId</maml:name>
+          <maml:description>
+            <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>First</maml:name>
+          <maml:description>
+            <maml:para>How many messages to get. Default 30.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">Int32</command:parameterValue>
+          <dev:type>
+            <maml:name>System.Int32</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>ChatName</maml:name>
+        <maml:description>
+          <maml:para>The chat's name, or part of it; letter case does not matter. At least 4 digits find a phone number.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>ChatId</maml:name>
+        <maml:description>
+          <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>First</maml:name>
+        <maml:description>
+          <maml:para>How many messages to get. Default 30.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Int32</command:parameterValue>
+        <dev:type>
+          <maml:name>System.Int32</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.WhatsApp.WhatsAppMessage</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppMessage 'Hiking club' -First 50</dev:code>
+        <dev:remarks>
+          <maml:para>The newest 50 messages of one chat.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppChat -Unread | Get-WhatsAppMessage -First 10</dev:code>
+        <dev:remarks>
+          <maml:para>The newest ten messages of every chat with something unread.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Save-WhatsAppMedia</command:name>
+      <command:verb>Save</command:verb>
+      <command:noun>WhatsAppMedia</command:noun>
+      <maml:description>
+        <maml:para>Saves the photo, video, voice message or file of a WhatsApp message in a folder, and gives the saved file.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Saves the photo, video, voice message or file of a WhatsApp message in a folder, and gives the saved file. It replaces no file. Media over 64 MB, view-once messages, and files that WhatsApp no longer keeps (it keeps them for a few weeks) are errors; open those on the phone.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Save-WhatsAppMedia</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+          <maml:name>MessageId</maml:name>
+          <maml:description>
+            <maml:para>The message's id, from Get-WhatsAppMessage or Find-WhatsAppMessage.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+          <maml:name>OutputPath</maml:name>
+          <maml:description>
+            <maml:para>The folder to save in, which must exist. Default: the current folder.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="0">
+        <maml:name>MessageId</maml:name>
+        <maml:description>
+          <maml:para>The message's id, from Get-WhatsAppMessage or Find-WhatsAppMessage.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" globbing="false" pipelineInput="False" position="named">
+        <maml:name>OutputPath</maml:name>
+        <maml:description>
+          <maml:para>The folder to save in, which must exist. Default: the current folder.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>System.IO.FileInfo</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Get-WhatsAppMessage 'Hiking club' | Where-Object MimeType | Save-WhatsAppMedia -OutputPath ./photos</dev:code>
+        <dev:remarks>
+          <maml:para>Saves the photos, videos, voice messages and files of the newest 30 messages in the existing folder photos.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+  <command:command xmlns:maml="http://schemas.microsoft.com/maml/2004/10" xmlns:command="http://schemas.microsoft.com/maml/dev/command/2004/10" xmlns:dev="http://schemas.microsoft.com/maml/dev/2004/10">
+    <command:details>
+      <command:name>Send-WhatsAppMessage</command:name>
+      <command:verb>Send</command:verb>
+      <command:noun>WhatsAppMessage</command:noun>
+      <maml:description>
+        <maml:para>Sends one text message from your WhatsApp account to an existing chat, and gives the sent message.</maml:para>
+      </maml:description>
+    </command:details>
+    <maml:description>
+      <maml:para>Sends one text message from your WhatsApp account to an existing chat, and gives the sent message. It asks first; -Confirm:$false sends without asking. WhatsApp can ban an account that sends automated or bulk messages.</maml:para>
+    </maml:description>
+    <command:syntax>
+      <command:syntaxItem>
+        <maml:name>Send-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+          <maml:name>ChatName</maml:name>
+          <maml:description>
+            <maml:para>The chat's whole name; letter case does not matter. When two chats have that name, give the chat's id instead.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Text</maml:name>
+          <maml:description>
+            <maml:para>The message, at most 4,096 characters, exactly as the other person will see it. WhatsApp formats *bold*, _italic_ and ~strikethrough~.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+      <command:syntaxItem>
+        <maml:name>Send-WhatsAppMessage</maml:name>
+        <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+          <maml:name>Text</maml:name>
+          <maml:description>
+            <maml:para>The message, at most 4,096 characters, exactly as the other person will see it. WhatsApp formats *bold*, _italic_ and ~strikethrough~.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+          <maml:name>ChatId</maml:name>
+          <maml:description>
+            <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true">String</command:parameterValue>
+          <dev:type>
+            <maml:name>System.String</maml:name>
+          </dev:type>
+        </command:parameter>
+      </command:syntaxItem>
+    </command:syntax>
+    <command:parameters>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="0">
+        <maml:name>ChatName</maml:name>
+        <maml:description>
+          <maml:para>The chat's whole name; letter case does not matter. When two chats have that name, give the chat's id instead.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="False" position="1">
+        <maml:name>Text</maml:name>
+        <maml:description>
+          <maml:para>The message, at most 4,096 characters, exactly as the other person will see it. WhatsApp formats *bold*, _italic_ and ~strikethrough~.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="true" globbing="false" pipelineInput="True (ByPropertyName)" position="named">
+        <maml:name>ChatId</maml:name>
+        <maml:description>
+          <maml:para>The chat's id, from Get-WhatsAppChat.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">String</command:parameterValue>
+        <dev:type>
+          <maml:name>System.String</maml:name>
+        </dev:type>
+      </command:parameter>
+    </command:parameters>
+    <command:returnValues>
+      <command:returnValue>
+        <dev:type>
+          <maml:name>Multiplex.Sites.WhatsApp.WhatsAppMessage</maml:name>
+        </dev:type>
+      </command:returnValue>
+    </command:returnValues>
+    <command:examples>
+      <command:example>
+        <maml:title>-------------------------- Example 1 --------------------------</maml:title>
+        <dev:code>Send-WhatsAppMessage 'Hiking club' 'I will be there at 9.'</dev:code>
+        <dev:remarks>
+          <maml:para>Shows the chat and the text, and sends after you confirm.</maml:para>
+        </dev:remarks>
+      </command:example>
+      <command:example>
+        <maml:title>-------------------------- Example 2 --------------------------</maml:title>
+        <dev:code>Send-WhatsAppMessage -ChatId 15555550100@c.us -Text Hello -WhatIf</dev:code>
+        <dev:remarks>
+          <maml:para>Shows what would be sent, and sends nothing.</maml:para>
+        </dev:remarks>
+      </command:example>
+    </command:examples>
+  </command:command>
+</helpItems>

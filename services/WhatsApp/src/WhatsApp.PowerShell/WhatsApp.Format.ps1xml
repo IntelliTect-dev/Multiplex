@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>Multiplex.Sites.WhatsApp.WhatsAppChat</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.WhatsApp.WhatsAppChat</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Name</Label><Width>40</Width></TableColumnHeader>
+          <TableColumnHeader><Label>LastActivity</Label><Width>22</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Unread</Label><Width>6</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Group</Label><Width>5</Width></TableColumnHeader>
+          <TableColumnHeader><Label>ChatId</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Name</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>if ($_.LastActivity) { $_.LastActivity.LocalDateTime.ToString('g') }</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>UnreadCount</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>if ($_.IsGroup) { 'yes' }</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>ChatId</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>Multiplex.Sites.WhatsApp.WhatsAppMessage</Name>
+      <ViewSelectedBy>
+        <TypeName>Multiplex.Sites.WhatsApp.WhatsAppMessage</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Time</Label><Width>22</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Chat</Label><Width>24</Width></TableColumnHeader>
+          <TableColumnHeader><Label>From</Label><Width>20</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Kind</Label><Width>8</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Text</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <Wrap />
+            <TableColumnItems>
+              <TableColumnItem><ScriptBlock>if ($_.Time) { $_.Time.LocalDateTime.ToString('g') }</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>ChatName</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>if ($_.FromMe) { 'me' } elseif ($_.SenderName) { $_.SenderName } else { $_.SenderPhone }</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>Kind</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>if ($_.Text) { $_.Text } else { $_.FileName }</ScriptBlock></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

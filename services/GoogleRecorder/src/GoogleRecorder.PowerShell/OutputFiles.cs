@@ -1,5 +1,5 @@
 using System.Management.Automation;
-using System.Text;
+using Multiplex.PowerShell;
 
 namespace Multiplex.Sites.GoogleRecorder.PowerShell;
 
@@ -10,8 +10,6 @@ namespace Multiplex.Sites.GoogleRecorder.PowerShell;
 /// </summary>
 internal sealed class OutputFiles(string extension)
 {
-    /// <summary>In UTF-8 bytes: with the id, the extension and the partial file's suffix it stays below Linux's limit of 255.</summary>
-    private const int MaxNameBytes = 180;
     private readonly HashSet<string> _written = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -21,7 +19,7 @@ internal sealed class OutputFiles(string extension)
     public string PathFor(string outputPath, GoogleRecording recording) =>
         !Directory.Exists(outputPath) && Path.HasExtension(outputPath)
             ? outputPath
-            : Path.Combine(outputPath, $"{SafeName(recording.Title)} ({recording.RecordingId[..8]}){extension}");
+            : Path.Combine(outputPath, $"{FileNames.Safe(recording.Title)} ({recording.RecordingId[..8]}){extension}");
 
     /// <summary>Why <paramref name="path"/> cannot be written, or null when it can.</summary>
     public ErrorRecord? Problem(string path, bool force)
@@ -54,20 +52,5 @@ internal sealed class OutputFiles(string extension)
         }
         _written.Add(path);
         return new FileInfo(path);
-    }
-
-    /// <summary>A title as a file name that works on Windows, macOS and Linux alike.</summary>
-    internal static string SafeName(string title)
-    {
-        var name = string.Concat(title.Select(c => char.IsControl(c) || "\\/:*?\"<>|".Contains(c) ? '-' : c)).Trim().TrimEnd('.', ' ');
-        if (Encoding.UTF8.GetByteCount(name) > MaxNameBytes)
-        {
-            var bytes = 0;
-            name = string.Concat(name.EnumerateRunes().TakeWhile(r => (bytes += r.Utf8SequenceLength) <= MaxNameBytes)).TrimEnd('.', ' ');
-        }
-        if (name.Length == 0) return "Untitled";
-        // Windows keeps these names for devices, whatever follows the first dot.
-        var stem = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-        return stem is "CON" or "PRN" or "AUX" or "NUL" || (stem.Length == 4 && stem[..3] is "COM" or "LPT" && char.IsAsciiDigit(stem[3])) ? "_" + name : name;
     }
 }

@@ -70,6 +70,12 @@
     <Project Path="services/TripIt/src/TripIt/TripIt.csproj" />
     <Project Path="services/TripIt/tests/TripIt.UnitTests/TripIt.UnitTests.csproj" />
   </Folder>
+  <Folder Name="/services/WhatsApp/">
+    <Project Path="services/WhatsApp/src/WhatsApp.Multiplex/WhatsApp.Multiplex.csproj" />
+    <Project Path="services/WhatsApp/src/WhatsApp.PowerShell/WhatsApp.PowerShell.csproj" />
+    <Project Path="services/WhatsApp/src/WhatsApp/WhatsApp.csproj" />
+    <Project Path="services/WhatsApp/tests/WhatsApp.Tests/WhatsApp.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Multiplex.Core/Multiplex.Core.csproj" />
     <Project Path="src/Multiplex.Hosting/Multiplex.Hosting.csproj" />
