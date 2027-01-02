@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -6,25 +7,46 @@ namespace Multiplex.Web.Services.LinkedIn;
 
 /// <summary>
 /// Reads LinkedIn's server-driven pages (its "flagship-web" app): the page's HTML carries the
-/// screen's data as React flight text, inside script strings where every JSON quote is escaped
-/// (<c>\"</c>, recorded 2026-11-19) or as plain JSON (seen 2027-01-02). The actions the page's buttons send (<c>proto.sdui.actions.core.ServerRequest</c>,
-/// <c>…NavigateToScreen</c>) are JSON objects in that text.
+/// screen's data as React flight text, inside strings in the page's scripts. The strings had double
+/// quotes on 2026-11-19, so every JSON quote in them was escaped (<c>\"</c>), and other quotes on
+/// 2027-01-02, so none was. The actions the page's buttons send (<c>proto.sdui.actions.core.ServerRequest</c>,
+/// <c>…Navigate</c>) are JSON objects in that text.
 /// </summary>
 internal static partial class LinkedInSdui
 {
     /// <summary>
-    /// The page's data, as one text. LinkedIn sends it in pieces, each in a script of its own and cut anywhere, also in
-    /// the middle of a name (seen 2027-01-02). Scripts with the same tag as the first piece are the pieces, because the
-    /// page can run another script between two of them; when no other script has that tag, every script is taken.
-    /// What people wrote in the page's markup is left out.
+    /// The page's data, as one text. LinkedIn sends it in pieces, each in a string in a script of its own and cut
+    /// anywhere, also in the middle of a name (seen 2027-01-02). What people wrote in the page's markup is left out.
     /// </summary>
-    public static string ScriptText(string html)
+    public static string ScriptText(string html) => string.Concat(Pieces(html).Select(p => p.Text));
+
+    /// <summary>
+    /// The scripts that hold the page's data: the code in front of each one's string, and the string's value. They are the
+    /// scripts with the same tag as the first piece, because the page can run another script between two of them; when no
+    /// other script has that tag, every script is taken.
+    /// </summary>
+    public static IReadOnlyList<(string Code, string Text)> Pieces(string html)
     {
         var scripts = ScriptPattern().Matches(html);
         var tag = scripts.FirstOrDefault(m => m.Groups["text"].ValueSpan.Contains("proto.sdui.", StringComparison.Ordinal))?.Groups["tag"].Value;
         var pieces = scripts.Where(m => m.Groups["tag"].Value == tag).ToList();
-        // A line break at either end of a piece is the page's layout: inside the data a line break is escaped.
-        return string.Concat((pieces.Count > 1 ? pieces : scripts.AsEnumerable()).Select(m => m.Groups["text"].Value.Trim('\r', '\n')));
+        return (pieces.Count > 1 ? pieces : scripts.AsEnumerable()).Select(m => LongestString(m.Groups["text"].Value)).ToList();
+    }
+
+    /// <summary>The longest string literal in a script, decoded, with the code in front of it.</summary>
+    private static (string Code, string Text) LongestString(string script)
+    {
+        var (longest, end) = (0, -1);
+        for (var i = 0; i < script.Length; i++)
+        {
+            if (script[i] is not ('"' or '\'' or '`')) continue;
+            var close = i + 1;
+            while (close < script.Length && script[close] != script[i]) close += script[close] == '\\' ? 2 : 1;
+            if (close >= script.Length) continue;
+            if (close - i > end - longest) (longest, end) = (i, close);
+            i = close;
+        }
+        return end < 0 ? (script, "") : (script[..longest], Unescape(script.AsSpan(longest + 1, end - longest - 1)));
     }
 
     /// <summary>Whether a value is, or holds, a path to another place in the page's data (<c>"$1a:props:value"</c>) in place of the value there.</summary>
@@ -42,22 +64,27 @@ internal static partial class LinkedInSdui
     [GeneratedRegex("""(?<tag><script\b[^>]*>)(?<text>.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex ScriptPattern();
 
-    /// <summary>Removes one level of string escaping, so the embedded JSON reads as JSON (its own escapes intact).</summary>
-    public static string Unescape(string html)
+    /// <summary>The value of a JavaScript string literal, so the embedded JSON reads as JSON (its own escapes intact).</summary>
+    private static string Unescape(ReadOnlySpan<char> literal)
     {
-        var sb = new StringBuilder(html.Length);
-        for (var i = 0; i < html.Length; i++)
+        var sb = new StringBuilder(literal.Length);
+        for (var i = 0; i < literal.Length; i++)
         {
-            var c = html[i];
-            if (c == '\\' && i + 1 < html.Length && html[i + 1] is '"' or '\\')
+            if (literal[i] != '\\' || i + 1 >= literal.Length)
             {
-                sb.Append(html[i + 1]);
-                i++;
+                sb.Append(literal[i]);
+                continue;
             }
-            else
+            var c = literal[++i];
+            var digits = c switch { 'u' => 4, 'x' => 2, _ => 0 };
+            if (digits > 0 && i + digits < literal.Length
+                && ushort.TryParse(literal.Slice(i + 1, digits), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code))
             {
-                sb.Append(c);
+                sb.Append((char)code);
+                i += digits;
+                continue;
             }
+            sb.Append(c switch { 'n' => '\n', 'r' => '\r', 't' => '\t', 'b' => '\b', 'f' => '\f', 'v' => '\v', '0' => '\0', _ => c });
         }
         return sb.ToString();
     }

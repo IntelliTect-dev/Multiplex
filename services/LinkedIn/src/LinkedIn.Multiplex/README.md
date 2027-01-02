@@ -62,10 +62,10 @@ acknowledgements or tracking calls.
   `invitation_manager_row_urn:li:invitation:{id}`; its embedded flight data carries, keyed by the
   same id, the Ignore and Accept actions (`addaInvitationAction`, with the invitation's
   validation token and the sender's profile id). People are tied to invitations by that id only,
-  never by position, and a row without its own action makes the whole page untrusted. The page has
-  carried its data both escaped in script strings (2026-11-19) and as plain JSON (2027-01-02), and
-  both forms are read, as are both actions LinkedIn has used to open its warning (#591). It sends the
-  data in pieces, each in a script of its own and cut anywhere, so the scripts are joined first. Accept and
+  never by position, and a row without its own action makes the whole page untrusted. LinkedIn
+  sends the data in pieces, each in a string in a script of its own and cut anywhere, so the strings
+  are decoded and joined first, whatever quotes they use. Both actions LinkedIn has used to open its
+  warning are read (#591). Accept and
   Ignore send the page's own action in the envelope the page sends it in. For an invitation
   LinkedIn warns about, Accept opens LinkedIn's warning as the page does and sends the action its
   "Accept invite" button carries.
