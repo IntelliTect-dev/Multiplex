@@ -112,7 +112,7 @@ public sealed class GoogleMapsSignedInLiveTests(ITestOutputHelper output)
         await using var _ = factory;
         var ct = CancellationToken.None;
 
-        // The lists, read as sign-in and the daily refresh read them (#370): Google's own Maps page in a headless browser.
+        // The lists, read as sign-in and the daily refresh read them (#370), on Google's own Maps page, but in a headless browser.
         var lists = await GoogleMapsLiveBrowser.ReadListsAsync(session, ct);
         output.WriteLine($"lists read in the browser: {lists.Count}, with an id: {lists.Count(l => l.ListId is not null)}");
         // Counts and booleans only: a failure must never print a list's name.

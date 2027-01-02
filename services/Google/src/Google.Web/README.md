@@ -45,7 +45,7 @@ service in the group. Google refuses a sign-in in Chrome without a window ("This
 may not be secure", #583). A test checks the services in this repository. A service installed as a
 provider, such as Google Photos, needs the same setting on the server that runs it.
 
-Google Maps (signed in), Google Recorder and Gemini are in the group today. Google Photos (from
+Google Maps (signed in), Google Recorder, Google Takeout and Gemini are in the group today. Google Photos (from
 MemoryVault) and any later signed-in Google service join it the same way.
 
 Rule for a new Google service: put only what is specific to that site in its own

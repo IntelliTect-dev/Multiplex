@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # The read test reads the saved lists as the server does (#370): Google's own Maps page in a headless Chrome.
+      # The read test reads the saved lists as the server does (#370), on Google's own Maps page, but in a headless Chrome.
       # The image's Google Chrome, as ci.yml uses; no display is needed.
       MULTIPLEX_CHROMIUM: /usr/bin/google-chrome
     steps:

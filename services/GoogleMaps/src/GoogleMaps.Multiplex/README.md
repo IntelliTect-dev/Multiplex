@@ -405,7 +405,7 @@ On 2026-12-07 the owner decided to make the signed-in connector the default
   - `GOOGLEMAPS_ALLOW_WRITES=1`: also needed for the write test, which makes a dated throwaway list, adds and removes a
     place, and deletes the list again, even when the test fails.
 
-  The read test reads the lists as sign-in does: the session's cookies in a fresh headless Chrome (`MULTIPLEX_CHROMIUM`,
+  The read test reads the lists as sign-in does, but without a window: the session's cookies in a fresh headless Chrome (`MULTIPLEX_CHROMIUM`,
   required), Google Maps signed in as the test account, and the capture pressing Google's own Saved button. Then it reads
   a list with an id by plain HTTP when there is one, and a second page of reviews. Each skips, saying why, when a setting is
   missing or the file is gone (`GoogleMapsSignedInLiveGateTests` checks that).
