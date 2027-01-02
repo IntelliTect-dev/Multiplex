@@ -39,6 +39,7 @@
     <Compile Include="..\..\services\Trakt\tests\Trakt.Tests\FakeTrakt.cs" Link="Services\Trakt\FakeTrakt.cs" />
     <Compile Include="..\..\services\GoogleRecorder\tests\GoogleRecorder.Tests\FakeGoogleRecorder.cs" Link="Services\GoogleRecorder\FakeGoogleRecorder.cs" />
     <Compile Include="..\..\services\GoogleTakeout\tests\GoogleTakeout.Tests\FakeGoogleTakeout.cs" Link="Services\GoogleTakeout\FakeGoogleTakeout.cs" />
+    <Compile Include="..\..\services\WhatsApp\tests\WhatsApp.Tests\FakeWhatsApp.cs" Link="Services\WhatsApp\FakeWhatsApp.cs" />
     <None Include="..\..\services\GoogleFlights\references\pages\*.html" Link="Services\GoogleFlights\References\Pages\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

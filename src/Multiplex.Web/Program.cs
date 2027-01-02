@@ -4,6 +4,7 @@ using Multiplex.Server.Mcp;
 using Multiplex.Web.Agents;
 using Multiplex.Web.Providers;
 using Multiplex.Web.Services.GoogleTakeout;
+using Multiplex.Web.Services.WhatsApp;
 
 // --sync-secrets (#567): keep secrets of the server itself in its owner's Bitwarden, and exit without serving.
 if (Multiplex.Server.SignIn.ServerSecretsSync.IsRequested(args))
@@ -44,6 +45,8 @@ builder.Services.AddSingleton(catalog);
 var server = builder.AddMultiplexServer();
 // Starting a Google Takeout export runs in the server's browser (#558), which only the host has.
 builder.Services.AddGoogleTakeoutCreatePage();
+// WhatsApp is read and written in its own page in the server's browser (#594).
+builder.Services.AddWhatsAppPages();
 catalog.Register(server);
 // The hourly TripIt job (#568), for each person who turned it on.
 Multiplex.Web.Jobs.TripItMisfiledJobRegistration.AddTripItMisfiledJob(builder.Services);

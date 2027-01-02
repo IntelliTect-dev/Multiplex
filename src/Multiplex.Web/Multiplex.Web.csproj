@@ -33,6 +33,7 @@
     <ProjectReference Include="../../services/Trakt/src/Trakt/Trakt.csproj" />
     <ProjectReference Include="../../services/GoogleRecorder/src/GoogleRecorder.Multiplex/GoogleRecorder.Multiplex.csproj" />
     <ProjectReference Include="../../services/GoogleTakeout/src/GoogleTakeout.Multiplex/GoogleTakeout.Multiplex.csproj" />
+    <ProjectReference Include="../../services/WhatsApp/src/WhatsApp.Multiplex/WhatsApp.Multiplex.csproj" />
     <!-- The ChatGPT connector client behind Add to ChatGPT (#316). -->
     <ProjectReference Include="../../services/Agents/ChatGpt/src/ChatGpt/ChatGpt.csproj" />
     <!-- The Gemini custom-app client behind Add to Gemini (#316). -->

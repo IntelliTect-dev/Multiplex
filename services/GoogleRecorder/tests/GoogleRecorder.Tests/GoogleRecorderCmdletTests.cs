@@ -271,7 +271,7 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     [InlineData("com1.notes", "_com1.notes")]
     [InlineData("Command", "Command")]
     [InlineData("...", "Untitled")]
-    public void A_title_becomes_a_file_name_that_works_everywhere(string title, string expected) => Assert.Equal(expected, OutputFiles.SafeName(title));
+    public void A_title_becomes_a_file_name_that_works_everywhere(string title, string expected) => Assert.Equal(expected, FileNames.Safe(title));
 
     [Theory]
     [InlineData("a", 180)]
@@ -281,7 +281,7 @@ public sealed class GoogleRecorderCmdletTests : IDisposable
     {
         var title = string.Concat(Enumerable.Repeat(character, 300));
 
-        Assert.Equal(string.Concat(Enumerable.Repeat(character, kept)), OutputFiles.SafeName(title));
+        Assert.Equal(string.Concat(Enumerable.Repeat(character, kept)), FileNames.Safe(title));
     }
 
     private static string Source(params string[] path) =>

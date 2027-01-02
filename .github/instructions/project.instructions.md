@@ -72,7 +72,7 @@ with the catalog of services, is `spec/product.md`.
   tool classes, registration, sign-in definition, provider class, README, and for a
   service that reads pages a `*Page` class holding that site's DOM knowledge, e.g.
   `services/Amazon/src/Amazon.Multiplex/AmazonSearchPage.cs`. TripIt, LinkedIn,
-  Amazon, Google Maps, Google Recorder, Google Takeout and Grammarly are laid out this way; Multiplex.Web references their projects and names
+  Amazon, Google Maps, Google Recorder, Google Takeout, Grammarly and WhatsApp are laid out this way; Multiplex.Web references their projects and names
   their providers in `Services/BuiltInProviders.cs`. Their tests are still in
   `tests/Multiplex.Tests/Services/<Name>/`. Google Flights, Delta and Pushover have their
   libraries here and their host pieces still in the web app.
@@ -237,7 +237,9 @@ Then:
   may start one, when the person asks for it, because that call carries a BotGuard token, which the service never computes, copies or
   replays. Downloads stay with the person, because Google asks for their passkey. **Add to Gemini: Google
   sign-in and session renewal, approved by the owner 2026-12-26 (N144, #316)**, the same as Google Maps'; every call to Gemini is
-  plain HTTPS. **Facebook and Instagram are not approved
+  plain HTTPS. **WhatsApp: linking with the QR code, reading, searching, getting media and sending, approved by the owner
+  2027-01-02 (N163 option 1, #594)**: everything runs in WhatsApp Web's own page in the server's browser, because WhatsApp has no API for a
+  personal account; the WhatsApp PowerShell module does the same in Chrome on the person's own computer. **Facebook and Instagram are not approved
   yet** for any browser use.
 - **A site with pages but no API** is read over plain HTTP: an honest user agent, the site's
   robots.txt obeyed, every request through a `SiteGate`, and a stop at any block. The
@@ -377,6 +379,9 @@ A missing item is an Important finding for a new or changed tool.
   session, for `/googletakeout/mcp` (`services/GoogleTakeout/README.md`). A cancellation is never retried.
   Starting an export happens only in Google's own form in the server's browser, and only the confirmed request may leave it.
   Before it, `api.pushover.net` gets a notice for the owner's phone, with the keys of the scheduled jobs (`~/multiplex/pushover.env`).
+- WhatsApp Web's own page (`web.whatsapp.com`) in the server's browser, for `/whatsapp/mcp`, and in the person's Chrome for the WhatsApp
+  PowerShell module (`services/WhatsApp/README.md`). The browser profile is the sign-in. Reading opens no chat, and a message is sent
+  once, only after a confirm step, and never retried.
 - Grammarly's guest-token service (`auth.grammarly.com`) and its checker WebSocket
   (`wss://capi.grammarly.com/fpws`; public, no account, no cookies) for
   `/grammarly/mcp`. Pause on any refusal, as for Google Maps
