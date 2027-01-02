@@ -80,6 +80,15 @@ public interface ILinkedInApiFactory
 /// <summary>LinkedIn refused or failed a request; <see cref="Exception.Message"/> is short and safe to show.</summary>
 public class LinkedInApiException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>
+/// A LinkedIn page this server could not read. <see cref="Outline"/> says why, for the server's log: it holds the
+/// page's structure only, never what people wrote, who they are, or a token.
+/// </summary>
+public sealed class LinkedInPageChangedException(string message, string outline) : LinkedInApiException(message)
+{
+    public string Outline { get; } = outline;
+}
+
 /// <summary>The account is signed out of LinkedIn; the connector must reconnect.</summary>
 public sealed class LinkedInSessionEndedException()
     : LinkedInApiException("The LinkedIn session ended (signed out).");

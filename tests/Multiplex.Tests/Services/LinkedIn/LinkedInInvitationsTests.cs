@@ -60,7 +60,45 @@ public sealed class LinkedInInvitationsTests
     {
         var html = Page([s_jane, s_sam], actionOrder: [s_jane]);
 
-        Assert.Throws<LinkedInApiException>(() => LinkedInInvitationsPage.Parse(html));
+        Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html));
+    }
+
+    // #591: the log must say what changed on a page that no longer reads, and nothing about the people on it.
+    [Fact]
+    public void A_page_that_does_not_read_is_outlined_without_anything_personal()
+    {
+        var html = Page([s_jane, s_sam], actionOrder: [s_jane]);
+
+        var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
+
+        Assert.StartsWith("row 2 of 2 has no Ignore action (2 actions, 0 warnings)", outline, StringComparison.Ordinal);
+        Assert.Contains("componentkey=invitation_manager_row_urn:li:invitation:~", outline, StringComparison.Ordinal);
+        Assert.Contains("data-testid=expandable-text-box", outline, StringComparison.Ordinal);
+        Assert.Contains("aria-label=View~", outline, StringComparison.Ordinal);
+        Assert.Contains("com.linkedin.sdui.requests.mynetwork.addaInvitationAction", outline, StringComparison.Ordinal);
+        Assert.Contains("InviteeActionType_IGNORE", outline, StringComparison.Ordinal);
+        Assert.Contains("validationToken", outline, StringComparison.Ordinal);
+        foreach (var personal in new[]
+                 {
+                     "Jane", "Doe", "Sam", "Roe", "Contoso", "Fabrikam", "Recruiter", "Engineer", "conference", "mutual",
+                     s_jane.Id, s_sam.Id, "ACoAA", "token-", "linkedin.com/in",
+                 })
+        {
+            Assert.DoesNotContain(personal, outline, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Actions_without_any_row_are_outlined_from_the_pages_data()
+    {
+        var html = Page([s_jane]).Replace("invitation_manager_row_", "row_", StringComparison.Ordinal);
+
+        var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
+
+        Assert.StartsWith("no rows, but 2 actions", outline, StringComparison.Ordinal);
+        Assert.Contains("componentkey=urn:li:invitation:~", outline, StringComparison.Ordinal);
+        Assert.DoesNotContain("Jane", outline, StringComparison.Ordinal);
+        Assert.DoesNotContain(s_jane.Id, outline, StringComparison.Ordinal);
     }
 
     [Fact]
