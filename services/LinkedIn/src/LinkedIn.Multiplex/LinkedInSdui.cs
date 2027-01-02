@@ -28,10 +28,27 @@ internal static partial class LinkedInSdui
     public static IReadOnlyList<(string Code, string Text)> Pieces(string html) =>
         ScriptPattern().Matches(html)
             .Select(m => LongestString(m.Groups["text"].Value))
-            .Select(p => (Piece: p, Receiver: ReceiverPattern().Match(p.Code[(p.Code.LastIndexOf(';') + 1)..])))
-            .Where(p => p.Receiver.Success && p.Piece.Text.Length > 0)
-            .GroupBy(p => p.Receiver.Groups["name"].Value, p => p.Piece, StringComparer.Ordinal)
+            .Where(p => p.Text.Length > 0 && Receiver(p.Code) is not null)
+            .GroupBy(p => Receiver(p.Code), StringComparer.Ordinal)
             .MaxBy(g => g.Sum(p => (long)p.Text.Length))?.ToList() ?? [];
+
+    /// <summary>The code in front of the string of the first script that holds data, also when that code is not one this reader knows.</summary>
+    public static string? CodeBeforeData(string html) => ScriptPattern().Matches(html)
+        .Where(m => m.Groups["text"].ValueSpan.Contains("proto.sdui.", StringComparison.Ordinal))
+        .Select(m => LongestString(m.Groups["text"].Value).Code).FirstOrDefault();
+
+    /// <summary>What the code in front of a string hands it to, or null when that is no assignment or call, as in JSON.</summary>
+    private static string? Receiver(string code)
+    {
+        var statement = code[(code.LastIndexOf(';') + 1)..];
+        var receiver = ReceiverPattern().Match(statement);
+        if (!receiver.Success) receiver = NearestReceiverPattern().Match(statement);
+        return receiver.Success ? receiver.Groups["name"].Value : null;
+    }
+
+    /// <summary>The name next to the string, for a statement that starts with something else, such as <c>x&amp;&amp;x.push(</c> or a comment.</summary>
+    [GeneratedRegex("""(?<![\w$.])(?<name>[A-Za-z_$][\w$.]*?)(?:\??\.push)?\s*(?:\+?=|\()[^"'`{}:()=]*$""")]
+    private static partial Regex NearestReceiverPattern();
 
     /// <summary>The last statement before a string, up to the string: an assignment or a call, never JSON.</summary>
     [GeneratedRegex("""^\s*(?:(?:var|let|const)\s+|\()?(?<name>[A-Za-z_$][\w$.]*?)(?:\.push)?\s*(?:\+?=|\()[^"'`{}:]*$""")]

@@ -59,6 +59,9 @@ internal static partial class LinkedInPageOutline
         foreach (var (code, _) in pieces.Take(3))
             outline.Append(' ').Append(CodeBeforeStringPattern().Match(code).Value);
 
+        if (LinkedInSdui.CodeBeforeData(html) is { } before)
+            outline.Append("; first data after ").Append(CodeBeforeStringPattern().Match(before).Value);
+
         outline.Append("\naction types:");
         foreach (var type in ActionTypePattern().Matches(data).GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal))
             outline.Append(CultureInfo.InvariantCulture, $" {(EnumNamePattern().IsMatch(type.Key) ? type.Key : ReferencePattern().IsMatch(type.Key) ? "(reference)" : "~")} x{type.Count()}");
