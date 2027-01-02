@@ -144,7 +144,8 @@ internal static class TestRunTempFolder
 
         foreach (var folder in folders)
         {
-            if (Path.GetFileName(folder).StartsWith(runId + "-", StringComparison.Ordinal))
+            var name = Path.GetFileName(folder);
+            if (!IsRunFolderName(name) || name.StartsWith(runId + "-", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -170,6 +171,19 @@ internal static class TestRunTempFolder
                 // Its process still runs, another run is deleting it, or a file in it is still open.
             }
         }
+    }
+
+    // Only folders named by Create belong to the cleanup; never invent locks for other directories.
+    private static bool IsRunFolderName(string name)
+    {
+        var parts = name.Split('-');
+        return parts.Length == 3
+            && IsHexId(parts[0])
+            && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0
+            && IsHexId(parts[2]);
+
+        static bool IsHexId(string value) =>
+            value.Length == 8 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
     }
 
     private static bool IsProcessRunning(int processId)
