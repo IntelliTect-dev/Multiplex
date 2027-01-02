@@ -52,6 +52,13 @@ public static class ConnectEndpoints
 
     private static async Task ShowAsync(HttpContext context, string slug, string? p)
     {
+        // A sign-in link made before a service moved leads to its page at the new slug (#589).
+        if (p == DirectSignIn.Anyone && context.RequestServices.GetServices<SiteDataMove>()
+                .FirstOrDefault(m => string.Equals(m.FromSlug, slug, StringComparison.OrdinalIgnoreCase)) is { } move)
+        {
+            context.Response.Redirect(DirectSignIn.PathFor(move.ToSlug));
+            return;
+        }
         if (await ResolveAsync(context, slug, p) is not ({ } pending, var site, { } person)) return;
         // A Beta service warns here, before the one button that goes on (#172). Every later page of the connection
         // (the live sign-in, a check that the person is human) is reached only through this one.
