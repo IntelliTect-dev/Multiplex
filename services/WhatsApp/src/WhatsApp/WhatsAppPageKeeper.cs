@@ -14,6 +14,9 @@ public sealed class WhatsAppPageKeeper(Func<CancellationToken, Task<OpenWhatsApp
     /// <summary>How long the page stays open after its last call.</summary>
     public static readonly TimeSpan IdleTime = TimeSpan.FromMinutes(1);
 
+    /// <summary>How long an open page may take to say that it still works.</summary>
+    internal static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(10);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private OpenWhatsAppPage? _page;
     private long _uses;
@@ -74,9 +77,9 @@ public sealed class WhatsAppPageKeeper(Func<CancellationToken, Task<OpenWhatsApp
         if (_page is null) return false;
         try
         {
-            return await _page.Client.GetStateAsync(ct).ConfigureAwait(false) is { Ready: true } state && isUsable(state);
+            return await _page.Client.GetStateAsync(ct).WaitAsync(CheckTimeout, time, ct).ConfigureAwait(false) is { Ready: true } state && isUsable(state);
         }
-        catch (SiteException)
+        catch (Exception ex) when (ex is SiteException or TimeoutException)
         {
             return false;
         }

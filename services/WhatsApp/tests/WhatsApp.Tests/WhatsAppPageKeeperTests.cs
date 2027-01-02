@@ -59,6 +59,20 @@ public sealed class WhatsAppPageKeeperTests
     }
 
     [Fact]
+    public async Task A_page_that_hangs_is_opened_again_soon()
+    {
+        await UseAsync();
+        _page.Hangs = true;
+
+        var use = UseAsync();
+        Assert.False(use.IsCompleted);
+        _time.Advance(WhatsAppPageKeeper.CheckTimeout);
+
+        Assert.Equal(FakeWhatsApp.Sam, (await use.WaitAsync(TimeSpan.FromSeconds(10))).ChatId);
+        Assert.Equal((2, 1), (_opened, _closed));
+    }
+
+    [Fact]
     public async Task A_page_that_failed_is_closed_and_one_that_refused_is_kept()
     {
         _page.Instead = (o, _) => o == "chat" ? FakeWhatsApp.Refusal("not_found") : null;
