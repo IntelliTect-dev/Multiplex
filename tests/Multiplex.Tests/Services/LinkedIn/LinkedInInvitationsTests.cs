@@ -102,6 +102,19 @@ public sealed class LinkedInInvitationsTests
     }
 
     [Fact]
+    public void LinkedIns_warning_wins_when_the_page_also_holds_a_direct_accept_for_that_invitation()
+    {
+        var html = Page([s_kim], navigate: true, escapedData: false)
+            .Replace("<main>", "<main>" + JsonSerializer.Serialize(Action(s_kim, "ACCEPT")), StringComparison.Ordinal);
+
+        var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
+
+        Assert.Null(invitation.AcceptAction);
+        Assert.NotNull(invitation.WarningNavigation);
+        Assert.Equal("Take care when connecting", invitation.WarningTitle);
+    }
+
+    [Fact]
     public void Another_screen_the_page_opens_is_not_taken_for_a_warning()
     {
         var html = Page([s_kim], navigate: true).Replace("AcceptConfirmationDialog", "CustomInvite", StringComparison.Ordinal);
