@@ -8,7 +8,7 @@ namespace Multiplex.Web.Services.LinkedIn;
 /// <param name="IgnoreAction">The Ignore button's <c>ServerRequest</c> (its <c>value</c> object, as JSON).</param>
 /// <param name="AcceptAction">The Accept button's <c>ServerRequest</c>, or null when Accept opens a warning first.</param>
 /// <param name="WarningTitle">The title of LinkedIn's warning when Accept opens one, e.g. "Take care when connecting".</param>
-/// <param name="WarningNavigation">The <c>NavigateToScreen</c> action that opens that warning, as JSON.</param>
+/// <param name="WarningNavigation">The screen that shows that warning (its <c>screenId</c> and <c>requestedArguments</c>), as JSON.</param>
 internal sealed record PageInvitation(
     string InvitationId,
     LinkedInPerson Person,
@@ -35,9 +35,11 @@ internal static partial class LinkedInInvitationsPage
     public static IReadOnlyList<PageInvitation> Parse(string html)
     {
         var rows = RowPattern().Matches(html);
-        var flight = LinkedInSdui.Unescape(html);
-        var actions = Actions(flight);
-        var warnings = Warnings(flight);
+        // The page carries its data as plain JSON (seen 2027-01-02) or inside script strings (recorded 2026-11-19).
+        // Plain data is never unescaped: that would turn JSON somebody wrote in their note into an action of the page.
+        var data = html.Contains("""{"$type":"proto.sdui.actions.core.""", StringComparison.Ordinal) ? html : LinkedInSdui.Unescape(html);
+        var actions = Actions(data);
+        var warnings = Warnings(data);
         if (rows.Count == 0)
         {
             if (actions.Count > 0) throw Unexpected(html, $"no rows, but {actions.Count} actions");
@@ -77,10 +79,10 @@ internal static partial class LinkedInInvitationsPage
     }
 
     /// <summary>The addaInvitationAction ServerRequests, by invitation id and action (ACCEPT / IGNORE).</summary>
-    private static Dictionary<(string Id, string Type), (string Json, string ProfileId)> Actions(string flight)
+    private static Dictionary<(string Id, string Type), (string Json, string ProfileId)> Actions(string data)
     {
         var found = new Dictionary<(string, string), (string, string)>();
-        foreach (var obj in LinkedInSdui.Objects(flight, """{"$type":"proto.sdui.actions.core.ServerRequest","value":{"requestId":"com.linkedin.sdui.requests.mynetwork.addaInvitationAction"""))
+        foreach (var obj in LinkedInSdui.Objects(data, """{"$type":"proto.sdui.actions.core.ServerRequest","value":{"requestId":"com.linkedin.sdui.requests.mynetwork.addaInvitationAction"""))
         {
             try
             {
@@ -106,24 +108,31 @@ internal static partial class LinkedInInvitationsPage
         return found;
     }
 
-    /// <summary>The NavigateToScreen actions that open LinkedIn's accept warning, by invitation id.</summary>
-    private static Dictionary<string, (string Title, string Json)> Warnings(string flight)
+    /// <summary>
+    /// The screens that show LinkedIn's accept warning, by invitation id. LinkedIn opens them with a <c>Navigate</c>
+    /// action that holds the screen (seen 2027-01-02) or a <c>NavigateToScreen</c> that is the screen (recorded 2026-11-19).
+    /// </summary>
+    private static Dictionary<string, (string Title, string Json)> Warnings(string data)
     {
         var found = new Dictionary<string, (string, string)>();
-        foreach (var obj in LinkedInSdui.Objects(flight, """{"$type":"proto.sdui.actions.core.NavigateToScreen","screenId":"com.linkedin.sdui.flagshipnav.mynetwork.invitations.AcceptConfirmationDialog"""))
+        foreach (var obj in LinkedInSdui.Objects(data, """{"$type":"proto.sdui.actions.core.Navigate"""))
         {
             try
             {
                 using var doc = JsonDocument.Parse(obj);
-                var root = doc.RootElement;
-                var id = root.GetProperty("requestedArguments").GetProperty("payload").GetProperty("invitationUrn")
+                var screen = doc.RootElement;
+                if (screen.GetProperty("$type").GetString() == "proto.sdui.actions.core.Navigate")
+                    screen = screen.GetProperty("value").GetProperty("content").GetProperty("screen");
+                if (screen.GetProperty("screenId").GetString() != WarningScreen) continue;
+                var id = screen.GetProperty("requestedArguments").GetProperty("payload").GetProperty("invitationUrn")
                     .GetProperty("invitationId").GetString();
-                var title = root.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                var title = screen.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
                 if (string.IsNullOrEmpty(id)) continue;
-                found.TryAdd(id, (string.IsNullOrWhiteSpace(title) ? "LinkedIn shows a warning before accepting" : title, obj));
+                found.TryAdd(id, (string.IsNullOrWhiteSpace(title) ? "LinkedIn shows a warning before accepting" : title, screen.GetRawText()));
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
             {
+                // Not a screen this reader understands; a row that needs it fails the shape check.
             }
         }
         return found;
