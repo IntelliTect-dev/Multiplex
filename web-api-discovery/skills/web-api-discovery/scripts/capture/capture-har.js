@@ -3340,6 +3340,7 @@ function buildAgentPrompt(session, opts = {}) {
             ]
             : captureBrowserLines(session)),
         ...startPageLines(session),
+        ...signedInByPersonLines(session),
         // THE SAME NUMBERS the recorder paces its own steps by (pacing.js), so
         // "human pace" in the rules means one thing for the agent and the code.
         `- **Pace:** ${pacing.describePace(session.pace || pacing.DEFAULT_PACE)}`,
@@ -3567,6 +3568,22 @@ function startPageLines(session) {
     }
     return [
         '- **Start page:** already loaded by the recorder, in the tab it opened. Do not load it again.'
+    ];
+}
+
+/**
+ * A PERSON SIGNED IN BEFORE THE AGENT EXISTED (#164): the start page was a
+ * login wall, handed over (#155), and the person ended signed in. Without this
+ * line the agent reads a goal such as "sign in ... then sign out", concludes it
+ * must type a password -- which its rules forbid -- and stops. Mid-run sign-ins
+ * need nothing here: the agent is told "The person has finished" then.
+ */
+function signedInByPersonLines(session) {
+    const s = session.signIn;
+    if (!s || s.source !== 'person' || s.signedIn !== true) return [];
+    return [
+        '- **Signed in:** the browser is already signed in to the site -- a person signed in on it',
+        '  before you started. Do not sign in again. Check the page before you act.'
     ];
 }
 
@@ -6874,7 +6891,10 @@ async function start(args) {
     } else if (ai) {
         agentLaunched = true;
         agentRunning = true;
-        const prompt = fs.readFileSync(session.agentPromptPath, 'utf8');
+        // BUILT AGAIN NOW, not read back: a person may have signed in on the
+        // start page while the agent waited (#164), and the prompt says so.
+        const prompt = buildAgentPrompt(session);
+        fs.writeFileSync(session.agentPromptPath, prompt, 'utf8');
         log.lines(agentBannerLines(session));
         agentDrive = driveWithAgent(session, prompt, { control: agentControl });
         if (!agentControl.messaging) {

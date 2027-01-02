@@ -1567,6 +1567,21 @@ not sent). Then the browser is yours, still open and still recording:
   browser you mean to use; that browser may reload the page and reconnect. **An
   AI session relaying the link passes it on as text and never opens, fetches or
   previews it**: whatever opens it first holds it, and nobody else can.
+  **On a hand-over, an AI session sends one push notification** (#58) to the
+  owner's phone, so a hand-over nobody is watching is not lost to the
+  30-minute wait. When the recorder prints a hand-over line, the session sends
+  it through its own notification tool -- in Claude Code, the push-notification
+  tool, which reaches the phone when Remote Control is connected. The
+  notification is one line, under 200 characters, and leads with what the
+  person must do. It names the site's origin and the kind of check, for
+  example: `Capture on DAKAR needs you: hertz.com shows a "prove you're human"
+  check. Open the session for the phone link.` It **never carries the phone
+  link or its token**: the link stays in the session's text, the one place the
+  owner opens it from. One per hand-over: no repeat while the person has the
+  browser, and none for a pause or a resume that needs no person. Without a
+  notification tool, or with notifications turned off, nothing else changes:
+  the hand-over line in the session is the signal. The recorder itself sends
+  no notification and gains no new dependency.
   `HAR_CAPTURE_TAILSCALE` is a **test hook**: it names the tailscale CLI outright
   (the tests point it at one that is not there, so no test touches a real
   tailnet). It changes where the address is read from, never which addresses

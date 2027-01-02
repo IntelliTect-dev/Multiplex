@@ -348,6 +348,26 @@ test('A3: the generated prompt carries THIS run\'s facts, not a template', () =>
     assert.ok(!other.includes(session.describe));
 });
 
+test('A3b: a person who signed in before the agent started is in the prompt (#164)', () => {
+    // THE OWNER'S CASE (#155 try, 2026-11-28): the start page was a login
+    // wall, the person signed in on the phone, and the agent -- told nothing --
+    // read its goal, decided it would have to type a password, and stopped.
+    const SIGNED_IN = /already signed in.*a person signed in.*do not sign in again/is;
+    const byPerson = capture.buildAgentPrompt(fakeSession({
+        signIn: { source: 'person', signedIn: true, needed: true }
+    }));
+    assert.match(byPerson, SIGNED_IN, 'the agent is told a person already signed in');
+    assert.match(byPerson, /check the page before/i, 'and to look before it acts');
+
+    // NOT for any other state: no sign-in, a person who did NOT end signed in,
+    // or the recorder's own fill (it tells the agent that itself, mid-run).
+    for (const signIn of [undefined, { source: 'person', signedIn: false, needed: true },
+        { source: 'bitwarden', signedIn: true }, { source: 'none', signedIn: false }]) {
+        assert.doesNotMatch(capture.buildAgentPrompt(fakeSession({ signIn })), SIGNED_IN,
+            `no signed-in line for ${JSON.stringify(signIn)}`);
+    }
+});
+
 test('A4: the generated prompt carries every safety rule the issue lists', () => {
     // THE CASE THAT MATTERS. These rules are why the prompt is generated rather
     // than hand-written per run: a prompt somebody retypes in a hurry is a
