@@ -23,6 +23,7 @@ public sealed record WhatsAppChat(
     bool CanSend);
 
 /// <summary>One message. A voice message, photo, video or file has <see cref="MimeType"/>; <see cref="Text"/> is then its caption.</summary>
+/// <param name="Status">For the person's own messages: pending, sent, delivered, read or failed.</param>
 public sealed record WhatsAppMessage(
     string MessageId,
     string ChatId,
@@ -38,7 +39,8 @@ public sealed record WhatsAppMessage(
     long? SizeBytes,
     int? DurationSeconds,
     bool ViewOnce,
-    string? QuotedMessageId);
+    string? QuotedMessageId,
+    string? Status);
 
 /// <summary>A page of chats, and how many match in all.</summary>
 public sealed record WhatsAppChatPage(IReadOnlyList<WhatsAppChat> Chats, int Total);

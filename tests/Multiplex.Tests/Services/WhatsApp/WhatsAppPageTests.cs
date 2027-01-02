@@ -179,7 +179,7 @@ public sealed class WhatsAppPageTests : IAsyncLifetime
         Assert.Contains("view-once", (await Assert.ThrowsAsync<WhatsAppInputException>(() => Get("ONCE"))).Message);
         Assert.Contains("no longer has", (await Assert.ThrowsAsync<WhatsAppInputException>(() => Get("GONE"))).Message);
         Assert.Contains("no photo", (await Assert.ThrowsAsync<WhatsAppInputException>(() => Get("A"))).Message);
-        await Assert.ThrowsAsync<SiteNotFoundException>(() => _client.GetMediaAsync("false_15555550133@c.us_S", 100, s_ct));
+        Assert.StartsWith("No message", (await Assert.ThrowsAsync<SiteNotFoundException>(() => _client.GetMediaAsync("false_15555550133@c.us_S", 100, s_ct))).Message);
     }
 
     [ChromiumFact]
@@ -203,6 +203,29 @@ public sealed class WhatsAppPageTests : IAsyncLifetime
 
         await Assert.ThrowsAsync<WhatsAppSendUncheckedException>(() => _client.SendTextAsync(Sam, "On my way", s_ct));
         Assert.Single(await _page.EvaluateExpressionAsync<string[]>("sends"));
+    }
+
+    [ChromiumFact]
+    public async Task An_older_message_with_the_same_text_does_not_confirm_a_new_one()
+    {
+        await OpenAsync(SignedInPage);
+        await _page.EvaluateExpressionAsync(
+            "chats[1].msgs.getModelsArray().unshift(msg(sam, 'OLD', 1, { body: 'Again', ack: 3, id: { remote: sam, fromMe: true, _serialized: 'true_old' } })); window.ack = -1");
+
+        await Assert.ThrowsAsync<WhatsAppSendUncheckedException>(() => _client.SendTextAsync(Sam, "Again", s_ct));
+
+        var mine = (await _client.ReadMessagesAsync(Sam, null, 10, s_ct)).Messages.Where(m => m.FromMe);
+        Assert.Equal(["read", "failed"], mine.Select(m => m.Status));
+    }
+
+    [ChromiumFact]
+    public async Task A_chat_the_person_cannot_write_in_gets_no_message()
+    {
+        await OpenAsync(SignedInPage);
+        await _page.EvaluateExpressionAsync("chats[0].isReadOnly = true");
+
+        await Assert.ThrowsAsync<WhatsAppInputException>(() => _client.SendTextAsync(Club, "On my way", s_ct));
+        Assert.Empty(await _page.EvaluateExpressionAsync<string[]>("sends"));
     }
 
     [ChromiumFact]

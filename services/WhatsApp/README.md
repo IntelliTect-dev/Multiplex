@@ -21,7 +21,8 @@ At `/whatsapp/mcp`, for the signed-in person's own account:
 
 - Reading opens no chat, so nothing is marked read.
 - Chats the person locked in WhatsApp are never shown.
-- A message is sent once. When WhatsApp does not confirm it, the answer says that it may have been sent.
+- A message is sent once. When WhatsApp does not confirm it, the answer says that it may have been sent. Each of the
+  person's own messages has a status (pending, sent, delivered, read or failed) that tells later.
 - WhatsApp Web holds the messages it copied to this linked device. Older ones can be missing; the phone has them all.
 - WhatsApp keeps a photo or file on its servers for a few weeks. In a trial, files up to 17 days old came back, and files
   of 23 days and older did not.
@@ -63,8 +64,10 @@ Send-WhatsAppMessage 'Hiking club' 'I will be there at 9.'
   them. It is the only place that knows WhatsApp's page. When a module is gone, every tool says that the service needs
   updating.
 - The server keeps the page open for a minute after a call (`WhatsAppPageKeeper`), one call at a time for each account.
+  It closes the page sooner when a sign-in or sign-out needs the profile.
 - The browser profile is the sign-in. The server stores it in the person's own folder, like every site's profile, and
-  stores no WhatsApp key, message or contact anywhere else. Logs name the account by a hash, never by its phone number.
+  stores no WhatsApp key, message or contact anywhere else. It keeps the account's phone number, to show the person which
+  account is connected. Logs and folder names have a hash of the number, which someone who reads them could still guess.
 
 ## Sign-in
 

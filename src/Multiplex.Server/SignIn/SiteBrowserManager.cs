@@ -20,6 +20,7 @@ public sealed class SiteBrowserManager(
     private readonly SemaphoreSlim _liveSlots = new(Math.Max(1, options.Value.MaxLiveBrowsers));
     private readonly SemaphoreSlim _fetchLock = new(1, 1);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _accountLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Action> _wanted = new(StringComparer.Ordinal);
     private string? _downloadedExecutable;
 
     public SignInPaths Paths => paths;
@@ -45,12 +46,19 @@ public sealed class SiteBrowserManager(
     /// opens a profile that is being replaced (Chrome also locks a profile to one process). The sites of one
     /// sign-in group share their profiles, so they share this lock too (#439).
     /// </summary>
-    public async Task<IDisposable> LockAccountAsync(string owner, string site, string accountId, CancellationToken ct)
+    /// <param name="wanted">For a holder that keeps the lock between calls: runs, again each second, while another caller waits for
+    /// it. It must return at once and not throw, and have the lock released soon.</param>
+    public async Task<IDisposable> LockAccountAsync(string owner, string site, string accountId, CancellationToken ct, Action? wanted = null)
     {
         var key = SignInPaths.CheckOwner(owner) + "\n" + paths.ProfileOwnerKey(site) + "\n" + accountId;
         var gate = _accountLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
-        return new Releaser(gate);
+        while (!await gate.WaitAsync(TimeSpan.FromSeconds(1), ct))
+        {
+            if (_wanted.TryGetValue(key, out var tell)) tell();
+        }
+        if (wanted is null) return new Releaser(gate);
+        _wanted[key] = wanted;
+        return new Releaser(gate, () => _wanted.TryRemove(key, out _));
     }
 
     /// <summary>Whether this site runs its browsers headless: <c>Multiplex:Sites:{slug}:Headless</c>, else <c>SignIn:Headless</c>.</summary>
@@ -402,12 +410,14 @@ public sealed class SiteBrowserManager(
         _fetchLock.Dispose();
     }
 
-    private sealed class Releaser(SemaphoreSlim gate) : IDisposable
+    private sealed class Releaser(SemaphoreSlim gate, Action? first = null) : IDisposable
     {
         private int _released;
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0) gate.Release();
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            first?.Invoke();
+            gate.Release();
         }
     }
 }

@@ -113,14 +113,29 @@ public sealed class WhatsAppClientTests
         Assert.Empty(_page.Sent);
     }
 
+    [Fact]
+    public async Task A_call_canceled_while_it_sends_still_says_what_happened()
+    {
+        using var stop = new CancellationTokenSource();
+        _page.Instead = (_, _) =>
+        {
+            stop.Cancel();
+            return null;
+        };
+
+        Assert.Equal("sent", (await _client.SendTextAsync(FakeWhatsApp.Sam, "Hello", stop.Token)).Status);
+    }
+
     [Theory]
     [InlineData("audio/ogg; codecs=opus", "audio/ogg")]
     [InlineData(null, "application/octet-stream")]
     public void Media_has_a_plain_type(string? given, string expected) =>
-        Assert.Equal(expected, new WhatsAppMedia(new("m", "c", null, null, false, null, null, "voice", null, null, given, null, null, false, null), []).MimeType);
+        Assert.Equal(expected, new WhatsAppMedia(new("m", "c", null, null, false, null, null, "voice", null, null, given, null, null, false, null, null), []).MimeType);
 
-    private Task<WhatsAppState> WaitUntilReadyAsync() =>
-        WhatsAppBrowser.WaitUntilReadyAsync(_client, TimeProvider.System, TimeSpan.FromSeconds(2), s_ct);
+    private Task<WhatsAppState> WaitUntilReadyAsync() => WaitUntilReadyAsync(newLink: false);
+
+    private Task<WhatsAppState> WaitUntilReadyAsync(bool newLink) =>
+        WhatsAppBrowser.WaitUntilReadyAsync(_client, TimeProvider.System, TimeSpan.FromSeconds(2), newLink, s_ct);
 
     [Fact]
     public async Task Opening_waits_while_the_page_loads_and_catches_up()
@@ -151,5 +166,7 @@ public sealed class WhatsAppClientTests
         _page.State = new { signedIn = true, phone = FakeWhatsApp.Phone, signedOut = false, ready = false };
 
         Assert.Contains("still receiving", (await Assert.ThrowsAsync<SiteUnavailableException>(WaitUntilReadyAsync)).Message);
+        // Just linked, its first copy can take long; the link must not be thrown away for that.
+        Assert.Equal(FakeWhatsApp.Phone, (await WaitUntilReadyAsync(newLink: true)).Phone);
     }
 }

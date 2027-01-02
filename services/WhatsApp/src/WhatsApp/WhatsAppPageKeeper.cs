@@ -31,14 +31,19 @@ public sealed class WhatsAppPageKeeper(Func<CancellationToken, Task<OpenWhatsApp
             {
                 await ClosePageAsync().ConfigureAwait(false);
                 _page = await open(ct).ConfigureAwait(false);
+                if (_disposed)
+                {
+                    await ClosePageAsync().ConfigureAwait(false);
+                    throw new ObjectDisposedException(nameof(WhatsAppPageKeeper));
+                }
             }
             try
             {
                 return await call(_page!.Client).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is SiteUnavailableException or WhatsAppSendUncheckedException)
+            catch (SiteUnavailableException)
             {
-                // The next call starts on a fresh page.
+                // The next call starts on a fresh page. A message that WhatsApp did not confirm keeps its page: it may still be on its way.
                 await ClosePageAsync().ConfigureAwait(false);
                 throw;
             }
