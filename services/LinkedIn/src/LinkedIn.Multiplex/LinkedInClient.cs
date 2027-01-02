@@ -267,6 +267,14 @@ public sealed partial class LinkedInClient(
         var value = JsonNode.Parse(actionValueJson)!.AsObject();
         var requestId = value["requestId"]!.GetValue<string>();
         var arguments = value["requestedArguments"]!;
+        if (LinkedInSdui.HasReference(arguments))
+        {
+            throw new LinkedInApiException(
+                "LinkedIn's page did not give this action in full, so nothing was sent or changed. Do it on LinkedIn yourself.");
+        }
+        // What the page does when the request fails; only the page can follow a reference in it, so it is left out then.
+        var onFailure = value["onClientRequestFailureAction"];
+        if (LinkedInSdui.HasReference(onFailure)) onFailure = null;
         var top = arguments.DeepClone().AsObject();
         top["states"] = new JsonArray();
         top["screenId"] = screenId;
@@ -275,7 +283,7 @@ public sealed partial class LinkedInClient(
         {
             ["requestId"] = requestId,
             ["requestedArguments"] = arguments.DeepClone(),
-            ["onClientRequestFailureAction"] = value["onClientRequestFailureAction"]?.DeepClone() ?? new JsonObject { ["actions"] = new JsonArray() },
+            ["onClientRequestFailureAction"] = onFailure?.DeepClone() ?? new JsonObject { ["actions"] = new JsonArray() },
             ["isApfcEnabled"] = false,
             ["isStreaming"] = false,
             ["rumPageKey"] = "",
