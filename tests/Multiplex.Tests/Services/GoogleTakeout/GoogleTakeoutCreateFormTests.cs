@@ -24,6 +24,9 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
     private string? _email = FakeGoogleTakeout.Email;
     private Func<ResponseData?> _answer = () => Good();
 
+    /// <summary>Google answers nothing in time. A sleep in the request handler would hold up the browser's other messages too (#575).</summary>
+    private bool _silent;
+
     public async Task InitializeAsync()
     {
         if (ChromiumLocator.Path is null) return;
@@ -77,6 +80,7 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
         else if (url.AbsolutePath.EndsWith("/batchexecute", StringComparison.Ordinal))
         {
             _left.Enqueue(request.PostData?.ToString() ?? "");
+            if (_silent) return;
             if (_answer() is { } answer) await request.RespondAsync(answer);
             else await request.AbortAsync();
         }
@@ -270,17 +274,12 @@ public sealed class GoogleTakeoutCreateFormTests : IAsyncLifetime
             "lost" => null,
             "failed" => new ResponseData { Status = HttpStatusCode.BadGateway, Body = "" },
             "an error of Google's" => Answer(null),
-            "late" => Late(),
             _ => Answer("""["ac.t.other"]"""),
         };
 
+        _silent = how == "late";
+
         await Assert.ThrowsAsync<GoogleTakeoutStartUncheckedException>(() => CreateAsync());
         Assert.Single(_left);
-
-        static ResponseData Late()
-        {
-            Thread.Sleep(TimeSpan.FromSeconds(5));
-            return Good();
-        }
     }
 }
