@@ -185,12 +185,15 @@ public sealed class LinkedInInvitationsTests
         var html = Page([s_jane, s_sam], escapedData: false);
         var at = html.LastIndexOf(urn, StringComparison.Ordinal);
         html = html[..at] + "\"$2b:props:invitationUrn\"" + html[(at + urn.Length)..];
+        // Every action on LinkedIn's page follows a reference of its own, which says nothing about the action.
+        html = html.Replace("{\"$type\":\"proto.sdui.actions.core.ServerRequest\"", "\"$9f:props:children\",{\"$type\":\"proto.sdui.actions.core.ServerRequest\"", StringComparison.Ordinal);
 
         var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
 
         Assert.Contains("action with a reference 1: ", outline, StringComparison.Ordinal);
         Assert.Contains("\"invitationUrn\":\"$2b:props:invitationUrn\"", outline, StringComparison.Ordinal);
         Assert.Contains("chunk 2b: not found", outline, StringComparison.Ordinal);
+        Assert.DoesNotContain("action with a reference 2: ", outline, StringComparison.Ordinal);
     }
 
     // What somebody wrote can look like the page's own code: a quoted word before a colon, or a dotted name.

@@ -89,9 +89,9 @@ internal static partial class LinkedInPageOutline
              i = html.IndexOf("addaInvitationAction", i + 1, StringComparison.Ordinal))
         {
             var data = Data(html, i, 100, 1_000);
-            if (ReferencePattern().Matches(data) is not { Count: > 0 } found) continue;
+            if (!ReferredArgumentPattern().IsMatch(data)) continue;
             outline.Append(CultureInfo.InvariantCulture, $"\naction with a reference {++actions}: ").Append(data);
-            foreach (Match reference in found) references.Add(reference.Groups["chunk"].Value);
+            foreach (Match reference in ReferencePattern().Matches(data)) references.Add(reference.Groups["chunk"].Value);
         }
         outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}, {places} shown");
         foreach (var chunk in references.Take(8))
@@ -191,7 +191,7 @@ internal static partial class LinkedInPageOutline
     private static bool IsPunctuation(char c) => c is '{' or '}' or '[' or ']' or '"' or '\\' or ':' or ',';
 
     private static bool IsCodeName(string word) => CodeNamePattern().Match(word) is { Success: true } m && m.Length == word.Length
-                                                   || EnumNamePattern().IsMatch(word) || word is "true" or "false" or "null";
+                                                   || EnumNamePattern().IsMatch(word) || word is "true" or "false" or "null" or "$";
 
     /// <summary>
     /// A quoted identifier that opens an object or follows a comma, with a colon after it, its two quotes at the same
@@ -244,6 +244,10 @@ internal static partial class LinkedInPageOutline
     /// <summary>A whole value that points at an earlier copy: a chunk's id, then property names and positions.</summary>
     [GeneratedRegex("""(?:(?<=")|^)\$[A-Z]?(?<chunk>[0-9a-f]{1,6})(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*"|$)""")]
     private static partial Regex ReferencePattern();
+
+    /// <summary>A part of an action the reader needs, given as a reference.</summary>
+    [GeneratedRegex("""(?:requestedArguments|payload|inviteeActionType|invitationUrn|profileUrn)\\*":\\*"\$[A-Z]?[0-9a-f]""")]
+    private static partial Regex ReferredArgumentPattern();
 
     /// <summary><see cref="ReferencePattern"/>, only where the match starts.</summary>
     [GeneratedRegex("""\G\$[A-Z]?[0-9a-f]{1,6}(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*")""")]
