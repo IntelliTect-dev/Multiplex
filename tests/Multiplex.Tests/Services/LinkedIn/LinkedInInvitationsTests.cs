@@ -155,6 +155,29 @@ public sealed class LinkedInInvitationsTests
         }
     }
 
+    // The page writes a repeated value as a path to its first copy; the log must show that, and still no person.
+    [Fact]
+    public void A_rows_own_data_is_outlined_with_the_references_in_it()
+    {
+        var profile = JsonSerializer.Serialize(new { profileId = s_sam.ProfileId });
+        var html = Page([s_jane, s_sam], escapedData: false);
+        var accept = html.IndexOf("InviteeActionType_ACCEPT", html.IndexOf("InviteeActionType_ACCEPT", StringComparison.Ordinal) + 1, StringComparison.Ordinal);
+        var at = html.IndexOf(profile, accept, StringComparison.Ordinal);
+        html = html[..at] + "\"$1a:props:children:0:profileUrn\"" + html[(at + profile.Length)..]
+               + "<script>\n1a:[\"$\",\"div\",null,{\"firstName\":\"Sam\"}]</script>";
+
+        var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
+
+        Assert.StartsWith("row 2 of 2 has no Accept action or warning", outline, StringComparison.Ordinal);
+        Assert.Contains("action types: InviteeActionType_IGNORE x2 InviteeActionType_ACCEPT x2", outline, StringComparison.Ordinal);
+        Assert.Contains("this row's data 2: ", outline, StringComparison.Ordinal);
+        Assert.Contains("\"profileUrn\":\"$1a:props:children:0:profileUrn\"", outline, StringComparison.Ordinal);
+        Assert.Contains("chunk 1a: ", outline, StringComparison.Ordinal);
+        Assert.Contains("\"firstName\":\"~\"", outline, StringComparison.Ordinal);
+        foreach (var personal in new[] { "Sam", "Jane", "Contoso", "ACoAA", "token-", s_jane.Id, s_sam.Id })
+            Assert.DoesNotContain(personal, outline, StringComparison.Ordinal);
+    }
+
     // What somebody wrote can look like the page's own code: a quoted word before a colon, or a dotted name.
     [Theory]
     [InlineData("""{"message":"Re \"Acme\": meet at Zelda"}""", "Acme")]

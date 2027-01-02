@@ -51,11 +51,42 @@ internal static partial class LinkedInPageOutline
             var found = html.IndexOf(anchor, StringComparison.Ordinal);
             if (found >= 0) outline.Append("\ndata at ").Append(anchor).Append(": ").Append(Data(html, found));
         }
-        if (id is not null)
+        outline.Append("\naction types:");
+        foreach (var type in ActionTypePattern().Matches(html).GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal))
+            outline.Append(CultureInfo.InvariantCulture, $" {(EnumNamePattern().IsMatch(type.Key) ? type.Key : ReferencePattern().IsMatch(type.Key) ? "(reference)" : "~")} x{type.Count()}");
+
+        var firstData = html.IndexOf("$type", StringComparison.Ordinal);
+        if (firstData >= 0)
         {
-            var found = html.IndexOf("\\\"" + id, StringComparison.Ordinal);
-            outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}");
-            if (found >= 0) outline.Append(", first in data: ").Append(Data(html, found));
+            var script = html.LastIndexOf("<script", firstData, StringComparison.Ordinal);
+            if (script >= 0) outline.Append("\ndata starts: ").Append(Data(html, script, 0, 600));
+        }
+        if (id is not null) outline.Append(RowData(html, id));
+        return outline.ToString();
+    }
+
+    /// <summary>
+    /// The data at each place that names the row's invitation, and what the references in it point at: the page
+    /// writes a value it repeats as <c>"$1a:props:value"</c>, the path to its first copy.
+    /// </summary>
+    private static string RowData(string html, string id)
+    {
+        var outline = new StringBuilder();
+        var references = new SortedSet<string>(StringComparer.Ordinal);
+        var places = 0;
+        for (var i = html.IndexOf("invitationId", StringComparison.Ordinal); i >= 0 && places < 8;
+             i = html.IndexOf("invitationId", i + 1, StringComparison.Ordinal))
+        {
+            if (html.IndexOf(id, i, Math.Min(id.Length + 20, html.Length - i), StringComparison.Ordinal) < 0) continue;
+            var data = Data(html, i, 500, 900);
+            outline.Append(CultureInfo.InvariantCulture, $"\nthis row's data {++places}: ").Append(data);
+            foreach (Match reference in ReferencePattern().Matches(data)) references.Add(reference.Groups["chunk"].Value);
+        }
+        outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}, {places} shown");
+        foreach (var chunk in references.Where(c => c.Length > 0).Take(8))
+        {
+            var start = Regex.Match(html, """(?<=^|\n|\\n|")""" + chunk + """:(?=[\[{"\\A-Z])""", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            outline.Append(CultureInfo.InvariantCulture, $"\nchunk {chunk}: ").Append(start.Success ? Data(html, start.Index, 20, 400) : "not found");
         }
         return outline.ToString();
     }
@@ -100,10 +131,10 @@ internal static partial class LinkedInPageOutline
     /// The page's embedded data around <paramref name="found"/>: punctuation, property names and code names.
     /// Every other word becomes <c>~</c>, wherever the cut falls, so no value is taken for a name.
     /// </summary>
-    private static string Data(string html, int found)
+    private static string Data(string html, int found, int before = DataBefore, int after = DataAfter)
     {
-        var from = Math.Max(0, found - DataBefore);
-        var to = Math.Min(html.Length, found + DataAfter);
+        var from = Math.Max(0, found - before);
+        var to = Math.Min(html.Length, found + after);
         // A word cut in half at either end could pass for something else: move both ends to punctuation.
         while (from < found && !IsPunctuation(html[from])) from++;
         while (to > found && to < html.Length && !IsPunctuation(html[to - 1])) to--;
@@ -112,6 +143,13 @@ internal static partial class LinkedInPageOutline
         var i = from;
         while (i < to)
         {
+            if (html[i] == '"' && ReferencePattern().Match(html, i + 1) is { Success: true } reference && reference.Index == i + 1
+                && reference.Index + reference.Length <= to)
+            {
+                outline.Append('"').Append(reference.Value);
+                i = reference.Index + reference.Length;
+                continue;
+            }
             if (IsPunctuation(html[i]))
             {
                 outline.Append(html[i++]);
@@ -175,6 +213,13 @@ internal static partial class LinkedInPageOutline
 
     [GeneratedRegex("""^(?:InviteeActionType|GenericInvitationType|InvitationOrigin|InvitationType)_[A-Z_]+$""")]
     private static partial Regex EnumNamePattern();
+
+    [GeneratedRegex("""inviteeActionType\\*":\\*"([^"\\]*)""")]
+    private static partial Regex ActionTypePattern();
+
+    /// <summary>A whole value that points at an earlier copy: a chunk's id, then property names and positions.</summary>
+    [GeneratedRegex("""(?:(?<=")|^)\$[A-Z]?(?<chunk>[0-9a-f]{0,4})(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*"|$)""")]
+    private static partial Regex ReferencePattern();
 
     [GeneratedRegex("""^\$?[a-zA-Z][A-Za-z]{0,60}$""")]
     private static partial Regex PropertyNamePattern();
