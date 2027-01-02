@@ -178,11 +178,12 @@ public static class ConnectHtml
     /// so and names the ones on now.
     /// </summary>
     public static string CombinedConsent(string nonce, PendingAuthorization pending, string personEmail, FormToken token,
-        IReadOnlyList<string> on, string? stageNotice = null) =>
+        IReadOnlyList<MultiplexService> on, string? stageNotice = null) =>
         Consent(nonce, pending, personEmail, token, stageNotice, $"""
             <p>This gives it every service you have on, now or later, and it acts as you on their sites. {(on.Count == 0
                 ? "No service is on yet."
-                : $"On now: <strong>{string.Join("</strong>, <strong>", on.Select(E))}</strong>.")}</p>
+                : $"On now: <strong>{string.Join("</strong>, <strong>", on.Select(s => E(s.DisplayName)))}</strong>.")}</p>
+            {string.Concat(on.Where(s => s.Warning is not null).Select(s => StageWarning($"{s.DisplayName} (Beta): {s.Warning}")))}
             <p class="muted">You turn services on and off, and sign in to their sites, on the Multiplex <a href="/" target="_blank" rel="noopener">home page</a>.</p>
             """);
 
@@ -231,7 +232,7 @@ public static class ConnectHtml
     private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, bool signedIn = false) => DirectSignIn.IsDirect(pending.Id)
         ? $"""
            <h1>{(signedIn ? "Choose your" : "Sign in to")} {E(site.DisplayName)}{(signedIn ? " account" : "")}</h1>
-           <p>For <strong>{E(personEmail)}</strong>. The assistants you connected to Multiplex's combined connection use this account when {E(site.DisplayName)} is on there.</p>
+           <p>For <strong>{E(personEmail)}</strong>. Multiplex uses this account when a connected assistant's connection names no {E(site.DisplayName)} account of its own.</p>
            """
         : IsUsed(site, pending)
         ? $"""

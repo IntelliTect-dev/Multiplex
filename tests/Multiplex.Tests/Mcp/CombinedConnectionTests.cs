@@ -233,11 +233,24 @@ public sealed class CombinedConnectionTests : IDisposable
     public async Task A_tools_own_failure_is_passed_on_as_it_is()
     {
         await _app.AddAccountAsync(s_owner, "acct-1");
+        await _app.Services.GetRequiredService<SiteSessionStore>().SetAsync(s_owner, ToolsTestApp.Slug, "acct-1", "my-session", CancellationToken.None);
 
         var (isError, text) = await (await ConnectAsync()).CallAsync("echo_fail");
 
         Assert.True(isError);
         Assert.DoesNotContain("sign in", text);
+    }
+
+    [Fact]
+    public async Task A_call_that_fails_because_the_stored_session_is_gone_says_where_to_sign_in()
+    {
+        // Listed, but with no session, e.g. one deleted from the person's Bitwarden project.
+        await _app.AddAccountAsync(s_owner, "acct-1");
+
+        var (isError, text) = await (await ConnectAsync()).CallAsync("echo_fail");
+
+        Assert.True(isError);
+        Assert.Contains($"They sign in at {AuthTestApp.BaseUrl}/connect/echo?p=direct", text);
     }
 
     // ------------------------------------------------------------ with and without Bitwarden
@@ -292,6 +305,8 @@ public sealed class CombinedConnectionTests : IDisposable
         Assert.Contains("every service you have on, now or later", html);
         Assert.Contains("<strong>Amazon</strong>", html);
         Assert.DoesNotContain("<strong>TripIt</strong>", html);
+        // A Beta service that is on warns here too, as on its own consent page (#172).
+        Assert.Contains("Filing a reimbursement request has not yet been tried", html);
     }
 
     // ------------------------------------------------------------ the home page

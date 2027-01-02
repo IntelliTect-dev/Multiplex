@@ -30,7 +30,7 @@ public sealed class PersonSiteAccounts(IAuthStore store, SiteAccountIndex index)
 
     /// <summary>Makes <paramref name="account"/> the one its site's service acts on for the person.</summary>
     public Task ChooseAsync(string owner, SiteAccount account, CancellationToken ct) =>
-        ChangeAsync(store, owner, account.Site, c => c with { AccountId = account.AccountId }, ct);
+        ChangeAsync(store, owner, account.Site.ToLowerInvariant(), c => c with { AccountId = account.AccountId }, ct);
 
     internal static Task ChangeAsync(IAuthStore store, string owner, string slug, Func<PersonChoice, PersonChoice> change, CancellationToken ct) =>
         store.WriteAsync(s =>
