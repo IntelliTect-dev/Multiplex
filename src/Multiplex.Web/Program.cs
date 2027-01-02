@@ -55,7 +55,7 @@ server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistrat
 server.MoveSiteData(Multiplex.Web.Services.Delta.DeltaServiceRegistration.FormerSkyMilesSlug,
     Multiplex.Web.Services.Delta.DeltaServiceRegistration.Slug);
 // #580: one connection that holds every service. Added last, so the services keep their order.
-server.AddCombinedConnection(stage: ServiceStage.Beta);
+server.AddCombinedConnection();
 builder.Services.AddGeminiSignInCompletion();
 // Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
 builder.Services.AddChatGptSignInCompletion();

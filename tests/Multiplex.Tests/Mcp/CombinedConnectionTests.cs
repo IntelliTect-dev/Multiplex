@@ -118,7 +118,7 @@ public sealed class CombinedConnectionTests : IDisposable
     {
         var hello = await (await ConnectAsync()).InitializeAsync();
 
-        Assert.Equal("All Services (Beta)", hello.GetProperty("serverInfo").GetProperty("title").GetString());
+        Assert.Equal("All Services", hello.GetProperty("serverInfo").GetProperty("title").GetString());
         var instructions = hello.GetProperty("instructions").GetString();
         Assert.Contains("Amazon", instructions);
         Assert.DoesNotContain("TripIt", instructions);
