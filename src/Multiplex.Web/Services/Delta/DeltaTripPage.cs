@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Multiplex.Server.SignIn;
 using Multiplex.Sites.Delta.Trips;
 using PuppeteerSharp;
@@ -28,7 +30,7 @@ public interface IDeltaTripPage
 /// signed-in member's trips by itself. The trip details page's address is no way in: its <c>recordLocator</c> is a value
 /// Delta encrypted, and the plain confirmation number there makes Delta's trip service fail with HTTP 500 (#569). Read-only.
 /// </summary>
-public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTripPage> log) : IDeltaTripPage
+public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTripPage> log) : IDeltaTripPage
 {
     public static readonly Uri FindTrip = new("https://www.delta.com/my-trips/search");
     public static readonly Uri TripDetails = new("https://www.delta.com/my-trips/trip-details");
@@ -60,10 +62,69 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
     {
         await page.EvaluateExpressionOnNewDocumentAsync(FindTripScript(confirmation, firstName, lastName)).WaitAsync(ct).ConfigureAwait(false);
         await DeltaSearchPage.OpenAsync(page, TripDetails, ct).ConfigureAwait(false);
-        return await WantedAsync(page, answers, list: false,
-            "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket; if they are right, try again later.", ct)
-            .ConfigureAwait(false);
+        try
+        {
+            return await WantedAsync(page, answers, list: false,
+                "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket; if they are right, try again later.", ct)
+                .ConfigureAwait(false);
+        }
+        catch (DeltaPageException e) when (!e.ShieldRefused)
+        {
+            if (await ReasonAsync(page, ct).ConfigureAwait(false) is not { } reason) throw;
+            throw new DeltaPageException($"{e.Message} {reason}");
+        }
     }
+
+    /// <summary>
+    /// Why Delta did not show a booking, from its Find Trip page; null when that page does not come or names no reason.
+    /// Delta's trip page leaves for it as soon as a lookup fails, often before the answer's body can be read: the error
+    /// code is then only in the address, and the page shows Delta's message for that code (#572).
+    /// </summary>
+    private static async Task<string?> ReasonAsync(IPage page, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!IsFindTrip(page.Url))
+        {
+            if (clock.Elapsed > ReasonWait) return null;
+            await Task.Delay(ReasonPoll, ct).ConfigureAwait(false);
+        }
+        if (ErrorCode(page.Url) is not { } code) return null;
+        var message = "";
+        while (message.Length == 0 && clock.Elapsed < ReasonWait)
+        {
+            await Task.Delay(ReasonPoll, ct).ConfigureAwait(false);
+            try
+            {
+                message = Spaces().Replace(await page.EvaluateExpressionAsync<string>(ReasonText).WaitAsync(ct).ConfigureAwait(false) ?? "", " ").Trim();
+            }
+            catch (PuppeteerException)
+            {
+                // The page is between documents: read it again.
+            }
+        }
+        if (message.Length > 300) message = message[..300] + "...";
+        return message.Length == 0 ? $"Delta's code for this is {code}." : $"Delta's page says: \"{message}\" (Delta's code {code}).";
+    }
+
+    private static readonly TimeSpan ReasonWait = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ReasonPoll = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The text of the message in either of the two forms Delta's Find Trip page has.</summary>
+    private const string ReasonText =
+        "document.querySelector('.compact-messaging-label, .mt-flight-lookup-alert-content')?.textContent ?? ''";
+
+    /// <summary>Delta's error code in its Find Trip page's address; null for none, for "0" (Delta gave no code) and for anything not a code.</summary>
+    internal static string? ErrorCode(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && System.Web.HttpUtility.ParseQueryString(uri.Query)["errorCodes"] is { } code && code != "0" && Code().IsMatch(code)
+            ? code
+            : null;
+
+    [GeneratedRegex(@"\A[A-Za-z0-9_,-]{1,40}\z")]
+    private static partial Regex Code();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
 
     /// <summary>Opens the upcoming trips page and reads the member's list. Delta sends a signed-out person to its Find Trip page instead.</summary>
     internal static async Task<DeltaPageAnswer> ListAsync(IPage page, DeltaSearchPage.Answers answers, CancellationToken ct)
@@ -142,6 +203,7 @@ public sealed class DeltaTripPage(SiteBrowserManager browsers, ILogger<DeltaTrip
     {
         (401, true) => "Delta has signed you out, so it did not list your trips (HTTP 401). Reconnect the Delta SkyMiles connector, then try again.",
         (_, true) => $"Delta's trip service failed (HTTP {status}), so your trips could not be listed. Try again later; nothing was changed.",
+        (400, false) => "Delta did not accept the lookup (HTTP 400), so the trip could not be read; nothing was changed.",
         _ => $"Delta's trip service failed (HTTP {status}), so the trip could not be read. Try again later; nothing was changed.",
     };
 

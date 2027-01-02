@@ -85,7 +85,8 @@ Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1
 (headers `appid: WEB`, `channelid: MyTrip`, a `transactionid` GUID). Seen in the 2026-12-20 recordings:
 
 - **Lookup by confirmation number.** Body `{using, confirmationNum, givenNames, surname}` (or `encryptedConfirmationNum`
-  when the page came from a link). It needs no sign-in: some lookups went with no `authorization` header at all. The
+  when the page came from a link). A lookup by encrypted number was recorded with no `authorization` header. Every
+  recorded lookup by plain number was signed in, so whether Delta takes one from a guest is not settled (#572). The
   answer (HTTP 201) echoes the request as `travelReservationRequest` and lists `travelReservations[]`, each with
   `reservation` (booking reference, trip type, ticketed, created), `trips[].segments[].legs[]` (flight, carriers, fare
   basis, cabin, aircraft, times, terminals, status) and `passengers[]` (names, tickets, seats per leg, check-in). An
@@ -101,7 +102,9 @@ Delta's My Trips pages read bookings from `POST https://mytrips-api.delta.com/v1
   answer holds `recordLocator` (encrypted), `passengers[]` (firstName, lastName, ...) and `trips`. The page builds its
   links from it, the cancel link included.
 - **Signed out**, `/my-trips/upcoming-trips` sends the browser to `/my-trips/search` and never calls the trip service.
-  A lookup the page cannot show goes to `/my-trips/search?errorCodes=…`.
+  A lookup the page cannot show goes to `/my-trips/search?errorCodes=<code>`, with the first `errors[].code` of the
+  answer, or `0` when it has none. The page leaves at once, so the answer's body is often gone before the server can
+  read it. The server reads the code from that address, and Delta's message for it from the page (#572).
 - Probed 2026-12-23 from a workstation over plain HTTPS with made-up values: the first call reached the service (HTTP 400,
   a validation error); the next three, seconds later, got Akamai's HTTP 444 "Access Denied". So the server reads
   trips in Delta's own page in its browser, as it searches (#496), inside the same 30-minute pause after a refusal.

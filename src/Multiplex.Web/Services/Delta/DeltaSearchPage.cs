@@ -474,7 +474,8 @@ public sealed class DeltaSearchPage(SiteBrowserManager browsers, ILogger<DeltaSe
             {
                 var request = e.Response.Request;
                 if ((read ?? Read)(e.Response.Url, request.Method.ToString(), e.Response.Status, request.Headers) is not { } seen) return;
-                log?.LogInformation("Delta answered its page's {Route} call with HTTP {Status}.", seen.Route, (int)e.Response.Status);
+                log?.LogInformation("Delta answered its page's {Route} call ({As}) with HTTP {Status}.", seen.Route, seen.AsMember ? "signed in" : "as a guest",
+                    (int)e.Response.Status);
                 if (seen.Refused)
                 {
                     Add(seen.Route, null);
