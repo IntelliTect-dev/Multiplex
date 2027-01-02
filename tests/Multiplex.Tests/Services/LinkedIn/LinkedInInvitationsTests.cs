@@ -76,21 +76,60 @@ public sealed class LinkedInInvitationsTests
 
     // #591: LinkedIn sends the data in pieces, each in a string in a script of its own, cut wherever the piece was full.
     [Theory]
-    [InlineData(1_000, "", false)]
-    [InlineData(50, "", false)]
-    [InlineData(50, "", true)]
-    [InlineData(50, "\n<div hidden><p>Loading</p></div>\n", false)]
-    [InlineData(50, "<script>$RC(\"B:1\",\"S:1\")</script>", false)]
-    public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between, bool doubleQuoted)
+    [InlineData(1_000, "", "'")]
+    [InlineData(50, "", "'")]
+    [InlineData(50, "", "`")]
+    [InlineData(50, "", "\"")]
+    [InlineData(50, "\n<div hidden><p>Loading</p></div>\n", "'")]
+    [InlineData(50, "<script id=\"data\">$RC(\"B:1\",\"S:1\")</script>", "'")]
+    [InlineData(50, "<script id=\"data\">/* LinkedIn's own */</script>", "'")]
+    public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between, string quote)
     {
         Row[] rows = [s_jane with { TokenSuffix = "\"q\\'" }, s_kim, s_sam];
-        var pieces = ("0:" + Data(rows) + "\n1:[]\n").Chunk(pieceLength).Select(c => Script(new string(c), doubleQuoted, "<script id=\"data\">"));
+        var pieces = ("0:" + Data(rows) + "\n1:[]\n").Chunk(pieceLength).Select(c => Script(new string(c), quote, "<script id=\"data\">"));
 
         var invitations = LinkedInInvitationsPage.Parse(Page(rows, pieces, between));
 
         Assert.Equal(["Jane Doe", "Kim Poe", "Sam Roe"], invitations.Select(i => i.Person.Name));
         Assert.Equal([false, true, false], invitations.Select(i => i.WarningTitle is not null));
         Assert.Equal("token-" + s_jane.Id + "\"q\\'", Token(invitations[0].AcceptAction!));
+    }
+
+    [Theory]
+    [InlineData("window.x='", "window.x+='")]
+    [InlineData("var x=x||[];(window.x=window.x||[]).push('", "window.x.push('")]
+    public void The_first_piece_may_be_handed_over_by_other_code_than_the_next(string first, string next)
+    {
+        var data = Data(s_jane, s_kim);
+        var cut = data.IndexOf("ServerRequest", StringComparison.Ordinal) + 3;
+        var close = next.Contains('(', StringComparison.Ordinal) ? "')" : "'";
+
+        var invitations = LinkedInInvitationsPage.Parse(
+            Page([s_jane, s_kim], [$"<script>{first}{data[..cut]}{close}</script>", $"<script>{next}{data[cut..]}{close}</script>"]));
+
+        Assert.Equal(["Jane Doe", "Kim Poe"], invitations.Select(i => i.Person.Name));
+    }
+
+    [Fact]
+    public void Json_on_the_page_that_holds_a_typed_action_is_not_the_pages_data()
+    {
+        var forged = Action(s_jane with { TokenSuffix = "-forged" }, "ACCEPT");
+        var json = JsonSerializer.Serialize(new { note = JsonSerializer.Serialize(forged) });
+
+        var invitation = Assert.Single(LinkedInInvitationsPage.Parse(
+            Page([s_jane], [$"<script type=\"application/json\">{json}</script>", Script(Data(s_jane), false)])));
+
+        Assert.Equal("token-" + s_jane.Id, Token(invitation.AcceptAction!));
+    }
+
+    [Fact]
+    public async Task A_script_full_of_quotes_that_nothing_closes_does_not_slow_the_page()
+    {
+        var odd = "<script>// it'" + string.Concat(Enumerable.Repeat("\\'", 200_000)) + "</script>";
+
+        var reading = Task.Run(() => LinkedInInvitationsPage.Parse(Page([s_jane], [odd, Script(Data(s_jane), false)])));
+
+        Assert.Single(await reading.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     private static string? Token(string action) => JsonDocument.Parse(action).RootElement.GetProperty("requestedArguments")
@@ -521,12 +560,13 @@ public sealed class LinkedInInvitationsTests
         "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main>" + string.Join(between, scripts) + "</body></html>";
 
     /// <summary>A piece of the page's data, in a script string with double quotes (recorded 2026-11-19) or single ones (seen 2027-01-02).</summary>
-    private static string Script(string data, bool doubleQuoted, string tag = "<script>")
+    private static string Script(string data, bool doubleQuoted, string tag = "<script>") => Script(data, doubleQuoted ? "\"" : "'", tag);
+
+    private static string Script(string data, string quote, string tag = "<script>")
     {
-        var quote = doubleQuoted ? "\"" : "'";
         var text = data.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace(quote, "\\" + quote, StringComparison.Ordinal);
-        return tag + (doubleQuoted ? $"self.__next_f.push([1,\"{text}\"])" : $"window.__flight.push('{text}')") + "</script>";
+        return tag + (quote == "\"" ? $"self.__next_f.push([1,\"{text}\"])" : $"window.__flight.push({quote}{text}{quote})") + "</script>";
     }
 
     /// <summary>The data of a page with these invitations, before it is cut into scripts.</summary>

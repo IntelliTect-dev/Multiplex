@@ -22,27 +22,37 @@ internal static partial class LinkedInSdui
 
     /// <summary>
     /// The scripts that hold the page's data: the code in front of each one's string, and the string's value. They are the
-    /// scripts with the same tag as the first piece, because the page can run another script between two of them; when no
-    /// other script has that tag, every script is taken.
+    /// scripts that hand their string to the same variable or function (<c>window.x.push('…')</c>), the one that gets the
+    /// most text. Another script between two pieces, or JSON that holds what somebody wrote, is none of them.
     /// </summary>
-    public static IReadOnlyList<(string Code, string Text)> Pieces(string html)
-    {
-        var scripts = ScriptPattern().Matches(html);
-        var tag = scripts.FirstOrDefault(m => m.Groups["text"].ValueSpan.Contains("proto.sdui.", StringComparison.Ordinal))?.Groups["tag"].Value;
-        var pieces = scripts.Where(m => m.Groups["tag"].Value == tag).ToList();
-        return (pieces.Count > 1 ? pieces : scripts.AsEnumerable()).Select(m => LongestString(m.Groups["text"].Value)).ToList();
-    }
+    public static IReadOnlyList<(string Code, string Text)> Pieces(string html) =>
+        ScriptPattern().Matches(html)
+            .Select(m => LongestString(m.Groups["text"].Value))
+            .Select(p => (Piece: p, Receiver: ReceiverPattern().Match(p.Code[(p.Code.LastIndexOf(';') + 1)..])))
+            .Where(p => p.Receiver.Success && p.Piece.Text.Length > 0)
+            .GroupBy(p => p.Receiver.Groups["name"].Value, p => p.Piece, StringComparer.Ordinal)
+            .MaxBy(g => g.Sum(p => (long)p.Text.Length))?.ToList() ?? [];
+
+    /// <summary>The last statement before a string, up to the string: an assignment or a call, never JSON.</summary>
+    [GeneratedRegex("""^\s*(?:(?:var|let|const)\s+|\()?(?<name>[A-Za-z_$][\w$.]*?)(?:\.push)?\s*(?:\+?=|\()[^"'`{}:]*$""")]
+    private static partial Regex ReceiverPattern();
 
     /// <summary>The longest string literal in a script, decoded, with the code in front of it.</summary>
     private static (string Code, string Text) LongestString(string script)
     {
         var (longest, end) = (0, -1);
+        // A quote that nothing closes, such as an apostrophe in a comment: later ones of its kind are not tried again.
+        var unclosed = "";
         for (var i = 0; i < script.Length; i++)
         {
-            if (script[i] is not ('"' or '\'' or '`')) continue;
+            if (script[i] is not ('"' or '\'' or '`') || unclosed.Contains(script[i])) continue;
             var close = i + 1;
             while (close < script.Length && script[close] != script[i]) close += script[close] == '\\' ? 2 : 1;
-            if (close >= script.Length) continue;
+            if (close >= script.Length)
+            {
+                unclosed += script[i];
+                continue;
+            }
             if (close - i > end - longest) (longest, end) = (i, close);
             i = close;
         }
@@ -61,7 +71,7 @@ internal static partial class LinkedInSdui
     [GeneratedRegex("""^\$[A-Z]?[0-9a-f]+(?::|$)""")]
     private static partial Regex ReferencePattern();
 
-    [GeneratedRegex("""(?<tag><script\b[^>]*>)(?<text>.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    [GeneratedRegex("""<script\b[^>]*>(?<text>.*?)</script>""", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex ScriptPattern();
 
     /// <summary>The value of a JavaScript string literal, so the embedded JSON reads as JSON (its own escapes intact).</summary>
@@ -76,6 +86,15 @@ internal static partial class LinkedInSdui
                 continue;
             }
             var c = literal[++i];
+            if (c == '\n') continue;
+            if (c == 'u' && literal[(i + 1)..].StartsWith("{") && literal[i..].IndexOf('}') is > 2 and < 9 and var close
+                && int.TryParse(literal.Slice(i + 2, close - 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var point)
+                && Rune.IsValid(point))
+            {
+                sb.Append(new Rune(point));
+                i += close;
+                continue;
+            }
             var digits = c switch { 'u' => 4, 'x' => 2, _ => 0 };
             if (digits > 0 && i + digits < literal.Length
                 && ushort.TryParse(literal.Slice(i + 1, digits), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code))

@@ -56,7 +56,7 @@ internal static partial class LinkedInPageOutline
         // The page's own code in front of each piece's string; no text of a person is in it.
         var pieces = LinkedInSdui.Pieces(html);
         outline.Append(CultureInfo.InvariantCulture, $"\n{pieces.Count} pieces, starting");
-        foreach (var (code, _) in pieces.Where(p => p.Text.Length > 0).Take(3))
+        foreach (var (code, _) in pieces.Take(3))
             outline.Append(' ').Append(CodeBeforeStringPattern().Match(code).Value);
 
         outline.Append("\naction types:");
@@ -246,7 +246,7 @@ internal static partial class LinkedInPageOutline
     [GeneratedRegex("""^(?:InviteeActionType|GenericInvitationType|InvitationOrigin|InvitationType)_[A-Z_]+$""")]
     private static partial Regex EnumNamePattern();
 
-    [GeneratedRegex("""[A-Za-z_$.()\[\]=|; ,0-9]{0,80}$""")]
+    [GeneratedRegex("""[A-Za-z_$.()\[\]=|;,+0-9]{0,80}$""")]
     private static partial Regex CodeBeforeStringPattern();
 
     [GeneratedRegex("""inviteeActionType\\*":\\*"([^"\\]*)""")]
