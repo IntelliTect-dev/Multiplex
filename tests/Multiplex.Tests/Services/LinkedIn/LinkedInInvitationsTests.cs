@@ -60,9 +60,9 @@ public sealed class LinkedInInvitationsTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_warned_invitation_on_the_current_page_is_listed_with_its_warning(bool escapedData)
+    public void A_warned_invitation_on_the_current_page_is_listed_with_its_warning(bool doubleQuoted)
     {
-        var html = Page([s_kim, s_jane], navigate: true, escapedData: escapedData);
+        var html = Page([s_kim, s_jane], navigate: true, doubleQuoted: doubleQuoted);
 
         var invitations = LinkedInInvitationsPage.Parse(html);
 
@@ -74,30 +74,32 @@ public sealed class LinkedInInvitationsTests
         Assert.NotNull(invitations[1].AcceptAction);
     }
 
-    // #591: LinkedIn sends the data in pieces, each in a script of its own, cut wherever the piece was full.
+    // #591: LinkedIn sends the data in pieces, each in a string in a script of its own, cut wherever the piece was full.
     [Theory]
-    [InlineData(1_000, "")]
-    [InlineData(50, "")]
-    [InlineData(50, "\n<div hidden><p>Loading</p></div>\n")]
-    [InlineData(50, "<script>$RC(\"B:1\",\"S:1\")</script>")]
-    public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between)
+    [InlineData(1_000, "", false)]
+    [InlineData(50, "", false)]
+    [InlineData(50, "", true)]
+    [InlineData(50, "\n<div hidden><p>Loading</p></div>\n", false)]
+    [InlineData(50, "<script>$RC(\"B:1\",\"S:1\")</script>", false)]
+    public void Data_cut_into_several_scripts_reads_as_one(int pieceLength, string between, bool doubleQuoted)
     {
-        var whole = Page([s_jane, s_kim, s_sam], navigate: true, escapedData: false);
-        var start = whole.IndexOf("<script>", StringComparison.Ordinal) + "<script>".Length;
-        var end = whole.IndexOf("</script>", StringComparison.Ordinal);
-        var pieces = whole[start..end].Chunk(pieceLength).Select(c => "<script id=\"data\">\n" + new string(c) + "\n</script>");
-        var html = whole[..(start - "<script>".Length)] + string.Join(between, pieces) + whole[(end + "</script>".Length)..];
+        Row[] rows = [s_jane with { TokenSuffix = "\"q\\'" }, s_kim, s_sam];
+        var pieces = ("0:" + Data(rows) + "\n1:[]\n").Chunk(pieceLength).Select(c => Script(new string(c), doubleQuoted, "<script id=\"data\">"));
 
-        var invitations = LinkedInInvitationsPage.Parse(html);
+        var invitations = LinkedInInvitationsPage.Parse(Page(rows, pieces, between));
 
-        Assert.Equal(LinkedInInvitationsPage.Parse(whole), invitations);
         Assert.Equal(["Jane Doe", "Kim Poe", "Sam Roe"], invitations.Select(i => i.Person.Name));
+        Assert.Equal([false, true, false], invitations.Select(i => i.WarningTitle is not null));
+        Assert.Equal("token-" + s_jane.Id + "\"q\\'", Token(invitations[0].AcceptAction!));
     }
+
+    private static string? Token(string action) => JsonDocument.Parse(action).RootElement.GetProperty("requestedArguments")
+        .GetProperty("payload").GetProperty("validationToken").GetString();
 
     [Fact]
     public void An_action_written_in_the_pages_text_is_not_an_action_of_the_page()
     {
-        var html = Page([s_jane], navigate: true, escapedData: false)
+        var html = Page([s_jane], navigate: true, doubleQuoted: false)
             .Replace("<main>", "<main>" + JsonSerializer.Serialize(NavigateWarning(s_jane)), StringComparison.Ordinal);
 
         var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
@@ -109,12 +111,13 @@ public sealed class LinkedInInvitationsTests
     [Fact]
     public void Data_cut_into_scripts_with_different_tags_reads_as_one()
     {
-        var whole = Page([s_jane, s_kim], navigate: true, escapedData: false);
-        var cut = whole.IndexOf("ServerRequest", StringComparison.Ordinal) + 3;
+        var data = Data(s_jane, s_kim);
+        var cut = data.IndexOf("ServerRequest", StringComparison.Ordinal) + 3;
 
-        var invitations = LinkedInInvitationsPage.Parse(whole[..cut] + "</script><script id=\"2\">" + whole[cut..]);
+        var invitations = LinkedInInvitationsPage.Parse(
+            Page([s_jane, s_kim], [Script(data[..cut], false, "<script id=\"1\">"), Script(data[cut..], false, "<script id=\"2\">")]));
 
-        Assert.Equal(LinkedInInvitationsPage.Parse(whole), invitations);
+        Assert.Equal(["Jane Doe", "Kim Poe"], invitations.Select(i => i.Person.Name));
     }
 
     // The page writes a repeated value as a path to its first copy, which means nothing to LinkedIn's server.
@@ -144,27 +147,14 @@ public sealed class LinkedInInvitationsTests
     private static JsonObject ActionValue(Row row) =>
         JsonNode.Parse(JsonSerializer.Serialize(Action(row, "ACCEPT")))!["value"]!.DeepClone().AsObject();
 
-    [Fact]
-    public void An_action_whose_text_holds_a_quote_reads_from_a_page_with_unescaped_data()
-    {
-        var html = Page([s_jane with { TokenSuffix = "\"q\\" }], navigate: true, escapedData: false);
-
-        var action = Assert.Single(LinkedInInvitationsPage.Parse(html)).IgnoreAction;
-
-        Assert.Equal("token-" + s_jane.Id + "\"q\\", JsonDocument.Parse(action).RootElement.GetProperty("requestedArguments")
-            .GetProperty("payload").GetProperty("validationToken").GetString());
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void An_accept_action_somebody_typed_into_the_page_never_replaces_LinkedIns_warning(bool escapedData)
+    public void An_accept_action_somebody_typed_into_the_page_never_replaces_LinkedIns_warning(bool doubleQuoted)
     {
         var relaxed = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         var typed = JsonSerializer.Serialize(JsonSerializer.Serialize(Action(s_kim, "ACCEPT"), relaxed), relaxed);
-        if (escapedData) typed = typed.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        var html = Page([s_kim], navigate: true, escapedData: escapedData)
-            .Replace("</body>", "<script>" + typed + "</script></body>", StringComparison.Ordinal);
+        var html = Page([s_kim], [Script($"0:{Data(s_kim)}\n1:{typed}", doubleQuoted)]);
 
         var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
 
@@ -175,8 +165,7 @@ public sealed class LinkedInInvitationsTests
     [Fact]
     public void LinkedIns_warning_wins_when_the_page_also_holds_a_direct_accept_for_that_invitation()
     {
-        var html = Page([s_kim], navigate: true, escapedData: false)
-            .Replace("<script>", "<script>" + JsonSerializer.Serialize(Action(s_kim, "ACCEPT")), StringComparison.Ordinal);
+        var html = Page([s_kim], [Script($"0:{JsonSerializer.Serialize(Action(s_kim, "ACCEPT"))}\n1:{Data(s_kim)}", false)]);
 
         var invitation = Assert.Single(LinkedInInvitationsPage.Parse(html));
 
@@ -231,11 +220,11 @@ public sealed class LinkedInInvitationsTests
     public void A_rows_own_data_is_outlined_with_the_references_in_it()
     {
         var profile = JsonSerializer.Serialize(new { profileId = s_sam.ProfileId });
-        var html = Page([s_jane, s_sam], escapedData: false);
+        var html = Page([s_jane, s_sam], doubleQuoted: false);
         var accept = html.IndexOf("InviteeActionType_ACCEPT", html.IndexOf("InviteeActionType_ACCEPT", StringComparison.Ordinal) + 1, StringComparison.Ordinal);
         var at = html.IndexOf(profile, accept, StringComparison.Ordinal);
         html = html[..at] + "\"$1a:props:children:0:profileUrn\"" + html[(at + profile.Length)..]
-               + "<script>\n1a:[\"$\",\"div\",null,{\"firstName\":\"Sam\"}]</script>";
+               + Script("\n1a:[\"$\",\"div\",null,{\"firstName\":\"Sam\"}]", false);
 
         var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
 
@@ -245,6 +234,7 @@ public sealed class LinkedInInvitationsTests
         Assert.Contains("\"profileUrn\":\"$1a:props:children:0:profileUrn\"", outline, StringComparison.Ordinal);
         Assert.Contains("chunk 1a: ", outline, StringComparison.Ordinal);
         Assert.Contains("\"firstName\":\"~\"", outline, StringComparison.Ordinal);
+        Assert.Contains("2 pieces, starting window.__flight.push( window.__flight.push(", outline, StringComparison.Ordinal);
         foreach (var personal in new[] { "Sam", "Jane", "Contoso", "ACoAA", "token-", s_jane.Id, s_sam.Id })
             Assert.DoesNotContain(personal, outline, StringComparison.Ordinal);
     }
@@ -253,7 +243,7 @@ public sealed class LinkedInInvitationsTests
     public void An_action_that_names_its_invitation_by_reference_is_outlined_too()
     {
         var urn = $$"""{"invitationId":"{{s_sam.Id}}"}""";
-        var html = Page([s_jane, s_sam], escapedData: false);
+        var html = Page([s_jane, s_sam], doubleQuoted: false);
         var at = html.LastIndexOf(urn, StringComparison.Ordinal);
         html = html[..at] + "\"$2b:props:invitationUrn\"" + html[(at + urn.Length)..];
         // Every action on LinkedIn's page follows a reference of its own, which says nothing about the action.
@@ -275,15 +265,16 @@ public sealed class LinkedInInvitationsTests
     [InlineData("""{"message":"$:zelda:quux"}""", "zelda")]
     public void Words_a_person_wrote_are_never_taken_for_the_pages_own_names(string written, string personal)
     {
-        foreach (var data in new[] { written, Escape(written), Escape(Escape(written)) })
+        foreach (var data in new[] { written, JsonSerializer.Serialize(written) })
         {
-            var outline = LinkedInPageOutline.Describe($"<script>{data},addaInvitationAction,{data}</script>");
+            foreach (var doubleQuoted in new[] { true, false })
+            {
+                var outline = LinkedInPageOutline.Describe(Script($"{data},\"proto.sdui.x\",addaInvitationAction,{data}", doubleQuoted));
 
-            Assert.DoesNotContain(personal, outline, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("message", outline, StringComparison.Ordinal);
+                Assert.DoesNotContain(personal, outline, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("data at addaInvitationAction", outline, StringComparison.Ordinal);
+            }
         }
-
-        static string Escape(string json) => json.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
     }
 
     [Theory]
@@ -373,7 +364,7 @@ public sealed class LinkedInInvitationsTests
     [InlineData(true)]
     public async Task Accepting_a_warned_invitation_opens_LinkedIns_warning_then_sends_its_accept_action(bool navigate)
     {
-        _http.Respond(r => r.Method == HttpMethod.Get, _ => Html(Page([s_kim], navigate: navigate, escapedData: !navigate)));
+        _http.Respond(r => r.Method == HttpMethod.Get, _ => Html(Page([s_kim], navigate: navigate, doubleQuoted: !navigate)));
         _http.Respond(r => r.RequestUri!.AbsolutePath.EndsWith("/navigation", StringComparison.Ordinal), _ => Flight(WarningAnswer(s_kim)));
         _http.Respond(r => r.RequestUri!.AbsolutePath.EndsWith("/server-request", StringComparison.Ordinal), _ => Flight(Ok));
 
@@ -515,7 +506,7 @@ public sealed class LinkedInInvitationsTests
         (row.Note is null ? "" : $"""<div><p><span tabindex="-1" data-testid="expandable-text-box">{WebUtility.HtmlEncode(row.Note).Replace("\n", "<br/>", StringComparison.Ordinal)}</span></p></div>""") +
         $"""<button aria-label="Ignore an invitation to connect from {row.Name}">Ignore</button></div></div></div>""";
 
-    private static string Page(Row[] rows, Row[]? actionOrder = null, bool navigate = false, bool escapedData = true)
+    private static string Page(Row[] rows, Row[]? actionOrder = null, bool navigate = false, bool doubleQuoted = true)
     {
         var actions = new List<object>();
         foreach (var row in actionOrder ?? rows)
@@ -523,11 +514,26 @@ public sealed class LinkedInInvitationsTests
             actions.Add(Action(row, "IGNORE"));
             actions.Add(!row.Warned ? Action(row, "ACCEPT") : navigate ? NavigateWarning(row) : Warning(row));
         }
-        var flight = JsonSerializer.Serialize(new { actions });
-        if (!escapedData) return "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main><script>" + flight + "</script></body></html>";
-        var escaped = flight.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        return "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main><script>self.__next_f.push([1,\"" + escaped + "\"])</script></body></html>";
+        return Page(rows, [Script(JsonSerializer.Serialize(new { actions }), doubleQuoted)]);
     }
+
+    private static string Page(Row[] rows, IEnumerable<string> scripts, string between = "") =>
+        "<html><body><main>" + string.Concat(rows.Select(RowHtml)) + "</main>" + string.Join(between, scripts) + "</body></html>";
+
+    /// <summary>A piece of the page's data, in a script string with double quotes (recorded 2026-11-19) or single ones (seen 2027-01-02).</summary>
+    private static string Script(string data, bool doubleQuoted, string tag = "<script>")
+    {
+        var quote = doubleQuoted ? "\"" : "'";
+        var text = data.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace(quote, "\\" + quote, StringComparison.Ordinal);
+        return tag + (doubleQuoted ? $"self.__next_f.push([1,\"{text}\"])" : $"window.__flight.push('{text}')") + "</script>";
+    }
+
+    /// <summary>The data of a page with these invitations, before it is cut into scripts.</summary>
+    private static string Data(params Row[] rows) => JsonSerializer.Serialize(new
+    {
+        actions = rows.SelectMany(row => new[] { Action(row, "IGNORE"), row.Warned ? NavigateWarning(row) : Action(row, "ACCEPT") }),
+    });
 
     private static string WarningAnswer(Row row) =>
         "0:{\"states\":[]}\n1:[\"$\",\"$L9\",null,{\"children\":[[\"$\",\"$Lc\",null,{\"titleText\":\"Take care when connecting\"}]," +
