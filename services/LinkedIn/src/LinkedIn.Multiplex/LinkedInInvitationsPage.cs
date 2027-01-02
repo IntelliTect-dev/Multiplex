@@ -53,16 +53,16 @@ internal static partial class LinkedInInvitationsPage
             var row = html[start..end];
 
             if (!actions.TryGetValue((id, "IGNORE"), out var ignore))
-                throw Unexpected(html, $"row {i + 1} of {rows.Count} has no Ignore action ({actions.Count} actions, {warnings.Count} warnings)", start);
+                throw Unexpected(html, $"row {i + 1} of {rows.Count} has no Ignore action ({actions.Count} actions, {warnings.Count} warnings)", start, id);
             var name = NamePattern().Match(row) is { Success: true } n ? Text(n.Groups[1].Value) : null;
-            if (string.IsNullOrWhiteSpace(name)) throw Unexpected(html, $"row {i + 1} of {rows.Count} has no name", start);
+            if (string.IsNullOrWhiteSpace(name)) throw Unexpected(html, $"row {i + 1} of {rows.Count} has no name", start, id);
 
             var hasAccept = actions.TryGetValue((id, "ACCEPT"), out var accept);
             var hasWarning = warnings.TryGetValue(id, out var warning);
             if (!hasAccept && !hasWarning)
-                throw Unexpected(html, $"row {i + 1} of {rows.Count} has no Accept action or warning ({actions.Count} actions, {warnings.Count} warnings)", start);
+                throw Unexpected(html, $"row {i + 1} of {rows.Count} has no Accept action or warning ({actions.Count} actions, {warnings.Count} warnings)", start, id);
             if (hasAccept && accept.ProfileId != ignore.ProfileId)
-                throw Unexpected(html, $"row {i + 1} of {rows.Count} has Accept and Ignore for different people", start);
+                throw Unexpected(html, $"row {i + 1} of {rows.Count} has Accept and Ignore for different people", start, id);
 
             invitations.Add(new PageInvitation(
                 id,
@@ -152,10 +152,10 @@ internal static partial class LinkedInInvitationsPage
     /// <summary>Tags removed, entities decoded, whitespace trimmed (line breaks kept).</summary>
     private static string Text(string html) => WebUtility.HtmlDecode(TagPattern().Replace(html, "")).Trim();
 
-    private static LinkedInPageChangedException Unexpected(string html, string why, int? at = null) => new(
+    private static LinkedInPageChangedException Unexpected(string html, string why, int? at = null, string? id = null) => new(
         "LinkedIn's invitations page did not have the shape this server expects, so nothing was read or changed. LinkedIn " +
         "may have changed the page; record it again.",
-        why + "; " + LinkedInPageOutline.Describe(html, at));
+        why + "; " + LinkedInPageOutline.Describe(html, at, id));
 
     [GeneratedRegex("""componentkey="invitation_manager_row_urn:li:invitation:(\d+)"\s*>""")]
     private static partial Regex RowPattern();

@@ -13,7 +13,7 @@ namespace Multiplex.Web.Services.LinkedIn;
 internal static partial class LinkedInPageOutline
 {
     private const int MarkupLength = 7_000;
-    private const int DataBefore = 300;
+    private const int DataBefore = 700;
     private const int DataAfter = 1_500;
 
     /// <summary>LinkedIn's code names that the reader, or a changed page, ties an invitation to.</summary>
@@ -30,14 +30,15 @@ internal static partial class LinkedInPageOutline
 
     /// <param name="html">The page as LinkedIn sent it.</param>
     /// <param name="at">Where in <paramref name="html"/> the row that did not read starts, when there is one.</param>
-    public static string Describe(string html, int? at = null)
+    /// <param name="id">That row's invitation id: looked up in the page's data, and never written.</param>
+    public static string Describe(string html, int? at = null, string? id = null)
     {
         var outline = new StringBuilder();
         outline.Append(CultureInfo.InvariantCulture, $"length {html.Length}");
         foreach (var marker in s_markers) outline.Append(CultureInfo.InvariantCulture, $"; {marker} x{Count(html, marker)}");
 
         outline.Append("\nnames:");
-        foreach (var name in CodeNamePattern().Matches(html).GroupBy(m => m.Value, StringComparer.Ordinal)
+        foreach (var name in QuotedCodeNamePattern().Matches(html).GroupBy(m => m.Value, StringComparer.Ordinal)
                      .Where(g => g.Key.Contains("nvit", StringComparison.Ordinal)).OrderBy(g => g.Key, StringComparer.Ordinal).Take(40))
         {
             outline.Append(CultureInfo.InvariantCulture, $" {name.Key} x{name.Count()}");
@@ -49,6 +50,12 @@ internal static partial class LinkedInPageOutline
         {
             var found = html.IndexOf(anchor, StringComparison.Ordinal);
             if (found >= 0) outline.Append("\ndata at ").Append(anchor).Append(": ").Append(Data(html, found));
+        }
+        if (id is not null)
+        {
+            var found = html.IndexOf("\\\"" + id, StringComparison.Ordinal);
+            outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}");
+            if (found >= 0) outline.Append(", first in data: ").Append(Data(html, found));
         }
         return outline.ToString();
     }
@@ -70,7 +77,7 @@ internal static partial class LinkedInPageOutline
             foreach (Match attribute in AttributePattern().Matches(tag.Groups["attributes"].Value))
             {
                 var name = attribute.Groups["name"].Value;
-                outline.Append(' ').Append(name);
+                outline.Append(' ').Append(AttributeNamePattern().IsMatch(name) ? name : "~");
                 if (AttributeValue(name, attribute.Groups["value"].Value) is { } value) outline.Append('=').Append(value);
             }
             outline.Append('>');
@@ -82,7 +89,7 @@ internal static partial class LinkedInPageOutline
     private static string? AttributeValue(string name, string value) => name switch
     {
         "role" or "data-testid" or "data-view-name" or "type" => CodeWordPattern().IsMatch(value) ? value : "~",
-        // The id is what follows the code part, so the value is cut at the first character an id or a name can start with.
+        // An id or a name follows the code part, so the value is cut after its last separator.
         "componentkey" => value.Contains("invitation", StringComparison.Ordinal) ? KeyPrefixPattern().Match(value).Value + "~" : "~",
         // "View <name>'s profile", "Ignore an invitation to connect from <name>": the verb only.
         "aria-label" => LabelVerbPattern().Match(value) is { Success: true } verb ? verb.Value + "~" : "~",
@@ -124,13 +131,19 @@ internal static partial class LinkedInPageOutline
     private static bool IsCodeName(string word) => CodeNamePattern().Match(word) is { Success: true } m && m.Length == word.Length
                                                    || EnumNamePattern().IsMatch(word) || word is "true" or "false" or "null";
 
-    /// <summary>A quoted identifier with a colon after it, at any level of escaping.</summary>
+    /// <summary>
+    /// A quoted identifier that opens an object or follows a comma, with a colon after it, its two quotes at the same
+    /// level of escaping. A quoted word in what somebody wrote follows a space or another word instead.
+    /// </summary>
     private static bool IsPropertyName(string html, int start, int end)
     {
         if (start == 0 || html[start - 1] != '"' || !PropertyNamePattern().IsMatch(html[start..end])) return false;
-        var i = end;
-        while (i < html.Length && html[i] == '\\') i++;
-        return i + 1 < html.Length && html[i] == '"' && html[i + 1] == ':';
+        var close = end;
+        while (close < html.Length && html[close] == '\\') close++;
+        if (close + 1 >= html.Length || html[close] != '"' || html[close + 1] != ':') return false;
+        var before = start - 2;
+        while (before >= 0 && html[before] == '\\') before--;
+        return before >= 0 && html[before] is '{' or ',' && start - 2 - before == close - end;
     }
 
     private static int First(string html, string[] anchors)
@@ -153,6 +166,13 @@ internal static partial class LinkedInPageOutline
     [GeneratedRegex("""(?:com\.linkedin|proto)\.[A-Za-z][A-Za-z.]*""")]
     private static partial Regex CodeNamePattern();
 
+    /// <summary>A code name that is a whole quoted value, so not one in the middle of what somebody wrote.</summary>
+    [GeneratedRegex("""(?<=")(?:com\.linkedin|proto)\.[A-Za-z][A-Za-z.]*(?=\\*")""")]
+    private static partial Regex QuotedCodeNamePattern();
+
+    [GeneratedRegex("""^(?:class|id|href|src|style|type|role|tabindex|title|alt|name|value|componentkey|(?:data|aria)-[a-z-]+)$""")]
+    private static partial Regex AttributeNamePattern();
+
     [GeneratedRegex("""^(?:InviteeActionType|GenericInvitationType|InvitationOrigin|InvitationType)_[A-Z_]+$""")]
     private static partial Regex EnumNamePattern();
 
@@ -162,7 +182,7 @@ internal static partial class LinkedInPageOutline
     [GeneratedRegex("""^[a-z][a-z-]{0,60}$""")]
     private static partial Regex CodeWordPattern();
 
-    [GeneratedRegex("""^[a-z_:]*""")]
+    [GeneratedRegex("""^(?:[a-z]*[_:])*""")]
     private static partial Regex KeyPrefixPattern();
 
     [GeneratedRegex("""^(?:View|Ignore|Accept|Withdraw|Follow|Message)\b""")]

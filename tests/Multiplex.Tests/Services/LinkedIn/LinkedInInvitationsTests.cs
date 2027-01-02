@@ -88,6 +88,36 @@ public sealed class LinkedInInvitationsTests
         }
     }
 
+    // What somebody wrote can look like the page's own code: a quoted word before a colon, or a dotted name.
+    [Theory]
+    [InlineData("""{"message":"Re \"Acme\": meet at Zelda"}""", "Acme")]
+    [InlineData("""{"message":"see com.linkedin.ZeldaInvitedAcme today"}""", "Zelda")]
+    [InlineData("""{"message":"zelda-quux, hunter"}""", "zelda")]
+    public void Words_a_person_wrote_are_never_taken_for_the_pages_own_names(string written, string personal)
+    {
+        foreach (var data in new[] { written, Escape(written), Escape(Escape(written)) })
+        {
+            var outline = LinkedInPageOutline.Describe($"<script>{data},addaInvitationAction,{data}</script>");
+
+            Assert.DoesNotContain(personal, outline, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("message", outline, StringComparison.Ordinal);
+        }
+
+        static string Escape(string json) => json.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("invitation_sender_zelda-quux", "componentkey=invitation_sender_~")]
+    [InlineData("invitation_row_hunterXYZ123", "componentkey=invitation_row_~")]
+    public void A_row_key_is_cut_before_what_identifies_a_person(string key, string expected)
+    {
+        var outline = LinkedInPageOutline.Describe($"""<div componentkey="{key}" zelda="1"><p>wants to connect</p></div>""", at: 0);
+
+        Assert.Contains(expected, outline, StringComparison.Ordinal);
+        Assert.DoesNotContain("zelda", outline, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter", outline, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Actions_without_any_row_are_outlined_from_the_pages_data()
     {
