@@ -158,7 +158,8 @@ public sealed class CombinedConnection(CombinedConnectionOptions options, Served
         if (service.SwitchedOff) return $"{name} is turned off in this connection. Nothing was done. The person can turn it on at {RowUrl(service.Service.Slug)}.";
         if (service.MissingSites is [var missing, ..])
             return $"{name} needs a sign-in to {served.Find(missing)?.DisplayName ?? missing}. Nothing was done. The person signs in at {SignInUrl(missing)}, and then this works with no reconnecting.";
-        if (service is { TakesAccount: true, Account: null, Accounts.Count: > 0 })
+        // A service with an optional sign-in (#579) runs without an account; a tool of it that needs one says so itself.
+        if (service is { Service.NeedsSiteAccount: true, Account: null, Accounts.Count: > 0 })
             return $"Multiplex cannot tell which {name} account to use. Nothing was done. The person chooses it at {SignInUrl(service.Service.Slug)}.";
         if (service.Service.NeedsSiteAccount && service.Account is null) return SignInMessage(service.Service);
         return service.On ? null : $"{name} is not on in this connection. Nothing was done. The person can turn it on at {RowUrl(service.Service.Slug)}.";
@@ -167,11 +168,12 @@ public sealed class CombinedConnection(CombinedConnectionOptions options, Served
     /// <summary>
     /// Whether the sign-in a failed call ran with is over: the site ended it, and the host removed the account
     /// (<see cref="SiteSessionRefresher"/>), or its stored session is gone. Asked only after a failure, because the session
-    /// may be in the person's Bitwarden; one that does not answer says nothing.
+    /// may be in the person's Bitwarden; one that does not answer says nothing. Never for a service with an optional sign-in
+    /// (#579): its tools that need the sign-in say so themselves, and the others fail for another reason.
     /// </summary>
     private async Task<bool> HasEndedAsync(string owner, CombinedService service, CancellationToken ct)
     {
-        if (service.Account is not { } account) return false;
+        if (!service.Service.NeedsSiteAccount || service.Account is not { } account) return false;
         if (await accounts.FindAsync(owner, service.Service.Slug, account.AccountId, ct) is null) return true;
         try
         {
