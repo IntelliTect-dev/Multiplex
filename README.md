@@ -143,7 +143,8 @@ Tailscale Funnel, to the internet. On the tailnet, the short address
   An hourly timer (`multiplex-secrets`) then stores each one as
   `multiplex/server/<file>/<setting>`, and writes a value you change in Bitwarden
   back to the file, restarts the server when it needs to, and tells you through
-  Pushover. The files stay as the working copy, so the server and its jobs go on
+  Pushover. From then on, change these settings in Bitwarden, not in the file: the next
+  run puts Bitwarden's value back. The files stay as the working copy, so the server and its jobs go on
   while Bitwarden is down. Without the settings file nothing changes: the files are
   the only store, and Bitwarden is not needed. On a new server, write
   `identity.env` by hand first, because you sign in before you can link Bitwarden.
