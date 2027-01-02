@@ -139,6 +139,9 @@ public sealed class LinkedInToolContext(
             case LinkedInChallengeException challenge:
                 _log.LogWarning("LinkedIn {Tool} for account {Account} was stopped by a security check or block.", tool, SafeAccount());
                 return new McpException(challenge.Message);
+            case LinkedInPageChangedException changed:
+                _log.LogWarning("LinkedIn {Tool} could not read LinkedIn's page: {Outline}", tool, changed.Outline);
+                return new McpException(changed.Message);
             case LinkedInApiException api:
                 _log.LogDebug(ex, "LinkedIn {Tool} failed for account {Account}.", tool, SafeAccount());
                 return new McpException(api.Message);

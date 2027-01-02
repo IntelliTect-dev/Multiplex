@@ -94,6 +94,9 @@ cannot send different text.
   security check stop the tool with a message telling the person to look at LinkedIn themselves.
 - A read whose session LinkedIn rejects is retried once with a renewed session (one refresh per
   account at a time, 60 s cool-down); a change whose session is rejected is reported, not resent.
+- An invitations page that does not read is described in the server's log (`LinkedInPageOutline.cs`, #591):
+  which check failed, then the page's elements, property names and LinkedIn's own code names. Text becomes its
+  length; names, ids, links and tokens are never logged.
 - A messaging query LinkedIn no longer knows (`400`/`404`) says to record LinkedIn again and
   update the configured query names.
 
