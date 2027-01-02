@@ -25,6 +25,10 @@ public sealed class TripItToolContext(
 
     private readonly ILogger _log = loggers.CreateLogger("Multiplex.Services.TripIt.Tools");
     private TripItClient? _client;
+    private (string Owner, string AccountId)? _job;
+
+    /// <summary>For a job of the server, which has no request (#568): acts for <paramref name="owner"/>'s own <paramref name="accountId"/>.</summary>
+    public void ActFor(string owner, string accountId) => _job = (owner, accountId);
 
     /// <summary>
     /// The person and TripIt account the authenticated request acts for. Only that person's own session
@@ -34,6 +38,7 @@ public sealed class TripItToolContext(
     {
         get
         {
+            if (_job is { } job) return job;
             var account = SiteClaims.AccountOf(httpContext.HttpContext?.User);
             if (account is not { } a || !string.Equals(a.Site, TripItAccountSessions.Site, StringComparison.Ordinal))
             {
@@ -139,5 +144,5 @@ public sealed class TripItToolContext(
         return new McpException($"{tool} failed unexpectedly; the details are in the Multiplex server log.");
     }
 
-    private string SafeAccount() => SiteClaims.AccountOf(httpContext.HttpContext?.User)?.AccountId ?? "(none)";
+    private string SafeAccount() => _job?.AccountId ?? SiteClaims.AccountOf(httpContext.HttpContext?.User)?.AccountId ?? "(none)";
 }

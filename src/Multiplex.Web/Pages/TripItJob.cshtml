@@ -1,0 +1,41 @@
+@page "/account/tripit-job"
+@model Multiplex.Web.Pages.TripItJobModel
+@{
+    ViewData["Title"] = "Hourly TripIt job";
+}
+
+<h1>Move misfiled TripIt plans every hour</h1>
+<p>TripIt sometimes files a booking for somebody else into your own trip. Every hour, this moves each one to a trip for its travelers. It does the same as asking your assistant to move misfiled plans.</p>
+<p>It uses the TripIt sign-in that your connector already has. Each move, and each plan it leaves in place, goes to the phone of this server's owner, through Pushover.</p>
+
+@if (!Model.SignedIn)
+{
+    <p class="warning">Sign in to Multiplex first. The job acts on your own TripIt account, so Multiplex needs to know who you are.</p>
+}
+else
+{
+    @if (!Model.CanNotify)
+    {
+        <p class="warning">This server has no Pushover keys, so it cannot tell anyone what moved. The job does not run until its owner adds them.</p>
+    }
+    @if (Model.Job is { } job)
+    {
+        <p>The job is <strong>on</strong> for @(Model.Accounts.FirstOrDefault(a => a.AccountId == job.Account) is { } on ? Multiplex.Web.Pages.TripItJobModel.NameOf(on) : "an account that is no longer connected").
+        @(job.LastRun is { } last ? $"Last run: {last:yyyy-MM-dd HH:mm} UTC. {job.LastResult}" : "The first run starts within a minute.")</p>
+        <form method="post" asp-page-handler="Off">
+            <button type="submit">Turn off</button>
+        </form>
+    }
+    else if (Model.Accounts.Count == 0)
+    {
+        <p class="warning">Connect the TripIt service to your assistant first, from the <a href="/">home page</a>.</p>
+    }
+    @foreach (var account in Model.Accounts.Where(a => a.AccountId != Model.Job?.Account))
+    {
+        <form method="post" asp-page-handler="On">
+            <input type="hidden" name="account" value="@account.AccountId" />
+            <button type="submit">Turn on for @Multiplex.Web.Pages.TripItJobModel.NameOf(account)</button>
+        </form>
+    }
+}
+<p><a href="/">Back to the services</a></p>
