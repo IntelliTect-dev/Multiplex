@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Multiplex.Tests.Services.TripIt;
 using Multiplex.Web.Services.LinkedIn;
 using static Multiplex.Tests.Services.LinkedIn.FakeLinkedInAccount;
@@ -244,6 +245,21 @@ public sealed class LinkedInToolTests : IClassFixture<LinkedInTestApp>
 
         Assert.True(isError);
         Assert.Contains("security check", text, StringComparison.Ordinal);
+    }
+
+    // #591
+    [Fact]
+    public async Task A_page_that_no_longer_reads_is_outlined_in_the_log_and_not_to_the_person()
+    {
+        var outline = "outline-" + _account;
+        LinkedIn.Fail = new LinkedInPageChangedException("LinkedIn's page did not have the shape this server expects.", outline);
+
+        var (isError, text) = await Mcp.CallAsync("linkedin_list_invitations");
+
+        Assert.True(isError);
+        Assert.Contains("did not have the shape", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(outline, text, StringComparison.Ordinal);
+        Assert.Contains(_app.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains(outline, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -4,8 +4,10 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Multiplex.Tests.Auth;
 using Multiplex.Tests.Services.TripIt;
+using Multiplex.Tests.SignIn;
 using Multiplex.Web.Services.LinkedIn;
 
 namespace Multiplex.Tests.Services.LinkedIn;
@@ -22,6 +24,8 @@ public sealed class LinkedInTestApp : AuthTestApp
 
     public FakeLinkedIn LinkedIn { get; } = new();
 
+    public LogCapture Logs { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -29,6 +33,7 @@ public sealed class LinkedInTestApp : AuthTestApp
         {
             services.RemoveAll<ILinkedInApiFactory>();
             services.AddSingleton<ILinkedInApiFactory>(LinkedIn);
+            services.AddSingleton<ILoggerProvider>(Logs);
         });
     }
 
