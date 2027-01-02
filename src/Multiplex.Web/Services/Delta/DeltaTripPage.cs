@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -64,44 +63,52 @@ public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<D
         await DeltaSearchPage.OpenAsync(page, TripDetails, ct).ConfigureAwait(false);
         try
         {
-            return await WantedAsync(page, answers, list: false,
-                "Delta's page went back to its Find Trip form without showing a booking. Check the confirmation number and the name as it is on the ticket; if they are right, try again later.", ct)
-                .ConfigureAwait(false);
+            return await WantedAsync(page, answers, list: false, SentBack, ct).ConfigureAwait(false);
         }
         catch (DeltaPageException e) when (!e.ShieldRefused)
         {
-            if (await ReasonAsync(page, ct).ConfigureAwait(false) is not { } reason) throw;
+            var reason = await ReasonAsync(page, ct).ConfigureAwait(false)
+                ?? (e.Message == SentBack ? "Check the confirmation number and the name as it is on the ticket; if they are right, try again later." : null);
+            if (reason is null) throw;
             throw new DeltaPageException($"{e.Message} {reason}");
         }
     }
+
+    private const string SentBack = "Delta's page went back to its Find Trip form without showing a booking.";
 
     /// <summary>
     /// Why Delta did not show a booking, from its Find Trip page; null when that page does not come or names no reason.
     /// Delta's trip page leaves for it as soon as a lookup fails, often before the answer's body can be read: the error
     /// code is then only in the address, and the page shows Delta's message for that code (#572).
+    /// Running out of time ends only this search for a reason: the failure already known still reaches the person.
     /// </summary>
     private static async Task<string?> ReasonAsync(IPage page, CancellationToken ct)
     {
-        var clock = Stopwatch.StartNew();
-        while (!IsFindTrip(page.Url))
-        {
-            if (clock.Elapsed > ReasonWait) return null;
-            await Task.Delay(ReasonPoll, ct).ConfigureAwait(false);
-        }
-        if (ErrorCode(page.Url) is not { } code) return null;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(ReasonWait);
+        string? code = null;
         var message = "";
-        while (message.Length == 0 && clock.Elapsed < ReasonWait)
+        try
         {
-            await Task.Delay(ReasonPoll, ct).ConfigureAwait(false);
-            try
+            while (!IsFindTrip(page.Url)) await Task.Delay(ReasonPoll, wait.Token).ConfigureAwait(false);
+            code = ErrorCode(page.Url);
+            while (code is not null && message.Length == 0)
             {
-                message = Spaces().Replace(await page.EvaluateExpressionAsync<string>(ReasonText).WaitAsync(ct).ConfigureAwait(false) ?? "", " ").Trim();
-            }
-            catch (PuppeteerException)
-            {
-                // The page is between documents: read it again.
+                await Task.Delay(ReasonPoll, wait.Token).ConfigureAwait(false);
+                try
+                {
+                    message = Spaces().Replace(await page.EvaluateExpressionAsync<string>(ReasonText).WaitAsync(wait.Token).ConfigureAwait(false) ?? "", " ").Trim();
+                }
+                catch (PuppeteerException)
+                {
+                    // The page is between documents: read it again.
+                }
             }
         }
+        catch (OperationCanceledException)
+        {
+        }
+        if (code is null) return null;
         if (message.Length > 300) message = message[..300] + "...";
         return message.Length == 0 ? $"Delta's code for this is {code}." : $"Delta's page says: \"{message}\" (Delta's code {code}).";
     }
@@ -109,9 +116,9 @@ public sealed partial class DeltaTripPage(SiteBrowserManager browsers, ILogger<D
     private static readonly TimeSpan ReasonWait = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ReasonPoll = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>The text of the message in either of the two forms Delta's Find Trip page has.</summary>
+    /// <summary>The text of the message a person sees in either of the two forms Delta's Find Trip page has.</summary>
     private const string ReasonText =
-        "document.querySelector('.compact-messaging-label, .mt-flight-lookup-alert-content')?.textContent ?? ''";
+        "[...document.querySelectorAll('.compact-messaging-label, .mt-flight-lookup-alert-content')].find(e => e.offsetParent !== null && e.textContent.trim())?.textContent ?? ''";
 
     /// <summary>Delta's error code in its Find Trip page's address; null for none, for "0" (Delta gave no code) and for anything not a code.</summary>
     internal static string? ErrorCode(string url) =>
