@@ -142,6 +142,7 @@ public sealed class ServerSecretsSyncTests : IAsyncLifetime
     [InlineData("no-value-secret", "pushover")]
     [InlineData("bad name=secret", "pushover")]
     [InlineData("A=secret\nA=secret", "pushover")]
+    [InlineData("A= secret", "pushover")]
     [InlineData("A=secret", "../pushover")]
     public async Task Wrong_lines_are_refused_without_showing_them(string lines, string set)
     {

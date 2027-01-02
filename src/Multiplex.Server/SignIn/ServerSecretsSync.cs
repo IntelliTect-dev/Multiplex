@@ -100,6 +100,8 @@ public sealed class ServerSecretsSync(BitwardenLinks links, Func<string, Cancell
             return IsUsable(kept) ? kept : throw new ServerSecretsException($"The value of {name} in Bitwarden is empty, has more than one line, or starts or ends with a space.");
         }
         if (value.Length == 0) throw new ServerSecretsException($"Neither Bitwarden nor the given lines have a value for {name}.");
+        // What the next run would refuse is not stored.
+        if (!IsUsable(value)) throw new ServerSecretsException($"The given value of {name} starts or ends with a space.");
         await vault.SetAsync(key, value, ct);
         return await vault.GetAsync(key, ct) == value ? value
             : throw new ServerSecretsException($"Bitwarden did not give back the value of {name} that was just stored.");

@@ -463,6 +463,14 @@ esac
             Get-EnvFile 'identity.env' | Should -BeExactly "# the owner's`nClientId=id-1`nSecret=ms-1`nOther=from-bitwarden`n"
         }
 
+        It 'tells names apart by their case' {
+            Set-Settings @{ 'other.env' = @('Key') }
+            Set-EnvFile 'other.env' "Key=a`nKEY=other`n"
+            Set-Bitwarden 'other.Key' 'b'
+            Invoke-SecretsSyncJob 6>$null | Should -BeTrue
+            Get-EnvFile 'other.env' | Should -BeExactly "Key=b`nKEY=other`n"
+        }
+
         It 'does not restart the server for a file it does not read' {
             Set-Settings @{ 'other.env' = @('Key') }
             Set-EnvFile 'other.env' "Key=a`n"
