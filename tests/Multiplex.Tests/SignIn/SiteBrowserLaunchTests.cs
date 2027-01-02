@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.RegularExpressions;
 using Multiplex.Server.SignIn;
 
@@ -64,5 +65,17 @@ public sealed class SiteBrowserLaunchTests
         {
             await manager.CloseAsync(browser);
         }
+    }
+
+    [Fact]
+    public void Every_Google_sign_in_runs_a_browser_with_a_window()
+    {
+        // Google refuses a sign-in in Chrome without one: "This browser or app may not be secure" (#583).
+        using var app = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>();
+        var browsers = app.Services.GetRequiredService<SiteBrowserManager>();
+        var google = app.Services.GetRequiredService<SignInPaths>().SitesSharingSignIn("gemini");
+
+        Assert.Contains("googlemaps", google);
+        Assert.All(google, site => Assert.False(browsers.IsHeadless(site), site));
     }
 }

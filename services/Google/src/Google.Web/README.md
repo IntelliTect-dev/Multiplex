@@ -40,8 +40,13 @@ Google's session cookie is gone, because a sign-out there ends every Google serv
 its site). If Google signs the account out, every Google service's session for it
 ends together, and the person signs in once more.
 
-Google Maps (signed in) is in the group today. Google Photos (from MemoryVault) and any
-later signed-in Google service join it the same way.
+**Run its browser with a window.** Set `Multiplex:Sites:<slug>:Headless` to `false` for every
+service in the group. Google refuses a sign-in in Chrome without a window ("This browser or app
+may not be secure", #583). A test checks the services in this repository. A service installed as a
+provider, such as Google Photos, needs the same setting on the server that runs it.
+
+Google Maps (signed in), Google Recorder and Gemini are in the group today. Google Photos (from
+MemoryVault) and any later signed-in Google service join it the same way.
 
 Rule for a new Google service: put only what is specific to that site in its own
 library. Anything a second Google site would need goes here, with a test.

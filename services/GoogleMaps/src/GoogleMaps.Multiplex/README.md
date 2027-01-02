@@ -224,7 +224,7 @@ computes or replays that key. The owner approved browser use for this on 2026-12
   anything else goes wrong, the session is still captured, without lists: reading them never fails a sign-in.
 - **When.** Only at these captures, each one more page action in a browser that is open anyway:
   - a live sign-in, in the mirrored sign-in browser, once the session is captured and while Google Maps is open;
-  - "Continue as" a saved account, in the person's own browser profile (headless);
+  - "Continue as" a saved account, in the person's own browser profile;
   - a read that is due (24 hours, on a `list_lists` query) or asked for (`googlemaps_refresh_lists`), through the
     session refresher.
 
@@ -240,7 +240,7 @@ computes or replays that key. The owner approved browser use for this on 2026-12
   `users/{owner}/sites/googlemaps/sessions/`, encrypted exactly as the session is, and move with it.
 - **`googlemaps_list_lists` serves the kept copy.** It sends nothing to Google while the copy is less than 24 hours old.
   When it is older, the next query reads the lists again once, through the session refresher (the person's browser
-  profile on Google Maps, headless). Failed reads are throttled too: at most one read per account per 24 hours, counted
+  profile on Google Maps). Failed reads are throttled too: at most one read per account per 24 hours, counted
   from the last read, whether it worked or not.
 - **`googlemaps_refresh_lists`** reads them again now, at most once an hour per account (owner, 2026-12-09; counted from
   the last read of either kind). Sooner, it answers an error that says when the next read is allowed and whether the
