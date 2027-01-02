@@ -27,10 +27,23 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
                               : { encryptedConfirmationNum: q.get('recordLocator'), givenNames: q.get('firstName'), surname: q.get('lastName') };
           const api = 'https://mytrips-api.delta.com/v1/';
           const r = await fetch(api + 'mytrips/travelreservations', { method: 'POST', body: JSON.stringify(body) });
-          const trip = r.ok ? await r.json() : null;
+          if (!r.ok) { location.href = '/my-trips/search?errorCodes=' + (body.confirmationNum === 'NOCODE' ? '0' : 'MYT9999'); return; }
+          const trip = await r.json();
           if (!trip || !trip.travelReservations.length) { setTimeout(() => location.href = '/my-trips/search?errorCodes=X', 300); return; }
           await fetch(api + 'encrypt/r-1', { method: 'POST', body: '{}' });
         })();
+        </script></body></html>
+        """;
+
+    /// <summary>Delta's Find Trip page draws its message for the code in its address a little after it opens.</summary>
+    private const string FindTripHtml = """
+        <html><body>Find Your Trip<script>
+        if (new URLSearchParams(location.search).get('errorCodes') === 'MYT9999') setTimeout(() => {
+          const message = document.createElement('span');
+          message.className = 'compact-messaging-label';
+          message.innerHTML = 'We could not <b>find</b>\n  that trip.';
+          document.body.append(message);
+        }, 400);
         </script></body></html>
         """;
 
@@ -77,7 +90,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
             lock (_posts) _posts.Add((url.AbsolutePath, body));
         return (url.Host, url.AbsolutePath) switch
         {
-            ("www.delta.com", "/my-trips/search") => Html("<html><body>Find Your Trip</body></html>"),
+            ("www.delta.com", "/my-trips/search") => Html(FindTripHtml),
             ("www.delta.com", "/my-trips/trip-details") => Html(TripDetailsHtml),
             ("www.delta.com", "/my-trips/upcoming-trips") => Html(_signedIn
                 ? "<html><body><script>fetch('https://mytrips-api.delta.com/v1/mytrips/travelreservations', { method: 'POST', body: '{\"using\":\"LOYALTYNUM\"}' })</script></body></html>"
@@ -94,6 +107,7 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
 
     private static ResponseData Trips(string body) =>
         body.Contains("LOYALTYNUM", StringComparison.Ordinal) ? Json(DeltaTripToolsTests.FakeTripPage.List)
+        : Value(body, "confirmationNum") is "REFUSE" or "NOCODE" ? Json("""{"errors":[{"code":"MYT9999","message":"internal"}]}""", HttpStatusCode.BadRequest)
         : Value(body, "confirmationNum") is { } plain ? Json(plain == Found ? Booking : """{"travelReservationRequest":{"using":"CONF"},"travelReservations":[]}""", HttpStatusCode.Created)
         : Json("", HttpStatusCode.InternalServerError); // a plain number where Delta wants its encrypted one
 
@@ -169,6 +183,51 @@ public sealed class DeltaTripBrowserTests : IAsyncLifetime
         Assert.Contains("went back to its Find Trip form", e.Message, StringComparison.Ordinal);
         Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
         Assert.Empty(_posts);
+    }
+
+    [ChromiumFact]
+    public async Task A_lookup_Delta_refuses_tells_Deltas_own_reason()
+    {
+        // The page leaves before the refusal's body can be read, as Delta's does, so the reason is on the page it goes to.
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((_, ct) => DeltaTripPage.LookUpAsync(_page, Unread(), "REFUSE", "Alex", "Sample", ct)));
+
+        Assert.Contains("HTTP 400", e.Message, StringComparison.Ordinal);
+        Assert.Contains("We could not find that trip.", e.Message, StringComparison.Ordinal);
+        Assert.Contains("MYT9999", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("try again later", e.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [ChromiumFact]
+    public async Task A_refused_lookup_without_a_code_still_ends_with_its_status()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((_, ct) => DeltaTripPage.LookUpAsync(_page, Unread(), "NOCODE", "Alex", "Sample", ct)));
+
+        Assert.Contains("HTTP 400", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Delta's code", e.Message, StringComparison.Ordinal);
+    }
+
+    [ChromiumFact]
+    public async Task A_cancel_preview_of_a_lookup_Delta_refuses_tells_the_reason_and_cancels_nothing()
+    {
+        var e = await Assert.ThrowsAsync<DeltaPageException>(() =>
+            RunAsync((_, ct) => DeltaCancelPage.OpenPreviewAsync(_page, Unread(), "REFUSE", "Alex", "Sample", ct)));
+
+        Assert.Contains("MYT9999", e.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was cancelled", e.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_posts, p => p.Path == DeltaCancelPage.Orders.AbsolutePath);
+    }
+
+    /// <summary>The refusal as the server gets it from Delta: a status, and a body that was gone before it could be read.</summary>
+    private DeltaSearchPage.Answers Unread()
+    {
+        var unread = new DeltaSearchPage.Answers();
+        _page.Response += (_, e) =>
+        {
+            if ((int)e.Response.Status == 400) unread.Add(DeltaTripPage.Route, new DeltaPageAnswer("", false, e.Response.Status));
+        };
+        return unread;
     }
 
     [ChromiumTheory]

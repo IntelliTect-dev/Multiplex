@@ -235,6 +235,15 @@ public sealed class DeltaTripToolsTests : IDisposable
     [InlineData("about:blank", false)]
     public void Deltas_Find_Trip_page_is_recognised(string url, bool findTrip) => Assert.Equal(findTrip, DeltaTripPage.IsFindTrip(url));
 
+    [Theory]
+    [InlineData("https://www.delta.com/my-trips/search?errorCodes=MYT0503", "MYT0503")]
+    [InlineData("https://www.delta.com/my-trips/search?x=1&errorCodes=A1,B_2", "A1,B_2")]
+    [InlineData("https://www.delta.com/my-trips/search?errorCodes=0", null)]
+    [InlineData("https://www.delta.com/my-trips/search?errorCodes=%3Cb%3Eread%20this", null)]
+    [InlineData("https://www.delta.com/my-trips/search", null)]
+    public void Deltas_code_is_read_from_its_Find_Trip_address_and_nothing_else_is(string url, string? code) =>
+        Assert.Equal(code, DeltaTripPage.ErrorCode(url));
+
     [Fact]
     public void A_trip_page_answers_before_the_client_gives_up_at_60_seconds()
     {
