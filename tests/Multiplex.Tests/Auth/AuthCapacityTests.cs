@@ -12,19 +12,22 @@ namespace Multiplex.Tests.Auth;
 
 /// <summary>
 /// Callers who have not signed in can make the server store registered clients and pending
-/// authorizations; both are capped, and when full new ones are refused while what exists keeps working.
+/// authorizations; both are capped. When full, what is in use keeps working: a new client takes the place of one
+/// that was never used, and anything else new is refused.
 /// </summary>
 public class AuthCapacityTests
 {
     [Fact]
-    public async Task Register_WhenTheClientRegistryIsFull_IsRefusedAndExistingClientsKeepWorking()
+    public async Task Register_WhenTheRegistryIsFullOfUsedClients_IsRefusedAndExistingClientsKeepWorking()
     {
         using var app = new AuthTestApp();
         var driver = new OAuthDriver(app);
         await FillAsync(app, AuthCapacity.RegisteredClients - 1, (s, i, now) =>
-            s.Clients[$"filler-{i}"] = new RegisteredClient($"filler-{i}", null, [ClaudeRedirect], now, now));
+            s.Clients[$"filler-{i}"] = new RegisteredClient($"filler-{i}", null, [ClaudeRedirect], now - TimeSpan.FromDays(1), now));
 
         var last = await driver.RegisterAsync();
+        app.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.StartAsync(AuthorizeParameters(last, NewPkce()));
         var refused = await driver.RegisterRawAsync(new { redirect_uris = new[] { ClaudeRedirect } });
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
@@ -35,6 +38,34 @@ public class AuthCapacityTests
         // Unused registrations age out after 90 days, and registration opens again.
         app.Clock.Advance(TimeSpan.FromDays(91));
         await driver.RegisterAsync();
+    }
+
+    [Fact]
+    public async Task Register_WhenStrangersFilledTheRegistry_ReplacesTheOldestClientNeverUsed()
+    {
+        using var app = new AuthTestApp();
+        var driver = new OAuthDriver(app);
+        // Registered first, and used within the hour: as old as can be, but not unused.
+        var used = await driver.RegisterAsync();
+        app.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.StartAsync(AuthorizeParameters(used, NewPkce()));
+        await FillAsync(app, AuthCapacity.RegisteredClients - 1, (s, i, now) =>
+        {
+            var registered = now + TimeSpan.FromSeconds(i);
+            s.Clients[$"filler-{i}"] = new RegisteredClient($"filler-{i}", null, [ClaudeRedirect], registered, registered);
+            // Saved by an earlier version, which did not note a use in the first hour: the grant shows it.
+            if (i == 0) s.Grants["g"] = new GrantRecord("g", "filler-0", "tripit", "a", AuthTestApp.TripItResource, "tripit", now, "someone");
+            if (i == 0) s.RefreshTokens["t"] = new RefreshTokenRecord("g", "filler-0", now + TimeSpan.FromDays(90));
+        });
+
+        var added = await driver.RegisterAsync();
+
+        var clients = await app.Services.GetRequiredService<IAuthStore>().ReadAsync(s => s.Clients.Keys.ToHashSet(), CancellationToken.None);
+        Assert.Equal(AuthCapacity.RegisteredClients, clients.Count);
+        Assert.DoesNotContain("filler-1", clients);
+        Assert.Superset(new HashSet<string> { used, "filler-0", "filler-2", added }, clients);
+        await driver.StartAsync(AuthorizeParameters(added, NewPkce()));
+        await driver.StartAsync(AuthorizeParameters(used, NewPkce()));
     }
 
     [Fact]

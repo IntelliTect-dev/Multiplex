@@ -66,11 +66,11 @@ public sealed partial class OAuthClients(
         return registered is null ? null : OAuthClient.DisplayNameOr(registered.ClientName, "An unnamed client");
     }
 
-    /// <summary>Records that a registered client was used; written at most hourly per client.</summary>
+    /// <summary>Records that a registered client was used: the first time at once, then at most hourly per client.</summary>
     internal static void Touch(AuthState state, string clientId, DateTimeOffset now)
     {
         if (state.Clients.TryGetValue(clientId, out var client)
-            && now - client.LastUsedAt >= AuthLifetimes.ClientTouchGranularity)
+            && (!client.WasUsed || now - client.LastUsedAt >= AuthLifetimes.ClientTouchGranularity))
         {
             state.Clients[clientId] = client with { LastUsedAt = now };
         }
@@ -129,7 +129,7 @@ public sealed partial class OAuthClients(
         var registered = await store.WriteAsync(s =>
         {
             // Counted after pruning, so registrations unused for 90 days make room again.
-            if (s.Clients.Count >= AuthCapacity.RegisteredClients) return StoreWrite.Unchanged(false);
+            if (s.Clients.Count >= AuthCapacity.RegisteredClients && !s.RemoveOldestUnusedClient()) return StoreWrite.Unchanged(false);
             s.Clients[client.ClientId] = client;
             return StoreWrite.Changed(true);
         }, ct);

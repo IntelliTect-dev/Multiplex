@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Multiplex.Server.Auth.Store;
 
 /// <summary>
@@ -147,6 +149,17 @@ public sealed class AuthState
             ? client
             : null;
 
+    /// <summary>
+    /// Removes the oldest registered client that was never used, and returns whether there was one. Only a signed-in person
+    /// can use a client, so callers who have not signed in can push out nothing but such registrations (#577).
+    /// </summary>
+    public bool RemoveOldestUnusedClient()
+    {
+        var granted = Grants.Values.Select(g => g.ClientId).ToHashSet(StringComparer.Ordinal);
+        return Clients.Values.Where(c => !c.WasUsed && !granted.Contains(c.ClientId)).MinBy(c => c.CreatedAt) is { } oldest
+               && Clients.Remove(oldest.ClientId);
+    }
+
     private static int RemoveWhere<T>(Dictionary<string, T> items, Func<T, bool> predicate)
     {
         var keys = items.Where(kv => predicate(kv.Value)).Select(kv => kv.Key).ToList();
@@ -163,7 +176,12 @@ public sealed record RegisteredClient(
     string? ClientName,
     IReadOnlyList<string> RedirectUris,
     DateTimeOffset CreatedAt,
-    DateTimeOffset LastUsedAt);
+    DateTimeOffset LastUsedAt)
+{
+    /// <summary>Whether a signed-in person ever started a connection with it.</summary>
+    [JsonIgnore]
+    public bool WasUsed => LastUsedAt > CreatedAt;
+}
 
 /// <summary>
 /// An allowlisted email address bound, on its first sign-in, to that sign-in's immutable account
