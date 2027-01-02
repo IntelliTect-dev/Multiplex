@@ -98,6 +98,11 @@ public sealed class LinkedInInvitationsTests
     [Theory]
     [InlineData("window.x='", "window.x+='")]
     [InlineData("var x=x||[];(window.x=window.x||[]).push('", "window.x.push('")]
+    [InlineData("window.x?.push('", "window.x?.push('")]
+    [InlineData("x&&x.push('", "x&&x.push('")]
+    [InlineData("new Chunk('", "new Chunk('")]
+    [InlineData("!take('", "void take('")]
+    [InlineData("/* data */take('", "// data\ntake('")]
     public void The_first_piece_may_be_handed_over_by_other_code_than_the_next(string first, string next)
     {
         var data = Data(s_jane, s_kim);
