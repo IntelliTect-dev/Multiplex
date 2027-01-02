@@ -178,11 +178,27 @@ public sealed class LinkedInInvitationsTests
             Assert.DoesNotContain(personal, outline, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void An_action_that_names_its_invitation_by_reference_is_outlined_too()
+    {
+        var urn = $$"""{"invitationId":"{{s_sam.Id}}"}""";
+        var html = Page([s_jane, s_sam], escapedData: false);
+        var at = html.LastIndexOf(urn, StringComparison.Ordinal);
+        html = html[..at] + "\"$2b:props:invitationUrn\"" + html[(at + urn.Length)..];
+
+        var outline = Assert.Throws<LinkedInPageChangedException>(() => LinkedInInvitationsPage.Parse(html)).Outline;
+
+        Assert.Contains("action with a reference 1: ", outline, StringComparison.Ordinal);
+        Assert.Contains("\"invitationUrn\":\"$2b:props:invitationUrn\"", outline, StringComparison.Ordinal);
+        Assert.Contains("chunk 2b: not found", outline, StringComparison.Ordinal);
+    }
+
     // What somebody wrote can look like the page's own code: a quoted word before a colon, or a dotted name.
     [Theory]
     [InlineData("""{"message":"Re \"Acme\": meet at Zelda"}""", "Acme")]
     [InlineData("""{"message":"see com.linkedin.ZeldaInvitedAcme today"}""", "Zelda")]
     [InlineData("""{"message":"zelda-quux, hunter"}""", "zelda")]
+    [InlineData("""{"message":"$:zelda:quux"}""", "zelda")]
     public void Words_a_person_wrote_are_never_taken_for_the_pages_own_names(string written, string personal)
     {
         foreach (var data in new[] { written, Escape(written), Escape(Escape(written)) })
