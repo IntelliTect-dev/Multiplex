@@ -82,13 +82,37 @@ internal static partial class LinkedInPageOutline
             outline.Append(CultureInfo.InvariantCulture, $"\nthis row's data {++places}: ").Append(data);
             foreach (Match reference in ReferencePattern().Matches(data)) references.Add(reference.Groups["chunk"].Value);
         }
-        outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}, {places} shown");
-        foreach (var chunk in references.Where(c => c.Length > 0).Take(8))
+
+        // An action can name its invitation by such a path too, and then the row's id is not near it.
+        var actions = 0;
+        for (var i = html.IndexOf("addaInvitationAction", StringComparison.Ordinal); i >= 0 && actions < 4;
+             i = html.IndexOf("addaInvitationAction", i + 1, StringComparison.Ordinal))
         {
-            var start = Regex.Match(html, """(?<=^|\n|\\n|")""" + chunk + """:(?=[\[{"\\A-Z])""", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-            outline.Append(CultureInfo.InvariantCulture, $"\nchunk {chunk}: ").Append(start.Success ? Data(html, start.Index, 20, 400) : "not found");
+            var data = Data(html, i, 100, 1_000);
+            if (ReferencePattern().Matches(data) is not { Count: > 0 } found) continue;
+            outline.Append(CultureInfo.InvariantCulture, $"\naction with a reference {++actions}: ").Append(data);
+            foreach (Match reference in found) references.Add(reference.Groups["chunk"].Value);
+        }
+        outline.Append(CultureInfo.InvariantCulture, $"\nthis row's id x{Count(html, id)}, {places} shown");
+        foreach (var chunk in references.Take(8))
+        {
+            var start = ChunkStart(html, chunk);
+            outline.Append(CultureInfo.InvariantCulture, $"\nchunk {chunk}: ").Append(start < 0 ? "not found" : Data(html, start, 20, 1_500));
         }
         return outline.ToString();
+    }
+
+    /// <summary>Where the page defines the chunk, <c>1a:</c> and its value, or -1.</summary>
+    private static int ChunkStart(string html, string chunk)
+    {
+        var definition = chunk + ":";
+        for (var i = html.IndexOf(definition, StringComparison.Ordinal); i >= 0; i = html.IndexOf(definition, i + 1, StringComparison.Ordinal))
+        {
+            var after = i + definition.Length;
+            var opens = i == 0 || html[i - 1] is '\n' or '"' or '>' || (i > 1 && html[i - 1] == 'n' && html[i - 2] == '\\');
+            if (opens && after < html.Length && html[after] is '[' or '{' or '"' or '\\' or (>= 'A' and <= 'Z')) return i;
+        }
+        return -1;
     }
 
     /// <summary>The elements from <paramref name="start"/> on, with text as its length and only code-like attribute values.</summary>
@@ -143,7 +167,7 @@ internal static partial class LinkedInPageOutline
         var i = from;
         while (i < to)
         {
-            if (html[i] == '"' && ReferencePattern().Match(html, i + 1) is { Success: true } reference && reference.Index == i + 1
+            if (html[i] == '"' && ReferenceHerePattern().Match(html, i + 1) is { Success: true } reference
                 && reference.Index + reference.Length <= to)
             {
                 outline.Append('"').Append(reference.Value);
@@ -218,8 +242,12 @@ internal static partial class LinkedInPageOutline
     private static partial Regex ActionTypePattern();
 
     /// <summary>A whole value that points at an earlier copy: a chunk's id, then property names and positions.</summary>
-    [GeneratedRegex("""(?:(?<=")|^)\$[A-Z]?(?<chunk>[0-9a-f]{0,4})(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*"|$)""")]
+    [GeneratedRegex("""(?:(?<=")|^)\$[A-Z]?(?<chunk>[0-9a-f]{1,6})(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*"|$)""")]
     private static partial Regex ReferencePattern();
+
+    /// <summary><see cref="ReferencePattern"/>, only where the match starts.</summary>
+    [GeneratedRegex("""\G\$[A-Z]?[0-9a-f]{1,6}(?::(?:[a-z][A-Za-z]{0,40}|[0-9]{1,4}))*(?=\\*")""")]
+    private static partial Regex ReferenceHerePattern();
 
     [GeneratedRegex("""^\$?[a-zA-Z][A-Za-z]{0,60}$""")]
     private static partial Regex PropertyNamePattern();
