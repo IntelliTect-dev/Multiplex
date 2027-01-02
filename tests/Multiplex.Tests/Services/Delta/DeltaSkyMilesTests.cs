@@ -402,6 +402,45 @@ public sealed class DeltaSkyMilesTests : IClassFixture<DeltaSkyMilesTests.App>, 
         Assert.NotEqual(true, member.Result.IsError);
     }
 
+    [Theory]
+    [InlineData("delta-skymiles", HttpStatusCode.Redirect, "/connect/delta?p=direct")]
+    [InlineData("Delta-SkyMiles", HttpStatusCode.Redirect, "/connect/delta?p=direct")]
+    [InlineData("never-served", HttpStatusCode.NotFound, null)]
+    public async Task A_sign_in_link_with_the_former_slug_leads_to_the_new_page(string slug, HttpStatusCode status, string? location)
+    {
+        var (_, cookie) = await TestPeople.SignInAsync(_app.Services);
+        using var client = _app.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add("Cookie", cookie);
+
+        var response = await client.GetAsync($"/connect/{slug}?p=direct");
+        var page = await client.GetAsync("/connect/delta?p=direct");
+
+        Assert.Equal((status, location), (response.StatusCode, response.Headers.Location?.OriginalString));
+        Assert.Contains("Sign in to Delta", await page.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task The_combined_connection_lists_every_Delta_tool_without_a_sign_in()
+    {
+        var tokens = await new OAuthDriver(_app).ConnectWithoutAccountAsync(AuthTestApp.BaseUrl + "/all/mcp", "all");
+        var all = new McpTestClient(_app.CreateClient(), () => Task.FromResult(tokens.AccessToken), "/all/mcp");
+        var (own, _, _) = await ConnectedWithoutSigningInAsync();
+        static IEnumerable<string?> Names(IEnumerable<JsonElement> tools) =>
+            tools.Select(t => t.GetProperty("name").GetString()).Where(n => n!.StartsWith("delta_", StringComparison.Ordinal)).Order();
+
+        var listed = Names(await all.ListToolsAsync()).ToList();
+
+        Assert.Equal(12, listed.Count);
+        Assert.Equal(Names(await own.ListToolsAsync()), listed);
+        foreach (var tool in new[] { "delta_get_account", "delta_list_trips" })
+        {
+            var (isError, answer) = await all.CallAsync(tool, new { });
+            Assert.True(isError);
+            Assert.Contains($"{AuthTestApp.BaseUrl}/connect/delta?p=direct", answer);
+        }
+        Assert.Empty(_app.Delta.Sent);
+    }
+
     /// <summary>The combined connection (#580) treats a service with an optional sign-in as its own address does.</summary>
     [Fact]
     public async Task In_the_combined_connection_Delta_also_works_without_an_account()
