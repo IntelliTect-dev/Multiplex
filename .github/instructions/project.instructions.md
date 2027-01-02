@@ -58,6 +58,8 @@ with the catalog of services, is `spec/product.md`.
 - `src/Multiplex.Server/Mcp/McpEndpointRouting.cs` -- every service added is mapped to
   `/<slug>/mcp`, and each request's tool list is scoped to the tools whose
   `[McpEndpoint("<slug>")]` is the endpoint it arrived on.
+  `Mcp/CombinedConnection.cs` (#580) serves `/all/mcp`, every service a person has on: a call there runs with the claims of
+  the tool's own service, and `SignIn/PersonSiteAccounts.cs` is the one rule for which of the person's accounts it uses.
   `Mcp/ServiceIdentity.cs` gives each endpoint its own `serverInfo`: title,
   website and icon (`wwwroot/icons/<slug>.png`, served at `/icons/<slug>.png`
   and open without sign-in).

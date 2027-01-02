@@ -13,10 +13,23 @@ public sealed class DirectSignIn(LiveSignInRegistry registry, SiteSessionStore s
 {
     private const string PendingPrefix = "direct:";
 
-    private static string PendingId(string owner, string site) => $"{PendingPrefix}{site}:{owner}";
+    /// <summary>In a link to a served service's sign-in page (<see cref="PathFor"/>): a sign-in for whoever opens it.</summary>
+    internal const string Anyone = "direct";
+
+    internal static string PendingId(string owner, string site) => $"{PendingPrefix}{site}:{owner}";
 
     /// <summary>Whether a live sign-in's pending id is one of these, not a client's authorization.</summary>
-    internal static bool IsDirect(string? pendingId) => pendingId?.StartsWith(PendingPrefix, StringComparison.Ordinal) == true;
+    internal static bool IsDirect(string? pendingId) =>
+        pendingId == Anyone || pendingId?.StartsWith(PendingPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// The page of this server where a person signs in to a served service's site with no client being connected (#580): the
+    /// connect page, with their saved accounts, which then returns to <see cref="ReturnPathFor"/>.
+    /// </summary>
+    public static string PathFor(string slug) => $"/connect/{slug}?p={Anyone}";
+
+    /// <summary>The service's row on the app's home page.</summary>
+    public static string ReturnPathFor(string slug) => $"/#service-{slug}";
 
     /// <summary>The account the person last signed in to on <paramref name="site"/>, with its stored session; null when there is none.</summary>
     public async Task<(SiteAccount Account, string Session)?> CurrentAsync(string owner, string site, CancellationToken ct)

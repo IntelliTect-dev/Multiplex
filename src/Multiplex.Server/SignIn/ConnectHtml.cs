@@ -158,10 +158,12 @@ public static class ConnectHtml
     }
 
     /// <summary>For a service that uses no site account: allowing the app is all there is to connecting it.</summary>
-    public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token, string? stageNotice = null) =>
+    public static string Consent(string nonce, PendingAuthorization pending, string personEmail, FormToken token, string? stageNotice = null,
+        string moreHtml = "") =>
         Page(nonce, $"Connect to {pending.ServiceName}", $"""
             <h1>Connect {E(pending.ClientName)} to {E(pending.ServiceName)}</h1>
             <p><strong>{E(pending.ClientName)}</strong> wants to use <strong>{E(pending.ServiceName)}</strong> on this Multiplex server, for <strong>{E(personEmail)}</strong>.</p>
+            {moreHtml}
             {ReturnsTo(pending)}
             {StageWarning(stageNotice)}
             <form method="post" action="/connect/{E(pending.Site)}/allow?p={Uri.EscapeDataString(pending.Id)}">
@@ -169,6 +171,19 @@ public static class ConnectHtml
               <button type="submit">Allow</button>
             </form>
             {CancelForm(pending.Site, token, "p", pending.Id, "Cancel")}
+            """);
+
+    /// <summary>
+    /// For the combined connection (#580): allowing it gives the app every service that is on, now or later, so the page says
+    /// so and names the ones on now.
+    /// </summary>
+    public static string CombinedConsent(string nonce, PendingAuthorization pending, string personEmail, FormToken token,
+        IReadOnlyList<string> on, string? stageNotice = null) =>
+        Consent(nonce, pending, personEmail, token, stageNotice, $"""
+            <p>This gives it every service you have on, now or later, and it acts as you on their sites. {(on.Count == 0
+                ? "No service is on yet."
+                : $"On now: <strong>{string.Join("</strong>, <strong>", on.Select(E))}</strong>.")}</p>
+            <p class="muted">You turn services on and off, and sign in to their sites, on the Multiplex <a href="/" target="_blank" rel="noopener">home page</a>.</p>
             """);
 
     /// <summary>
@@ -213,7 +228,12 @@ public static class ConnectHtml
     /// What a site's sign-in page says first: who is asking, for whom. For a site another service uses (#367), that the
     /// sign-in is for that service, and that the person comes back to it.
     /// </summary>
-    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, bool signedIn = false) => IsUsed(site, pending)
+    private static string Asking(ISiteSignInDefinition site, PendingAuthorization pending, string personEmail, bool signedIn = false) => DirectSignIn.IsDirect(pending.Id)
+        ? $"""
+           <h1>{(signedIn ? "Choose your" : "Sign in to")} {E(site.DisplayName)}{(signedIn ? " account" : "")}</h1>
+           <p>For <strong>{E(personEmail)}</strong>. The assistants you connected to Multiplex's combined connection use this account when {E(site.DisplayName)} is on there.</p>
+           """
+        : IsUsed(site, pending)
         ? $"""
            <h1>{(signedIn ? "Use your" : "Sign in to")} {E(site.DisplayName)}{(signedIn ? " account" : "")} for {E(pending.ServiceName)}</h1>
            <p><strong>{E(pending.ServiceName)}</strong>, which <strong>{E(pending.ClientName)}</strong> is connecting to, uses your <strong>{E(site.DisplayName)}</strong> account, for <strong>{E(personEmail)}</strong>. You come back to {E(pending.ServiceName)} afterwards.</p>

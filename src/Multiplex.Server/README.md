@@ -60,6 +60,10 @@ app.Run();
 |---|---|
 | `builder.AddMultiplexServer()` (also on `IServiceCollection`, with the configuration) | Registers everything above. Call it once. Returns a `MultiplexServerBuilder` |
 | `MultiplexServerBuilder.AddService(service, toolTypes)` | Serves a `MultiplexService` (from `Multiplex.Hosting`) at `/{slug}/mcp`: requires a token there, adds its sign-in definition, and serves its tool classes. Refuses a service or tool class that does not fit, naming every problem |
+| `MultiplexServerBuilder.AddCombinedConnection(slug, displayName, stage)` | Opt-in (#580): also serves one connection that holds every service, by default at `/all/mcp`. See "One connection for every service" |
+| `CombinedConnection` | Each service as a person's combined connection sees it (`ServicesAsync`), and their switches (`SwitchAsync`), for the app's own page |
+| `PersonSiteAccounts.OfAsync(owner, site, ct)` | Which of a person's accounts a service acts on when its connection names none: the one they last chose, else their only one |
+| `DirectSignIn.PathFor(slug)` | The page where a person signs in to a served service's site with no client being connected. It returns to `/#service-{slug}` |
 | `MultiplexServerBuilder.MoveSiteData(fromSlug, toSlug)` | A service's slug changed: when the server starts, moves each person's stored sign-ins (`users/{owner}/sites/{from}`) to the new slug, never deleting anything (a folder in the way is moved aside), and doing nothing when run again. Grants, tokens and pending authorizations for the old slug are revoked at start; the old address is 404. Startup fails unless the new slug is served, the old one is not, and no move chains or cycles |
 | `MultiplexServerBuilder.UseIconFile(slug, file)` | Serves another PNG as a service's icon. By default it is `wwwroot/icons/{slug}.png` |
 | `MultiplexServerBuilder.Services`, `.Configuration`, `.Mcp` | The app's services and configuration, and the MCP server for anything `AddService` does not cover |
@@ -102,6 +106,22 @@ Since 1.3, a sign-in may also name a `SignInGroup` (#439). Sites in one group sh
 per account, as one browser would: a sign-in on one is offered as "Continue as" on the others, and a sign-out found
 by one signs the account out of all. Every site in a group must give an account the same id. Every Google service
 uses the group `google` (`GoogleSignIn` in Google.Web).
+
+## One connection for every service
+
+`AddCombinedConnection` serves `/all/mcp` beside the services' own addresses (#580). An agent adds it once and signs in
+to Multiplex once. Its tools are those of the services the person has on:
+
+- A service nobody switched is on when it can work: it needs no site sign-in, or the person is signed in to its site.
+- Each call runs as it would on the service's own address, with claims for that one service and the person's own account.
+- With several accounts on a site, the call is refused until the person chooses one. A chosen account that is gone is never
+  replaced by another.
+- A call to a service that is off, or whose site ended the sign-in, does nothing and answers with the page to open. The
+  grant names no site account, so a site sign-out never ends the agent's connection.
+- Site sessions come from the same store as the services' own connections: the person's Bitwarden project, or this server's
+  encrypted files.
+
+The server is stateless and cannot tell an agent that its tools changed, so a switch shows in the agent's next session.
 
 ## Sessions in a person's own Bitwarden
 

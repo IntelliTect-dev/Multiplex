@@ -51,6 +51,8 @@ Multiplex.Web.Jobs.TripItMisfiledJobRegistration.AddTripItMisfiledJob(builder.Se
 // Google sign-ins move with it when the server starts. Connectors added at the old address must be added again.
 server.MoveSiteData(Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.FormerSignedInSlug,
     Multiplex.Web.Services.GoogleMaps.GoogleMapsServiceRegistration.SignedInSlug);
+// #580: one connection that holds every service. Added last, so the services keep their order.
+server.AddCombinedConnection(stage: ServiceStage.Beta);
 builder.Services.AddGeminiSignInCompletion();
 // Add to ChatGPT (#360): a connector sign-in it started is finished with ChatGPT by Multiplex, not ChatGPT's page.
 builder.Services.AddChatGptSignInCompletion();

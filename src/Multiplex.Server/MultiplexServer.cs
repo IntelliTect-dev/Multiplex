@@ -61,7 +61,8 @@ public static class MultiplexServerExtensions
                 options.ConfigureSessionOptions = McpEndpointRouting.ConfigureForEndpoint;
             })
             // The home page shows whether each connected agent's calls work (#506).
-            .WithRequestFilters(filters => filters.AddCallToolFilter(McpEndpointRouting.NoteCall));
+            // Inside it, a call on the combined connection becomes a call to the tool's own service (#580).
+            .WithRequestFilters(filters => filters.AddCallToolFilter(McpEndpointRouting.NoteCall).AddCallToolFilter(CombinedConnection.RunAsItsService));
 
         var served = new ServedServices();
         services.AddSingleton(served);
@@ -228,6 +229,22 @@ public sealed class MultiplexServerBuilder
         // As IEnumerable<Type>: a List<Type> would bind to the SDK's WithTools<T>(T target) and register the list itself,
         // which has no tools.
         if (tools.Count > 0) Mcp.WithTools((IEnumerable<Type>)tools);
+        return this;
+    }
+
+    /// <summary>
+    /// Also serves one connection that holds every service, at <c>/{slug}/mcp</c> (<see cref="CombinedConnection"/>, #580):
+    /// an agent adds it once, and its tools are those of the services the person has on. Each service keeps its own
+    /// address. The app shows the switches: <see cref="CombinedConnection.ServicesAsync"/> and
+    /// <see cref="CombinedConnection.SwitchAsync"/>. Its icon is <c>wwwroot/icons/{slug}.png</c>.
+    /// </summary>
+    public MultiplexServerBuilder AddCombinedConnection(string slug = "all", string displayName = "All Services",
+        ServiceStage stage = ServiceStage.Production)
+    {
+        // It acts for the person on every site they use, so no call may come without a token.
+        Auth.RequireAuthFor(slug, displayName, needsSiteAccount: false, stage: stage, usesOtherSites: true);
+        Services.AddSingleton(new CombinedConnectionOptions(slug, displayName));
+        Services.AddSingleton<CombinedConnection>();
         return this;
     }
 
