@@ -142,10 +142,12 @@ gates; do not ask per PR.
    `gh pr merge <n> --rebase --delete-branch`. Then close the issue, clean up
    the worktree, and report. The report replaces the permission prompt.
    Record the review in the PR first, in a command of its own. Then run the
-   merge alone, and say in its description that CI passed on the latest commit
-   and that the review is recorded, because a permission check refuses a merge
-   whose conditions it cannot see. The owner's answer of 2027-01-02 to "May I
-   merge?" covers every later PR that meets this rule: "always, don't ask."
+   merge alone, and say in the command's description which conditions hold:
+   that CI passed on the latest commit (hosted, or the Local CI Fallback run)
+   and that the review is recorded. Say only what is true, because a permission
+   check refuses a merge whose conditions it cannot see. The owner's answer of
+   2027-01-02 to "May I merge?" covers every later PR that meets this rule and
+   none of the exceptions below: "always, don't ask."
 
 The exceptions still apply. **Stop and ask only when:**
 
