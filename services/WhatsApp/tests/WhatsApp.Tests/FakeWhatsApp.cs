@@ -81,6 +81,7 @@ public sealed class FakeWhatsApp : IWhatsAppPage
             ["durationSeconds"] = null,
             ["viewOnce"] = false,
             ["quotedMessageId"] = null,
+            ["status"] = fromMe ? "sent" : null,
         };
 
     public static object Refusal(string error, string message = "No.") => new { error, message };
@@ -90,7 +91,9 @@ public sealed class FakeWhatsApp : IWhatsAppPage
         ct.ThrowIfCancellationRequested();
         var a = JsonSerializer.SerializeToElement(arguments, s_json);
         if (operation != "state") Asked.Enqueue((operation, a));
-        return Task.FromResult(JsonSerializer.SerializeToElement(Instead(operation, a) ?? Answer(operation, a), s_json));
+        var instead = Instead(operation, a);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(JsonSerializer.SerializeToElement(instead ?? Answer(operation, a), s_json));
     }
 
     private object Answer(string operation, JsonElement a)

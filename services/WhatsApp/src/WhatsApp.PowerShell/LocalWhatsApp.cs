@@ -73,7 +73,7 @@ internal sealed class LocalWhatsApp : ILocalWhatsApp
             {
                 try
                 {
-                    var (_, state) = await WhatsAppBrowser.OpenAsync(browser, TimeProvider.System, ct, reload: false).ConfigureAwait(false);
+                    var (_, state) = await WhatsAppBrowser.OpenAsync(browser, TimeProvider.System, ct, newLink: true).ConfigureAwait(false);
                     connected = true;
                     return state;
                 }

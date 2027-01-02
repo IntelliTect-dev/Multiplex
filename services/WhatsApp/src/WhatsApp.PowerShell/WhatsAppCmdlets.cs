@@ -316,7 +316,7 @@ public sealed class SaveWhatsAppMediaCommand : WhatsAppCmdlet
     private static async Task<FileInfo> WriteAsync(string path, byte[] data, CancellationToken ct)
     {
         if (File.Exists(path)) throw new IOException($"'{path}' exists already.");
-        var partial = $"{path}.{Guid.NewGuid():N}.partial";
+        var partial = Path.Combine(Path.GetDirectoryName(path)!, $"{Guid.NewGuid():N}.partial");
         try
         {
             await File.WriteAllBytesAsync(partial, data, ct).ConfigureAwait(false);

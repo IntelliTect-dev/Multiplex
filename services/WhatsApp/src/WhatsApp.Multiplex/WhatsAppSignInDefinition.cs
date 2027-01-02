@@ -59,6 +59,9 @@ public sealed class WhatsAppSignInDefinition : ISiteSignInDefinition
     public static string AccountIdOf(string phone) =>
         "wa-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(phone)))[..16];
 
+    /// <summary>Whether a page shows this account, and not another one that was linked in its place.</summary>
+    public static bool IsAccount(WhatsAppState state, string accountId) => state.Phone is { } phone && AccountIdOf(phone) == accountId;
+
     /// <summary>What the page shows, or null while it is still loading.</summary>
     private static async Task<WhatsAppState?> StateAsync(IPage page, CancellationToken ct)
     {

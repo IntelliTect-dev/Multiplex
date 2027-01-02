@@ -25,6 +25,9 @@ async (operation, a) => {
   };
   const mediaTypes = { image: 'photo', video: 'video', ptv: 'video', ptt: 'voice', audio: 'audio', document: 'file', sticker: 'sticker' };
 
+  // How far WhatsApp says a message of the person's own got.
+  const statusOf = ack => (typeof ack !== 'number' ? null : ack < 0 ? 'failed' : ack === 0 ? 'pending' : ack === 1 ? 'sent' : ack === 2 ? 'delivered' : 'read');
+
   const viewMessage = m => {
     const media = mediaTypes[m.type] ?? null;
     const chatId = wid(m.id.remote);
@@ -48,6 +51,7 @@ async (operation, a) => {
       durationSeconds: m.duration ? Math.round(Number(m.duration)) : null,
       viewOnce: !!m.isViewOnce,
       quotedMessageId: text(m.quotedStanzaID),
+      status: m.id.fromMe ? statusOf(m.ack) : null,
     };
   };
   const viewChat = c => ({
@@ -77,8 +81,9 @@ async (operation, a) => {
   const messageOf = async id => {
     const msgs = collections().Msg;
     const found = msgs.get(id) ?? (await msgs.getMessagesById([id]))?.messages?.[0];
-    if (!found) throw new Refusal('not_found', 'No message has that id. Read or search messages to get ids.');
-    chatOf(wid(found.id.remote));
+    const chat = found && collections().Chat.get(found.id.remote);
+    // The same answer for a message in a locked chat, which must not show that it exists.
+    if (!chat || !open(chat) || !isPerson(chat)) throw new Refusal('not_found', 'No message has that id. Read or search messages to get ids.');
     return found;
   };
 

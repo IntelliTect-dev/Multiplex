@@ -71,6 +71,17 @@ public sealed class WhatsAppPageKeeperTests
     }
 
     [Fact]
+    public async Task A_message_that_was_not_confirmed_keeps_its_page_to_go_out()
+    {
+        _page.Instead = (o, _) => o == "send" ? FakeWhatsApp.Refusal("unchecked") : null;
+
+        await Assert.ThrowsAsync<WhatsAppSendUncheckedException>(() =>
+            _keeper.UseAsync(w => w.SendTextAsync(FakeWhatsApp.Sam, "Hello", CancellationToken.None), CancellationToken.None));
+
+        Assert.Equal((1, 0), (_opened, _closed));
+    }
+
+    [Fact]
     public async Task Disposing_closes_the_page_and_ends_its_use()
     {
         await UseAsync();

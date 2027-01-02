@@ -148,6 +148,14 @@ public sealed class WhatsAppCmdletTests : IDisposable
     }
 
     [Fact]
+    public void A_file_with_the_longest_name_and_extension_is_saved()
+    {
+        _page.Messages.Add(FakeWhatsApp.Message("long", FakeWhatsApp.Old, 1_700_000_000, null, "file", "application/x", new string('n', 240) + ".extension"));
+
+        Assert.EndsWith(".extension", Assert.Single(Good<FileInfo>("Save-WhatsAppMedia long -OutputPath $folder")).Name);
+    }
+
+    [Fact]
     public void A_message_without_media_or_a_folder_that_is_not_there_is_an_error()
     {
         Assert.Equal("WhatsApp.InvalidArgument", Id(Bad("Save-WhatsAppMedia 'false_15555550111@c.us_1' -OutputPath $folder")));
@@ -160,9 +168,10 @@ public sealed class WhatsAppCmdletTests : IDisposable
     [InlineData("../../evil.exe", "evil")]
     [InlineData("C:\\Windows\\x.dll", "x")]
     [InlineData("a.b?c", "a")]
+    [InlineData("invoice\u202Efdp.exe", "invoicefdp")]
     public void A_file_name_from_someone_else_stays_a_plain_name_in_the_folder(string given, string part)
     {
-        var message = new WhatsAppMessage("m", "c", null, null, false, null, null, "file", null, given, "application/x", 1, null, false, null);
+        var message = new WhatsAppMessage("m", "c", null, null, false, null, null, "file", null, given, "application/x", 1, null, false, null, null);
 
         var name = SaveWhatsAppMediaCommand.FileNameOf(new WhatsAppMedia(message, []));
 

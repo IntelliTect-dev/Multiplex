@@ -7,7 +7,7 @@ namespace Multiplex.Web.Services.WhatsApp;
 
 /// <summary>
 /// WhatsApp Web in the server's Chrome, on the person's saved profile (#594). While a page is open it holds the account's
-/// lock: the sign-in machinery uses the same profile, and Chrome allows one process on it.
+/// lock: the sign-in machinery uses the same profile, and Chrome allows one process on it. It gives both back when asked.
 /// </summary>
 public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time, ILogger<WhatsAppPages> log) : IWhatsAppPages, IAsyncDisposable, IDisposable
 {
@@ -16,15 +16,12 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
     private readonly ConcurrentDictionary<(string Owner, string AccountId), WhatsAppPageKeeper> _accounts = new();
 
     public Task<T> UseAsync<T>(string owner, string accountId, Func<WhatsAppClient, Task<T>> call, CancellationToken ct) =>
-        _accounts.GetOrAdd((owner, accountId), key => new WhatsAppPageKeeper(c => OpenAsync(key.Owner, key.AccountId, c), s => IsAccount(s, key.AccountId), time))
+        _accounts.GetOrAdd((owner, accountId), key => new WhatsAppPageKeeper(c => OpenAsync(key.Owner, key.AccountId, c), s => WhatsAppSignInDefinition.IsAccount(s, key.AccountId), time))
             .UseAsync(call, ct);
-
-    private static bool IsAccount(WhatsAppState state, string accountId) =>
-        state.Phone is { } phone && WhatsAppSignInDefinition.AccountIdOf(phone) == accountId;
 
     private async Task<OpenWhatsAppPage> OpenAsync(string owner, string accountId, CancellationToken ct)
     {
-        var held = await browsers.LockAccountAsync(owner, Slug, accountId, ct).ConfigureAwait(false);
+        var held = await browsers.LockAccountAsync(owner, Slug, accountId, ct, wanted: () => _ = GiveBackAsync(owner, accountId)).ConfigureAwait(false);
         IBrowser? browser = null;
         try
         {
@@ -41,7 +38,7 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
                 throw new SiteUnavailableException("The server's browser could not be started. Try again in a minute.");
             }
             var (client, state) = await WhatsAppBrowser.OpenAsync(browser, time, ct).ConfigureAwait(false);
-            return IsAccount(state, accountId)
+            return WhatsAppSignInDefinition.IsAccount(state, accountId)
                 ? new OpenWhatsAppPage(client, CloseAsync)
                 : throw new WhatsAppSignedOutException("The browser is linked to another WhatsApp account.");
         }
@@ -62,6 +59,19 @@ public sealed class WhatsAppPages(SiteBrowserManager browsers, TimeProvider time
             {
                 held.Dispose();
             }
+        }
+    }
+
+    /// <summary>Closes the account's page after the call that runs now, so that a sign-in or sign-out can use the profile.</summary>
+    private async Task GiveBackAsync(string owner, string accountId)
+    {
+        try
+        {
+            if (_accounts.TryGetValue((owner, accountId), out var keeper)) await keeper.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("WhatsApp: closing the page for a sign-in failed ({Error}).", ex.GetType().Name);
         }
     }
 

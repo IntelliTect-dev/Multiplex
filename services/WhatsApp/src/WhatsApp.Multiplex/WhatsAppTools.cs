@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Multiplex.Sites.WhatsApp;
@@ -113,7 +114,20 @@ public static class WhatsAppTools
             });
         }
         confirmTokens.Redeem(confirm_token, account.ConfirmKey, SendTool, arguments);
-        var sent = await account.RunAsync(w => w.SendTextAsync(chat.ChatId, message, ct), ct).ConfigureAwait(false);
+        var started = false;
+        WhatsAppMessage sent;
+        try
+        {
+            sent = await account.RunAsync(w =>
+            {
+                started = true;
+                return w.SendTextAsync(chat.ChatId, message, ct);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (McpException ex) when (!started)
+        {
+            throw new McpException(ex.Message + $" Nothing was sent. The confirm_token is used up: call {SendTool} again without one.");
+        }
         return Answer(new { sent = true, message = sent });
     }
 

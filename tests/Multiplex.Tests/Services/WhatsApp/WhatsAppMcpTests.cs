@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Multiplex.Server.Mcp;
+using Multiplex.Server.SignIn;
 using Multiplex.Sites.WhatsApp;
 using Multiplex.Sites.WhatsApp.Tests;
 using Multiplex.Tests.Auth;
@@ -139,6 +141,51 @@ public sealed class WhatsAppMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task A_confirmation_is_only_for_the_account_it_was_given_to()
+    {
+        var token = await TokenAsync(FakeWhatsApp.Sam, "On my way");
+
+        foreach (var other in new[] { _app.McpFor("wa-0123456789abcdef"), _app.McpFor(s_account, TestPeople.Friend) })
+        {
+            var (isError, text) = await other.CallAsync(Tool + "send_message", new { chatId = FakeWhatsApp.Sam, text = "On my way", confirm_token = token });
+            Assert.True(isError);
+            Assert.Contains("different request", text);
+        }
+        Assert.Empty(_app.Page.Sent);
+    }
+
+    [Fact]
+    public async Task A_page_that_does_not_open_for_a_confirmed_message_says_that_nothing_was_sent()
+    {
+        var token = await TokenAsync(FakeWhatsApp.Sam, "Hello");
+        // The chat is looked up again first; the page is gone when the message should go out.
+        _app.Page.Instead = (o, _) =>
+        {
+            if (o == "chat") _app.Pages.SignedOut = true;
+            return null;
+        };
+
+        Assert.Contains("Nothing was sent", await ErrorAsync("send_message", new { chatId = FakeWhatsApp.Sam, text = "Hello", confirm_token = token }));
+        Assert.Empty(_app.Page.Sent);
+    }
+
+    [Fact]
+    public async Task All_Services_reads_and_sends_as_the_persons_own_account()
+    {
+        await _app.Services.GetRequiredService<SiteAccountIndex>()
+            .UpsertAsync(TestPeople.OwnerOf(TestPeople.Owner), new SiteAccount(WhatsAppServiceRegistration.Slug, s_account, [], FakeWhatsApp.Phone), CancellationToken.None);
+        var all = await _app.AllServicesAsync();
+
+        var (_, preview) = await all.CallAsync(Tool + "send_message", new { chatId = FakeWhatsApp.Sam, text = "Hello" });
+        var token = JsonDocument.Parse(preview).RootElement.GetProperty("confirm_token").GetString();
+        var (isError, text) = await all.CallAsync(Tool + "send_message", new { chatId = FakeWhatsApp.Sam, text = "Hello", confirm_token = token });
+
+        Assert.False(isError, text);
+        Assert.Equal([(FakeWhatsApp.Sam, "Hello")], _app.Page.Sent);
+        Assert.All(_app.Pages.Used, u => Assert.Equal((TestPeople.OwnerOf(TestPeople.Owner), s_account), u));
+    }
+
+    [Fact]
     public async Task A_message_that_cannot_be_sent_gets_no_token()
     {
         Assert.Contains("cannot send messages", await ErrorAsync("send_message", new { chatId = FakeWhatsApp.ClubAdmins, text = "Hello" }));
@@ -204,9 +251,23 @@ public sealed class WhatsAppMcpTests : IDisposable
         using var host = new AuthTestApp();
         var pages = host.Services.GetRequiredService<IWhatsAppPages>();
 
+        var owner = TestPeople.OwnerOf(TestPeople.Owner);
+
         var error = await Assert.ThrowsAsync<SiteUnavailableException>(() =>
-            pages.UseAsync(TestPeople.OwnerOf(TestPeople.Owner), s_account, w => w.GetStateAsync(CancellationToken.None), CancellationToken.None));
+            pages.UseAsync(owner, s_account, w => w.GetStateAsync(CancellationToken.None), CancellationToken.None));
+
         Assert.Contains("keeps no WhatsApp sign-in", error.Message);
+        // The profile is free for a sign-in again.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var held = await host.Services.GetRequiredService<SiteBrowserManager>().LockAccountAsync(owner, WhatsAppServiceRegistration.Slug, s_account, timeout.Token);
+    }
+
+    [Fact]
+    public void A_page_of_another_or_no_account_is_not_this_accounts()
+    {
+        Assert.True(WhatsAppSignInDefinition.IsAccount(new WhatsAppState(true, FakeWhatsApp.Phone, false, true), s_account));
+        Assert.False(WhatsAppSignInDefinition.IsAccount(new WhatsAppState(true, "+15555550199", false, true), s_account));
+        Assert.False(WhatsAppSignInDefinition.IsAccount(new WhatsAppState(false, null, false, false), s_account));
     }
 }
 
@@ -240,6 +301,19 @@ internal sealed class WhatsAppTestApp : AuthTestApp
                 (await new OAuthDriver(this, person).ConnectAsync(OAuthDriver.Account(accountId, WhatsAppServiceRegistration.Slug),
                     BaseUrl + "/whatsapp/mcp", WhatsAppServiceRegistration.Slug)).AccessToken),
             "/whatsapp/mcp");
+
+    /// <summary>An MCP client on All Services, connected by the owner.</summary>
+    public async Task<McpTestClient> AllServicesAsync()
+    {
+        const string resource = BaseUrl + "/all/mcp";
+        var driver = new OAuthDriver(this, TestPeople.Owner);
+        var clientId = await driver.RegisterAsync();
+        var pkce = OAuthDriver.NewPkce();
+        var exchange = OAuthDriver.CodeExchange(clientId, await driver.CodeAsync(OAuthDriver.AuthorizeParameters(clientId, pkce, resource: resource), account: null, "all"), pkce);
+        exchange["resource"] = resource;
+        var token = (await driver.TokenAsync(exchange)).Item2.GetProperty("access_token").GetString()!;
+        return new(CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false }), () => Task.FromResult(token), "/all/mcp");
+    }
 
     public sealed class FakePages(FakeWhatsApp page) : IWhatsAppPages
     {
