@@ -135,6 +135,19 @@ Tailscale Funnel, to the internet. On the tailnet, the short address
   the server (`docker compose up -d --force-recreate multiplex` if it does not
   restart). Register `https://multiplex.<your-tailnet>.ts.net/signin-microsoft`
   as a redirect URI. It is a plain file on disk, protected by its mode only.
+- **The server's own secrets in Bitwarden** (#567, optional): once you linked your
+  Bitwarden Secrets Manager project at `/account/bitwarden`, the server can keep the
+  master copy of its own secrets there. Write `~/multiplex/jobs/secrets-sync.json`
+  on the server, mode 0600, with your Multiplex email and the settings to keep:
+  `{"owner":"you@example.com","files":{"identity.env":["Multiplex__Identity__Microsoft__ClientSecret"],"pushover.env":["PUSHOVER_APP_TOKEN","PUSHOVER_USER_KEY"]}}`.
+  An hourly timer (`multiplex-secrets`) then stores each one as
+  `multiplex/server/<file>/<setting>`, and writes a value you change in Bitwarden
+  back to the file, restarts the server when it needs to, and tells you through
+  Pushover. The files stay as the working copy, so the server and its jobs go on
+  while Bitwarden is down. Without the settings file nothing changes: the files are
+  the only store, and Bitwarden is not needed. On a new server, write
+  `identity.env` by hand first, because you sign in before you can link Bitwarden.
+  This does not protect the secrets from someone who controls the server.
 - **Updating** is running the script again. Until the new image has built and the
   Tailscale device is up, the running server is left as it was. The server keeps
   the last three images (`docker image ls multiplex-server`); to go back to one of

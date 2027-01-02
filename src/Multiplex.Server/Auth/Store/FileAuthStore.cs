@@ -53,6 +53,22 @@ public sealed partial class FileAuthStore(
         }
     }
 
+    /// <summary>
+    /// Reads the store beside the server that owns it, for a command that runs on the same data folder (#567). It changes
+    /// nothing: a store it cannot read stays where it is, and it makes no key.
+    /// </summary>
+    internal static async Task<AuthState> PeekAsync(string dataPath, CancellationToken ct)
+    {
+        var path = Path.Combine(dataPath, "auth.dat");
+        if (!File.Exists(path)) return new AuthState();
+        var protector = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(dataPath, "keys")), builder =>
+        {
+            builder.SetApplicationName("Multiplex").DisableAutomaticKeyGeneration();
+            if (OperatingSystem.IsWindows()) builder.ProtectKeysWithDpapi();
+        }).CreateProtector(Purpose);
+        return AuthStateSerializer.Deserialize(protector.Unprotect(await File.ReadAllBytesAsync(path, ct)));
+    }
+
     protected override async Task SaveAsync(AuthState state, CancellationToken ct)
     {
         var path = StorePath;

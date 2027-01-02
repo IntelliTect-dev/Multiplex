@@ -124,6 +124,9 @@ It covers every service at once. Each connect page says where the session is kep
 - A sign-in that is not a site session, such as the one to an assistant (#550), is kept the same way: register it with
   `AddPersonalSecret` and read it with the keyed `PersonalSecretStore`. In Bitwarden it is `multiplex/agents/{agent}`,
   which no PowerShell module reads. Unlinking copies it back and removes it from Bitwarden, because no PC uses it.
+- Secrets of the server itself (#567): an app that runs `ServerSecretsSync` for `--sync-secrets <owner's email> <set>`
+  keeps them in that person's project as `multiplex/server/{set}/{NAME}`. It reads `NAME=value` lines and prints the
+  lines with Bitwarden's values, so the host's files stay the working copy. The files alone work too.
 
 ## Configuration
 
