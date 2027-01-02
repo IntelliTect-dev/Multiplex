@@ -5,6 +5,14 @@ using Multiplex.Web.Agents;
 using Multiplex.Web.Providers;
 using Multiplex.Web.Services.GoogleTakeout;
 
+// --sync-secrets (#567): keep secrets of the server itself in its owner's Bitwarden, and exit without serving.
+if (Multiplex.Server.SignIn.ServerSecretsSync.IsRequested(args))
+{
+    Environment.ExitCode = await Multiplex.Server.SignIn.ServerSecretsSync.RunAsync(args,
+        new ConfigurationBuilder().AddEnvironmentVariables().Build(), Console.In, Console.Out, Console.Error, CancellationToken.None);
+    return;
+}
+
 // --check-providers (#186): load and check every provider, say what was found, and exit without serving.
 // Add-MultiplexProvider.ps1 and every deploy run it against the new build before they change the running server.
 const string CheckProviders = "--check-providers";

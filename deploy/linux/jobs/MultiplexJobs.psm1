@@ -467,6 +467,177 @@ function Invoke-TripItMisfiledRun {
     return ($succeeded -and $unsent.Count -eq 0)
 }
 
+# ---------------------------------------------------------------- the server's own secrets, in the owner's Bitwarden
+
+# The files the server reads its environment from (compose.yaml): a changed value there applies when it restarts.
+$script:ServerEnvFiles = 'identity.env', 'pushover.env'
+# Failed runs in a row before the owner hears of them: one Bitwarden outage of an hour or two changes nothing here.
+$script:SecretsSyncNotifyAfter = 3
+
+function Get-SecretsSyncSettingPath { Join-Path (Get-MultiplexJobRoot) 'jobs' 'secrets-sync.json' }
+function Get-SecretsSyncStatePath { Join-Path (Get-MultiplexJobRoot) 'jobs' 'secrets-sync-state.json' }
+
+<#
+.SYNOPSIS
+Whose Bitwarden holds the server's own secrets, and which names of which files: ~/multiplex/jobs/secrets-sync.json, as
+{"owner":"you@example.com","files":{"pushover.env":["PUSHOVER_APP_TOKEN","PUSHOVER_USER_KEY"]}}. $null when there is no
+such file: the files are then the only place the secrets are kept.
+#>
+function Get-SecretsSyncSetting {
+    $path = Get-SecretsSyncSettingPath
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $setting = try { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable } catch { $null }
+    $valid = $setting -is [System.Collections.IDictionary] -and $setting['owner'] -is [string] -and $setting['owner'] -match '^[^\s@]+@[^\s@]+\z' -and
+        $setting['files'] -is [System.Collections.IDictionary] -and $setting['files'].Count -gt 0
+    if ($valid) {
+        foreach ($file in $setting['files'].Keys) {
+            $names = @($setting['files'][$file])
+            if ($file -cnotmatch '^[a-z0-9-]+\.env\z' -or -not $names.Count -or ($names | Where-Object { $_ -notmatch '^[A-Za-z_][A-Za-z0-9_]*\z' })) { $valid = $false }
+        }
+    }
+    if (-not $valid) { throw "$path must be {`"owner`":`"<email>`",`"files`":{`"<name>.env`":[`"<setting>`"]}}." }
+    return $setting
+}
+
+# Runs the server's --sync-secrets command (#567) in its container. Values go in and come out on standard input and output
+# only, never on a command line. Returns the values by name; throws the command's own message, which holds no value.
+function Invoke-ServerSecretsSync {
+    param([Parameter(Mandatory)] [string] $Owner, [Parameter(Mandatory)] [string] $Set, [Parameter(Mandatory)] [System.Collections.IDictionary] $Values)
+    $errorFile = New-TemporaryFile
+    Push-Location (Get-MultiplexJobRoot)
+    try {
+        $lines = @($Values.Keys | ForEach-Object { "$_=$($Values[$_])" })
+        $answer = @($lines | & timeout 300 docker compose exec -T multiplex dotnet /app/Multiplex.Web.dll --sync-secrets $Owner $Set 2>$errorFile.FullName)
+        $exit = $LASTEXITCODE
+        $message = "$(Get-Content -LiteralPath $errorFile.FullName -Raw)".Trim()
+    }
+    finally {
+        Pop-Location
+        Remove-Item -LiteralPath $errorFile.FullName -Force -ErrorAction SilentlyContinue
+    }
+    if ($exit) { throw $(if ($message) { $message } else { "The server did not run the command (exit $exit)." }) }
+    $result = @{}
+    foreach ($line in $answer) { if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.+)$') { $result[$Matches[1]] = $Matches[2] } }
+    if ($Values.Keys | Where-Object { -not $result[$_] }) { throw 'The server did not answer with every value.' }
+    return $result
+}
+
+<#
+.SYNOPSIS
+Puts new values into an env file, each on the line its name is on, and leaves every other line as it is.
+#>
+function Set-MultiplexEnvValue {
+    param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [System.Collections.IDictionary] $Values)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if (Test-Path -LiteralPath $Path) { foreach ($line in @(Get-Content -LiteralPath $Path)) { $lines.Add($line) } }
+    foreach ($name in $Values.Keys) {
+        $value = [string]$Values[$name]
+        # Docker Compose and the jobs read a single-quoted value as it is; neither can read a quote inside one alike.
+        if ($value.Contains("'")) { throw "The value of $name holds a single quote, which the file cannot keep." }
+        $text = if ($value -match '^[A-Za-z0-9_.~-]+\z') { "$name=$value" } else { "$name='$value'" }
+        $at = $lines.FindLastIndex({ param($l) $l -match "^\s*$name\s*=" })
+        if ($at -ge 0) { $lines[$at] = $text } else { $lines.Add($text) }
+    }
+    Write-OwnerOnlyFile -Path $Path -Content (($lines -join "`n") + "`n")
+}
+
+# Starts the server again with its changed environment, never while auto-deploy.sh works. Returns $false when that job holds
+# the lock: the next run tries again.
+function Restart-MultiplexServer {
+    Push-Location (Get-MultiplexJobRoot)
+    try {
+        $output = & flock -n -E 75 .auto-deploy.lock docker compose up -d multiplex 2>&1
+        if ($LASTEXITCODE -eq 75) { return $false }
+        if ($LASTEXITCODE) { throw "The server could not be restarted with its new settings: $($output | Select-Object -Last 1)" }
+        for ($try = 0; $try -lt 40; $try++) {
+            & docker compose exec -T tailscale wget -qO- -T 5 http://127.0.0.1:5190/healthz *> $null
+            if (-not $LASTEXITCODE) { return $true }
+            Start-Sleep -Seconds 3
+        }
+        throw 'The server was restarted with its new settings, but does not answer /healthz.'
+    }
+    finally { Pop-Location }
+}
+
+<#
+.SYNOPSIS
+One run of the secrets job (#567): keeps the named settings in the host's files the same as in the owner's Bitwarden.
+Never prompts.
+
+.DESCRIPTION
+Bitwarden has the master copy. A setting it does not have yet is stored there from the file. A value changed there is
+written to the file, the owner is told its name, and the server restarts when it reads that file. When Bitwarden or the
+server does not answer, every file stays as it is, and the owner hears of it after several failed runs in a row.
+Returns $true when everything worked, or when there is no settings file.
+#>
+function Invoke-SecretsSyncJob {
+    [CmdletBinding()]
+    param()
+    $statePath = Get-SecretsSyncStatePath
+    $state = @{ failures = 0; restart = $false }
+    if (Test-Path -LiteralPath $statePath) {
+        $saved = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+        $state.failures = [int]$saved['failures']
+        $state.restart = [bool]$saved['restart']
+    }
+    $errors = [System.Collections.Generic.List[string]]::new()
+    $changed = [System.Collections.Generic.List[string]]::new()
+    $setting = $null
+    try { $setting = Get-SecretsSyncSetting } catch { $errors.Add($_.Exception.Message) }
+    if (-not $setting -and -not $errors.Count) {
+        Write-Host "No $(Get-SecretsSyncSettingPath): the server's secrets are kept in its files only."
+        return $true
+    }
+
+    foreach ($file in @(if ($setting) { $setting.files.Keys | Sort-Object })) {
+        try {
+            $path = Join-Path (Get-MultiplexJobRoot) $file
+            $now = @{}
+            if (Test-Path -LiteralPath $path) {
+                Assert-OwnerOnly -Path $path -Fix "chmod 600 $path"
+                $now = Read-MultiplexEnvFile -Path $path
+            }
+            $values = [ordered]@{}
+            foreach ($name in $setting.files[$file]) { $values[$name] = [string]$now[$name] }
+            $kept = Invoke-ServerSecretsSync -Owner $setting.owner -Set ($file -replace '\.env$', '') -Values $values
+            $new = [ordered]@{}
+            foreach ($name in $values.Keys) { if ($kept[$name] -cne $values[$name]) { $new[$name] = $kept[$name] } }
+            if (-not $new.Count) { continue }
+            if ($file -in $script:ServerEnvFiles) {
+                # Kept before the file changes, so a run cut off here still restarts the server next time.
+                $state.restart = $true
+                Write-OwnerOnlyFile -Path $statePath -Content ($state | ConvertTo-Json)
+            }
+            Set-MultiplexEnvValue -Path $path -Values $new
+            foreach ($name in $new.Keys) { $changed.Add("$name in $file") }
+        }
+        catch { $errors.Add("${file}: $($_.Exception.Message)") }
+    }
+    if ($state.restart) {
+        try {
+            if (Restart-MultiplexServer) { $state.restart = $false }
+            else { Write-Host 'An automatic deployment is running; the next run restarts the server.' }
+        }
+        catch { $errors.Add($_.Exception.Message) }
+    }
+
+    $messages = [System.Collections.Generic.List[string]]::new()
+    if ($changed.Count) { $messages.Add("Multiplex took a new value from Bitwarden: $($changed -join ', ').") }
+    $state.failures = if ($errors.Count) { $state.failures + 1 } else { 0 }
+    if ($state.failures -eq $script:SecretsSyncNotifyAfter) {
+        $messages.Add("Multiplex could not check its secrets in Bitwarden $($state.failures) times in a row. It goes on with the last good values. $($errors -join ' ')")
+    }
+    Write-OwnerOnlyFile -Path $statePath -Content ($state | ConvertTo-Json)
+    foreach ($problem in $errors) { Write-Host "FAILED: $problem" }
+    foreach ($message in $messages) {
+        Write-Host $message
+        try { Send-Notification -Message $message } catch { Write-Host $_.Exception.Message }
+    }
+    if (-not $errors.Count) { Write-Host "The server's secrets are the same as in Bitwarden." }
+    return -not $errors.Count
+}
+
 Export-ModuleMember -Function Get-MultiplexJobRoot, Read-MultiplexEnvFile, Write-OwnerOnlyFile, Get-PushoverSetting, Send-Notification,
     Get-TripItJobCredentialPath, Get-TripItJobConnectCommand, New-TripItJobSignIn, Wait-TripItJobCallback, Complete-TripItJobSignIn, Get-TripItJobAccessToken, Invoke-MultiplexMcpTool,
-    Format-TripItPlanLabel, Get-TripItMisfiledNotice, Get-TripItErrorNotice, Read-TripItJobState, Invoke-TripItMisfiledJob
+    Format-TripItPlanLabel, Get-TripItMisfiledNotice, Get-TripItErrorNotice, Read-TripItJobState, Invoke-TripItMisfiledJob,
+    Get-SecretsSyncSetting, Set-MultiplexEnvValue, Invoke-SecretsSyncJob

@@ -26,6 +26,16 @@ public static partial class SecretKeys
     public static string App(string site) => "multiplex/apps/" + CheckSite(site);
 
     /// <summary>
+    /// Where a secret of the server itself is kept, e.g. <c>multiplex/server/pushover/PUSHOVER_APP_TOKEN</c> (#567):
+    /// <paramref name="set"/> is the host's file it belongs to, <paramref name="name"/> its name there.
+    /// </summary>
+    public static string Server(string set, string name) => IsServerKey(set, name) ? $"multiplex/server/{set}/{name}"
+        : throw new ArgumentException("Invalid set or name of a server secret.");
+
+    /// <summary>Whether <see cref="Server"/> takes this set and name.</summary>
+    public static bool IsServerKey(string set, string name) => ServerSet().IsMatch(set) && ServerName().IsMatch(name);
+
+    /// <summary>
     /// The account part of a session a PowerShell module signed in to on its own, when it does not know the site's
     /// account id. The server never reads it; every module on the person's machines does.
     /// </summary>
@@ -70,6 +80,12 @@ public static partial class SecretKeys
 
     [GeneratedRegex("^[A-Za-z0-9-]{1,40}$")]
     private static partial Regex SitePart();
+
+    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z")]
+    private static partial Regex ServerSet();
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,99}\z")]
+    private static partial Regex ServerName();
 
     [GeneratedRegex("^(?:[0-9a-f]{64}|local)$")]
     private static partial Regex AccountPart();
