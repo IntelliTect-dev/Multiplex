@@ -128,7 +128,7 @@ public sealed partial class OAuthClients(
         var client = new RegisteredClient(OAuthCrypto.NewId(), name.Length > 0 ? name : null, redirectUris, now, now);
         var registered = await store.WriteAsync(s =>
         {
-            // Counted after pruning, so registrations unused for 90 days make room again.
+            // Counted after pruning, so registrations unused for 90 days make room again; else the oldest never used does.
             if (s.Clients.Count >= AuthCapacity.RegisteredClients && !s.RemoveOldestUnusedClient()) return StoreWrite.Unchanged(false);
             s.Clients[client.ClientId] = client;
             return StoreWrite.Changed(true);
